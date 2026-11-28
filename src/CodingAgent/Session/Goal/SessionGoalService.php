@@ -38,6 +38,23 @@ final readonly class SessionGoalService
         return $this->sessions->findGoal($runId);
     }
 
+    public function isPaused(string $runId): bool
+    {
+        return null !== ($this->sessions->goalState($runId)['paused_at'] ?? null);
+    }
+
+    public function pause(string $runId): bool
+    {
+        $goal = $this->sessions->goalState($runId);
+
+        return null !== $goal && $this->sessions->pauseGoal($runId, $goal['revision'], 0);
+    }
+
+    public function resume(string $runId): bool
+    {
+        return $this->sessions->resumeGoal($runId);
+    }
+
     /** Agent completion must not erase a replacement submitted during its work. */
     public function clear(string $runId, string $expectedObjective): bool
     {

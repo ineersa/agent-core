@@ -97,15 +97,41 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
     /** Read fresh metadata across the TUI, controller and tool-worker processes. */
     public function findGoal(string $runId): ?string
     {
-        if ('' === $runId || !ctype_digit($runId)) {
+        return $this->goalState($runId)['objective'] ?? null;
+    }
+
+    /** @return array{objective: string, revision: int, paused_at: ?int}|null */
+    public function goalState(string $runId): ?array
+    {
+        if (!ctype_digit($runId)) {
             return null;
         }
-        $goal = $this->getEntityManager()->getConnection()->fetchOne(
-            'SELECT goal FROM hatfield_session WHERE id = ? AND parent_id IS NULL',
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative(
+            'SELECT goal, goal_revision, goal_paused_at FROM hatfield_session WHERE id = ? AND parent_id IS NULL AND goal IS NOT NULL',
             [$runId],
         );
 
-        return \is_string($goal) ? $goal : null;
+        return false === $row ? null : [
+            'objective' => (string) $row['goal'],
+            'revision' => (int) $row['goal_revision'],
+            'paused_at' => null === $row['goal_paused_at'] ? null : (int) $row['goal_paused_at'],
+        ];
+    }
+
+    public function pauseGoal(string $runId, int $revision, int $sequence): bool
+    {
+        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE hatfield_session SET goal_paused_at = ?, goal_revision = goal_revision + 1 WHERE id = ? AND parent_id IS NULL AND goal IS NOT NULL AND goal_revision = ? AND goal_paused_at IS NULL',
+            [$sequence, $runId, $revision],
+        );
+    }
+
+    public function resumeGoal(string $runId): bool
+    {
+        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE hatfield_session SET goal_paused_at = NULL, goal_revision = goal_revision + 1 WHERE id = ? AND parent_id IS NULL AND goal IS NOT NULL AND goal_paused_at IS NOT NULL',
+            [$runId],
+        );
     }
 
     public function updateGoal(string $runId, ?string $goal): bool
@@ -115,7 +141,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
         }
 
         return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal = ? WHERE id = ? AND parent_id IS NULL',
+            'UPDATE hatfield_session SET goal = ?, goal_paused_at = NULL, goal_revision = goal_revision + 1 WHERE id = ? AND parent_id IS NULL',
             [$goal, $runId],
         );
     }
@@ -127,7 +153,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
         }
 
         return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal = NULL WHERE id = ? AND parent_id IS NULL AND goal = ?',
+            'UPDATE hatfield_session SET goal = NULL, goal_paused_at = NULL, goal_revision = goal_revision + 1 WHERE id = ? AND parent_id IS NULL AND goal = ?',
             [$runId, $expectedObjective],
         );
     }
