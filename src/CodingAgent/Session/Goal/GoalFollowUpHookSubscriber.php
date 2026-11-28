@@ -14,19 +14,24 @@ use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
+use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\Goal\DTO\PauseStalledGoalDTO;
-use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
 /** Use the existing durable follow-up path, only at a real main exchange end. */
-final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHookInterface
+final class GoalFollowUpHookSubscriber implements EssentialAfterTurnHookInterface
 {
     public const string FOLLOW_UP = 'A session goal remains. Call get_goal first: if it has been cleared, stop; if changed, use the current objective. Verify the entire current goal against current evidence. If achieved, call clear_goal with the exact verified objective and report the evidence; if cleared is false, re-evaluate the current goal. Otherwise continue the necessary work with the existing tools and follow-up/completion facilities. A final answer alone is not goal completion. Do not invent a replacement goal.';
     public const string PURSUIT_RULES = 'ask_human is unavailable. You must continue without clarification interruptions: do not ask questions in final responses or merely wait for user input. Inspect available evidence, choose reasonable implementation details within existing authorization, and pursue other unblocked goal work. Do not assume new authorization, expand scope, bypass approval, or claim false completion. Do not repeatedly restate blockers or reread the goal without doing work.';
 
+    private const EMPTY_ACTIVITY = ['streak' => 0, 'automatic' => false, 'manual' => false, 'otherTool' => false, 'llm' => false];
+
+    /** @var array<string, array{streak: int, automatic: bool, manual: bool, otherTool: bool, llm: bool}> */
+    private array $activity = [];
+
     public function __construct(
-        private HatfieldSessionRepository $sessions,
-        private BackgroundCompletionReceiptRepository $backgroundCompletions,
-        private SessionRunEventStore $events,
+        private readonly HatfieldSessionRepository $sessions,
+        private readonly BackgroundCompletionReceiptRepository $backgroundCompletions,
     ) {
     }
 
@@ -40,8 +45,11 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
         if (!\in_array(RunEventTypeEnum::LlmStepCompleted->value, array_column($context->events, 'type'), true)) {
             return [];
         }
+        // Preview this batch without changing the summary of published activity.
+        $activity = $this->activity[$context->runId] ?? self::EMPTY_ACTIVITY;
         foreach ($context->events as $index => $event) {
             if (RunEventTypeEnum::AgentEnd->value !== $event->type || 'completed' !== ($event->payload['reason'] ?? null)) {
+                $activity = $this->observeActivity($activity, $event->type, $event->payload);
                 continue;
             }
             if (null === ($goal = $this->sessions->goalState($context->runId)) || $goal['paused']) {
@@ -52,12 +60,9 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
             if ($this->backgroundCompletions->hasOutstandingWork($context->runId)) {
                 return [];
             }
-            // Prepared summaries have no assigned sequence yet. Derive the final
-            // position from the verified predecessor and this batch's offset.
-            $sequence = $predecessorSequence + $index + 1;
-            $stepId = 'goal-follow-up-'.$sequence;
-            $streak = $this->readOnlyStreak($context, $index, $predecessorSequence, $goal['objective']);
-            if ($streak >= 3) {
+            // Stable command identity, not a prediction of the allocated sequence.
+            $stepId = 'goal-follow-up-'.($predecessorSequence + $index + 1);
+            if ($this->isReadOnlyAutomatic($activity) && $activity['streak'] >= 2) {
                 return [new DispatchLocalMetadataMessageDTO(new PauseStalledGoalDTO($context->runId, $goal['objective'], $index))];
             }
 
@@ -68,7 +73,7 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
                 payload: ['message' => [
                     'role' => 'user',
                     'content' => [['type' => 'text', 'text' => self::FOLLOW_UP.' '.self::PURSUIT_RULES]],
-                    'metadata' => ['system_reminder' => true, 'goal_objective' => $goal['objective'], 'goal_read_only_streak' => $streak],
+                    'metadata' => ['system_reminder' => true],
                 ]],
             ))];
         }
@@ -76,44 +81,65 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
         return [];
     }
 
-    private function readOnlyStreak(AfterTurnCommitHookContext $context, int $endIndex, int $predecessor, string $objective): int
+    #[AsEventListener]
+    public function onPublished(RunEventPublishedEvent $published): void
     {
-        $streak = 0;
-        $events = function () use ($context, $endIndex, $predecessor): iterable {
-            yield from array_reverse(\array_slice($context->events, 0, $endIndex));
-            foreach ($this->events->reverseFor($context->runId) as $event) {
-                if ($event->seq <= $predecessor) {
-                    yield $event;
-                }
+        $event = $published->event;
+        // Persistent session IDs are numeric; child execution IDs are not.
+        if (!ctype_digit($event->runId)) {
+            return;
+        }
+        $activity = $this->observeActivity($this->activity[$event->runId] ?? self::EMPTY_ACTIVITY, $event->type, $event->payload);
+        if (self::EMPTY_ACTIVITY === $activity) {
+            unset($this->activity[$event->runId]);
+        } else {
+            $this->activity[$event->runId] = $activity;
+        }
+    }
+
+    /**
+     * @param array{streak: int, automatic: bool, manual: bool, otherTool: bool, llm: bool} $activity
+     * @param array<string, mixed>                                                          $payload
+     *
+     * @return array{streak: int, automatic: bool, manual: bool, otherTool: bool, llm: bool}
+     */
+    private function observeActivity(array $activity, string $type, array $payload): array
+    {
+        if (RunEventTypeEnum::RunStarted->value === $type || RunEventTypeEnum::HistoryTailDiscarded->value === $type
+            || (RunEventTypeEnum::HistoryPositionSet->value === $type && 'continue' !== ($payload['reason'] ?? null))) {
+            return self::EMPTY_ACTIVITY;
+        }
+        if (RunEventTypeEnum::AgentEnd->value === $type) {
+            // A third strike is the end of this pursuit. No strike survives
+            // an explicit resume, whose ordinary input also resets the count.
+            $streak = 'completed' === ($payload['reason'] ?? null) && $this->isReadOnlyAutomatic($activity) && $activity['streak'] < 2
+                ? $activity['streak'] + 1 : 0;
+
+            return ['streak' => $streak] + self::EMPTY_ACTIVITY;
+        }
+        if (RunEventTypeEnum::LlmStepCompleted->value === $type) {
+            $activity['llm'] = true;
+        }
+        if (RunEventTypeEnum::ToolExecutionStart->value === $type && 'get_goal' !== ($payload['tool_name'] ?? null)) {
+            $activity['otherTool'] = true;
+        }
+        if (RunEventTypeEnum::AgentCommandApplied->value === $type) {
+            $kind = $payload['kind'] ?? '';
+            if (GoalReminderConsumptionPolicy::isAutomatic((string) $kind, $payload)) {
+                $activity['automatic'] = true;
+            } elseif (CoreCommandKind::HumanResponse === $kind || (isset($payload['message'])
+                && !(CoreCommandKind::AppendMessage === $kind && true === ($payload['message']['metadata']['system_reminder'] ?? null)))) {
+                $activity['manual'] = true;
+                $activity['streak'] = 0;
             }
-        };
-        // Scan the whole exchange, not just its final LLM step. The admitted
-        // reminder carries the preceding streak in canonical input evidence.
-        foreach ($events() as $event) {
-            if (\in_array($event->type, [RunEventTypeEnum::AgentEnd->value, RunEventTypeEnum::RunStarted->value, RunEventTypeEnum::HistoryTailDiscarded->value], true)) {
-                break;
-            }
-            if (RunEventTypeEnum::ToolExecutionStart->value === $event->type && 'get_goal' !== ($event->payload['tool_name'] ?? null)) {
-                return 0;
-            }
-            if (RunEventTypeEnum::AgentCommandApplied->value !== $event->type) {
-                continue;
-            }
-            $message = $event->payload['message'] ?? null;
-            if (null === $message && CoreCommandKind::HumanResponse !== ($event->payload['kind'] ?? null)) {
-                continue;
-            }
-            $metadata = $message['metadata'] ?? [];
-            if (CoreCommandKind::AppendMessage === ($event->payload['kind'] ?? null) && true === ($metadata['system_reminder'] ?? null)) {
-                continue;
-            }
-            $previous = $metadata['goal_read_only_streak'] ?? null;
-            if (0 !== $streak || $objective !== ($metadata['goal_objective'] ?? null) || !\is_int($previous) || $previous < 0 || $previous > 2) {
-                return 0;
-            }
-            $streak = 1 + $previous;
         }
 
-        return $streak;
+        return $activity;
+    }
+
+    /** @param array{streak: int, automatic: bool, manual: bool, otherTool: bool, llm: bool} $activity */
+    private function isReadOnlyAutomatic(array $activity): bool
+    {
+        return $activity['automatic'] && $activity['llm'] && !$activity['manual'] && !$activity['otherTool'];
     }
 }

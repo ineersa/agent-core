@@ -130,13 +130,15 @@ counts until its completion is consumed, even if it is a long-running watcher.
 `/goal pause` keeps the objective but stops automatic pursuit. It does not
 interrupt work already admitted; use the normal interrupt control for that.
 Ordinary user messages do not unpause a goal. `/goal resume` explicitly restarts
-pursuit and resets the streak. Automatic reminders are rejected at admission while a goal is paused.
+pursuit by unpausing the goal and submitting an ordinary message. That exchange
+resets the streak. Automatic reminders are rejected at admission while a goal is paused.
 
 After three consecutive completed automatic goal continuations that use only
 `get_goal` or no tools across the entire exchange, Hatfield pauses the goal, shows
 a local notice, and does not start a fourth continuation. Original and manual
 exchanges do not count; using another tool resets the streak. This guard does not
-detect loops involving other tools.
+detect loops involving other tools. The streak is tracked by the live run owner;
+a process restart starts a fresh count. The paused state itself persists.
 
 `/goal clear` and `/goal cancel` remove the objective immediately, including while
 work is running. They do not cancel work already admitted.

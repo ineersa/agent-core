@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Session\Goal;
 
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
-use Ineersa\AgentCore\Domain\Coordination\DTO\FinalizeCommandMetadataDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
@@ -43,11 +42,6 @@ final class GoalPauseHandlerTest extends IsolatedKernelTestCase
         $this->assertCount(1, $notices);
         $this->assertSame(0, $notices[0]->seq);
         $this->assertSame('goal-paused-'.$id.'-17', $notices[0]->payload['id']);
-
-        $resume = new FinalizeCommandMetadataDTO($id, 'resume', ['goal_resume' => 'Objective']);
-        $handler->resume($resume, new VerifiedTransitionDTO('resume', ['run_id' => $id, 'actions' => [new DispatchLocalMetadataMessageDTO($resume)]]));
-        $this->assertFalse($goals->isPaused($id));
-        $this->assertSame('Objective', $goals->get($id));
     }
 
     public function testUncapturedPauseIsRejected(): void

@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Session\Goal;
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
 use Ineersa\AgentCore\Contract\Extension\HookSubscriberInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
-use Ineersa\AgentCore\Domain\Coordination\DTO\FinalizeCommandMetadataDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
@@ -48,19 +47,6 @@ final class GoalPauseHandler implements CoordinationActionValidatorInterface, Ho
         if ($this->sessions->pauseGoal($action->runId, $action->objective)) {
             $this->pauses[$action->runId] = $sequence;
         }
-    }
-
-    #[AsMessageHandler(bus: 'agent.command.bus')]
-    public function resume(FinalizeCommandMetadataDTO $action, VerifiedTransitionDTO $transition): void
-    {
-        $objective = $action->metadata['goal_resume'] ?? null;
-        if (!\is_string($objective)) {
-            return;
-        }
-        if (($transition->work['run_id'] ?? null) !== $action->runId || !array_any($transition->work['actions'] ?? [], static fn (object $captured): bool => $captured instanceof DispatchLocalMetadataMessageDTO && serialize($captured->message) === serialize($action))) {
-            throw new \RuntimeException('Goal resume requires its verified admission transition.');
-        }
-        $this->sessions->resumeGoal($action->runId, $objective);
     }
 
     public function handleAfterTurnCommit(AfterTurnCommitHookContext $context): AfterTurnCommitHookContext

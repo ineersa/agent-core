@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Session\Goal\Exception\GoalAccessException;
 use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\Tui\Command\CommandResult;
-use Ineersa\Tui\Command\DispatchGoalResume;
 use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
@@ -42,11 +41,11 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 return new TranscriptMessage('Session goal paused. Already running work uses the normal interrupt controls. Use /goal resume to continue.', 'system');
             }
             if ('resume' === strtolower($text)) {
-                if (null === $goal || !$this->goals->isPaused($this->state->sessionId)) {
+                if (null === $goal || !$this->goals->resume($this->state->sessionId, $goal)) {
                     return new TranscriptMessage(null === $goal ? 'No session goal to resume.' : 'Session goal is not paused.', 'system');
                 }
 
-                return new DispatchGoalResume($goal);
+                return new DispatchRuntime(GoalFollowUpHookSubscriber::FOLLOW_UP.' '.GoalFollowUpHookSubscriber::PURSUIT_RULES);
             }
             if ('edit' === strtolower($text)) {
                 if (null === $goal) {

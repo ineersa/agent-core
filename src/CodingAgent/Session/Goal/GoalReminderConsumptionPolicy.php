@@ -20,20 +20,18 @@ final readonly class GoalReminderConsumptionPolicy implements CommandConsumption
 
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
     {
-        $resume = $command->payload['message']['metadata']['goal_resume'] ?? null;
-        $automatic = self::isAutomatic($command->kind, $command->payload);
-        if (!$automatic && (CoreCommandKind::FollowUp !== $command->kind || !\is_string($resume))) {
+        if (!self::isAutomatic($command->kind, $command->payload)) {
             return null;
         }
         $goal = $this->sessions->goalState($state->runId);
-        if (null === $goal || ($automatic ? $goal['paused'] : (!$goal['paused'] || $resume !== $goal['objective']))) {
+        if (null === $goal || $goal['paused']) {
             return new CommandConsumptionDecisionDTO('Goal continuation is no longer applicable.');
         }
-        if ([] !== $state->pendingHumanInputRequests || ($automatic && $this->events->hasForwardTail($state->runId, $state->turnNo))) {
+        if ([] !== $state->pendingHumanInputRequests || $this->events->hasForwardTail($state->runId, $state->turnNo)) {
             return new CommandConsumptionDecisionDTO(defer: true);
         }
 
-        return $automatic ? null : new CommandConsumptionDecisionDTO(metadata: ['goal_resume' => $resume]);
+        return null;
     }
 
     /** @param array<string, mixed> $payload */

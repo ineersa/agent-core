@@ -472,7 +472,6 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $payload = match ($command->type) {
             UserCommandTypeEnum::BackgroundBash, UserCommandTypeEnum::BackgroundChild, UserCommandTypeEnum::BackgroundCodeMode, UserCommandTypeEnum::StopCodeMode => $command->payload,
             UserCommandTypeEnum::ShellCommand => ['text' => $command->text],
-            UserCommandTypeEnum::FollowUp => array_filter(['text' => $command->text, 'goal_resume' => $command->payload['goal_resume'] ?? null], static fn (mixed $v): bool => null !== $v),
             UserCommandTypeEnum::SelectHistoryTurn => array_filter([
                 'turn_no' => $command->payload['turn_no'] ?? null,
                 'role' => $command->payload['role'] ?? null,

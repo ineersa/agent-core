@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\ClearTranscript;
 use Ineersa\Tui\Command\CommandResult;
-use Ineersa\Tui\Command\DispatchGoalResume;
 use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\DispatchShellCommand;
 use Ineersa\Tui\Command\ExitApplication;
@@ -181,18 +180,6 @@ final class SubmitListener implements TuiListenerRegistrar
                         $commandResult, $state, $screen, $sessionStore,
                         $blockFactory, $client, $logger, $lifecycle,
                     );
-
-                    return;
-                }
-
-                if ($commandResult instanceof DispatchGoalResume) {
-                    $history->append($text);
-                    try {
-                        $client->send($state->sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, payload: ['goal_resume' => $commandResult->objective]));
-                    } catch (\Throwable $exception) {
-                        $logger->error('goal.resume_dispatch_failed', ['run_id' => $state->sessionId, 'session_id' => $state->sessionId, 'component' => 'goal', 'event_type' => 'goal.resume_dispatch_failed', 'exception' => $exception]);
-                        self::applyCommandResult(new TranscriptMessage($exception->getMessage(), 'system', 'error'), $state, $screen, $sessionStore, $tui, $blockFactory);
-                    }
 
                     return;
                 }

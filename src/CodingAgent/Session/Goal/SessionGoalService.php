@@ -50,6 +50,11 @@ final readonly class SessionGoalService
         return null !== $goal && $this->sessions->pauseGoal($runId, $goal['objective']);
     }
 
+    public function resume(string $runId, string $objective): bool
+    {
+        return $this->sessions->resumeGoal($runId, $objective);
+    }
+
     /** Agent completion must not erase a replacement submitted during its work. */
     public function clear(string $runId, string $expectedObjective): bool
     {

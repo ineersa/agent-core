@@ -109,7 +109,7 @@ final class GoalCommandHandlerTest extends IsolatedKernelTestCase
         $commands = [];
         $client->expects($this->exactly(2))->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$commands, $goals, $id): void {
             $this->assertSame($id, $runId);
-            $this->assertTrue($goals->isPaused($id));
+            $this->assertSame([] === $commands, $goals->isPaused($id));
             $commands[] = $command;
         });
         $harness = $this->mount($state, $client);
@@ -119,27 +119,9 @@ final class GoalCommandHandlerTest extends IsolatedKernelTestCase
             $harness->sendInput('/goal resume');
             $harness->sendInput("\r");
             $this->assertSame('An ordinary message', $commands[0]->text);
-            $this->assertSame(['goal_resume' => 'Existing objective'], $commands[1]->payload);
+            $this->assertSame([], $commands[1]->payload);
+            $this->assertStringContainsString('ask_human is unavailable', $commands[1]->text);
             $this->assertSame('Existing objective', $goals->get($id));
-        } finally {
-            $harness->stopInputLoop();
-        }
-    }
-
-    public function testResumeDispatchFailureLeavesGoalPausedAndShowsError(): void
-    {
-        $container = self::getContainer();
-        $id = $container->get(HatfieldSessionStore::class)->createSession('', 'Objective');
-        $goals = $container->get(SessionGoalService::class);
-        $this->assertTrue($goals->pause($id));
-        $client = $this->createMock(AgentSessionClient::class);
-        $client->expects($this->once())->method('send')->willThrowException(new \RuntimeException('Goal broker unavailable'));
-        $harness = $this->mount(new TuiSessionState($id), $client);
-        try {
-            $harness->sendInput('/goal resume');
-            $harness->sendInput("\r");
-            $this->assertTrue($goals->isPaused($id));
-            $this->assertStringContainsString('Goal broker unavailable', $harness->plainScreenText());
         } finally {
             $harness->stopInputLoop();
         }

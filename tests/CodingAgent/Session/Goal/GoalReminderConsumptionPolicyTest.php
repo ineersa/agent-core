@@ -23,15 +23,11 @@ final class GoalReminderConsumptionPolicyTest extends IsolatedKernelTestCase
         $policy = $container->get(GoalReminderConsumptionPolicy::class);
         $make = static fn (array $metadata): PendingCommand => new PendingCommand($id, CoreCommandKind::FollowUp, 'command', ['message' => ['metadata' => $metadata]]);
         $automatic = $make(['system_reminder' => true]);
-        $resume = $make(['goal_resume' => 'Objective']);
         $this->assertNull($policy->prepare($state, $automatic));
-        $this->assertNotNull($policy->prepare($state, $resume)?->retirementReason);
         $goals = $container->get(SessionGoalService::class);
         $this->assertTrue($goals->pause($id));
         $this->assertNotNull($policy->prepare($state, $automatic)?->retirementReason);
         $this->assertNull($policy->prepare($state, $make([])));
-        $this->assertNotNull($policy->prepare($state, $make(['goal_resume' => 'Other objective']))?->retirementReason);
-        $this->assertSame(['goal_resume' => 'Objective'], $policy->prepare($state, $resume)?->metadata);
         $this->assertTrue($goals->isPaused($id), 'Preparing consumption must not change persistent state.');
     }
 }

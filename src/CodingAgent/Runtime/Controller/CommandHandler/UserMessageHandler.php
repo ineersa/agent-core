@@ -62,7 +62,6 @@ final readonly class UserMessageHandler
         $this->client->send($runId, new UserCommand(
             type: $commandType,
             text: (string) ($command->payload['text'] ?? ''),
-            payload: UserCommandTypeEnum::FollowUp === $commandType && \is_string($command->payload['goal_resume'] ?? null) ? ['goal_resume' => $command->payload['goal_resume']] : [],
         ));
 
         // Events are NOT iterated here — they arrive through the controller's
