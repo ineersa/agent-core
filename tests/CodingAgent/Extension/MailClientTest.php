@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
+use Amp\DeferredCancellation;
 use Amp\DeferredFuture;
 use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
@@ -12,6 +13,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\HatfieldExt\Hatfield360\MailClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 
 use function Amp\async;
 use function Amp\ByteStream\splitLines;
@@ -21,6 +23,8 @@ final class MailClientTest extends TestCase
 {
     public static function refusedFrames(): iterable
     {
+        yield 'mail before hello' => ['{"type":"mail","message":{"id":"m","from":"heron","text":"hi","replyTo":null,"sentAt":1}}', false, 'unexpected mail frame'];
+        yield 'duplicate hello' => ['{"type":"hello","ok":true,"name":"wren"}', true, 'after authentication'];
         yield 'unauthorized' => ['{"type":"hello","ok":false,"error":"unauthorized"}', false, 'unauthorized'];
         yield 'invalid hello' => ['{"type":"hello","ok":true,"name":12}', false, 'name'];
         yield 'bad JSON' => ['{', false, 'Syntax error'];
@@ -63,6 +67,73 @@ final class MailClientTest extends TestCase
                 $this->assertSame('hatfield_360.mail_failed', $logger->records[0]['message'] ?? null);
                 $this->assertStringContainsString($error, $logger->records[0]['context']['error']);
             }
+        } finally {
+            $server->close();
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testBlockedWriteIsReleasedByDeadlineOnItsSocket(): void
+    {
+        $deadline = new DeferredCancellation();
+        $released = new DeferredFuture();
+        $socket = $this->createMock(Socket::class);
+        $socket->expects($this->once())->method('close')->willReturnCallback($released->complete(...));
+        $socket->expects($this->once())->method('write')->willReturnCallback(static function () use ($deadline, $released): void {
+            $deadline->cancel();
+            $released->getFuture()->await(new TimeoutCancellation(2));
+        });
+        (new \ReflectionMethod(MailClient::class, 'writeFrame'))->invoke(null, $socket, "frame\n", $deadline->getCancellation());
+    }
+
+    public function testFirstToolReconnectsAfterBackgroundFailure(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('mail');
+        $endpoint = $directory.'/m.sock';
+        $server = listen('unix://'.$endpoint);
+        $deadline = new TimeoutCancellation(5);
+        $logged = new DeferredFuture();
+        $logger = new class($logged) extends AbstractLogger {
+            public function __construct(private readonly DeferredFuture $logged)
+            {
+            }
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->logged->complete($context);
+            }
+        };
+        $peer = async(static function () use ($server, $deadline): void {
+            foreach ([false, true] as $authorized) {
+                $socket = $server->accept($deadline);
+                self::assertNotNull($socket);
+                try {
+                    $lines = splitLines($socket, $deadline);
+                    $lines->valid();
+                    self::assertSame('hello', json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR)['type']);
+                    if (!$authorized) {
+                        $socket->write("{\"type\":\"hello\",\"ok\":false,\"error\":\"unauthorized\"}\n");
+                        continue;
+                    }
+                    $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
+                    $lines->next();
+                    $request = json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR);
+                    $id = $request['id'];
+                    $socket->write("{\"type\":\"result\",\"id\":$id,\"ok\":true,\"agents\":[]}\n");
+                } finally {
+                    $socket->close();
+                }
+            }
+        });
+        try {
+            $client = new MailClient($endpoint, 'launch', 'token', static fn () => null, $logger, 'owner');
+            $client->start();
+            $context = $logged->getFuture()->await($deadline);
+            $this->assertStringContainsString('unauthorized', $context['error']);
+            $this->assertSame('owner', $context['run_id']);
+            $this->assertSame('owner', $context['session_id']);
+            $this->assertSame([], $client->request(['type' => 'agents'])?->agents);
+            $peer->await($deadline);
         } finally {
             $server->close();
             TestDirectoryIsolation::removeDirectory($directory);

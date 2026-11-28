@@ -72,6 +72,34 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         Assert::assertStringContainsString('Colleague text', $payload['text']);
     }
 
+    public static function terminalExternalStatuses(): iterable
+    {
+        yield [RunStatus::Cancelling];
+        yield [RunStatus::Cancelled];
+        yield [RunStatus::Failed];
+    }
+
+    #[DataProvider('terminalExternalStatuses')]
+    public function testExternalMailCannotContinueCancelledOrFailedRun(RunStatus $status): void
+    {
+        $c = self::getContainer();
+        $f = new SubmissionFixture($c);
+        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($f->parent, 'Hatfield 360', 'heron', 'm2', 'Colleague text'));
+        $handler = $c->get(SubmissionDeliveryRunHandler::class);
+        $terminal = $handler->handle($message, $f->parentState->with(['status' => $status]));
+        Assert::assertSame('agent_command_rejected', $terminal->events[0]->type);
+        Assert::assertSame([], $terminal->postCommitActions);
+
+        $queued = $handler->handle($message, $f->parentState);
+        $this->commit($f->parentState, $queued);
+        $afterCancellation = $queued->nextState->with(['status' => $status, 'activeStepId' => null, 'pendingToolCalls' => []]);
+        $result = $c->get(AdvanceRunHandler::class)->handle(new AdvanceRun($f->parent, $afterCancellation->turnNo, 'after-cancel', 1, 'after-cancel'), $afterCancellation);
+        Assert::assertSame([], $result->effects);
+        Assert::assertSame(RunStatus::Cancelling === $status ? RunStatus::Cancelled : $status, $result->nextState?->status ?? $status);
+        $boundary = $c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($afterCancellation);
+        Assert::assertSame('agent_command_rejected', $boundary->eventSpecs[0]['type']);
+    }
+
     public static function parentCompletionBoundaries(): iterable
     {
         yield 'before recipient admission' => [true];

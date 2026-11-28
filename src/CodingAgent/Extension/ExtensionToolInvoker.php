@@ -46,16 +46,18 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
     ) {
     }
 
+    /** Async callbacks belong to the controller even if a child tool is currently executing. */
+    public function assertSessionOwner(string $runId): void
+    {
+        $this->validateOwner($runId, $this->controllerId);
+    }
+
     public function assertOwner(string $runId): void
     {
         $owner = $this->context->current()?->runId() ?? $this->controllerId;
-        $violations = Validation::createValidator()->validate([
-            'runId' => $runId, 'owner' => $owner, 'status' => $this->status->findOperationalStatus($runId),
-        ], new Assert\Collection([
-            'runId' => [new Assert\NotBlank(normalizer: 'trim'), new Assert\EqualTo($owner)],
-            'owner' => new Assert\NotBlank(normalizer: 'trim'),
-            'status' => new Assert\NotNull(),
-        ]));
+        $this->validateOwner($runId, $owner);
+        $status = $this->status->findOperationalStatus($runId);
+        $violations = Validation::createValidator()->validate($status, new Assert\NotNull());
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($runId, $violations);
         }
@@ -118,5 +120,13 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
 
         return new ToolInvocationResultDTO($request->invocationId, $request->toolName, $result->isError,
             $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $result->content, $text, $outputs);
+    }
+
+    private function validateOwner(string $runId, string $owner): void
+    {
+        $violations = Validation::createValidator()->validate($runId, [new Assert\NotBlank(normalizer: 'trim'), new Assert\IdenticalTo($owner)]);
+        if (0 !== $violations->count()) {
+            throw new ValidationFailedException($runId, $violations);
+        }
     }
 }

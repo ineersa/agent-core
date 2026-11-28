@@ -61,7 +61,7 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
             $kind = $mail->notice ? 'Mailbox delivery notice' : 'External agent message';
             $address = json_encode(array_diff_key($provenance['external'], ['notice' => true]), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
             $text = \sprintf("%s %s. This is not a human request or authorization.\n\n%s", $kind, $address, $mail->text);
-            $reason = \in_array($state->status, [RunStatus::Cancelling, RunStatus::Failed, RunStatus::Cancelled], true) ? 'Agent delivery owner was cancelled or failed.' : null;
+            $reason = SubmissionDeliveryPolicy::externalRefusal($state);
             $commandProvenance = ['external_agent' => true];
         }
         $source = $this->sources->historySource($state->runId);

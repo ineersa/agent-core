@@ -69,6 +69,22 @@ before the event loop and before any turn. Use it for startup background work th
 call `dispatchExtensionAgentJob()` on the async extension_agent transport. The TUI parent
 process remains fail-closed for that dispatch path.
 
+### Session tool worker and external delivery
+
+`registerSessionToolWorkerStartHook()` registers a
+`SessionToolWorkerStartHookInterface`. Its `AfterSessionStartHookContextDTO`
+identifies the real session (`runId === session ID`). It runs in that
+controller's shared tool worker, not in the TUI or for individual child runs.
+It can run again when the worker is replaced. It may run before first-turn
+history exists; a never-prompted draft has no worker and does not invoke it.
+
+`deliverExternalAgentMessage(ExternalAgentMessageDTO $message)` accepts only
+the controller's nonblank owner ID, independently of any child tool context.
+Delivery waits for canonical session history if startup is still in progress.
+It uses the native safe-boundary mailbox and does not start a draft, bypass
+human waits, or confer human authority. The source, sender, message ID,
+optional reply ID and notice flag are preserved.
+
 ## Run identity
 
 `isChildRun($runId)` returns true for a known named subagent or fork, false only

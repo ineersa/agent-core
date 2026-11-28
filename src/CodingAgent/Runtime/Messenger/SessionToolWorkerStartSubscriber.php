@@ -34,7 +34,7 @@ final readonly class SessionToolWorkerStartSubscriber
             try {
                 $hook->onSessionToolWorkerStart($context);
             } catch (\Throwable $exception) {
-                $this->logger->warning('extension.session_tool_worker_start_failed', ['run_id' => $this->sessionId, 'component' => 'extension', 'event_type' => 'session_tool_worker_start_failed', 'exception' => $exception]);
+                $this->logger->warning('extension.session_tool_worker_start_failed', ['run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'component' => 'extension', 'event_type' => 'session_tool_worker_start_failed', 'exception' => $exception]);
             }
         }
     }

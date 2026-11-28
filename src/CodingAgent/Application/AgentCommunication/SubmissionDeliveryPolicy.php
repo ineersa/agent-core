@@ -72,11 +72,16 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
         return null;
     }
 
+    public static function externalRefusal(RunState $state): ?string
+    {
+        return \in_array($state->status, [RunStatus::Cancelling, RunStatus::Failed, RunStatus::Cancelled], true) ? 'Agent delivery owner was cancelled or failed.' : null;
+    }
+
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
     {
         $defer = RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests || RunStatus::Compacting === $state->status;
         if (true === ($command->payload['external_agent'] ?? false)) {
-            return new CommandConsumptionDecisionDTO(defer: $defer);
+            return new CommandConsumptionDecisionDTO(self::externalRefusal($state), defer: $defer);
         }
         $provenance = $command->payload['provenance'] ?? null;
         if (!$provenance instanceof SubmissionProvenanceDTO) {

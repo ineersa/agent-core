@@ -34,6 +34,7 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchRuntimeStartService;
+use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -41,10 +42,12 @@ use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Exception\RecoverableMessageHandlingException;
 use Symfony\Component\Messenger\Middleware\MiddlewareInterface;
 use Symfony\Component\Messenger\Middleware\StackMiddleware;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -223,6 +226,24 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->consume($start);
         $this->assertSame(RunStatus::Queued, $this->registry()->requireLoaded($run)->status);
         $this->assertNull(self::getContainer()->get(EventStoreInterface::class)->latestSequenceFor($run));
+    }
+
+    public function testExternalMailRetriesUntilRealSessionHistoryExists(): void
+    {
+        $run = $this->reserve();
+        $container = self::getContainer();
+        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($run, 'Hatfield 360', 'heron', 'early', 'Before start'));
+        try {
+            $this->consume($message);
+            $this->fail('Prehistory mail must be retried instead of creating a run.');
+        } catch (RecoverableMessageHandlingException $exception) {
+            $this->assertTrue($exception->forceRetry());
+        }
+        $this->assertNull($container->get(EventStoreInterface::class)->latestSequenceFor($run));
+        $bus = $container->get('agent.command.bus');
+        $bus->dispatch($this->start($run), [new ReceivedStamp('run_control')]);
+        $bus->dispatch($message, [new ReceivedStamp('run_control')]);
+        $this->assertTrue($container->get(CommandStoreInterface::class)->has($run, $message->identity));
     }
 
     public function testOrdinaryFollowUpCannotCreateReservedButEmptyRun(): void

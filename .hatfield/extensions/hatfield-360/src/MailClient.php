@@ -5,16 +5,17 @@ declare(strict_types=1);
 namespace Ineersa\HatfieldExt\Hatfield360;
 
 use Amp\ByteStream\StreamException;
+use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\DeferredFuture;
 use Amp\Future;
+use Amp\Socket\DnsSocketConnector;
 use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
 use Psr\Log\LoggerInterface;
 
 use function Amp\async;
-use function Amp\Socket\connect;
 
 final class MailClient
 {
@@ -35,6 +36,7 @@ final class MailClient
         private readonly string $token,
         private readonly \Closure $deliver,
         private readonly LoggerInterface $logger,
+        private readonly string $runId = '',
     ) {
         $this->protocol = new MailProtocol();
     }
@@ -54,15 +56,18 @@ final class MailClient
      */
     public function request(array $body): ?MailFrameDTO
     {
-        if (null !== $failure = $this->unobservedFailure) {
-            $this->unobservedFailure = null;
-            throw $failure;
-        }
+        $backgroundFailure = $this->unobservedFailure;
+        $this->unobservedFailure = null;
         $this->start();
         $deadline = new TimeoutCancellation(5);
         $id = ++$this->nextId;
+        $socket = null;
         try {
-            if (!$this->ready?->await($deadline) || null === $this->socket) {
+            if (!$this->ready?->await($deadline) || null === $socket = $this->socket) {
+                if (null !== $backgroundFailure) {
+                    throw $backgroundFailure;
+                }
+
                 return null;
             }
             $frame = self::encode($body + ['id' => $id]);
@@ -70,12 +75,17 @@ final class MailClient
                 throw new \UnexpectedValueException('Hatfield 360 mail frame exceeds 64 KiB.');
             }
             $result = $this->pending[$id] = new DeferredFuture();
-            $this->socket->write($frame);
+            self::writeFrame($socket, $frame, $deadline);
 
-            return $result->getFuture()->await($deadline);
+            $reply = $result->getFuture()->await($deadline);
+            if (null === $reply && null !== $backgroundFailure) {
+                throw $backgroundFailure;
+            }
+
+            return $reply;
         } catch (StreamException|CancelledException $exception) {
             $this->logFailure($exception);
-            $this->socket?->close();
+            $socket?->close();
             throw $exception;
         } catch (\Throwable $exception) {
             if ($this->unobservedFailure === $exception) {
@@ -95,8 +105,8 @@ final class MailClient
         $failure = null;
         try {
             $deadline = new TimeoutCancellation(5);
-            $socket = connect('unix://'.$this->endpoint, cancellation: $deadline);
-            $socket->write(self::encode(['type' => 'hello', 'launchId' => $this->launchId, 'token' => $this->token]));
+            $socket = (new DnsSocketConnector())->connect('unix://'.$this->endpoint, cancellation: $deadline);
+            self::writeFrame($socket, self::encode(['type' => 'hello', 'launchId' => $this->launchId, 'token' => $this->token]), $deadline);
             $buffer = '';
             while (null !== $chunk = $socket->read($authenticated ? null : $deadline)) {
                 $buffer .= $chunk;
@@ -150,6 +160,19 @@ final class MailClient
         }
     }
 
+    private static function writeFrame(Socket $socket, string $frame, Cancellation $deadline): void
+    {
+        // Amp writes have no cancellation argument. Close only the exact socket
+        // captured for this write, never a later connection in the client field.
+        $subscription = $deadline->subscribe(static fn () => $socket->close());
+        try {
+            $deadline->throwIfRequested();
+            $socket->write($frame);
+        } finally {
+            $deadline->unsubscribe($subscription);
+        }
+    }
+
     /** @param array<string, mixed> $frame */
     private static function encode(array $frame): string
     {
@@ -158,6 +181,6 @@ final class MailClient
 
     private function logFailure(\Throwable $exception): void
     {
-        $this->logger->warning('hatfield_360.mail_failed', ['component' => 'hatfield_360', 'event_type' => 'mail_failed', 'exception_class' => $exception::class, 'error' => $exception->getMessage()]);
+        $this->logger->warning('hatfield_360.mail_failed', ['component' => 'hatfield_360', 'event_type' => 'mail_failed', 'run_id' => $this->runId, 'session_id' => $this->runId, 'exception_class' => $exception::class, 'error' => $exception->getMessage()]);
     }
 }

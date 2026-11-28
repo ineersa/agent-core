@@ -80,7 +80,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         private RunRelationshipReaderInterface $runRelationships,
         private HatfieldSessionRepository $sessions,
         private SessionContextInterface $sessionContext,
-        #[Autowire('%env(HATFIELD_SESSION_ID)%')] private string $sessionOwnerId = '',
     ) {
     }
 
@@ -218,9 +217,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
 
     public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
     {
-        if ($message->runId !== $this->sessionOwnerId) {
-            throw new \InvalidArgumentException('External agent messages must target the owning session.');
-        }
+        $this->toolInvoker->assertSessionOwner($message->runId);
         $violations = Validation::createValidator()->validate([$message->source, $message->from, $message->messageId, $message->text], new Assert\All([new Assert\NotBlank(normalizer: 'trim')]));
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($message, $violations);

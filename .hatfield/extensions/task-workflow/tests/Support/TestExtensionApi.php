@@ -15,8 +15,10 @@ use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
+use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
+use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -121,6 +123,14 @@ final class TestExtensionApi implements ExtensionApiInterface
     }
 
     public function registerSessionDeletedHook(AfterSessionDeletedHookInterface $hook): void
+    {
+    }
+
+    public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
+    {
+    }
+
+    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
     {
     }
 

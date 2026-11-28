@@ -17,6 +17,31 @@ use function Amp\Socket\listen;
 
 final class MailToolsTest extends TestCase
 {
+    public function testWithoutEnvironmentStartupIsNoopAndBothToolsUnavailable(): void
+    {
+        $previous = getenv('H360_MAIL_ENDPOINT');
+        putenv('H360_MAIL_ENDPOINT');
+        try {
+            $api = new InMemoryExtensionApiBridge();
+            $tools = new MailTools($api, new NullLogger());
+            $tools->register();
+            $tools->onSessionToolWorkerStart(new AfterSessionStartHookContextDTO('owner'));
+            [$list, $send] = $api->getRegistrations();
+            foreach ([[$list, []], [$send, ['to' => 'heron', 'text' => 'Hi']]] as [$tool, $args]) {
+                $this->assertSame([], $tool->promptGuidelines);
+                try {
+                    ($tool->handler)($args);
+                    $this->fail('Standalone tools must report unavailable.');
+                } catch (\RuntimeException $exception) {
+                    $this->assertStringContainsString('messaging is unavailable', $exception->getMessage());
+                }
+            }
+            $this->assertSame([], $api->externalMessages);
+        } finally {
+            putenv(false === $previous ? 'H360_MAIL_ENDPOINT' : 'H360_MAIL_ENDPOINT='.$previous);
+        }
+    }
+
     public function testRejectsOverLimitTextUsingAppUtf16Length(): void
     {
         $api = new InMemoryExtensionApiBridge();

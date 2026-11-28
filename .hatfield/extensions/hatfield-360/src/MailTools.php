@@ -27,6 +27,7 @@ final class MailTools implements SessionToolWorkerStartHookInterface
         'Use list_agents to see who is open and what they are doing, and send_message to write to an agent by name. A message from "hatfield-360" is a delivery notice from the app; never reply to it.',
     ];
     private ?MailClient $client = null;
+    private string $runId = '';
 
     public function __construct(private readonly ExtensionApiInterface $api, private readonly LoggerInterface $logger)
     {
@@ -41,7 +42,7 @@ final class MailTools implements SessionToolWorkerStartHookInterface
             'to' => ['type' => 'string', 'description' => 'The recipient agent name, such as "heron".'],
             'text' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'The message.'],
             'reply_to' => ['type' => 'string', 'description' => 'The message_id of the message you are answering, if any.'],
-        ], ['to', 'text'], $this->sendMessage(...));
+        ], ['to', 'text'], $this->sendMessage(...), $enabled ? self::INSTRUCTIONS : []);
     }
 
     public function onSessionToolWorkerStart(AfterSessionStartHookContextDTO $context): void
@@ -50,10 +51,11 @@ final class MailTools implements SessionToolWorkerStartHookInterface
         if (null === $credentials || null !== $this->client) {
             return;
         }
+        $this->runId = $context->runId;
         [$endpoint, $launchId, $token] = $credentials;
         $this->client = new MailClient($endpoint, $launchId, $token, function (array $mail) use ($context): void {
             $this->api->deliverExternalAgentMessage(new ExternalAgentMessageDTO($context->runId, 'Hatfield 360', $mail['from'], $mail['id'], $mail['text'], $mail['replyTo'], self::APP_SENDER === $mail['from']));
-        }, $this->logger);
+        }, $this->logger, $context->runId);
         $this->client->start();
     }
 
@@ -61,7 +63,7 @@ final class MailTools implements SessionToolWorkerStartHookInterface
     {
         $reply = $this->request(['type' => 'agents']);
         if (true !== $reply->ok || null === $reply->agents) {
-            throw new \RuntimeException('Could not list the agents.'.(null === $reply->error ? '' : ' Hatfield 360: '.$reply->error));
+            throw new \RuntimeException('Could not list the agents.');
         }
         $agents = [];
         foreach ($reply->agents as $agent) {
@@ -96,7 +98,7 @@ final class MailTools implements SessionToolWorkerStartHookInterface
         if (true !== $reply->ok || null === $reply->messageId) {
             throw new \RuntimeException(match ($reply->error) {
                 'unknown-recipient' => 'No open agent has that name. Run list_agents to see the names.', 'self' => 'That name is you.', 'mailbox-full' => "That agent's mailbox is full: it has 100 unread messages.", 'invalid' => 'The message was refused: it must be non-empty text.', default => 'The message was refused.',
-            }.(null === $reply->error ? '' : ' Hatfield 360: '.$reply->error));
+            });
         }
         $id = $reply->messageId;
 
@@ -117,7 +119,7 @@ final class MailTools implements SessionToolWorkerStartHookInterface
             throw new \RuntimeException(self::UNAVAILABLE);
         }
         if (null !== $result->error) {
-            $this->logger->warning('hatfield_360.mail_request_refused', ['component' => 'hatfield_360', 'event_type' => 'mail_request_refused', 'error' => $result->error]);
+            $this->logger->warning('hatfield_360.mail_request_refused', ['component' => 'hatfield_360', 'event_type' => 'mail_request_refused', 'run_id' => $this->runId, 'session_id' => $this->runId, 'error' => $result->error]);
         }
 
         return $result;

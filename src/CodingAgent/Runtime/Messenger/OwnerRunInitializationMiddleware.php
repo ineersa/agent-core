@@ -22,12 +22,14 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO;
+use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Exception\RecoverableMessageHandlingException;
 use Symfony\Component\Messenger\Middleware\MiddlewareInterface;
 use Symfony\Component\Messenger\Middleware\StackInterface;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -137,6 +139,12 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
                 if (null === $this->events->latestSequenceFor($runId)) {
                     if ($message instanceof RepairSession || $message instanceof SelectHistoryEntry) {
                         return;
+                    }
+                    if ($message instanceof DeliverExternalAgentMessageDTO && $this->sessions->exists($runId)) {
+                        // The real session's worker can receive app mail before StartRun.
+                        // Let Messenger durably redeliver after initialization; mail itself
+                        // must not create a run or put an event before its canonical start.
+                        throw new RecoverableMessageHandlingException('External agent mail is waiting for session history: '.$runId, retryDelay: 1000);
                     }
                     // Reservation alone does not authorize ordinary commands to
                     // recreate lost history. Start and shell entry, or cancellation
