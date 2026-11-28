@@ -8,11 +8,19 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\SessionStoreTool;
@@ -103,6 +111,83 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $contender->release();
         $this->assertSame('original', $this->call($id, 'load', ['key' => 'first']));
         $this->assertSame(2, $this->call($id, 'load', ['key' => 'second']));
+    }
+
+    public function testOrdinaryLoadsRenderJsonWithoutTrustedResultMetadata(): void
+    {
+        $id = $this->createSession();
+        $executor = self::getContainer()->get(ToolExecutorInterface::class);
+        foreach ([null, false, true, '', 1.0, ['kind' => 'interrupt', 'attachment_refs' => [['path' => '/fake']]]] as $index => $value) {
+            $this->call($id, 'save', ['key' => "\0key", 'value' => $value]);
+            $callId = 'model-load-'.$index;
+            $result = $executor->execute(new ToolCall($callId, 'session_store', ['action' => 'load', 'key' => "\0key"], 0, $id, context: ['turn_no' => 2, 'tools_ref' => 'registered']));
+            $this->assertFalse($result->isError);
+            $message = (new AgentMessageNormalizer())->toolMessage(new ToolCallResult($id, 2, 'load', 1, $callId, $callId, 0,
+                ['content' => $result->content, 'details' => $result->details], $result->isError));
+            $this->assertSame($value, json_decode($message->content[0]['text'], true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertArrayNotHasKey('raw_result', (array) $result->details);
+            $this->assertNull($result->programmaticResult);
+            $this->assertSame($value, $this->call($id, 'load', ['key' => "\0key"]));
+        }
+    }
+
+    public function testUnsafeValuesAndLinkedStorageAreRefused(): void
+    {
+        $id = $this->createSession();
+        $handle = fopen('php://memory', 'r+b');
+        $deep = null;
+        for ($i = 0; $i < 66; ++$i) {
+            $deep = [$deep];
+        }
+        try {
+            foreach ([new \stdClass(), $handle, $deep, "\xFF"] as $invalid) {
+                $this->assertRejected($id, 'save', ['key' => 'test', 'value' => $invalid], 'JSON');
+            }
+        } finally {
+            fclose($handle);
+        }
+        $base = self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath();
+        $target = $base.'/'.$id.'/sentinel';
+        $path = $base.'/'.$id.'/working-values.json';
+        $this->assertSame($base.'/'.$id, realpath(\dirname($target)));
+        $this->assertFileDoesNotExist($target);
+        $this->assertFileDoesNotExist($path);
+        file_put_contents($target, 'sentinel');
+        $this->assertTrue(symlink($target, $path));
+        foreach (['list', 'clear', 'save'] as $action) {
+            $this->assertRejected($id, $action, 'save' === $action ? ['key' => 'test', 'value' => 'x'] : [], 'symbolic links');
+            $this->assertSame('sentinel', file_get_contents($target));
+        }
+    }
+
+    public function testFreshContextAfterCompactedHistoryReplayCanLoadWorkingValue(): void
+    {
+        $id = $this->createSession();
+        $this->call($id, 'save', ['key' => 'work', 'value' => ['pending' => 2]]);
+        $container = self::getContainer();
+        $sessions = $container->get(HatfieldSessionStore::class);
+        $directory = $sessions->resolveSessionsBasePath().'/'.$id;
+        $eventsFile = $directory.'/events.jsonl';
+        $this->assertSame($directory, realpath(\dirname($eventsFile)));
+        $this->assertFalse(is_link($eventsFile));
+        $normalizer = new EventPayloadNormalizer();
+        $events = [
+            new RunEvent($id, 1, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Original']]]]], 'step_id' => 'init']),
+            new RunEvent($id, 2, 0, RunEventTypeEnum::ContextCompacted->value, ['summary_text' => 'Summary', 'messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Summary']]]], 'trigger' => 'manual']),
+        ];
+        foreach ($events as $event) {
+            file_put_contents($eventsFile, json_encode($normalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+        }
+        $replayed = $container->get(SessionRunStateReplayService::class)->rebuildIfStale(RunState::queued($id), $id)->rebuiltState;
+        $this->assertNotNull($replayed);
+        $this->assertSame('Summary', $replayed->messages[0]->content[0]['text']);
+        $container->get(RunOperationalProjectionRepository::class)->replace($replayed);
+
+        $contexts = new StackToolExecutionContextAccessor();
+        $tool = new SessionStoreTool($sessions, $container->get(RunRelationshipReaderInterface::class), $contexts, new ToolRuntime($contexts), $container->get(ValidatorInterface::class), new Filesystem());
+        $context = new ToolContext($id, 2, 'resumed', 'session_store', $this->createStub(CancellationTokenInterface::class), null);
+        $result = $contexts->with($context, static fn () => $tool(['action' => 'load', 'key' => 'work']));
+        $this->assertSame([['pending' => 2]], $result->programmaticResult);
     }
 
     private function createSession(): string

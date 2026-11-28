@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Symfony\Component\Filesystem\Filesystem;
@@ -64,21 +66,37 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
 
             return $this->sessions->withStorage($owner, function () use ($action, $key, $serialized, $owner): mixed {
                 $this->runtime->checkpoint();
-                $path = $this->sessions->resolveSessionsBasePath().'/'.$owner.'/working-values.json';
+                $directory = $this->sessions->resolveSessionsBasePath().'/'.$owner;
+                $path = $directory.'/working-values.json';
+                for ($candidate = $path; \dirname($candidate) !== $candidate; $candidate = \dirname($candidate)) {
+                    if (is_link($candidate)) {
+                        throw new ToolCallException('Session working values cannot use symbolic links.', retryable: false);
+                    }
+                }
                 if ('clear' === $action) {
                     $this->filesystem->remove($path);
 
                     return ['cleared' => true];
                 }
                 /** @var array<array-key, string> $entries */
-                $entries = $this->filesystem->exists($path)
-                    ? $this->json->decode($this->filesystem->readFile($path), JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true]) : [];
+                $entries = [];
+                if ($this->filesystem->exists($path)) {
+                    /** @var list<array{string, string}> $rows */
+                    $rows = $this->json->decode($this->filesystem->readFile($path), JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true]);
+                    foreach ($rows as [$entryKey, $entryValue]) {
+                        $entries[$entryKey] = $entryValue;
+                    }
+                }
                 if ('load' === $action) {
                     if (!isset($entries[$key])) {
                         throw new ToolCallException('session_store key not found.', retryable: false);
                     }
 
-                    return $this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true]);
+                    $context = $this->contexts->requireCurrent();
+
+                    return new ToolResult($context->toolCallId(), $context->toolName(),
+                        [['type' => 'text', 'text' => $entries[$key]]],
+                        programmaticResult: [$this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true])]);
                 }
                 if ('delete' === $action) {
                     $deleted = isset($entries[$key]);
@@ -120,6 +138,8 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
             name: 'session_store',
             description: 'Save, load, list, delete or clear small JSON working values in this conversation. Save requires key and value (null is valid); load and delete require key. Clear removes all entries. Session store is shared with subagents and persists across turns. Use files for large data.',
             handler: $this,
+            // Keep the raw map: native DTO mapping cannot preserve omission
+            // versus explicit null for the conditionally required JSON value.
             parametersJsonSchema: [
                 'type' => 'object',
                 'properties' => [
@@ -136,7 +156,9 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
 
     private function encodeValue(mixed $value): string
     {
-        $this->requireJsonValue($value, 0);
+        if (null !== $failure = ToolResultText::failureMessage($value)) {
+            throw new ToolCallException('Invalid session_store JSON value: '.$failure, retryable: false);
+        }
         try {
             $encoded = $this->json->encode($value, JsonEncoder::FORMAT, self::JSON_OPTIONS);
         } catch (NotEncodableValueException $exception) {
@@ -149,23 +171,9 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
         return $encoded;
     }
 
-    private function requireJsonValue(mixed $value, int $depth): void
-    {
-        // Match the existing nested tool transport's data depth and prevent
-        // recursive PHP arrays or custom object serialization at the boundary.
-        if ($depth > 64 || (!\is_array($value) && !\is_scalar($value) && null !== $value)) {
-            throw new ToolCallException('session_store requires JSON data within the supported nesting depth.', retryable: false);
-        }
-        if (\is_array($value)) {
-            foreach ($value as $item) {
-                $this->requireJsonValue($item, $depth + 1);
-            }
-        }
-    }
-
     /** @param array<array-key, string> $entries */
     private function write(string $path, array $entries): void
     {
-        $this->filesystem->dumpFile($path, $this->json->encode((object) $entries, JsonEncoder::FORMAT, self::JSON_OPTIONS));
+        $this->filesystem->dumpFile($path, $this->json->encode(array_map(static fn (int|string $key, string $value): array => [(string) $key, $value], array_keys($entries), array_values($entries)), JsonEncoder::FORMAT, self::JSON_OPTIONS));
     }
 }

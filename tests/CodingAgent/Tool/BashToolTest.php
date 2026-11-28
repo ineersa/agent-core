@@ -1068,6 +1068,36 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame($output, $result);
     }
 
+    public function testProgrammaticTimeoutKeepsOutputAboveModelTailLimit(): void
+    {
+        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, logTailChars: 1024);
+        $this->createManager();
+        $fifo = $this->tmpDir.'/programmatic-timeout';
+        $this->assertSame($this->tmpDir, realpath(\dirname($fifo)));
+        $this->assertFileDoesNotExist($fifo);
+        $this->assertTrue(posix_mkfifo($fifo, 0600));
+        $context = new ToolContext($this->sessionId, 1, 'timeout-programmatic', 'bash', $this->createStub(CancellationTokenInterface::class), null, programmaticOutput: true);
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage("Command timed out after 1 seconds.\n\nPartial output:\n".str_repeat('0', 2048));
+        $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%02048d' 0; read -r line < ".escapeshellarg($fifo))));
+    }
+
+    public function testOversizeProgrammaticBashFailureKeepsExitAndLog(): void
+    {
+        $this->createManager();
+        $context = new ToolContext($this->sessionId, 1, 'large-failure', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
+        try {
+            $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%08400000d' 0; printf end-of-output; exit 7")));
+            $this->fail('Expected Bash failure.');
+        } catch (ToolCallException $e) {
+            $this->assertStringContainsString('Command failed with exit code 7.', $e->getMessage());
+            $this->assertLessThan(4096, \strlen($e->getMessage()));
+            $this->assertSame(1, preg_match('/Retained log: (.*)/', $e->getMessage(), $match));
+            $this->assertFileExists($match[1]);
+            $this->assertSame('end-of-output', file_get_contents($match[1], offset: -13));
+        }
+    }
+
     /* ── Helpers ── */
 
     public function testInvalidUtf8OutputCleansUnpersistedNestedSidecars(): void

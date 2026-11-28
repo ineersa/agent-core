@@ -123,7 +123,9 @@ return $excerpts;
 `tool()` accepts a registered runtime name and argument array, including MCP names.
 Values stay as returned; strings are not implicitly decoded. Nested `read` and
 foreground `bash` return available text without model presentation caps. Explicit
-read ranges and Bash log retention limits still apply; use ranges for large files. Use `json_decode()`,
+read ranges and Bash log retention limits still apply. Replies must fit the 8 MiB
+serialized transport limit; use ranges for large files and retained logs for large
+Bash output. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
 throw `RuntimeException`; catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite

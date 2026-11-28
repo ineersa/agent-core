@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
@@ -33,7 +34,7 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
  * - Output is plain file text (no line-number prefix).
  * - Offset and limit are 1-indexed (DTO-validated).
  * - Output passes through OutputCap for character capping and byte-safe capture.
- * - Large output is truncated at 2000 lines by default.
+ * - Model-facing reads use a default 2000-line window.
  * - Continuation hint appended when truncation occurs.
  * - Cancellation checkpoints wrap the read path.
  * - Unselected prefix/suffix lines are skipped in bounded chunks so a small
@@ -92,7 +93,14 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             $chunks = $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit, $programmatic));
             if ($programmatic) {
                 $result = '';
+                $bytes = \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => '']));
                 foreach ($chunks as $chunk) {
+                    // Validated chunks end at UTF-8 boundaries; JSON string
+                    // payload lengths are additive after removing each pair of quotes.
+                    $bytes += CodeModeReplyTransportFactory::stringPayloadBytes($chunk);
+                    if ($bytes > CodeModeReplyTransportFactory::MAX_REPLY_BYTES) {
+                        throw new ToolCallException('Code-mode read result exceeds 8388608 bytes; use offset and limit or read a smaller file.', retryable: false);
+                    }
                     $result .= $chunk;
                 }
 

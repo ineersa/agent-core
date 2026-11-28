@@ -308,6 +308,17 @@ final class ReadFileToolTest extends TestCase
         $this->assertSame($line, $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $fixture, limit: 1))));
     }
 
+    public function testProgrammaticReadRejectsOversizedEscapedSingleLine(): void
+    {
+        $path = $this->tmpDir.'/long-line.txt';
+        $this->assertSame($this->tmpDir, realpath(\dirname($path)));
+        $this->assertFileDoesNotExist($path);
+        file_put_contents($path, str_repeat('"', 4_194_304));
+        $context = new ToolContext('1', 1, 'call', 'read', $this->createToken(false), null, programmaticOutput: true);
+        $this->expectExceptionMessage('8388608 bytes');
+        $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $path)));
+    }
+
     public function testContinuationHintAppearsForLimitedRead(): void
     {
         $targetPath = $this->tmpDir.'/hint_test.txt';
