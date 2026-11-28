@@ -22,7 +22,6 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -46,8 +45,8 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
  */
 final class InMemoryExtensionApiBridge implements ExtensionApiInterface
 {
-    /** @var list<ExternalAgentMessageDTO> */
-    public array $externalMessages = [];
+    /** @var list<OwnerNotificationDTO> */
+    public array $notifications = [];
     private string $cwd;
 
     /**
@@ -86,7 +85,7 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
 
     public function notifyOwner(OwnerNotificationDTO $notification): void
     {
-        throw new \LogicException('Unused fixture capability.');
+        $this->notifications[] = $notification;
     }
 
     public function registerRecurringJobSource(string $sourceId, RecurringJobSourceInterface $source): void
@@ -201,11 +200,6 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
     public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
     {
         // This bridge does not start execution workers.
-    }
-
-    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
-    {
-        $this->externalMessages[] = $message;
     }
 
     public function registerSessionStartHook(AfterSessionStartHookInterface $hook): void

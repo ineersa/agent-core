@@ -8,7 +8,6 @@ use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
-use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
@@ -18,7 +17,6 @@ use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryPolicy;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
@@ -54,7 +52,7 @@ final readonly class HistoryTailDiscardService implements HistoryTailDiscardInte
     public function isContextMutatingMessage(AbstractAgentBusMessage $message): bool
     {
         if ($message instanceof DeliverBackgroundCompletionDTO) {
-            if (null !== $message->deferredId) {
+            if (null !== $message->deferredId || isset($message->origin['message_attribution'])) {
                 return false;
             }
             // The processor has recovered pending transitions and holds the
@@ -77,10 +75,7 @@ final readonly class HistoryTailDiscardService implements HistoryTailDiscardInte
                 return false;
             }
             $pending = $this->commands->pending($message->runId());
-            // An automatic mailbox drain cannot authorize divergence. This
-            // classifier runs before the external-mail consumption guard.
-            if ([] !== $pending && array_all($pending, static fn (PendingCommand $command): bool => ($command->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO
-                || SubmissionDeliveryPolicy::isExternalCommand($command))) {
+            if ([] !== $pending && array_all($pending, static fn ($command): bool => ($command->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO)) {
                 return false;
             }
         }

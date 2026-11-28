@@ -36,7 +36,7 @@ final class MailToolsTest extends TestCase
                     $this->assertStringContainsString('messaging is unavailable', $exception->getMessage());
                 }
             }
-            $this->assertSame([], $api->externalMessages);
+            $this->assertSame([], $api->notifications);
         } finally {
             putenv(false === $previous ? 'H360_MAIL_ENDPOINT' : 'H360_MAIL_ENDPOINT='.$previous);
         }
@@ -93,10 +93,10 @@ final class MailToolsTest extends TestCase
             $tools->onSessionToolWorkerStart(new AfterSessionStartHookContextDTO('1'));
             $response = json_decode(($roster->handler)([]), true, flags: \JSON_THROW_ON_ERROR);
             $this->assertSame([['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working']], $response);
-            $this->assertCount(1, $api->externalMessages);
-            $this->assertTrue($api->externalMessages[0]->notice);
-            $this->assertSame('old-1', $api->externalMessages[0]->replyTo);
-            $this->assertSame('notice-1', $api->externalMessages[0]->messageId);
+            $this->assertCount(1, $api->notifications);
+            $this->assertTrue($api->notifications[0]->attribution->notice);
+            $this->assertSame('old-1', $api->notifications[0]->attribution->replyTo);
+            $this->assertSame('notice-1', $api->notifications[0]->attribution->messageId);
             $this->expectExceptionMessage('No open agent has that name. Run list_agents to see the names.');
             try {
                 ($send->handler)(['to' => 'heron', 'text' => 'Answer', 'reply_to' => 'm1']);

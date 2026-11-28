@@ -18,7 +18,6 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -150,11 +149,6 @@ final class ClaudeExtensionHost implements ExtensionApiInterface
     }
 
     public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
-    {
-        throw UnsupportedHostCapabilityException::for(__FUNCTION__);
-    }
-
-    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
     {
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }

@@ -17,7 +17,6 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -164,9 +163,6 @@ interface ExtensionApiInterface
 
     /** Register a hook for startup of the session-owned shared tool worker. */
     public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void;
-
-    /** Admit an external message to the owning session's safe-boundary mailbox. */
-    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void;
 
     /**
      * Register a hook invoked once when an interactive controller session starts.

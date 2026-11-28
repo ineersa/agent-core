@@ -503,7 +503,7 @@ final class RuntimeEventMapper
             $metadata = \is_array($messagePayload) ? ($messagePayload['metadata'] ?? null) : null;
             if (\is_array($metadata) && \is_array($metadata['background_completion'] ?? null)) {
                 $origin = $metadata['background_completion'];
-                $notification = new ModelNotificationDTO($origin['identity'], 'background_completion', 'completion', 'info', 'message', $text, ['background_completion' => $origin]);
+                $notification = new ModelNotificationDTO($origin['identity'], 'background_completion', 'completion', 'info', 'message', $text, $metadata);
 
                 return new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $runEvent->runId, $runEvent->seq, ModelNotificationCodec::toEventSpecs($this->normalizer, [$notification])[0]['payload']);
             }

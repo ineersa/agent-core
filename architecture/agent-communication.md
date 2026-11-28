@@ -88,11 +88,11 @@ Sources: [SubmissionFactory](../src/CodingAgent/Application/AgentCommunication/S
 [child tool policy](../src/CodingAgent/Agent/Execution/AgentToolPolicyResolver.php),
 [Messenger routes](../config/packages/messenger.yaml).
 
-## External agent messages
+## Attributed owner notifications
 
-An extension can submit attributed external text to its owning session using
-`deliverExternalAgentMessage`. External provenance does not assert a native
-parent/child relationship. External and native submissions share owner
-admission, capacity, command enqueue and safe-boundary continuation, without a
-second run coordinator. The canonical role remains `agent_communication`; the
-runtime projects it as an automatic transcript entry, never as human input.
+Extensions can attach sender attribution to `notifyOwner()` from the owning
+session's shared tool worker. These notifications reuse the native background
+completion receipt and `AppendMessage` mailbox. Admission does not authorize
+history divergence, a response to a human question, or a new turn after
+cancellation or failure. The canonical role remains `agent_communication`;
+the runtime projects the unmodified body as an automatic transcript entry.

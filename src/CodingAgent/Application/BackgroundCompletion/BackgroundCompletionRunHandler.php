@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
@@ -129,15 +130,19 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
         }
         // The first retained admission owns attribution. Forwarding changes the
         // recipient, not the producer, and retries cannot replace this mapping.
+        $attribution = $receipt->origin['message_attribution'] ?? null;
         $metadata = ['background_completion' => [
             'kind' => null === $receipt->deferredId ? 'completion' : 'code_mode',
-            ...$receipt->origin,
+            ...array_diff_key($receipt->origin, ['message_attribution' => true]),
             'identity' => $receipt->identity,
             'run_id' => $receipt->sourceRunId,
             'tool_call_id' => $receipt->origin['tool_call_id'] ?? $receipt->invocation?->toolCallId,
             'invocation_id' => $receipt->deferredId,
         ]];
-        $payload = $this->normalizer->normalize(new AgentMessage('user', [['type' => 'text', 'text' => $text]], metadata: $metadata), context: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
+        if (\is_array($attribution)) {
+            $metadata['message_attribution'] = $attribution;
+        }
+        $payload = $this->normalizer->normalize(new AgentMessage(null === $attribution ? 'user' : 'agent_communication', [['type' => 'text', 'text' => $text]], metadata: $metadata), context: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
         $result = $this->commands->handle(new ApplyCommand(
             $state->runId, $state->turnNo, $receipt->identity, 1, $receipt->identity,
             CoreCommandKind::AppendMessage, [
@@ -166,9 +171,16 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             ]], $event->createdAt,
         ), $result->events);
 
+        $actions = $result->postCommitActions;
+        if (null !== $attribution && $this->consumption->mustDefer($state, $receipt->deferredId)) {
+            // Admission is durable even while a human question or selected history
+            // prevents this notification from waking the model.
+            $actions = array_values(array_filter($actions, static fn (object $action): bool => !$action instanceof DispatchCoordinationMessageDTO));
+        }
+
         return new HandlerResult($result->nextState, $events, $result->effects, $result->postCommitEffects, [
             new DispatchLocalMetadataMessageDTO(new RecordBackgroundCompletionDTO($receipt)),
-            ...$result->postCommitActions,
+            ...$actions,
         ]);
     }
 

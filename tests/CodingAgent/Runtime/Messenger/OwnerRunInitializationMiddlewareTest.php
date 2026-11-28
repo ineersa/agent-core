@@ -34,7 +34,7 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchRuntimeStartService;
-use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
+use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -42,7 +42,6 @@ use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
@@ -228,14 +227,14 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertNull(self::getContainer()->get(EventStoreInterface::class)->latestSequenceFor($run));
     }
 
-    public function testExternalMailRetriesUntilRealSessionHistoryExists(): void
+    public function testAttributedNotificationRetriesUntilRealSessionHistoryExists(): void
     {
         $run = $this->reserve();
         $container = self::getContainer();
-        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($run, 'Hatfield 360', 'heron', 'early', 'Before start'));
+        $message = new DeliverBackgroundCompletionDTO($run, 'early', 'Before start', origin: ['message_attribution' => ['source' => 'external']]);
         try {
             $this->consume($message);
-            $this->fail('Prehistory mail must be retried instead of creating a run.');
+            $this->fail('Prehistory notification must be retried instead of creating a run.');
         } catch (RecoverableMessageHandlingException $exception) {
             $this->assertTrue($exception->forceRetry());
         }

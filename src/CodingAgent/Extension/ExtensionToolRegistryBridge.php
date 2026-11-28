@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Extension;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
-use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
@@ -29,7 +28,6 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -90,19 +88,37 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
 
     public function notifyOwner(OwnerNotificationDTO $notification): void
     {
-        $this->toolInvoker->assertOwner($notification->runId);
+        $attribution = $notification->attribution;
+        if (null === $attribution) {
+            $this->toolInvoker->assertOwner($notification->runId);
+        } else {
+            $this->toolInvoker->assertSessionOwner($notification->runId);
+        }
         $violations = Validation::createValidator()->validate([
             'identity' => $notification->identity, 'text' => $notification->text,
+            'attribution' => null === $attribution ? [] : [$attribution->source, $attribution->sender, $attribution->messageId, $attribution->label],
         ], new Assert\Collection([
             'identity' => new Assert\NotBlank(normalizer: 'trim'),
             'text' => new Assert\NotBlank(normalizer: 'trim'),
+            'attribution' => new Assert\All([new Assert\NotBlank(normalizer: 'trim')]),
         ]));
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($notification, $violations);
         }
         $this->commandBus->dispatch(new DeliverBackgroundCompletionDTO(
             $notification->runId, $notification->identity, $notification->text,
-            origin: ['interrupted' => $notification->interrupted, 'retire_on_owner_cancel' => true],
+            origin: [
+                'interrupted' => $notification->interrupted,
+                'retire_on_owner_cancel' => true,
+                ...null === $attribution ? [] : ['message_attribution' => [
+                    'source' => $attribution->source,
+                    'sender' => $attribution->sender,
+                    'message_id' => $attribution->messageId,
+                    'reply_to' => $attribution->replyTo,
+                    'label' => $attribution->label,
+                    'notice' => $attribution->notice,
+                ]],
+            ],
         ));
     }
 
@@ -213,16 +229,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
     {
         $this->hookRegistry->addSessionToolWorkerStartHook($hook);
-    }
-
-    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
-    {
-        $this->toolInvoker->assertSessionOwner($message->runId);
-        $violations = Validation::createValidator()->validate([$message->source, $message->from, $message->messageId, $message->text], new Assert\All([new Assert\NotBlank(normalizer: 'trim')]));
-        if (0 !== $violations->count()) {
-            throw new ValidationFailedException($message, $violations);
-        }
-        $this->commandBus->dispatch(new DeliverExternalAgentMessageDTO($message));
     }
 
     public function registerSessionStartHook(AfterSessionStartHookInterface $hook): void

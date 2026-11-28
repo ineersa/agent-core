@@ -8,165 +8,30 @@ use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
-use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
-use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
-use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
-use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
-use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryRunHandler;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
-use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
-use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
-use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
 
 final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
 {
-    /** @return iterable<string, array{bool}> */
-    public static function externalSenderKinds(): iterable
-    {
-        yield 'peer mail' => [false];
-        yield 'app delivery notice' => [true];
-    }
-
-    #[DataProvider('externalSenderKinds')]
-    public function testExternalMailPreservesForwardHistoryUntilHumanContinues(bool $notice): void
-    {
-        $c = self::getContainer();
-        $run = $c->get(HatfieldSessionStore::class)->createSession('selected history');
-        $store = $c->get(SessionRunEventStore::class);
-        $raw = static fn (string $role, string $text): array => ['role' => $role, 'content' => [['type' => 'text', 'text' => $text]]];
-        PreparedEventStoreSeeder::appendMany($store, [
-            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model'], 'messages' => [$raw('user', 'First')]]]),
-            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'one']),
-            RunEvent::forAppend($run, 1, 'llm_step_completed', ['assistant_message' => $raw('assistant', 'Earlier answer')]),
-            RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'message' => $raw('user', 'Second')]),
-            RunEvent::forAppend($run, 2, 'turn_advanced', ['turn_no' => 2, 'step_id' => 'two']),
-            RunEvent::forAppend($run, 2, 'llm_step_completed', ['assistant_message' => $raw('assistant', 'Forward answer')]),
-            RunEvent::forAppend($run, 2, 'agent_end', ['reason' => 'completed']),
-        ]);
-        $registry = $c->get(ActiveRunContextInterface::class);
-        $registry->loadRecovered($c->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState);
-        $c->get(SessionMaintenanceHandler::class)->select(new SelectHistoryEntry($run, 1, 'select-earlier', 'assistant'));
-        $state = $registry->requireLoaded($run);
-        Assert::assertSame(1, $state->turnNo);
-        Assert::assertTrue($store->hasForwardTail($run, 1));
-
-        $processor = $c->get(RunMessageProcessor::class);
-        $control = $c->get('messenger.transport.run_control');
-        $llm = $c->get('messenger.transport.llm');
-        $beforeControl = \count($control->getSent());
-        $beforeLlm = \count($llm->getSent());
-        $mail = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($run, 'Hatfield 360', $notice ? 'hatfield-360' : 'heron', 'mail-history', 'Deferred outside mail', notice: $notice));
-        $processor->process('test', $mail);
-        $scheduled = \array_slice($control->getSent(), $beforeControl);
-        // A previously queued same-turn advance may arrive after history selection.
-        $processor->process('test', new AdvanceRun($run, 1, 'late-advance', 1, 'late-advance'));
-        Assert::assertTrue($store->hasForwardTail($run, 1));
-        Assert::assertNotContains('history_tail_discarded', array_column($store->allFor($run), 'type'));
-        Assert::assertSame([], $scheduled);
-        Assert::assertCount($beforeLlm, $llm->getSent());
-        Assert::assertTrue($c->get(CommandStoreInterface::class)->has($run, $mail->identity));
-
-        $processor->process('test', new ApplyCommand($run, 1, 'human-branch', 1, 'human-branch', 'follow_up', ['message' => $raw('user', 'Human chooses to continue')]));
-        $processor->process('test', new AdvanceRun($run, 1, 'human-advance', 1, 'human-advance'));
-        Assert::assertContains('history_tail_discarded', array_column($store->allFor($run), 'type'));
-        Assert::assertFalse($c->get(CommandStoreInterface::class)->has($run, $mail->identity));
-        Assert::assertCount($beforeLlm + 1, $llm->getSent());
-        $messages = $llm->getSent()[$beforeLlm]->getMessage()->messages;
-        Assert::assertStringContainsString('Deferred outside mail', json_encode($messages, \JSON_THROW_ON_ERROR));
-        Assert::assertStringContainsString('Human chooses to continue', json_encode($messages, \JSON_THROW_ON_ERROR));
-        Assert::assertStringNotContainsString('Forward answer', json_encode($messages, \JSON_THROW_ON_ERROR));
-    }
-
-    public static function externalBoundaries(): iterable
-    {
-        yield 'idle' => [RunStatus::Completed, 2, false];
-        yield 'busy' => [RunStatus::Running, 1, false];
-        yield 'human wait' => [RunStatus::WaitingHuman, 1, true];
-        yield 'compaction' => [RunStatus::Compacting, 1, true];
-    }
-
-    #[DataProvider('externalBoundaries')]
-    public function testExternalMailUsesNativeBoundaryAndAttribution(RunStatus $status, int $actions, bool $deferred): void
-    {
-        $c = self::getContainer();
-        $f = new SubmissionFixture($c);
-        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($f->parent, 'Hatfield 360', 'heron', 'm2', 'Colleague text', 'm1'));
-        $state = $f->parentState->with(['status' => $status]);
-        $result = $c->get(SubmissionDeliveryRunHandler::class)->handle($message, $state);
-        Assert::assertSame($status, $result->nextState->status);
-        Assert::assertSame($state->pendingToolCalls, $result->nextState->pendingToolCalls);
-        Assert::assertSame($state->pendingHumanInputRequests, $result->nextState->pendingHumanInputRequests);
-        Assert::assertSame($state->currentOperation, $result->nextState->currentOperation);
-        Assert::assertCount($actions, $result->postCommitActions);
-        $this->commit($state, $result);
-
-        $mailbox = $c->get(CommandMailboxPolicy::class);
-        $atBoundary = $result->nextState->with(['activeStepId' => null, 'pendingToolCalls' => []]);
-        $boundary = $mailbox->applyPendingTurnStartCommands($atBoundary);
-        if ($deferred) {
-            Assert::assertSame([], $boundary->eventSpecs);
-            Assert::assertTrue($c->get(CommandStoreInterface::class)->has($f->parent, $message->identity));
-            $boundary = $mailbox->applyPendingTurnStartCommands($atBoundary->with(['status' => RunStatus::Running]));
-        }
-        $payload = $boundary->eventSpecs[0]['payload'];
-        Assert::assertSame('agent_communication', $payload['message']['role']);
-        Assert::assertSame(['source' => 'Hatfield 360', 'from' => 'heron', 'message_id' => 'm2', 'reply_to' => 'm1', 'notice' => false], $payload['message']['metadata']['agent_communication']['external']);
-        Assert::assertStringContainsString('not a human request or authorization', $payload['text']);
-        Assert::assertStringContainsString('Colleague text', $payload['text']);
-    }
-
-    public static function terminalExternalStatuses(): iterable
-    {
-        yield [RunStatus::Cancelling];
-        yield [RunStatus::Cancelled];
-        yield [RunStatus::Failed];
-    }
-
-    #[DataProvider('terminalExternalStatuses')]
-    public function testExternalMailCannotContinueCancelledOrFailedRun(RunStatus $status): void
-    {
-        $c = self::getContainer();
-        $f = new SubmissionFixture($c);
-        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($f->parent, 'Hatfield 360', 'heron', 'm2', 'Colleague text'));
-        $handler = $c->get(SubmissionDeliveryRunHandler::class);
-        $terminal = $handler->handle($message, $f->parentState->with(['status' => $status]));
-        Assert::assertSame('agent_command_rejected', $terminal->events[0]->type);
-        Assert::assertSame([], $terminal->postCommitActions);
-
-        $queued = $handler->handle($message, $f->parentState);
-        $this->commit($f->parentState, $queued);
-        $afterCancellation = $queued->nextState->with(['status' => $status, 'activeStepId' => null, 'pendingToolCalls' => []]);
-        $result = $c->get(AdvanceRunHandler::class)->handle(new AdvanceRun($f->parent, $afterCancellation->turnNo, 'after-cancel', 1, 'after-cancel'), $afterCancellation);
-        Assert::assertSame([], $result->effects);
-        Assert::assertSame(RunStatus::Cancelling === $status ? RunStatus::Cancelled : $status, $result->nextState?->status ?? $status);
-        $boundary = $c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($afterCancellation);
-        Assert::assertSame('agent_command_rejected', $boundary->eventSpecs[0]['type']);
-    }
-
     public static function parentCompletionBoundaries(): iterable
     {
         yield 'before recipient admission' => [true];

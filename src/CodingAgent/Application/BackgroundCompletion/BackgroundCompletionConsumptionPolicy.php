@@ -35,7 +35,17 @@ final readonly class BackgroundCompletionConsumptionPolicy implements CommandCon
     /** @param array<string, mixed> $origin */
     public function notificationInterruption(array $origin, RunState $state): bool
     {
-        return true === ($origin['interrupted'] ?? false) || (true === ($origin['retire_on_owner_cancel'] ?? false) && \in_array($state->status, [RunStatus::Cancelling, RunStatus::Cancelled], true));
+        return true === ($origin['interrupted'] ?? false)
+            || (true === ($origin['retire_on_owner_cancel'] ?? false) && \in_array($state->status, [RunStatus::Cancelling, RunStatus::Cancelled], true))
+            || (isset($origin['message_attribution']) && RunStatus::Failed === $state->status);
+    }
+
+    public function mustDefer(RunState $state, ?string $deferredId): bool
+    {
+        // Passive completions do not abandon a human question or launch a
+        // divergent turn from a selected history prefix.
+        return RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests
+            || $this->parked($deferredId) || $this->events->hasForwardTail($state->runId, $state->turnNo);
     }
 
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
@@ -57,14 +67,7 @@ final readonly class BackgroundCompletionConsumptionPolicy implements CommandCon
             return new CommandConsumptionDecisionDTO('Background completion already consumed or transferred.');
         }
         $interrupted = $this->interrupted($receipt->deferredId) || $this->notificationInterruption($receipt->origin, $state);
-        // Passive completions must not authorize a new turn that abandons the
-        // owner's human question. Interrupted receipts still retire immediately.
-        if (!$interrupted && (RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests)) {
-            return new CommandConsumptionDecisionDTO(defer: true);
-        }
-        // Receipt admission is passive. Do not launch a divergent turn from a
-        // selected prefix; explicit continuation at the tip can drain it later.
-        if (!$interrupted && ($this->parked($receipt->deferredId) || $this->events->hasForwardTail($state->runId, $state->turnNo))) {
+        if (!$interrupted && $this->mustDefer($state, $receipt->deferredId)) {
             return new CommandConsumptionDecisionDTO(defer: true);
         }
         $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);

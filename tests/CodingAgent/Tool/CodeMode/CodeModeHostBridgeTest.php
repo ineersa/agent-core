@@ -447,7 +447,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $command = new LlmFiberConsumeCommand(
                 new RoutableMessageBus(new ServiceLocator([]), $shutdownBus),
                 new ServiceLocator(['tool' => static fn () => $toolReceiver, 'agent' => $newTransport, 'code_mode_requests' => $newTransport]),
-                $events, codeModeReplies: $replyService,
+                $events, new ExtensionHookRegistry(), codeModeReplies: $replyService,
             );
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=tool-shutdown-test');
             $guard = EventLoop::delay(3, static fn () => throw new \RuntimeException('Shutdown drain did not release the pending reply.'));
