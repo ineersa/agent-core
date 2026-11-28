@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeCancellationToken;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
@@ -130,6 +131,7 @@ final class BashTool implements HatfieldToolProviderInterface
                         if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
                             return $this->backgroundAcknowledgment($pid);
                         }
+                        $renderTimeout = static fn (string $text): string => \sprintf("Command timed out after %d seconds.\n\nPartial output:\n%s", $timeout, $text);
                         $partialOutput = $this->readOutputForNativePaths(
                             $logPath,
                             $statusPath,
@@ -137,6 +139,7 @@ final class BashTool implements HatfieldToolProviderInterface
                             $toolCallId,
                             $retainedOutputPath,
                             $startResult->scoped,
+                            $renderTimeout,
                         );
                         $this->logger->info('bash_tool.timed_out', [
                             'component' => 'tool.bash',
@@ -144,12 +147,7 @@ final class BashTool implements HatfieldToolProviderInterface
                             'process_pid' => $pid,
                             'timeout_seconds' => $timeout,
                         ]);
-                        $text = \sprintf(
-                            "Command timed out after %d seconds.\n\nPartial output:\n%s",
-                            $timeout,
-                            $partialOutput,
-                        );
-                        throw new ToolCallException($text, retryable: false);
+                        throw new ToolCallException($renderTimeout($partialOutput), retryable: false);
                     }
 
                     if ($record->backgroundRequested) {
@@ -241,7 +239,8 @@ final class BashTool implements HatfieldToolProviderInterface
     }
 
     /**
-     * Bound the visible Bash log and retain the complete bytes when truncated.
+     * Model calls get a presentation bound; programmatic calls get the reply
+     * transport bound. Retain the available log on disk when it will not fit.
      *
      * Retention uses the existing session attachment store so the referenced
      * path outlives disposable batch bodies and nested sidecar cleanup.
@@ -253,13 +252,33 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $toolCallId,
         ?string &$retainedOutputPath,
         bool $scoped,
+        ?callable $renderError = null,
     ): string {
         try {
+            $programmatic = $this->contextAccessor->current()?->programmaticOutput() ?? false;
             $result = $this->manager->readLogTailForNativePaths(
                 $logPath,
                 $statusPath,
-                $this->config->logTailChars,
+                $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars,
             );
+
+            if ($programmatic) {
+                if (!$result->truncated) {
+                    $reply = null === $renderError
+                        ? ['ok' => true, 'result' => '']
+                        : ['ok' => false, 'error' => $renderError('')];
+                    if ($this->fitsProgrammaticLog($result->content, \strlen(CodeModeReplyTransportFactory::encode($reply)))) {
+                        return $result->content;
+                    }
+                }
+                $path = $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
+                $notice = 'Bash output exceeds the code-mode reply size limit. Retained log: '.$path;
+                if (null === $renderError) {
+                    throw new ToolCallException($notice, retryable: false);
+                }
+
+                return $notice;
+            }
 
             if ($result->totalBytes >= BashLogWriter::PREFIX) {
                 $path = $scoped ? $logPath : $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
@@ -291,16 +310,30 @@ final class BashTool implements HatfieldToolProviderInterface
                 $savedPath,
                 $savedPath,
             );
-        } catch (MalformedToolResultException $exception) {
+        } catch (MalformedToolResultException|ToolCallException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
             throw new ToolCallException(\sprintf('Failed to read Bash output: %s', $exception->getMessage()), retryable: false, previous: $exception);
         }
     }
 
-    /**
-     * @param-out string $retainedOutputPath
-     */
+    private function fitsProgrammaticLog(string $text, int $bytes): bool
+    {
+        // Count bounded fragments rather than allocating a second possibly
+        // much larger escaped copy of the log just to reject it.
+        for ($offset = 0, $length = \strlen($text); $offset < $length;) {
+            $fragment = mb_strcut($text, $offset, 8192, 'UTF-8');
+            $bytes += CodeModeReplyTransportFactory::stringPayloadBytes($fragment);
+            if ($bytes > CodeModeReplyTransportFactory::MAX_REPLY_BYTES) {
+                return false;
+            }
+            $offset += \strlen($fragment);
+        }
+
+        return true;
+    }
+
+    /** @param-out string $retainedOutputPath */
     private function retainNativeLog(
         string $logPath,
         ?string $runId,
@@ -341,14 +374,6 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string &$retainedOutputPath,
         bool $scoped,
     ): string {
-        $output = $this->readOutputForNativePaths(
-            $entity->logPath,
-            $entity->statusPath,
-            $sessionId,
-            $toolCallId,
-            $retainedOutputPath,
-            $scoped,
-        );
         $pid = $entity->pid;
         $exitCode = $entity->exitCode;
         $status = $entity->status;
@@ -364,14 +389,7 @@ final class BashTool implements HatfieldToolProviderInterface
             'status_path' => $entity->statusPath,
         ]);
 
-        if (BackgroundProcessStatusEnum::Finished === $status && 0 === $exitCode) {
-            return $output;
-        }
-
-        if (0 !== $entity->logWriterExitCode) {
-            throw new ToolCallException(\sprintf("Bash log writer failed with exit code %d; workload exited with code %d.\n\nPartial output:\n%s", $entity->logWriterExitCode, $exitCode, $output), retryable: false);
-        }
-
+        $succeeded = BackgroundProcessStatusEnum::Finished === $status && 0 === $exitCode;
         $failure = null !== $exitCode
             ? \sprintf('Command failed with exit code %d.', $exitCode)
             : 'Command supervision ended without an exit status.';
@@ -392,8 +410,17 @@ final class BashTool implements HatfieldToolProviderInterface
                     $pid,
                 );
         }
-        $text = \sprintf("%s\n\nOutput:\n%s%s", $failure, $output, $logHint);
-        throw new ToolCallException($text);
+        $renderError = match (true) {
+            $succeeded => null,
+            0 !== $entity->logWriterExitCode => static fn (string $output): string => \sprintf("Bash log writer failed with exit code %d; workload exited with code %d.\n\nPartial output:\n%s", $entity->logWriterExitCode, $exitCode, $output),
+            default => static fn (string $output): string => \sprintf("%s\n\nOutput:\n%s%s", $failure, $output, $logHint),
+        };
+        $output = $this->readOutputForNativePaths($entity->logPath, $entity->statusPath, $sessionId, $toolCallId, $retainedOutputPath, $scoped, $renderError);
+        if (null !== $renderError) {
+            throw new ToolCallException($renderError($output), retryable: false);
+        }
+
+        return $output;
     }
 
     private function backgroundAcknowledgment(int $pid): string
