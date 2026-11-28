@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Claude;
 
+use HelgeSverre\Toon\Toon;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\ExtensionCommandHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
@@ -114,7 +115,7 @@ final readonly class TaskWorkflowMcpServerFactory
             return CallToolResult::error([new TextContent($tool->name.' failed: '.$exception->getMessage())]);
         }
 
-        return new CallToolResult([new TextContent(\is_string($result) ? $result : (string) json_encode($result, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))]);
+        return new CallToolResult([new TextContent(Toon::encode($result))]);
     }
 
     /**

@@ -35,7 +35,7 @@ final class MoveTaskHandlerTest extends TestCase
         $this->fixture->closeReason = 'completed';
 
         $result = $this->move('TODO', ['adopt' => true]);
-        $this->assertStringContainsString('status: TODO', $result);
+        $this->assertSame('TODO', $result['task']['status']);
         $this->assertSame('TODO', $this->fixture->status);
         $this->assertSame('closed', $this->fixture->issueState);
         $this->assertSame('completed', $this->fixture->closeReason);
@@ -103,7 +103,7 @@ final class MoveTaskHandlerTest extends TestCase
         $this->fixture->workspace->git->gitOk(['commit', '--allow-empty', '-m', 'Broken fix'], $path);
         $this->fixture->hookResults['validate'] = new ExecResultDTO('', 'validation failed', 1);
 
-        $this->assertStringContainsString('validation failed', $this->move('CODE-REVIEW'));
+        $this->assertStringContainsString('validation failed', $this->move('CODE-REVIEW')['diagnostics']);
 
         $this->assertSame('CODE-REVIEW', $this->fixture->status);
         $this->assertSame($submitted, $this->fixture->record()['submitted_sha']);
@@ -187,8 +187,8 @@ final class MoveTaskHandlerTest extends TestCase
         $this->move('IN-PROGRESS');
         $this->fixture->hookResults['validate'] = new ExecResultDTO(str_repeat('progress ', 1000).'report-path', 'validation failed', 1);
         $result = $this->move('CODE-REVIEW');
-        $this->assertStringContainsString('validation failed', $result);
-        $this->assertStringContainsString('report-path', $result);
+        $this->assertStringContainsString('validation failed', $result['diagnostics']);
+        $this->assertStringContainsString('report-path', $result['diagnostics']);
         $this->assertSame('IN-PROGRESS', $this->fixture->status);
         $this->assertNull($this->fixture->pr);
     }
@@ -202,7 +202,7 @@ final class MoveTaskHandlerTest extends TestCase
 
         $result = $this->move('DONE');
 
-        $this->assertStringContainsString('integrated check failed', $result);
+        $this->assertStringContainsString('integrated check failed', $result['diagnostics']);
         $this->assertSame('MERGED', $this->fixture->pr['state']);
         $this->assertDirectoryDoesNotExist($path);
         $this->assertSame('CODE-REVIEW', $this->fixture->status);

@@ -54,7 +54,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         $to = TaskStatusEnum::fromMixed($input->to);
         $task = $this->store->read($input->task, $control);
         $lock = $this->states->lock($this->settings->repository, $task->number);
-        $transition = function () use ($task, $to, $input, $control): string {
+        $transition = function () use ($task, $to, $input, $control): array {
             // A local lock is cooperative, not a distributed GitHub lock. Always read
             // again under it and detect conflicting remote writes before publication.
             $current = $this->store->read($task->number, $control);
@@ -110,11 +110,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
             $control->timeoutSeconds,
         );
 
-        return \is_array($result) ? ToolResult::structured($result) : $result;
+        return $result;
     }
 
     /** @param array<string,mixed>|null $state */
-    private function start(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): string
+    private function start(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
     {
         $pr = $this->resolvePr($task, $state, $input, $control);
         if (null !== $pr && ('MERGED' === $pr->state || null !== $pr->mergedAt)) {
@@ -189,7 +189,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
     }
 
     /** @param array<string,mixed>|null $state */
-    private function review(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): string
+    private function review(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
     {
         if (null === $state || true !== ($state['setup_complete'] ?? false)) {
             throw new TaskTransitionException('No complete owned workspace on this machine. Resume IN-PROGRESS first.');
@@ -240,7 +240,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
     }
 
     /** @param array<string,mixed>|null $state */
-    private function finish(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, TaskStatusEnum $to, InvocationControl $control): string
+    private function finish(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, TaskStatusEnum $to, InvocationControl $control): array
     {
         $done = TaskStatusEnum::DONE === $to;
         $reason = $done ? HookReasonEnum::Done : HookReasonEnum::Cancel;
@@ -437,7 +437,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
     }
 
     /** @param array<string,mixed> $state */
-    private function hookFailure(string $name, GitHubTaskDTO $task, array $state, ExecResultDTO $result): string
+    private function hookFailure(string $name, GitHubTaskDTO $task, array $state, ExecResultDTO $result): array
     {
         return ToolResult::text($name.' hook did not succeed. Workflow unchanged; preserve/repair resources and retry the same transition.', [
             'task' => $task, 'pending' => true, 'worktree' => $state['worktree'], 'hook' => $name,

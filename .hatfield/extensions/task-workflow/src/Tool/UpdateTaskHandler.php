@@ -28,7 +28,7 @@ final readonly class UpdateTaskHandler implements ContextualExtensionToolHandler
         }
         $control = InvocationControl::fromContext($context);
         $task = $this->store->read($input->task, $control);
-        $result = $this->states->lock($this->settings->repository, $task->number)->withLock(function () use ($task, $input, $arguments, $hasEdit, $control): string {
+        $result = $this->states->lock($this->settings->repository, $task->number)->withLock(function () use ($task, $input, $arguments, $hasEdit, $control): array {
             $task = $this->store->read($task->number, $control);
             $result = [];
             if ($hasEdit && null !== $input->artifact) {
@@ -45,6 +45,6 @@ final readonly class UpdateTaskHandler implements ContextualExtensionToolHandler
             return ToolResult::text('Updated current task content; Workflow unchanged.', ['task' => $task, ...$result]);
         }, $control->cancellationToken, $control->deadlineNs, $control->timeoutSeconds);
 
-        return \is_array($result) ? ToolResult::structured($result) : $result;
+        return $result;
     }
 }

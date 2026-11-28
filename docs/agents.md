@@ -192,11 +192,19 @@ Parent-scoped retrieval for child artifacts:
 | `agent_run_id` | Child run UUID |
 | `mode` | `handoff` (default), `metadata`, `events`, `history`, `handoff_history`, `debug` |
 | `handoff_id` | Optional handoff uuid for `mode=handoff_history` |
-| `limit` | Max rows for events/history (default 20, max 100) |
+| `limit` | Max rows for events, history and handoff-history lists (default 20, max 100) |
 
 Provide at least one identifier. Cross-parent retrieval is rejected. Use when a handoff was omitted, a child failed/cancelled/timed out, or you need extra detail — not to re-fetch a successful handoff already returned inline.
 
-`mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
+`mode=handoff` returns the latest handoff. `mode=handoff_history` lists the most recent records in chronological order; pass `handoff_id=<uuid>` to fetch one body. Every result includes artifact identity, status, and mode. `events` and `history` return bounded summaries, and `debug` returns relative paths only.
+
+Direct `subagent` and `agent_resume` results retain their readable handoff or
+failure message. Their result details include `artifact_id`, `agent_run_id`,
+`status`, `handoff`, and `handoff_omitted`. A background acknowledgement has
+`status: backgrounded` and no handoff yet. Direct `agent_steer` and `notify_parent`
+report `submission_id` and `status: source_accepted` only after persistence at
+the source; this does not confirm receiver delivery or attention. These four
+tools are not available inside `code_mode`.
 
 ## Subagent live view (parent TUI)
 

@@ -108,14 +108,12 @@ TXT;
 
     public function formatCompletedResult(string $displayName, string $artifactId, string $finalMessages): string
     {
-        $text = \sprintf(
-            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
-            $displayName,
-            $artifactId,
-            $finalMessages,
-        );
+        return $this->limitInlineHandoff($this->completedResultText($displayName, $artifactId, $finalMessages), $artifactId, 'completed');
+    }
 
-        return $this->limitInlineHandoff($text, $artifactId, 'completed');
+    public function canInlineCompletedHandoff(string $displayName, string $artifactId, string $finalMessages): bool
+    {
+        return $this->canInline($this->completedResultText($displayName, $artifactId, $finalMessages));
     }
 
     public function formatFailedResult(string $displayName, string $artifactId, string $errorMsg): string
@@ -134,9 +132,19 @@ TXT;
         return $this->limitInlineHandoff($text, $artifactId, 'timed out');
     }
 
+    private function completedResultText(string $displayName, string $artifactId, string $finalMessages): string
+    {
+        return \sprintf(
+            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
+            $displayName,
+            $artifactId,
+            $finalMessages,
+        );
+    }
+
     private function limitInlineHandoff(string $text, string $artifactId, string $status): string
     {
-        if (u($text)->length() <= 50000) {
+        if ($this->canInline($text)) {
             return $text;
         }
 
@@ -145,6 +153,11 @@ TXT;
             $status,
             $artifactId,
         );
+    }
+
+    private function canInline(string $text): bool
+    {
+        return u($text)->length() <= 50000;
     }
 
     private function buildCancelledHandoffMarkdown(

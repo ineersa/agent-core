@@ -145,6 +145,12 @@ Raw PHP filesystem/process functions bypass toolbox hooks and approvals. Use
 bubblewrap; it does not create one. Checkout/PHAR use their launching PHP CLI;
 fused native builds require `php` on PATH.
 
+When available, the task-workflow tools, `memory_search`, `recall`, and
+`agent_retrieve` return native PHP arrays from `tool()`; read fields directly
+rather than decoding the JSON text shown for direct calls. A tool can return a
+status as data (such as pending task recovery); a tool execution failure remains
+catchable in the script.
+
 `code_mode`, `subagent`, `fork`, `agent_resume`, `agent_cancel`, `agent_steer`,
 `notify_parent` and `ask_human` are unsupported inside code mode. Call them directly. Nested
 Bash calls cannot detach; use a direct `backgrounded: true` call for background work.

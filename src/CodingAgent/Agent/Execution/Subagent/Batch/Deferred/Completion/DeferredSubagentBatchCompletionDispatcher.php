@@ -10,11 +10,14 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\DTO\SubagentChildRunArtifactPublicationDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Psr\Log\LoggerInterface;
@@ -34,6 +37,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private LoggerInterface $logger,
         private ToolLaunchInputStoreInterface $launchInputStore,
         private SubagentChildRunArtifactFinalizer $artifactFinalizer,
+        private SubagentChildRunHandoffRenderer $handoffRenderer,
     ) {
     }
 
@@ -78,7 +82,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         $this->dispatchCompletion(
             $batch->lifecycleId, $batch->parentRunId, $batch->parentToolCallId,
             $batch->projectionVersion, $source->presentation, $source->isError, $source->errorEnvelope,
-            $publication->identity,
+            $publication,
         );
 
         return true;
@@ -95,9 +99,11 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         string $presentation,
         bool $isError,
         ?array $errorEnvelope,
-        ChildRunIdentityDTO $identity,
+        SubagentChildRunArtifactPublicationDTO $publication,
     ): void {
-        $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
+        $metadata = $this->deferredToolCompletionRepository->findMetadataByDeferredId($lifecycleId);
+        $deferredStatus = $metadata?->status;
+        $identity = $publication->identity;
         if (null === $deferredStatus) {
             $this->logger->info('deferred_subagent_batch.completion_waiting_for_registration', [
                 'batch_lifecycle_id' => $lifecycleId,
@@ -153,11 +159,24 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             return;
         }
 
+        $details = $errorEnvelope['details'] ?? null;
+        if (\in_array($metadata->reference->toolName, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)) {
+            $handoff = AgentArtifactStatusEnum::Completed === $publication->status ? $publication->summary : null;
+            $omitted = null !== $handoff && !$this->handoffRenderer->canInlineCompletedHandoff($identity->displayName, $identity->artifactId, $handoff);
+            $details = [
+                'artifact_id' => $identity->artifactId,
+                'agent_run_id' => $identity->childRunId,
+                'status' => $publication->status->value,
+                'handoff' => $omitted ? null : $handoff,
+                'handoff_omitted' => $omitted,
+            ] + ($details ?? []);
+        }
+
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(
                 deferredId: $lifecycleId,
                 content: [['type' => 'text', 'text' => $presentation]],
-                details: $errorEnvelope['details'] ?? null,
+                details: $details,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,
             ));
