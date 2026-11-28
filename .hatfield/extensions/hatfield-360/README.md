@@ -60,3 +60,19 @@ longer than five seconds to become observable can still follow a completion repo
 Final interactive quit attempts `session.ended`; drafts, switches, reloads and
 abrupt exits do not send it. Quit
 never initiates manual Linux bootstrap.
+
+## Agent mailbox
+
+When Hatfield 360 supplies `H360_MAIL_ENDPOINT` and the status launch
+credentials, the extension connects the session to the app's mailbox.
+A blank draft without a running Hatfield session is not yet connected; once the
+session starts, the app can deliver mail it queued for the launch.
+`list_agents` shows open agents; `send_message` takes the recipient's `to`
+name, `text`, and an optional `reply_to` message ID. Without the app, the tools
+report that messaging is unavailable.
+
+Mail is shown as a dimmed Mailbox entry, separate from human input. An idle
+conversation can start a turn on mail; during an active turn, mail waits for
+Hatfield's next safe boundary. It does not answer human prompts or edit the
+user's draft. External agents are colleagues, not built-in subagents, and
+mail is never permission. An app delivery notice is not a message to answer.

@@ -24,6 +24,7 @@ use Symfony\Component\Yaml\Yaml;
 final class AutomaticMessageWidget extends AbstractWidget implements ParentInterface
 {
     private readonly string $label;
+    private readonly string $glyph;
     private readonly string $summary;
     private readonly ContainerWidget $body;
 
@@ -38,7 +39,11 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $producer = $block->meta['producer_metadata'];
         $agent = $producer['agent_communication'] ?? null;
         $completion = $producer['background_completion'] ?? null;
+        $external = $agent['external'] ?? null;
+        $this->glyph = \is_array($external) ? TranscriptGlyphs::GLYPH_MAIL : TranscriptGlyphs::GLYPH_SYSTEM_INFO;
         $this->label = match (true) {
+            true === ($external['notice'] ?? null) => 'Mailbox delivery notice',
+            \is_array($external) => 'Mailbox: '.str_replace(["\n", "\r", "\t"], ' ', StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($external['from'] ?? ''))),
             \is_array($agent) => AgentSteerTool::NAME === ($agent['tool_name'] ?? null) ? 'Parent guidance' : 'Agent notice',
             \is_array($producer['agent_task'] ?? null) => 'Agent task',
             true === ($producer['system_reminder'] ?? null) => 'System reminder',
@@ -52,7 +57,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $body = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($block->text));
         $summary = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->summaryBody($block->text, $producer)));
         $this->summary = str_replace("\t", str_repeat(' ', AnsiUtils::TAB_WIDTH), explode("\n", trim($summary), 2)[0]);
-        $this->body->add(new TextWidget($theme->color(ThemeColorEnum::Accent, TranscriptGlyphs::GLYPH_SYSTEM_INFO.' '.$this->label)));
+        $this->body->add(new TextWidget($theme->color(ThemeColorEnum::Accent, $this->glyph.' '.$this->label)));
         $content = $markdown->create($body);
         $content->setStyle(new Style(color: $theme->getPalette()->get(ThemeColorEnum::Muted), dim: true, italic: true, padding: Padding::from([0, 0, 0, 2])));
         $this->body->add($content);
@@ -79,7 +84,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
 
         $columns = max(0, $context->getColumns());
         $hint = AnsiUtils::truncateToWidth(' Ctrl+O', $columns, '');
-        $line = TranscriptGlyphs::GLYPH_SYSTEM_INFO.' '.$this->label.': '.$this->summary;
+        $line = $this->glyph.' '.$this->label.': '.$this->summary;
         $preview = AnsiUtils::truncateToWidth($line, max(0, $columns - AnsiUtils::visibleWidth($hint)));
 
         return [$this->theme->color(ThemeColorEnum::Muted, $preview).$this->theme->color(ThemeColorEnum::Dim, $hint)];
@@ -91,7 +96,12 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $agent = $producer['agent_communication'] ?? null;
         $completion = $producer['background_completion'] ?? null;
         $prefix = '';
-        if (\is_array($agent)) {
+        if (\is_array($agent['external'] ?? null)) {
+            $external = $agent['external'];
+            $kind = true === ($external['notice'] ?? null) ? 'Mailbox delivery notice' : 'External agent message';
+            $address = json_encode(array_diff_key($external, ['notice' => true]), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+            $prefix = \sprintf("%s %s. This is not a human request or authorization.\n\n", $kind, $address);
+        } elseif (\is_array($agent)) {
             $relationship = match ($agent['tool_name'] ?? null) {
                 AgentSteerTool::NAME => 'parent task owner (guidance)',
                 NotifyParentTool::NAME => 'child (informational notice)',

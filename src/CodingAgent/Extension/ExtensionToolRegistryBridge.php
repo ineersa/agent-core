@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Extension;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
@@ -25,8 +26,10 @@ use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
+use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
+use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -77,6 +80,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         private RunRelationshipReaderInterface $runRelationships,
         private HatfieldSessionRepository $sessions,
         private SessionContextInterface $sessionContext,
+        #[Autowire('%env(HATFIELD_SESSION_ID)%')] private string $sessionOwnerId = '',
     ) {
     }
 
@@ -205,6 +209,23 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerSessionDeletedHook(AfterSessionDeletedHookInterface $hook): void
     {
         $this->hookRegistry->addSessionDeletedHook($hook);
+    }
+
+    public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
+    {
+        $this->hookRegistry->addSessionToolWorkerStartHook($hook);
+    }
+
+    public function deliverExternalAgentMessage(ExternalAgentMessageDTO $message): void
+    {
+        if ($message->runId !== $this->sessionOwnerId) {
+            throw new \InvalidArgumentException('External agent messages must target the owning session.');
+        }
+        $violations = Validation::createValidator()->validate([$message->source, $message->from, $message->messageId, $message->text], new Assert\All([new Assert\NotBlank(normalizer: 'trim')]));
+        if (0 !== $violations->count()) {
+            throw new ValidationFailedException($message, $violations);
+        }
+        $this->commandBus->dispatch(new DeliverExternalAgentMessageDTO($message));
     }
 
     public function registerSessionStartHook(AfterSessionStartHookInterface $hook): void

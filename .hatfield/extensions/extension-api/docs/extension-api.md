@@ -56,6 +56,7 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `exec` | Safe argv exec (no shell interpolation) |
 | `registerAfterTurnCommitHook` | Stable post-turn commits |
 | `registerSessionStartHook` | Interactive controller session start |
+| `registerSessionToolWorkerStartHook` | Startup of the selected session’s shared tool worker, not per child |
 | `registerSessionDeletedHook` | Permanent local deletion completed (captured target identity) |
 | `registerBeforeCompactionHook` | Compaction contribution/trim |
 | `sessionEvents` | Read canonical session events |
@@ -64,6 +65,7 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `agent` / extension-agent jobs | Isolated agent calls + async jobs |
 | `tools` | Standalone noninteractive invocation of registered tools |
 | `notifyOwner` | Attributed notification through the owner mailbox |
+| `deliverExternalAgentMessage` | Attributed external agent text for the worker’s owning session, through the native safe-boundary mailbox |
 | `registerRecurringJobSource` | Extension-owned recurring jobs on Symfony Scheduler |
 
 Focused references: [extension-api-tools.md](extension-api-tools.md),

@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\HatfieldExt\Hatfield360;
+
+use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
+use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Exception\ValidationFailedException;
+use Symfony\Component\Validator\Validation;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+
+/** Validates the app's tagged NDJSON replies before the client consumes them. */
+final readonly class MailProtocol
+{
+    private Serializer $serializer;
+    private ValidatorInterface $validator;
+
+    public function __construct()
+    {
+        $this->serializer = new Serializer([new ObjectNormalizer(propertyTypeExtractor: new ReflectionExtractor())], [new JsonEncoder()]);
+        $this->validator = Validation::createValidator();
+    }
+
+    public function decode(string $line): MailFrameDTO
+    {
+        $frame = $this->serializer->decode($line, 'json');
+        if (!\is_array($frame)) {
+            throw new \UnexpectedValueException('Hatfield 360 mail frame must be a JSON object.');
+        }
+        $string = new Assert\Type('string');
+        $bool = new Assert\Type('bool');
+        $fields = match ($frame['type'] ?? null) {
+            'hello' => ['ok' => $bool, ...(true === ($frame['ok'] ?? null) ? ['name' => $string] : ['error' => $string])],
+            'result' => ['id' => new Assert\Type('int'), 'ok' => $bool, ...match (true) {
+                true !== ($frame['ok'] ?? null) => ['error' => $string],
+                \array_key_exists('agents', $frame) => ['agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection([
+                    'name' => [$string, new Assert\NotNull()],
+                    'provider' => new Assert\Choice(choices: ['hatfield', 'claude', null]),
+                    'project' => $string,
+                    'cwd' => [$string, new Assert\NotNull()],
+                    'title' => $string,
+                    'state' => [new Assert\Choice(choices: ['starting', 'working', 'idle', 'needs-input']), new Assert\NotNull()],
+                    'receiving' => [$bool, new Assert\NotNull()],
+                    'you' => [$bool, new Assert\NotNull()],
+                ])])]],
+                default => ['messageId' => $string, 'delivered' => $bool],
+            }],
+            'mail' => ['message' => new Assert\Collection([
+                'id' => [$string, new Assert\NotNull()], 'from' => [$string, new Assert\NotNull()],
+                'text' => [$string, new Assert\NotNull()], 'replyTo' => $string,
+                'sentAt' => [new Assert\Type(type: ['int', 'float']), new Assert\NotNull()],
+            ])],
+            default => throw new \UnexpectedValueException('Unknown Hatfield 360 mail frame type.'),
+        };
+        foreach ($fields as &$field) {
+            $field = [...(\is_array($field) ? $field : [$field]), new Assert\NotNull()];
+        }
+        unset($field);
+        $violations = $this->validator->validate($frame, new Assert\Collection(['type' => $string, ...$fields]));
+        if (0 !== $violations->count()) {
+            throw new ValidationFailedException($frame, $violations);
+        }
+
+        return $this->serializer->denormalize($frame, MailFrameDTO::class);
+    }
+}

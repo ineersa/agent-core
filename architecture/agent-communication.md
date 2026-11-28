@@ -87,3 +87,12 @@ Sources: [SubmissionFactory](../src/CodingAgent/Application/AgentCommunication/S
 [SubmissionCompletionHandler](../src/CodingAgent/Application/AgentCommunication/SubmissionCompletionHandler.php),
 [child tool policy](../src/CodingAgent/Agent/Execution/AgentToolPolicyResolver.php),
 [Messenger routes](../config/packages/messenger.yaml).
+
+## External agent messages
+
+An extension can submit attributed external text to its owning session using
+`deliverExternalAgentMessage`. External provenance does not assert a native
+parent/child relationship. External and native submissions share owner
+admission, capacity, command enqueue and safe-boundary continuation, without a
+second run coordinator. The canonical role remains `agent_communication`; the
+runtime projects it as an automatic transcript entry, never as human input.

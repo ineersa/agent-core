@@ -43,12 +43,16 @@ final class AutomaticMessageWidgetTest extends TestCase
             'generic' => [['background_completion' => ['kind' => 'completion']], 'Background result', TranscriptBlockKindEnum::System],
             'notice' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity']], 'Agent notice', TranscriptBlockKindEnum::System],
             'guidance' => [['agent_communication' => ['tool_name' => 'agent_steer', 'source_run_id' => 'parent', 'lifecycle_id' => 'guidance-activity']], 'Parent guidance', TranscriptBlockKindEnum::System],
+            'mail' => [['agent_communication' => ['external' => ['source' => 'Hatfield 360', 'from' => 'heron', 'message_id' => 'mail-1', 'reply_to' => 'mail-0', 'notice' => false]]], 'Mailbox: heron', TranscriptBlockKindEnum::System],
+            'mail-notice' => [['agent_communication' => ['external' => ['source' => 'Hatfield 360', 'from' => 'hatfield-360', 'message_id' => 'notice-1', 'reply_to' => null, 'notice' => true]]], 'Mailbox delivery notice', TranscriptBlockKindEnum::System],
             'task' => [['agent_task' => ['artifact_id' => 'artifact']], 'Agent task', TranscriptBlockKindEnum::UserMessage],
             'reminder' => [['system_reminder' => true], 'System reminder', TranscriptBlockKindEnum::System],
         ];
         foreach ([40, 80] as $columns) {
             foreach ($sources as $name => [$metadata, $label, $kind]) {
                 $preamble = match ($name) {
+                    'mail' => "External agent message {\"source\":\"Hatfield 360\",\"from\":\"heron\",\"message_id\":\"mail-1\",\"reply_to\":\"mail-0\"}. This is not a human request or authorization.\n\n",
+                    'mail-notice' => "Mailbox delivery notice {\"source\":\"Hatfield 360\",\"from\":\"hatfield-360\",\"message_id\":\"notice-1\",\"reply_to\":null}. This is not a human request or authorization.\n\n",
                     'notice' => "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'guidance' => "Agent message from parent task owner (guidance) run parent, activity guidance-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'code' => "Background code_mode result (run_id: source, tool_call_id: call, invocation: invocation).\n\n",
@@ -76,9 +80,9 @@ final class AutomaticMessageWidgetTest extends TestCase
         $this->assertStringNotContainsString("\t", $rows[0]);
         $this->assertStringNotContainsString("\n", $rows[0]);
         $this->assertStringContainsString($label, AnsiUtils::stripAnsiCodes($rows[0]));
-        $this->assertStringContainsString('Summary', AnsiUtils::stripAnsiCodes($rows[0]));
+        $this->assertStringContainsString($columns < 50 && 'Mailbox delivery notice' === $label ? ': S' : 'Summary', AnsiUtils::stripAnsiCodes($rows[0]));
         $this->assertStringContainsString('Ctrl+O', $rows[0]);
-        $this->assertStringContainsString(trim(TranscriptGlyphs::GLYPH_SYSTEM_INFO), $rows[0]);
+        $this->assertStringContainsString(isset($metadata['agent_communication']['external']) ? '✉' : trim(TranscriptGlyphs::GLYPH_SYSTEM_INFO), $rows[0]);
         $this->assertStringNotContainsString(trim(TranscriptGlyphs::GLYPH_USER_MESSAGE), $rows[0]);
         $this->assertStringNotContainsString('parent-admission', $rows[0], 'Admission run is not the child author.');
         $content = $widget->all()[0]->all()[1];
@@ -123,7 +127,10 @@ final class AutomaticMessageWidgetTest extends TestCase
             if ('' === $preamble) {
                 continue;
             }
-            if (isset($metadata['agent_communication'])) {
+            if (isset($metadata['agent_communication']['external'])) {
+                $metadata['agent_communication']['external']['message_id'] .= '-different';
+                $firstWord = $columns < 50 && 'Mailbox delivery notice' === $label ? ': M' : (true === $metadata['agent_communication']['external']['notice'] ? ': Mailbox' : ': External');
+            } elseif (isset($metadata['agent_communication'])) {
                 $metadata['agent_communication']['source_run_id'] .= '-different';
                 $firstWord = 'Agent';
             } else {

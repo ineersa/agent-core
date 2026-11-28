@@ -37,6 +37,7 @@ use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\NullLogger;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -132,6 +133,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function register(ExtensionApiInterface $api): void
     {
+        (new MailTools($api, $this->logger ?? new NullLogger()))->register();
         $api->registerCommand(new CommandDefinitionDTO('h360-notify', description: 'Send an additional Hatfield 360 notification', usage: '/h360-notify <title> | <body>', acceptsArguments: true), $this);
         $this->session = $api->session();
         $this->client = StatusClient::fromEnvironment();

@@ -37,6 +37,7 @@ final class TranscriptGlyphs
     public const string GLYPH_ERROR = '  ✕';
     /** System info severity prefix glyph */
     public const string GLYPH_SYSTEM_INFO = '  ℹ';
+    public const string GLYPH_MAIL = '  ✉';
     /** System warning severity prefix glyph */
     public const string GLYPH_SYSTEM_WARNING = '  ⚠';
     /** System error severity prefix glyph */

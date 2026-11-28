@@ -74,6 +74,10 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
 
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
     {
+        $defer = RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests || RunStatus::Compacting === $state->status;
+        if (true === ($command->payload['external_agent'] ?? false)) {
+            return new CommandConsumptionDecisionDTO(defer: $defer);
+        }
         $provenance = $command->payload['provenance'] ?? null;
         if (!$provenance instanceof SubmissionProvenanceDTO) {
             return null;
@@ -86,7 +90,7 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
         $reason = $this->refusal($receipt, $state);
 
         return new CommandConsumptionDecisionDTO($reason, ['agent_communication' => ['identity' => $receipt->identity, 'source_run_id' => $receipt->sourceRunId]],
-            defer: null === $reason && (RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests || RunStatus::Compacting === $state->status),
+            defer: null === $reason && $defer,
         );
     }
 }

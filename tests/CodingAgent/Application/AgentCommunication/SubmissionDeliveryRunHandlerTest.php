@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
+use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverExternalAgentMessageDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryRunHandler;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
@@ -26,12 +27,51 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\ExternalAgentMessageDTO;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
 
 final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
 {
+    public static function externalBoundaries(): iterable
+    {
+        yield 'idle' => [RunStatus::Completed, 2, false];
+        yield 'busy' => [RunStatus::Running, 1, false];
+        yield 'human wait' => [RunStatus::WaitingHuman, 1, true];
+        yield 'compaction' => [RunStatus::Compacting, 1, true];
+    }
+
+    #[DataProvider('externalBoundaries')]
+    public function testExternalMailUsesNativeBoundaryAndAttribution(RunStatus $status, int $actions, bool $deferred): void
+    {
+        $c = self::getContainer();
+        $f = new SubmissionFixture($c);
+        $message = new DeliverExternalAgentMessageDTO(new ExternalAgentMessageDTO($f->parent, 'Hatfield 360', 'heron', 'm2', 'Colleague text', 'm1'));
+        $state = $f->parentState->with(['status' => $status]);
+        $result = $c->get(SubmissionDeliveryRunHandler::class)->handle($message, $state);
+        Assert::assertSame($status, $result->nextState->status);
+        Assert::assertSame($state->pendingToolCalls, $result->nextState->pendingToolCalls);
+        Assert::assertSame($state->pendingHumanInputRequests, $result->nextState->pendingHumanInputRequests);
+        Assert::assertSame($state->currentOperation, $result->nextState->currentOperation);
+        Assert::assertCount($actions, $result->postCommitActions);
+        $this->commit($state, $result);
+
+        $mailbox = $c->get(CommandMailboxPolicy::class);
+        $atBoundary = $result->nextState->with(['activeStepId' => null, 'pendingToolCalls' => []]);
+        $boundary = $mailbox->applyPendingTurnStartCommands($atBoundary);
+        if ($deferred) {
+            Assert::assertSame([], $boundary->eventSpecs);
+            Assert::assertTrue($c->get(CommandStoreInterface::class)->has($f->parent, $message->identity));
+            $boundary = $mailbox->applyPendingTurnStartCommands($atBoundary->with(['status' => RunStatus::Running]));
+        }
+        $payload = $boundary->eventSpecs[0]['payload'];
+        Assert::assertSame('agent_communication', $payload['message']['role']);
+        Assert::assertSame(['source' => 'Hatfield 360', 'from' => 'heron', 'message_id' => 'm2', 'reply_to' => 'm1', 'notice' => false], $payload['message']['metadata']['agent_communication']['external']);
+        Assert::assertStringContainsString('not a human request or authorization', $payload['text']);
+        Assert::assertStringContainsString('Colleague text', $payload['text']);
+    }
+
     public static function parentCompletionBoundaries(): iterable
     {
         yield 'before recipient admission' => [true];
