@@ -113,7 +113,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return $result;
     }
 
-    /** @param array<string,mixed>|null $state */
+    /**
+     * @param array<string,mixed>|null $state
+     *
+     * @return array<string, mixed>
+     */
     private function start(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
     {
         $pr = $this->resolvePr($task, $state, $input, $control);
@@ -188,7 +192,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return ToolResult::text('Workspace ready; Workflow IN-PROGRESS.', ['task' => $published, 'branch' => $binding->branch, 'worktree' => $binding->worktree, 'setup' => 'passed']);
     }
 
-    /** @param array<string,mixed>|null $state */
+    /**
+     * @param array<string,mixed>|null $state
+     *
+     * @return array<string, mixed>
+     */
     private function review(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
     {
         if (null === $state || true !== ($state['setup_complete'] ?? false)) {
@@ -239,7 +247,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return ToolResult::text('Validation passed; PR ready for review.', ['task' => $published, 'pr' => $pr->url, 'validated_sha' => $sha, 'validation' => ['exit_code' => 0, 'outcome' => 'passed']]);
     }
 
-    /** @param array<string,mixed>|null $state */
+    /**
+     * @param array<string,mixed>|null $state
+     *
+     * @return array<string, mixed>
+     */
     private function finish(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, TaskStatusEnum $to, InvocationControl $control): array
     {
         $done = TaskStatusEnum::DONE === $to;
@@ -436,7 +448,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return 0 === $result->exitCode && !$result->timedOut && !$result->cancelled;
     }
 
-    /** @param array<string,mixed> $state */
+    /**
+     * @param array<string,mixed> $state
+     *
+     * @return array<string, mixed>
+     */
     private function hookFailure(string $name, GitHubTaskDTO $task, array $state, ExecResultDTO $result): array
     {
         return ToolResult::text($name.' hook did not succeed. Workflow unchanged; preserve/repair resources and retry the same transition.', [

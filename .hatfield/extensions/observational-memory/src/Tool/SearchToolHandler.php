@@ -19,6 +19,7 @@ final class SearchToolHandler implements OmToolHandlerInterface
     ) {
     }
 
+    /** @return array<string, mixed> */
     public function __invoke(array $arguments, ToolInvocationContextDTO $context): array
     {
         return $this->result($arguments, $context);
