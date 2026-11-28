@@ -75,7 +75,7 @@ final class AgentArtifactRetrievalService
             AgentRetrieveModeEnum::Events => $this->events($entry, $limit),
             AgentRetrieveModeEnum::History => [
                 'eligible_message_count' => $childState->eligibleMessageCount ?? 0,
-                'history' => $childState->historyLines ?? [],
+                'history' => $childState->historyRecords ?? [],
             ],
             AgentRetrieveModeEnum::HandoffHistory => $this->handoffHistory($entry, $args->trimmedHandoffId(), $limit),
             AgentRetrieveModeEnum::Debug => [

@@ -305,6 +305,22 @@ STRING;
         }
     }
 
+    public function resolveCap(?string $path): int
+    {
+        if (null === $path) {
+            return $this->config->defaultCap;
+        }
+
+        $lowerPath = strtolower($path);
+        foreach (self::DOC_EXTENSIONS as $ext) {
+            if (str_ends_with($lowerPath, '.'.$ext)) {
+                return $this->config->docCap;
+            }
+        }
+
+        return $this->config->defaultCap;
+    }
+
     /** @param callable(resource): void $write */
     private function persistUsing(string $runId, callable $write): string
     {
@@ -483,22 +499,6 @@ STRING;
         }
 
         return [$files, $bytes];
-    }
-
-    private function resolveCap(?string $path): int
-    {
-        if (null === $path) {
-            return $this->config->defaultCap;
-        }
-
-        $lowerPath = strtolower($path);
-        foreach (self::DOC_EXTENSIONS as $ext) {
-            if (str_ends_with($lowerPath, '.'.$ext)) {
-                return $this->config->docCap;
-            }
-        }
-
-        return $this->config->defaultCap;
     }
 
     private function logCleanupCompleted(string $phase, int $files, int $bytes): void

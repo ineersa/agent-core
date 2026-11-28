@@ -20,9 +20,12 @@ use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Tool\OutputCap;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Exception\ExceptionInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
+
+use function Symfony\Component\String\u;
 
 /**
  * Shared completion dispatch for deferred batches: generic deferred-status check,
@@ -38,6 +41,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private ToolLaunchInputStoreInterface $launchInputStore,
         private SubagentChildRunArtifactFinalizer $artifactFinalizer,
         private SubagentChildRunHandoffRenderer $handoffRenderer,
+        private OutputCap $outputCap,
     ) {
     }
 
@@ -161,15 +165,30 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
 
         $details = $errorEnvelope['details'] ?? null;
         if (\in_array($metadata->reference->toolName, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)) {
-            $handoff = AgentArtifactStatusEnum::Completed === $publication->status ? $publication->summary : null;
-            $omitted = null !== $handoff && !$this->handoffRenderer->canInlineCompletedHandoff($identity->displayName, $identity->artifactId, $handoff);
-            $details = [
+            $completed = AgentArtifactStatusEnum::Completed === $publication->status;
+            $result = [
                 'artifact_id' => $identity->artifactId,
                 'agent_run_id' => $identity->childRunId,
                 'status' => $publication->status->value,
-                'handoff' => $omitted ? null : $handoff,
-                'handoff_omitted' => $omitted,
-            ] + ($details ?? []);
+                'handoff' => $completed ? $publication->summary : null,
+                'handoff_omitted' => false,
+            ];
+            if (!$completed) {
+                $result['message'] = $presentation;
+            }
+            $path = $this->outputCap->resolveCapPath($metadata->reference->toolName, [], $isError);
+            $cap = min(50000, $this->outputCap->resolveCap($path));
+            if ($this->handoffRenderer->isOmissionNotice($presentation, $identity->artifactId) || u(SubagentChildRunHandoffRenderer::encodeDirectResult($result))->length() > $cap) {
+                $result = SubagentChildRunHandoffRenderer::omitDirectHandoff($result);
+                if (!$completed && null !== $publication->failureReason) {
+                    $preview = $result + ['diagnostic' => u($publication->failureReason)->truncate(160, '…')->toString()];
+                    if (u(SubagentChildRunHandoffRenderer::encodeDirectResult($preview))->length() <= $cap) {
+                        $result = $preview;
+                    }
+                }
+            }
+            $presentation = SubagentChildRunHandoffRenderer::encodeDirectResult($result);
+            $details = $result + ($details ?? []);
         }
 
         try {

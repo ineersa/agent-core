@@ -9,9 +9,14 @@ use Ineersa\AgentCore\Contract\Hook\TransformContextHookInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+
+use function Symfony\Component\String\u;
 
 /**
  * Defense-in-depth LLM-bound output capping for tool-result text.
@@ -119,6 +124,22 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             $arguments,
             $message->isError,
         );
+
+        $direct = $message->details['details'] ?? null;
+        if (\in_array($message->toolName, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)
+            && \is_array($direct) && isset($direct['artifact_id'], $direct['agent_run_id'], $direct['status'], $direct['handoff_omitted'])
+            && false === ($direct['backgrounded'] ?? false)) {
+            if (u($combinedText)->length() <= $this->outputCap->resolveCap($path) || true === $direct['handoff_omitted']) {
+                return $message;
+            }
+            $omitted = SubagentChildRunHandoffRenderer::omitDirectHandoff(array_intersect_key($direct, array_flip(['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted'])));
+            $content = [['type' => 'text', 'text' => SubagentChildRunHandoffRenderer::encodeDirectResult($omitted)]];
+            $details = $message->details;
+            $details['content'] = $content;
+            $details['details'] = $omitted + $direct;
+
+            return new AgentMessage($message->role, $content, $message->timestamp, $message->name, $message->toolCallId, $message->toolName, $details, $message->isError, $message->metadata);
+        }
 
         // Apply capping with a structured result.
         $capResult = $this->outputCap->capIfNeeded($combinedText, $runId, $path);

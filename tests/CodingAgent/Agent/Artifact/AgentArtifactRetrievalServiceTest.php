@@ -307,6 +307,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'history', 'limit' => 3]));
 
         $this->assertCount(3, $out['history']);
+        $this->assertSame('user', $out['history'][0]['role']);
+        $this->assertArrayHasKey('summary', $out['history'][0]);
         $this->assertStringNotContainsString($secret, json_encode($out, \JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString($toolSecret, json_encode($out, \JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('role=system', json_encode($out, \JSON_THROW_ON_ERROR));
@@ -390,7 +392,11 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
             $artifactId,
             status: AgentArtifactStatusEnum::Completed,
             summary: 'second done',
-            handoffContent: '# Latest handoff body',
+            handoffContent: '# Second archive body',
+        );
+        $this->registry->update(
+            $parent, $artifactId, status: AgentArtifactStatusEnum::Completed,
+            summary: 'third done', handoffContent: '# Latest handoff body',
         );
 
         $service = $this->makeService();
@@ -398,11 +404,12 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $list = $service->retrieve($parent, $this->args([
             'artifact_id' => $artifactId,
             'mode' => 'handoff_history',
+            'limit' => 2,
         ]));
         $this->assertCount(2, $list['handoffs']);
-        $this->assertSame($firstId, $list['handoffs'][0]['id']);
+        $this->assertSame(3, $list['handoff_count']);
+        $this->assertSame(['second done', 'third done'], array_column($list['handoffs'], 'summary'));
         $this->assertSame('completed', $list['handoffs'][0]['status']);
-        $this->assertSame('first done', $list['handoffs'][0]['summary']);
         $this->assertArrayNotHasKey('handoff', $list);
 
         $body = $service->retrieve($parent, $this->args([

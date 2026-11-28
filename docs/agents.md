@@ -198,8 +198,8 @@ Provide at least one identifier. Cross-parent retrieval is rejected. Use when a 
 
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists the most recent records in chronological order; pass `handoff_id=<uuid>` to fetch one body. Every result includes artifact identity, status, and mode. `events` and `history` return bounded summaries, and `debug` returns relative paths only.
 
-Direct `subagent` and `agent_resume` results retain their readable handoff or
-failure message. Their result details include `artifact_id`, `agent_run_id`,
+Direct `subagent` and `agent_resume` results return one JSON object with a handoff or
+failure message. The object includes `artifact_id`, `agent_run_id`,
 `status`, `handoff`, and `handoff_omitted`. A background acknowledgement has
 `status: backgrounded` and no handoff yet. Direct `agent_steer` and `notify_parent`
 report `submission_id` and `status: source_accepted` only after persistence at

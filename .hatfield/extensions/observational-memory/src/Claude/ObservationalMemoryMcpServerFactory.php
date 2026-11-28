@@ -111,7 +111,7 @@ final readonly class ObservationalMemoryMcpServerFactory
 
             return CallToolResult::error([new TextContent($origin::class.': '.$origin->getMessage())]);
         }
-        // The same TOON text Hatfield receives. Invalid arguments,
+        // This MCP bridge presents the native result map as TOON. Invalid arguments,
         // upstream tool errors (`ok: false` or `isError: true`),
         // cancellation and timeouts are MCP tool errors.
         $content = [new TextContent(Toon::encode($result))];

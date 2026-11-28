@@ -202,7 +202,7 @@ final class RunPresentationProjector
         }
         $firstPending = array_key_first($this->pending);
 
-        return new RunPresentationDTO($this->status, $turnNo, $cut, $this->eventCount, $this->messages->messageCount, \count($this->pending), null === $firstPending ? null : (string) $firstPending, $excerpt, $includeExcerpt, $this->messages->hasAssistant, $this->messages->eligibleCount, $this->messages->lines);
+        return new RunPresentationDTO($this->status, $turnNo, $cut, $this->eventCount, $this->messages->messageCount, \count($this->pending), null === $firstPending ? null : (string) $firstPending, $excerpt, $includeExcerpt, $this->messages->hasAssistant, $this->messages->eligibleCount, $this->messages->records);
     }
 
     private function appendRawMessages(PresentationMessageAccumulator $messages, mixed $rawMessages): void

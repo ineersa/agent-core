@@ -58,10 +58,10 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $this->assertSame('call_current', $product->firstPendingToolCallId);
         $this->assertSame(2, $product->turnNo);
         $this->assertSame($cut, $product->lastSeq);
-        $this->assertCount(1, $product->historyLines);
+        $this->assertCount(1, $product->historyRecords);
         $this->assertLessThanOrEqual(800, mb_strlen($product->assistantExcerpt));
-        $this->assertStringContainsString('Visible answer', $product->historyLines[0]);
-        $this->assertStringNotContainsString('SECRET', implode('', $product->historyLines).$product->assistantExcerpt);
+        $this->assertStringContainsString('Visible answer', $product->historyRecords[0]['summary']);
+        $this->assertStringNotContainsString('SECRET', json_encode($product->historyRecords, \JSON_THROW_ON_ERROR).$product->assistantExcerpt);
     }
 
     public function testHistoricalStatusDoesNotDependOnDisposableOperationalRows(): void
@@ -162,9 +162,9 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $product = $reader->read($run, 2, 240);
         $this->assertSame(12, $product->messageCount);
         $this->assertSame(12, $product->eligibleMessageCount);
-        $this->assertCount(2, $product->historyLines);
-        foreach ($product->historyLines as $line) {
-            $this->assertLessThanOrEqual(260, mb_strlen($line));
+        $this->assertCount(2, $product->historyRecords);
+        foreach ($product->historyRecords as $line) {
+            $this->assertLessThanOrEqual(260, mb_strlen($line['summary']));
         }
     }
 
@@ -186,7 +186,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $this->assertSame('Completed with status completed.', $product->assistantExcerpt);
         $this->assertFalse($product->includeAssistantExcerpt);
         $this->assertTrue($product->hasAssistantMessage);
-        $this->assertStringNotContainsString('SECRET', implode('', $product->historyLines));
+        $this->assertStringNotContainsString('SECRET', json_encode($product->historyRecords, \JSON_THROW_ON_ERROR));
     }
 
     /** @param array<string, mixed> $metadata
