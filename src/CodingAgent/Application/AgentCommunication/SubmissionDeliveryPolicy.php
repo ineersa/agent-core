@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 
 final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolicyInterface
 {
@@ -28,6 +29,7 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
         private AgentArtifactRegistry $artifacts,
         private RunOperationalStatusReaderInterface $statuses,
         private CanonicalToolInvocationReader $invocations,
+        private SessionRunEventStore $events,
     ) {
     }
 
@@ -77,11 +79,23 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
         return \in_array($state->status, [RunStatus::Cancelling, RunStatus::Failed, RunStatus::Cancelled], true) ? 'Agent delivery owner was cancelled or failed.' : null;
     }
 
+    public static function isExternalCommand(PendingCommand $command): bool
+    {
+        return true === ($command->payload['external_agent'] ?? false);
+    }
+
+    public function externalMustWaitForHistory(RunState $state): bool
+    {
+        return $this->events->hasForwardTail($state->runId, $state->turnNo);
+    }
+
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
     {
         $defer = RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests || RunStatus::Compacting === $state->status;
-        if (true === ($command->payload['external_agent'] ?? false)) {
-            return new CommandConsumptionDecisionDTO(self::externalRefusal($state), defer: $defer);
+        if (self::isExternalCommand($command)) {
+            $reason = self::externalRefusal($state);
+
+            return new CommandConsumptionDecisionDTO($reason, defer: null === $reason && ($defer || $this->externalMustWaitForHistory($state)));
         }
         $provenance = $command->payload['provenance'] ?? null;
         if (!$provenance instanceof SubmissionProvenanceDTO) {

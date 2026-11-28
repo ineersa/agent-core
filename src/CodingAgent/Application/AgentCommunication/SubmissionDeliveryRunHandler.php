@@ -79,7 +79,9 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
             ]));
             // Never interrupt a provider request, tool batch, compaction or human
             // wait. Ordinary active work drains the mailbox at its next boundary.
-            if (RunStatus::Completed === $state->status) {
+            // External mail must not choose to branch the user's selected history.
+            if (RunStatus::Completed === $state->status
+                && (!$message instanceof DeliverExternalAgentMessageDTO || !$this->policy->externalMustWaitForHistory($state))) {
                 $actions[] = AdvanceRunCoordinationFactory::create($state->runId, $state->turnNo, 'agent-notice');
             }
         } else {
