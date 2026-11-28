@@ -14,6 +14,20 @@ use Symfony\Component\Validator\Exception\ValidationFailedException;
 
 final class SessionGoalServiceTest extends IsolatedKernelTestCase
 {
+    public function testModelSetDoesNotClearPauseButExplicitRestartDoes(): void
+    {
+        $container = self::getContainer();
+        $id = $container->get(HatfieldSessionStore::class)->createSession('', 'Objective');
+        $goals = $container->get(SessionGoalService::class);
+        $this->assertTrue($goals->pause($id));
+        $goals->set($id, 'Objective');
+        $this->assertTrue($goals->isPaused($id));
+        $goals->set($id, 'Replacement');
+        $this->assertTrue($goals->isPaused($id));
+        $goals->set($id, 'Replacement', restart: true);
+        $this->assertFalse($goals->isPaused($id));
+    }
+
     public function testPersistReplaceClearAndFreshReadsDespiteManagedEntity(): void
     {
         $store = self::getContainer()->get(HatfieldSessionStore::class);

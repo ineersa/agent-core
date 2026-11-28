@@ -8,6 +8,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
@@ -133,6 +134,21 @@ final class HistoryTailDiscardServiceTest extends IsolatedKernelTestCase
         $this->assertNull($service->prepareForwardTailDiscard($runId, $state->with(['turnNo' => 99])));
         $this->assertNull($service->prepareForwardTailDiscard($runId, $state->with(['turnNo' => 4])));
         $this->assertSame(3, $store->latestSequenceFor($runId));
+    }
+
+    public function testPassiveGoalReminderAndItsAdvanceDoNotDiscardForwardHistory(): void
+    {
+        $container = self::getContainer();
+        $commands = $container->get(CommandStoreInterface::class);
+        $service = new HistoryTailDiscardService(HistoryEventStoreFactory::create($this->sessionStore()), new NullLogger(), $container->get(ActiveRunContextInterface::class), $container->get(BackgroundCompletionReceiptRepository::class), $commands, $container->get(DeferredToolCompletionRepositoryInterface::class));
+        $payload = ['message' => ['metadata' => ['system_reminder' => true]]];
+        $runId = 'goal-history';
+        $this->assertFalse($service->isContextMutatingMessage(new ApplyCommand($runId, 1, 'goal', 1, 'goal', 'follow_up', $payload)));
+        $commands->enqueue(new PendingCommand($runId, 'follow_up', 'goal', $payload));
+        $advance = new AdvanceRun($runId, 1, 'advance', 1, 'advance');
+        $this->assertFalse($service->isContextMutatingMessage($advance));
+        $commands->enqueue(new PendingCommand($runId, 'follow_up', 'manual', ['message' => ['role' => 'user', 'content' => []]]));
+        $this->assertTrue($service->isContextMutatingMessage($advance));
     }
 
     public function testDetectsMutatingMessages(): void

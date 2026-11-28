@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDis
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
+use Ineersa\CodingAgent\Session\Goal\GoalReminderConsumptionPolicy;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Psr\Log\LoggerInterface;
 
@@ -75,7 +76,7 @@ final readonly class HistoryTailDiscardService implements HistoryTailDiscardInte
                 return false;
             }
             $pending = $this->commands->pending($message->runId());
-            if ([] !== $pending && array_all($pending, static fn ($command): bool => ($command->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO)) {
+            if ([] !== $pending && array_all($pending, static fn ($command): bool => ($command->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO || GoalReminderConsumptionPolicy::isAutomatic($command->kind, $command->payload))) {
                 return false;
             }
         }
@@ -84,7 +85,7 @@ final readonly class HistoryTailDiscardService implements HistoryTailDiscardInte
         }
 
         if ($message instanceof ApplyCommand) {
-            if (($message->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO) {
+            if (($message->payload['provenance'] ?? null) instanceof BackgroundCompletionProvenanceDTO || GoalReminderConsumptionPolicy::isAutomatic($message->kind, $message->payload)) {
                 return false;
             }
 

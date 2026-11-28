@@ -27,7 +27,8 @@ final class SetGoalToolTest extends IsolatedKernelTestCase
         $token = $this->createStub(CancellationTokenInterface::class);
         $token->method('isCancellationRequested')->willReturn(false);
         $result = $context->with(new ToolContext($id, 1, 'goal-call', 'set_goal', $token, 30), static fn () => $tool(new GoalObjectiveDTO('Updated objective')));
-        $this->assertSame(['goal' => 'Updated objective'], $result);
+        $this->assertSame('Updated objective', $result['goal']);
+        $this->assertStringContainsString('ask_human is unavailable', $result['pursuit_instructions']);
         $this->assertSame('Updated objective', self::getContainer()->get(SessionGoalService::class)->get($id));
         $this->expectException(GoalAccessException::class);
         $context->with(new ToolContext('native-child', 1, 'child-call', 'set_goal', $token, 30), static fn () => $tool(new GoalObjectiveDTO('Updated objective')));

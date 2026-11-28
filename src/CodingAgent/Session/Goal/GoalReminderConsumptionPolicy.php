@@ -20,21 +20,25 @@ final readonly class GoalReminderConsumptionPolicy implements CommandConsumption
 
     public function prepare(RunState $state, PendingCommand $command): ?CommandConsumptionDecisionDTO
     {
-        if (CoreCommandKind::FollowUp !== $command->kind) {
-            return null;
-        }
-        $revision = $command->payload['message']['metadata']['goal_revision'] ?? null;
-        if (null === $revision) {
+        $resume = $command->payload['message']['metadata']['goal_resume'] ?? null;
+        $automatic = self::isAutomatic($command->kind, $command->payload);
+        if (!$automatic && (CoreCommandKind::FollowUp !== $command->kind || !\is_string($resume))) {
             return null;
         }
         $goal = $this->sessions->goalState($state->runId);
-        if (null === $goal || null !== $goal['paused_at'] || $revision !== $goal['revision']) {
-            return new CommandConsumptionDecisionDTO('Goal reminder is no longer current.');
+        if (null === $goal || ($automatic ? $goal['paused'] : (!$goal['paused'] || $resume !== $goal['objective']))) {
+            return new CommandConsumptionDecisionDTO('Goal continuation is no longer applicable.');
         }
-        if ([] !== $state->pendingHumanInputRequests || $this->events->hasForwardTail($state->runId, $state->turnNo)) {
+        if ([] !== $state->pendingHumanInputRequests || ($automatic && $this->events->hasForwardTail($state->runId, $state->turnNo))) {
             return new CommandConsumptionDecisionDTO(defer: true);
         }
 
-        return null;
+        return $automatic ? null : new CommandConsumptionDecisionDTO(metadata: ['goal_resume' => $resume]);
+    }
+
+    /** @param array<string, mixed> $payload */
+    public static function isAutomatic(string $kind, array $payload): bool
+    {
+        return CoreCommandKind::FollowUp === $kind && true === ($payload['message']['metadata']['system_reminder'] ?? null);
     }
 }

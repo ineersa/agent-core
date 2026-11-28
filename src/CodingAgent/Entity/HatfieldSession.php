@@ -52,12 +52,8 @@ class HatfieldSession
     #[ORM\Column(type: 'text', nullable: true)]
     public ?string $goal = null;
 
-    #[ORM\Column(name: 'goal_revision', type: 'integer', options: ['default' => 0])]
-    public int $goalRevision = 0;
-
-    /** Zero for a user pause; otherwise the canonical completion sequence. */
-    #[ORM\Column(name: 'goal_paused_at', type: 'integer', nullable: true)]
-    public ?int $goalPausedAt = null;
+    #[ORM\Column(name: 'goal_paused', type: 'boolean', options: ['default' => false])]
+    public bool $goalPaused = false;
 
     /** Future fork tree parent ID; null for root sessions. */
     #[ORM\Column(name: 'parent_id', type: 'string', nullable: true)]

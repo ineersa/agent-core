@@ -10,7 +10,7 @@ use Doctrine\Migrations\AbstractMigration;
 /**
  * Auto-generated Migration: Please modify to your needs!
  */
-final class Version20261128223715 extends AbstractMigration
+final class Version20261128230431 extends AbstractMigration
 {
     public function getDescription(): string
     {
@@ -20,8 +20,7 @@ final class Version20261128223715 extends AbstractMigration
     public function up(Schema $schema): void
     {
         // this up() migration is auto-generated, please modify it to your needs
-        $this->addSql('ALTER TABLE hatfield_session ADD COLUMN goal_revision INTEGER DEFAULT 0 NOT NULL');
-        $this->addSql('ALTER TABLE hatfield_session ADD COLUMN goal_paused_at INTEGER DEFAULT NULL');
+        $this->addSql('ALTER TABLE hatfield_session ADD COLUMN goal_paused BOOLEAN DEFAULT 0 NOT NULL');
     }
 
     public function down(Schema $schema): void

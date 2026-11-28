@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Session\Goal\Exception\GoalAccessException;
 use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\Tui\Command\CommandResult;
+use Ineersa\Tui\Command\DispatchGoalResume;
 use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
@@ -41,11 +42,11 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 return new TranscriptMessage('Session goal paused. Already running work uses the normal interrupt controls. Use /goal resume to continue.', 'system');
             }
             if ('resume' === strtolower($text)) {
-                if (!$this->goals->resume($this->state->sessionId)) {
+                if (null === $goal || !$this->goals->isPaused($this->state->sessionId)) {
                     return new TranscriptMessage(null === $goal ? 'No session goal to resume.' : 'Session goal is not paused.', 'system');
                 }
 
-                return new DispatchRuntime(GoalFollowUpHookSubscriber::FOLLOW_UP.' '.GoalFollowUpHookSubscriber::PURSUIT_RULES);
+                return new DispatchGoalResume($goal);
             }
             if ('edit' === strtolower($text)) {
                 if (null === $goal) {
@@ -68,7 +69,7 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 // SubmitListener promotes the draft and persists this before its normal start().
                 $this->state->pendingGoal = $goal;
             } else {
-                $this->goals->set($this->state->sessionId, $goal);
+                $this->goals->set($this->state->sessionId, $goal, restart: true);
             }
 
             return new DispatchRuntime("Pursue this session goal:\n".$goal."\nVerify the full objective against current evidence before clearing it with clear_goal. A final answer alone does not complete the goal. ".GoalFollowUpHookSubscriber::PURSUIT_RULES);

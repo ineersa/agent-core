@@ -24,13 +24,9 @@ use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDis
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
-use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 
 final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
@@ -93,8 +89,6 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $decision = $mailbox->applyPendingTurnStartCommands($state);
         $this->assertSame([], $decision->state->messages);
         $this->assertSame('agent_command_rejected', $decision->eventSpecs[0]['type']);
-        $this->assertTrue($goals->resume($id));
-        $this->assertSame('agent_command_rejected', $mailbox->applyPendingTurnStartCommands($state)->eventSpecs[0]['type'], 'Resume does not admit a stale reminder.');
     }
 
     public function testThirdReadOnlyAutomaticExchangePausesBeforeFourthReminder(): void
@@ -109,7 +103,11 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $input = RunEvent::forAppend($id, 0, 'run_started', ['payload' => ['messages' => []]]);
         foreach (range(1, 4) as $exchange) {
             $tool = RunEvent::forAppend($id, $exchange, 'tool_execution_start', ['tool_name' => 'get_goal']);
-            $started = 3 === $exchange ? [$input] : [$input, $tool];
+            $started = match ($exchange) {
+                2 => [$input, $tool, RunEvent::forAppend($id, $exchange + 1, 'agent_command_applied', ['kind' => CoreCommandKind::AppendMessage, 'message' => ['role' => 'user', 'content' => [], 'metadata' => ['system_reminder' => true]]]), RunEvent::forAppend($id, $exchange + 1, 'tool_execution_start', ['tool_name' => 'get_goal'])],
+                3 => [$input],
+                default => [$input, $tool],
+            };
             $state = $commit->commit($state, $reducer->replay($state, $started), $started);
             $events = [
                 RunEvent::forAppend($id, $exchange, 'llm_step_completed', ['step_id' => 'answer', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Answer']]]]),
@@ -128,17 +126,8 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $goals = $container->get(SessionGoalService::class);
         $this->assertSame('Objective', $goals->get($id));
         $this->assertTrue($goals->isPaused($id));
-        $end = $container->get(SessionRunEventStore::class)->reverseFor($id)->current();
-        $runtimeEvent = $container->get(RuntimeEventMapper::class)->toRuntimeEvent($end);
-        $this->assertNotNull($runtimeEvent);
-        $projector = new TranscriptProjector($container->get('event_dispatcher'), new TranscriptProjectionState());
-        $projector->accept($runtimeEvent);
-        $this->assertStringContainsString('Use /goal resume to continue.', $projector->blocks()[0]->text);
         $hook = $container->get(GoalFollowUpHookSubscriber::class);
         $this->assertSame([], $hook->prepareAfterTurnCommit($this->context($id, 'agent_end', 'completed'), $state->lastSeq));
-        $this->assertTrue($goals->resume($id));
-        $actions = $hook->prepareAfterTurnCommit($this->context($id, 'agent_end', 'completed'), $state->lastSeq);
-        $this->assertSame(0, $actions[0]->message->payload['message']['metadata']['goal_read_only_streak']);
     }
 
     public function testOtherToolInEarlierStepResetsAStreakOfTwo(): void
@@ -151,7 +140,7 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $events = [
             RunEvent::forAppend($id, 1, 'run_started', ['payload' => ['messages' => []]]),
             RunEvent::forAppend($id, 2, 'agent_command_applied', ['kind' => CoreCommandKind::FollowUp, 'message' => [
-                'role' => 'user', 'content' => [], 'metadata' => ['goal_revision' => 0, 'goal_read_only_streak' => 2],
+                'role' => 'user', 'content' => [], 'metadata' => ['goal_objective' => 'Objective', 'goal_read_only_streak' => 2],
             ]]),
             RunEvent::forAppend($id, 2, 'tool_execution_start', ['tool_name' => 'read']),
             RunEvent::forAppend($id, 3, 'tool_execution_start', ['tool_name' => 'get_goal']),

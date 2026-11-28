@@ -36,6 +36,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
+use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
@@ -187,6 +188,17 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     public function send(string $runId, UserCommand $command): void
     {
         $text = $command->text ?? '';
+
+        $resume = $command->payload['goal_resume'] ?? null;
+        if (UserCommandTypeEnum::FollowUp === $command->type && \is_string($resume)) {
+            $this->runner->followUp($runId, new AgentMessage(
+                role: 'user',
+                content: [['type' => 'text', 'text' => GoalFollowUpHookSubscriber::FOLLOW_UP.' '.GoalFollowUpHookSubscriber::PURSUIT_RULES]],
+                metadata: ['goal_resume' => $resume],
+            ));
+
+            return;
+        }
 
         // answer_human and shell_command carry
         // machine/payload answers, so prompt templates do not expand them.

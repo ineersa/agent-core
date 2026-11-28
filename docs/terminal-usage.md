@@ -130,8 +130,7 @@ counts until its completion is consumed, even if it is a long-running watcher.
 `/goal pause` keeps the objective but stops automatic pursuit. It does not
 interrupt work already admitted; use the normal interrupt control for that.
 Ordinary user messages do not unpause a goal. `/goal resume` explicitly restarts
-pursuit and resets the streak. Queued reminders for an earlier revision are
-rejected before admission.
+pursuit and resets the streak. Automatic reminders are rejected at admission while a goal is paused.
 
 After three consecutive completed automatic goal continuations that use only
 `get_goal` or no tools across the entire exchange, Hatfield pauses the goal, shows

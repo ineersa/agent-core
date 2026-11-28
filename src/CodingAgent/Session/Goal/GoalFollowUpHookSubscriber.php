@@ -44,7 +44,7 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
             if (RunEventTypeEnum::AgentEnd->value !== $event->type || 'completed' !== ($event->payload['reason'] ?? null)) {
                 continue;
             }
-            if (null === ($goal = $this->sessions->goalState($context->runId)) || null !== $goal['paused_at']) {
+            if (null === ($goal = $this->sessions->goalState($context->runId)) || $goal['paused']) {
                 return [];
             }
             // Ending an exchange can mean yielding to delegated work, not being
@@ -56,9 +56,9 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
             // position from the verified predecessor and this batch's offset.
             $sequence = $predecessorSequence + $index + 1;
             $stepId = 'goal-follow-up-'.$sequence;
-            $streak = $this->readOnlyStreak($context, $index, $predecessorSequence, $goal['revision']);
+            $streak = $this->readOnlyStreak($context, $index, $predecessorSequence, $goal['objective']);
             if ($streak >= 3) {
-                return [new DispatchLocalMetadataMessageDTO(new PauseStalledGoalDTO($context->runId, $goal['revision'], $sequence))];
+                return [new DispatchLocalMetadataMessageDTO(new PauseStalledGoalDTO($context->runId, $goal['objective'], $index))];
             }
 
             return [new DispatchCoordinationMessageDTO(new ApplyCommand(
@@ -68,7 +68,7 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
                 payload: ['message' => [
                     'role' => 'user',
                     'content' => [['type' => 'text', 'text' => self::FOLLOW_UP.' '.self::PURSUIT_RULES]],
-                    'metadata' => ['system_reminder' => true, 'goal_revision' => $goal['revision'], 'goal_read_only_streak' => $streak],
+                    'metadata' => ['system_reminder' => true, 'goal_objective' => $goal['objective'], 'goal_read_only_streak' => $streak],
                 ]],
             ))];
         }
@@ -76,7 +76,7 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
         return [];
     }
 
-    private function readOnlyStreak(AfterTurnCommitHookContext $context, int $endIndex, int $predecessor, int $revision): int
+    private function readOnlyStreak(AfterTurnCommitHookContext $context, int $endIndex, int $predecessor, string $objective): int
     {
         $streak = 0;
         $events = function () use ($context, $endIndex, $predecessor): iterable {
@@ -104,8 +104,11 @@ final readonly class GoalFollowUpHookSubscriber implements EssentialAfterTurnHoo
                 continue;
             }
             $metadata = $message['metadata'] ?? [];
+            if (CoreCommandKind::AppendMessage === ($event->payload['kind'] ?? null) && true === ($metadata['system_reminder'] ?? null)) {
+                continue;
+            }
             $previous = $metadata['goal_read_only_streak'] ?? null;
-            if (0 !== $streak || $revision !== ($metadata['goal_revision'] ?? null) || !\is_int($previous) || $previous < 0 || $previous > 2) {
+            if (0 !== $streak || $objective !== ($metadata['goal_objective'] ?? null) || !\is_int($previous) || $previous < 0 || $previous > 2) {
                 return 0;
             }
             $streak = 1 + $previous;

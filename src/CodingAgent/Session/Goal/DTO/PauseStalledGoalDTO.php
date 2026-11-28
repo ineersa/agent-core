@@ -11,10 +11,10 @@ final readonly class PauseStalledGoalDTO
     public function __construct(
         #[Assert\Regex('/^[0-9]+$/')]
         public string $runId,
+        #[Assert\NotBlank]
+        public string $objective,
         #[Assert\PositiveOrZero]
-        public int $revision,
-        #[Assert\Positive]
-        public int $sequence,
+        public int $completionOrdinal,
     ) {
     }
 }
