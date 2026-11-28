@@ -4,12 +4,22 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptPreviewsConfig;
-use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
+use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\Tui\Command\Hotkey\HotkeyRegistry;
 use Ineersa\Tui\Listener\AppHotkeyRegistrar;
 use Ineersa\Tui\Listener\PreviewExpansionInputListener;
@@ -25,7 +35,9 @@ use Ineersa\Tui\Transcript\TranscriptGlyphs;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Tui\Render\Renderer;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 
@@ -221,7 +233,10 @@ final class PreviewExpansionInputListenerTest extends TestCase
     }
 
     #[Test]
-    public function ctrlOExpandsSubagentHandoffMarkdownOnRealInputPath(): void
+    #[TestWith(['subagent', false])]
+    #[TestWith(['agent_resume', false])]
+    #[TestWith(['agent_resume', true])]
+    public function ctrlOExpandsSubagentHandoffMarkdownOnRealInputPath(string $tool, bool $omitted): void
     {
         $displayConfig = new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 2));
         $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
@@ -253,41 +268,56 @@ line6
 line7
 line8
 line9';
-        $state->transcript = [
-            new TranscriptBlock(
-                id: 'tr-subagent',
-                kind: TranscriptBlockKindEnum::ToolResult,
-                runId: 'subagent-handoff-preview',
-                seq: 1,
-                text: '',
-                meta: [
-                    'tool_name' => 'subagent',
-                    'subagent_progress' => SubagentProgressSerializerTestSupport::denormalizer()->denormalize([
-                        'status' => 'completed',
-                        'agent_name' => 'scout',
-                        'artifact_id' => 'agent_done',
-                        'agent_run_id' => 'child-run-1',
-                        'task_summary' => 'task',
-                        'model' => 'deepseek/deepseek-v4-flash',
-                        'reasoning' => 'medium',
-                    ], SubagentProgressSnapshotDTO::class),
-                    'result' => $handoff,
-                ],
-            ),
-        ];
+        $runId = 'subagent-handoff-preview';
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), $serializer));
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $projector->accept(new RuntimeEvent('tool_execution.started', $runId, 1, ['tool_call_id' => 'call', 'tool_name' => $tool]));
+        $projector->accept(new RuntimeEvent('tool_execution.output_delta', $runId, 2, [
+            'tool_call_id' => 'call', 'tool_name' => $tool,
+            'subagent_progress' => [
+                'status' => 'completed', 'agent_name' => 'scout', 'artifact_id' => 'agent_done',
+                'agent_run_id' => 'child-run-1', 'task_summary' => 'task', 'model' => 'test/model', 'reasoning' => 'medium',
+            ],
+        ]));
+        $details = ['artifact_id' => 'agent_done', 'agent_run_id' => 'child-run-1', 'status' => 'completed', 'handoff' => $handoff, 'handoff_omitted' => false];
+        if ($omitted) {
+            $details = SubagentChildRunHandoffRenderer::omitDirectHandoff($details);
+        }
+        $result = new ToolCallResult($runId, 1, 'step', 1, 'key', 'call', 0, [
+            'tool_name' => $tool,
+            'details' => $details,
+            'content' => [['type' => 'text', 'text' => SubagentChildRunHandoffRenderer::encodeDirectResult($details)]],
+        ]);
+        $projector->accept($mapper->toRuntimeEvent(new RunEvent($runId, 3, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result))));
+        $state->replaceTranscript($projector->blocks());
         $harness->screen()->setTranscriptBlocks($state->transcript);
         $harness->screen()->setWorkingVisible(false);
 
-        $collapsed = $harness->plainScreenText();
-        $this->assertStringContainsString('line0', $collapsed);
-        $this->assertStringNotContainsString('line9', $collapsed);
-        $this->assertStringContainsString('Ctrl+O to expand handoff', $collapsed);
+        try {
+            $collapsed = $harness->plainScreenText();
+            $this->assertStringContainsString('scout [completed]', $collapsed);
+            if ($omitted) {
+                $this->assertStringContainsString('agent_retrieve', $collapsed);
+                $harness->sendInput("\x0f");
+                $this->assertStringContainsString('agent_retrieve', $harness->plainScreenText());
+                $this->assertStringNotContainsString('line0', $harness->plainScreenText());
 
-        $harness->sendInput("\x0f");
-
-        $expanded = $harness->plainScreenText();
-        $this->assertStringContainsString('line9', $expanded);
-        $this->assertStringNotContainsString('Ctrl+O to expand handoff', $expanded);
+                return;
+            }
+            $this->assertStringContainsString('line0', $collapsed);
+            $this->assertStringNotContainsString('line9', $collapsed);
+            $this->assertStringContainsString('Ctrl+O to expand handoff', $collapsed);
+            $harness->sendInput("\x0f");
+            $this->assertStringContainsString('line9', $harness->plainScreenText());
+            $harness->sendInput("\x0f");
+            $this->assertStringNotContainsString('line9', $harness->plainScreenText());
+        } finally {
+            $harness->stopInputLoop();
+        }
     }
 
     #[Test]
