@@ -88,8 +88,19 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             // DTO constraint (ValidateToolCallArgumentsListener).
             $context = $this->contextAccessor->current();
 
+            $programmatic = $context?->programmaticOutput() ?? false;
+            $chunks = $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit, $programmatic));
+            if ($programmatic) {
+                $result = '';
+                foreach ($chunks as $chunk) {
+                    $result .= $chunk;
+                }
+
+                return $result;
+            }
+
             return $this->outputCap->capture(
-                $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit)),
+                $chunks,
                 $context?->runId(),
                 $context?->retainOutput() ? fn (callable $write): string => ($this->payloads)()->saveAttachment($context->runId(), $context->attachmentOwnerToolCallId(), $write) : null,
             );
@@ -155,7 +166,7 @@ final class ReadFileTool implements HatfieldToolProviderInterface
      *
      * @return \Generator<string>
      */
-    private function readSelectedContent(string $resolvedPath, ?int $offset, ?int $limit): \Generator
+    private function readSelectedContent(string $resolvedPath, ?int $offset, ?int $limit, bool $programmatic): \Generator
     {
         $handle = @fopen($resolvedPath, 'rb');
         if (false === $handle) {
@@ -164,7 +175,7 @@ final class ReadFileTool implements HatfieldToolProviderInterface
 
         try {
             $start = null !== $offset ? max(0, $offset - 1) : 0;
-            $effectiveLimit = $limit ?? self::DEFAULT_LINE_LIMIT;
+            $effectiveLimit = $limit ?? ($programmatic ? \PHP_INT_MAX : self::DEFAULT_LINE_LIMIT);
             $bytesUntilCheckpoint = 0;
 
             for ($skipped = 0; $skipped < $start; ++$skipped) {
@@ -199,6 +210,10 @@ final class ReadFileTool implements HatfieldToolProviderInterface
                 }
                 yield $pending."\n";
                 ++$selected;
+            }
+
+            if ($programmatic) {
+                return;
             }
 
             $totalLines = $start + $selected;

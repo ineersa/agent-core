@@ -1051,6 +1051,23 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame([], $this->recordsForSession($this->sessionId));
     }
 
+    #[TestWith([0])]
+    #[TestWith([7])]
+    public function testCodeModeBashReturnsFullLogOrIncludesItInTheActualFailure(int $exit): void
+    {
+        $this->createManager();
+        $context = new ToolContext($this->sessionId, 1, 'tc_programmatic_bash', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
+        $command = "printf '%030000d' 0; printf end-of-output; exit {$exit}";
+        $output = str_repeat('0', 30000).'end-of-output';
+        if (0 !== $exit) {
+            $this->expectException(ToolCallException::class);
+            $this->expectExceptionMessage("Command failed with exit code {$exit}.\n\nOutput:\n".$output);
+        }
+
+        $result = $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+        $this->assertSame($output, $result);
+    }
+
     /* ── Helpers ── */
 
     public function testInvalidUtf8OutputCleansUnpersistedNestedSidecars(): void

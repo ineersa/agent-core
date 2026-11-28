@@ -253,13 +253,18 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $toolCallId,
         ?string &$retainedOutputPath,
         bool $scoped,
+        bool $programmatic = false,
     ): string {
         try {
             $result = $this->manager->readLogTailForNativePaths(
                 $logPath,
                 $statusPath,
-                $this->config->logTailChars,
+                $programmatic ? BashLogWriter::LIMIT : $this->config->logTailChars,
             );
+
+            if ($programmatic) {
+                return $result->content;
+            }
 
             if ($result->totalBytes >= BashLogWriter::PREFIX) {
                 $path = $scoped ? $logPath : $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
@@ -348,6 +353,7 @@ final class BashTool implements HatfieldToolProviderInterface
             $toolCallId,
             $retainedOutputPath,
             $scoped,
+            null !== $entity->exitCode && ($this->contextAccessor->current()?->programmaticOutput() ?? false),
         );
         $pid = $entity->pid;
         $exitCode = $entity->exitCode;

@@ -163,7 +163,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, $second->await(), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
+                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -314,12 +314,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('Invalid code-mode call request.', $terminal['result'][0] ?? null);
             $this->assertStringContainsString('broker nested read', $terminal['result'][1]);
             $this->assertStringContainsString('Tool "code_mode" is not supported', $terminal['result'][2]);
-            $nestedPath = $terminal['result'][3]['output_cap']['saved_path'];
+            $this->assertSame(hash('sha256', $nestedBytes), $terminal['result'][3]);
             $container->get(OutputCap::class)->cleanupRun($runId, 'test');
-            $this->assertSame(hash('sha256', $nestedBytes), hash_file('sha256', $nestedPath));
             $attachments = array_column($payloads->attachmentReferences($runId, 'attachment-owner'), 'path');
-            $this->assertContains($nestedPath, $attachments);
-            $this->assertTrue(array_any($attachments, static fn (string $path): bool => $path !== $nestedPath && str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
+            $this->assertTrue(array_any($attachments, static fn (string $path): bool => str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
             $this->assertSame(str_repeat('x', 1100000), $terminal['result'][4]);
             $this->assertStringContainsString('echo: cold worker fixture', json_encode($terminal['result'][5], \JSON_THROW_ON_ERROR));
             $this->assertSame(1_100_000, $terminal['result'][6]);
@@ -334,7 +332,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $payloads, $container->get(DenormalizerInterface::class),
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } return 42;';
+            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); return 42;';
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
             $api->method('tools')->willReturn($invoker);
@@ -352,20 +350,28 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(4, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(5, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
             }
 
+            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])) { throw new LogicException("Missing prior working value"); }'
+                .' try { tool("session_store", ["action" => "load", "key" => "missing"]); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
+                .' tool("session_store", ["action" => "save", "key" => "prior", "value" => 43]); throw new RuntimeException("after committed save");';
             $previousSlot = getenv('HATFIELD_CODE_MODE_REPLY_SLOT');
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=extension_agent');
             try {
                 $standalone = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
-                    $runId, 'sequential-extension', 'code_mode', ['script' => $standaloneScript, 'timeout_seconds' => 5],
+                    $runId, 'sequential-extension', 'code_mode', ['script' => $failingScript, 'timeout_seconds' => 5],
                 )));
-                $consume(3);
-                $this->assertSame('42', trim($standalone->await(new TimeoutCancellation(3))->text));
+                $consume(5);
+                $failure = $standalone->await(new TimeoutCancellation(3));
+                $this->assertTrue($failure->isError);
+                $this->assertStringContainsString('after committed save', $failure->text);
+                $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
+                $this->assertFalse($saved->isError, $saved->text);
+                $this->assertSame('43', trim($saved->text));
             } finally {
                 putenv(false === $previousSlot ? 'HATFIELD_CODE_MODE_REPLY_SLOT' : 'HATFIELD_CODE_MODE_REPLY_SLOT='.$previousSlot);
             }

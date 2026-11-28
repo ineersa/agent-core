@@ -50,6 +50,7 @@ final readonly class CodeModeNestedToolExecutor
             allowsHumanInput: $parentContext?->allowsHumanInput() ?? true,
             retainOutput: $parentContext?->retainOutput() ?? false,
             attachmentOwnerToolCallId: $parentContext?->attachmentOwnerToolCallId(),
+            programmaticOutput: true,
         );
 
         return $this->contextAccessor->with($nestedContext, function () use ($name, $arguments, $toolCallId): mixed {

@@ -20,6 +20,7 @@ bypass approvals or sandbox it.
 | `bash` | Shell commands with local permissions, timeout and cancellation limits. |
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. Unavailable while a session goal is active. |
+| `session_store` | Keep small JSON working values for this conversation and its subagents. |
 | `code_mode` | Opt-in PHP scripts calling tools through `tool(name, arguments)`. |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `get_goal` / `set_goal` / `clear_goal` | Main-only tools to read, replace, or complete/remove the session objective. |
@@ -62,6 +63,20 @@ Foreground Bash uses its configured default when `timeout` is omitted, capped
 by any configured maximum. Once backgrounded, Bash honors an explicit timeout
 from launch. If `timeout` is omitted, the configured maximum applies from launch;
 without a configured maximum there is no background deadline.
+
+## Session working values
+
+`session_store` supports `save` (with `key` and `value`), `load` and `delete`
+(with `key`), `list`, and `clear`. A load returns the value itself, including
+`null`; a missing key is an error on load and harmless on delete. List returns
+keys and sizes, not values. Clear removes all entries for the conversation.
+
+Each value can use up to 262,144 serialized UTF-8 bytes. Keys and serialized
+values together can use up to 1,048,576 bytes. Failed saves preserve the previous
+value; nothing is evicted. The store is shared with subagents and survives
+compaction and resume. Updates take effect immediately, even if the script later
+fails, and are not rewound with history. Deleting the owning session removes its
+store. Use files for large data; storing a path does not keep that file alive.
 
 ## code_mode
 
@@ -106,7 +121,9 @@ return $excerpts;
 ```
 
 `tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Use `json_decode()`,
+Values stay as returned; strings are not implicitly decoded. Nested `read` and
+foreground `bash` return available text without model presentation caps. Explicit
+read ranges and Bash log retention limits still apply; use ranges for large files. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
 throw `RuntimeException`; catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
