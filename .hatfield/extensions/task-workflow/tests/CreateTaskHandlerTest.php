@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
+use HelgeSverre\Toon\Toon;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\GitHubTaskException;
@@ -18,7 +19,7 @@ final class CreateTaskHandlerTest extends TestCase
         $fixture = new TransitionFixture();
         try {
             $result = (new CreateTaskHandler($fixture->store))(['title' => 'Bug', 'body' => "---\nname: Bug report\nabout: Describe a defect\n---\n\n## Root cause\nNot investigated yet.\n\n## QA results\nNot run.\n"], new ToolInvocationContextDTO(runId: 'test'));
-            $decoded = $result;
+            $decoded = Toon::decode($result);
             $this->assertSame('TODO', $decoded['task']['status']);
             $this->assertSame(7, $decoded['task']['number']);
             $this->assertStringNotContainsString('about:', $fixture->taskBody);

@@ -91,9 +91,9 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'handoff']));
 
-        $this->assertSame('agent_done', $out['artifact_id']);
-        $this->assertStringContainsString('Found routing config.', $out['handoff']);
-        $this->assertSame('completed', $out['status']);
+        $this->assertStringContainsString('artifact_id: agent_done', $out);
+        $this->assertStringContainsString('Found routing config.', $out);
+        $this->assertStringContainsString('status: completed', $out);
     }
 
     public function testRetrievesFailedMetadataWithFailureReason(): void
@@ -112,8 +112,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'metadata']));
 
-        $this->assertSame('failed', $out['status']);
-        $this->assertSame('Child attempted unsupported human interaction.', $out['failure_reason']);
+        $this->assertStringContainsString('status: failed', $out);
+        $this->assertStringContainsString('failure_reason: Child attempted unsupported human interaction.', $out);
     }
 
     public function testRetrievesNeedsClarificationMetadataWhenReservedStatusSet(): void
@@ -132,8 +132,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'metadata']));
 
-        $this->assertSame('needs_clarification', $out['status']);
-        $this->assertSame('Reserved future interactive mode note.', $out['needs_clarification']);
+        $this->assertStringContainsString('status: needs_clarification', $out);
+        $this->assertStringContainsString('needs_clarification: Reserved future interactive mode note.', $out);
     }
 
     public function testResolvesByAgentRunIdInCurrentParent(): void
@@ -147,8 +147,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['agent_run_id' => $childRun, 'mode' => 'handoff']));
 
-        $this->assertSame('agent_by_run', $out['artifact_id']);
-        $this->assertStringContainsString('handoff-by-run', $out['handoff']);
+        $this->assertStringContainsString('artifact_id: agent_by_run', $out);
+        $this->assertStringContainsString('handoff-by-run', $out);
     }
 
     public function testRejectsMissingIdentifiers(): void
@@ -269,16 +269,15 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService(eventStore: $observed);
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'events', 'limit' => 5]));
 
-        $this->assertSame(25, $out['event_count']);
-        $this->assertCount(5, $out['events']);
-        $this->assertStringNotContainsString($secret, json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString($secret.'-1', json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringContainsString('tool end: bash', $out['events'][0]['summary']);
-        $this->assertSame(21, $out['events'][0]['seq']);
-        $this->assertSame(25, $out['events'][4]['seq']);
-
+        $this->assertStringContainsString('Showing last 5 of 25 events', $out);
+        $this->assertStringNotContainsString($secret, $out);
+        $this->assertStringNotContainsString($secret.'-1', $out);
+        $this->assertStringContainsString('tool end: bash', $out);
+        $this->assertStringContainsString('- seq=21 ', $out);
+        $this->assertStringContainsString('- seq=25 ', $out);
+        $this->assertStringNotContainsString('- seq=20 ', $out);
         $metadata = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'metadata']));
-        $this->assertSame(25, $metadata['event_count']);
+        $this->assertStringContainsString('- event_count: 25', $metadata);
     }
 
     public function testBoundedHistorySkipsSystemAndOmitsRawText(): void
@@ -306,14 +305,12 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService(eventStore: $eventStore);
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'history', 'limit' => 3]));
 
-        $this->assertCount(3, $out['history']);
-        $this->assertSame('user', $out['history'][0]['role']);
-        $this->assertArrayHasKey('summary', $out['history'][0]);
-        $this->assertStringNotContainsString($secret, json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString($toolSecret, json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString('role=system', json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString('role=user-context', json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString('role=tool', json_encode($out, \JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('Showing last 3 of', $out);
+        $this->assertStringNotContainsString($secret, $out);
+        $this->assertStringNotContainsString($toolSecret, $out);
+        $this->assertStringNotContainsString('role=system', $out);
+        $this->assertStringNotContainsString('role=user-context', $out);
+        $this->assertStringNotContainsString('role=tool', $out);
     }
 
     public function testDebugModeEmitsRelativeArtifactPathsOnly(): void
@@ -329,12 +326,14 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'debug']));
 
-        $this->assertSame('artifacts/agents/'.$artifactId, $out['artifact_dir']);
-        $this->assertSame('artifacts/agents/'.$artifactId.'/metadata.json', $out['metadata_path']);
-        $this->assertArrayNotHasKey('handoff_path', $out);
-        $this->assertSame('artifacts/agents/'.$artifactId.'/events.jsonl', $out['events_path']);
-        $this->assertStringNotContainsString($isolatedRoot, json_encode($out, \JSON_THROW_ON_ERROR));
-        $this->assertStringNotContainsString($isolatedRoot.'/.hatfield/sessions', json_encode($out, \JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('# Subagent artifact debug paths', $out);
+        $this->assertStringContainsString('artifacts/agents/'.$artifactId.'/', $out);
+        $this->assertStringContainsString('- artifact_dir: artifacts/agents/'.$artifactId, $out);
+        $this->assertStringContainsString('- metadata_path: artifacts/agents/'.$artifactId.'/metadata.json', $out);
+        $this->assertStringNotContainsString('handoff_path', $out);
+        $this->assertStringContainsString('- events_path: artifacts/agents/'.$artifactId.'/events.jsonl', $out);
+        $this->assertStringNotContainsString($isolatedRoot, $out);
+        $this->assertStringNotContainsString($isolatedRoot.'/.hatfield/sessions', $out);
     }
 
     public function testRetrievesCancelledHandoffWithPartialContext(): void
@@ -348,9 +347,9 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService();
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'handoff']));
 
-        $this->assertSame('cancelled', $out['status']);
-        $this->assertSame($artifactId, $out['artifact_id']);
-        $this->assertStringContainsString('Partial context', $out['handoff']);
+        $this->assertStringContainsString('status: cancelled', $out);
+        $this->assertStringContainsString('artifact_id: '.$artifactId, $out);
+        $this->assertStringContainsString('Partial context', $out);
     }
 
     public function testRetrievesCancelledMetadata(): void
@@ -368,9 +367,9 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $service = $this->makeService(eventStore: $events);
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'metadata']));
 
-        $this->assertSame('cancelled', $out['status']);
-        $this->assertSame(4, $out['turn_no']);
-        $this->assertSame(2, $out['last_seq']);
+        $this->assertStringContainsString('status: cancelled', $out);
+        $this->assertStringContainsString('turn_no: 4', $out);
+        $this->assertStringContainsString('last_seq: 2', $out);
     }
 
     public function testHandoffHistoryListsAndFetchesByHandoffId(): void
@@ -392,11 +391,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
             $artifactId,
             status: AgentArtifactStatusEnum::Completed,
             summary: 'second done',
-            handoffContent: '# Second archive body',
-        );
-        $this->registry->update(
-            $parent, $artifactId, status: AgentArtifactStatusEnum::Completed,
-            summary: 'third done', handoffContent: '# Latest handoff body',
+            handoffContent: '# Latest handoff body',
         );
 
         $service = $this->makeService();
@@ -404,27 +399,26 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $list = $service->retrieve($parent, $this->args([
             'artifact_id' => $artifactId,
             'mode' => 'handoff_history',
-            'limit' => 2,
         ]));
-        $this->assertCount(2, $list['handoffs']);
-        $this->assertSame(3, $list['handoff_count']);
-        $this->assertSame(['second done', 'third done'], array_column($list['handoffs'], 'summary'));
-        $this->assertSame('completed', $list['handoffs'][0]['status']);
-        $this->assertArrayNotHasKey('handoff', $list);
+        $this->assertStringContainsString('Handoffs (oldest → newest)', $list);
+        $this->assertStringContainsString('id='.$firstId, $list);
+        $this->assertStringContainsString('status=completed', $list);
+        $this->assertStringContainsString('first done', $list);
+        $this->assertStringNotContainsString('# Latest handoff body', $list);
 
         $body = $service->retrieve($parent, $this->args([
             'artifact_id' => $artifactId,
             'mode' => 'handoff_history',
             'handoff_id' => $firstId,
         ]));
-        $this->assertSame($firstId, $body['handoff_id']);
-        $this->assertStringContainsString('# First archive body', $body['handoff']);
+        $this->assertStringContainsString('## Handoff '.$firstId, $body);
+        $this->assertStringContainsString('# First archive body', $body);
 
         $latest = $service->retrieve($parent, $this->args([
             'artifact_id' => $artifactId,
             'mode' => 'handoff',
         ]));
-        $this->assertStringContainsString('# Latest handoff body', $latest['handoff']);
+        $this->assertStringContainsString('# Latest handoff body', $latest);
     }
 
     private function makeService(?EventStoreInterface $eventStore = null): AgentArtifactRetrievalService

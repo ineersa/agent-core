@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\ObservationalMemory\Tool;
 
+use HelgeSverre\Toon\Toon;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
 
 /**
  * Permanent ambient memory_search tool over retained OM memories.
  *
- * Returns native data, including cooperative cancellation and timeout flags.
+ * Returns TOON-encoded structured results. Cooperative cancel/timeout maps stay as
+ * plain arrays so ToolExecutor can preserve cancelled/timed_out control flags.
  */
 final class SearchToolHandler implements OmToolHandlerInterface
 {
@@ -19,10 +21,12 @@ final class SearchToolHandler implements OmToolHandlerInterface
     ) {
     }
 
-    /** @return array<string, mixed> */
-    public function __invoke(array $arguments, ToolInvocationContextDTO $context): array
+    public function __invoke(array $arguments, ToolInvocationContextDTO $context): mixed
     {
-        return $this->result($arguments, $context);
+        $result = $this->result($arguments, $context);
+
+        // Keep cooperative interrupt maps as arrays for ToolExecutor control-flag promotion.
+        return true === ($result['cancelled'] ?? false) || true === ($result['timed_out'] ?? false) ? $result : Toon::encode($result);
     }
 
     public function result(array $arguments, ToolInvocationContextDTO $context): array

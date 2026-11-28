@@ -10,7 +10,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 /**
  * An OM tool handler whose structured result is also available unencoded, so
  * the Claude Code MCP bridge can report `ok: false` / `isError` results as
- * MCP tool errors while presenting the native Hatfield result map as TOON.
+ * MCP tool errors while sending the same TOON text Hatfield receives.
  */
 interface OmToolHandlerInterface extends ContextualExtensionToolHandlerInterface
 {

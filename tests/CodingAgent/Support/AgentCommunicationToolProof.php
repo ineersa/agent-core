@@ -59,10 +59,6 @@ final class AgentCommunicationToolProof
         Assert::assertInstanceOf(CompleteSubmissionDTO::class, $completion);
         Assert::assertInstanceOf(DeliverSubmissionDTO::class, $delivery);
         Assert::assertSame('source_accepted', $completion->completion->details['status']);
-        $body = json_decode($completion->completion->content[0]['text'], true, flags: \JSON_THROW_ON_ERROR);
-        Assert::assertSame($accept->identity, $body['submission_id']);
-        Assert::assertSame('source_accepted', $body['status']);
-        Assert::assertCount(1, $completion->completion->content);
         Assert::assertStringContainsString('does not confirm receiver delivery or attention', $completion->completion->content[0]['text']);
         $bus->dispatch($completion, [new ReceivedStamp('run_control')]);
         Assert::assertSame(DeferredToolCompletionStatusEnum::Completed, $c->get(DeferredToolCompletionRepositoryInterface::class)->status($accept->identity));

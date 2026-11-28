@@ -20,8 +20,6 @@ use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
-use Symfony\Component\Serializer\Encoder\JsonEncode;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\ExceptionInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
@@ -104,15 +102,10 @@ final readonly class SubmissionRunHandler implements RunMessageHandler
 
     private function completion(SubmissionReceiptDTO $receipt): CompleteSubmissionDTO
     {
-        $details = [
+        return new CompleteSubmissionDTO($receipt->sourceRunId, new CompleteDeferredToolCall($receipt->identity, [['type' => 'text', 'text' => 'Submission persisted at source. This does not confirm receiver delivery or attention.']], [
             'submission_id' => $receipt->identity,
             'status' => 'source_accepted',
-        ];
-        $text = (new JsonEncode())->encode($details + [
-            'message' => 'Submission persisted at source. This does not confirm receiver delivery or attention.',
-        ], JsonEncoder::FORMAT);
-
-        return new CompleteSubmissionDTO($receipt->sourceRunId, new CompleteDeferredToolCall($receipt->identity, [['type' => 'text', 'text' => $text]], $details));
+        ]));
     }
 
     private function refuse(string $runId, string $identity, string $reason): HandlerResult

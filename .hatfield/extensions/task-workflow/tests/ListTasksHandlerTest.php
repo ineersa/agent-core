@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
+use HelgeSverre\Toon\Toon;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tool\ListTasksHandler;
@@ -20,7 +21,7 @@ final class ListTasksHandlerTest extends TestCase
             $fixture->states->initialize('acme/project', 99, 'https://github.com/acme/project/issues/99', '', '');
             $fixture->states->beginCleanup('acme/project', 99, 'cancel');
             $result = (new ListTasksHandler($fixture->store, $fixture->states, $fixture->settings))(['status' => 'CODE-REVIEW'], new ToolInvocationContextDTO(runId: 'test'));
-            $decoded = $result;
+            $decoded = Toon::decode($result);
             $this->assertArrayNotHasKey('message', $decoded);
             $this->assertSame('CODE-REVIEW', $decoded['tasks'][0]['status']);
             $this->assertSame('closed', $decoded['tasks'][0]['state']);

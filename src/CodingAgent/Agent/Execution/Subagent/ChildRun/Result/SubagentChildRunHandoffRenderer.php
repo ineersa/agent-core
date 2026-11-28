@@ -6,8 +6,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result;
 
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Session\History\RunPresentationDTO;
-use Symfony\Component\Serializer\Encoder\JsonEncode;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 use function Symfony\Component\String\u;
 
@@ -16,8 +14,6 @@ use function Symfony\Component\String\u;
  */
 final class SubagentChildRunHandoffRenderer
 {
-    private const string OMISSION_NOTICE = 'Response exceeds 50,000 characters. Inline handoff omitted.';
-
     public function buildHandoffMarkdown(
         AgentArtifactStatusEnum $status,
         ?string $summary,
@@ -112,32 +108,14 @@ TXT;
 
     public function formatCompletedResult(string $displayName, string $artifactId, string $finalMessages): string
     {
-        return $this->limitInlineHandoff($this->completedResultText($displayName, $artifactId, $finalMessages), $artifactId, 'completed');
-    }
+        $text = \sprintf(
+            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
+            $displayName,
+            $artifactId,
+            $finalMessages,
+        );
 
-    /** @param array<string, mixed> $result */
-    public static function encodeDirectResult(array $result): string
-    {
-        return (new JsonEncode())->encode($result, JsonEncoder::FORMAT, ['json_encode_options' => \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES]);
-    }
-
-    /**
-     * @param array<string, mixed> $result
-     *
-     * @return array<string, mixed>
-     */
-    public static function omitDirectHandoff(array $result): array
-    {
-        $result['handoff'] = null;
-        $result['handoff_omitted'] = true;
-        $result['message'] = 'Inline handoff omitted. Use agent_retrieve with artifact_id for the full result.';
-
-        return $result;
-    }
-
-    public function isOmissionNotice(string $presentation, string $artifactId): bool
-    {
-        return \in_array($presentation, array_map(fn (string $status): string => $this->omissionNotice($artifactId, $status), ['completed', 'failed', 'timed out']), true);
+        return $this->limitInlineHandoff($text, $artifactId, 'completed');
     }
 
     public function formatFailedResult(string $displayName, string $artifactId, string $errorMsg): string
@@ -156,37 +134,17 @@ TXT;
         return $this->limitInlineHandoff($text, $artifactId, 'timed out');
     }
 
-    private function completedResultText(string $displayName, string $artifactId, string $finalMessages): string
-    {
-        return \sprintf(
-            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
-            $displayName,
-            $artifactId,
-            $finalMessages,
-        );
-    }
-
     private function limitInlineHandoff(string $text, string $artifactId, string $status): string
     {
-        if ($this->canInline($text)) {
+        if (u($text)->length() <= 50000) {
             return $text;
         }
 
-        return $this->omissionNotice($artifactId, $status);
-    }
-
-    private function omissionNotice(string $artifactId, string $status): string
-    {
         return \sprintf(
-            'Subagent %s. '.self::OMISSION_NOTICE."\nArtifact: %s\nUse agent_retrieve with this artifact_id to inspect the handoff.",
+            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\nArtifact: %s\nUse agent_retrieve with this artifact_id to inspect the handoff.",
             $status,
             $artifactId,
         );
-    }
-
-    private function canInline(string $text): bool
-    {
-        return u($text)->length() <= 50000;
     }
 
     private function buildCancelledHandoffMarkdown(

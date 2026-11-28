@@ -51,7 +51,6 @@ final readonly class SubagentResultRenderer
         $toolName = $block->meta['tool_name'] ?? null;
 
         return ChildLaunchToolName::SUBAGENT === $toolName
-            || isset($block->meta['subagent_result'])
             || isset($block->meta['subagent_progress'])
             || isset($block->meta['subagent_final']);
     }
@@ -82,7 +81,7 @@ final readonly class SubagentResultRenderer
     ): AbstractWidget {
         $resultColor = $this->resultColor($block);
         $isError = ThemeColorEnum::Error === $resultColor;
-        $handoffMarkdown = $isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText, isset($block->meta['subagent_result']));
+        $handoffMarkdown = $isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText);
         $expandHandoffHint = ('' !== $handoffMarkdown && $this->handoffNeedsExpandHint($handoffMarkdown))
             ? 'Ctrl+O to expand handoff'
             : null;
@@ -175,13 +174,13 @@ final readonly class SubagentResultRenderer
         return \count($lines) > $this->displayConfig->previews->toolResultLines;
     }
 
-    private function resolveHandoffMarkdown(SubagentProgressSnapshotDTO $progress, string $resultText, bool $structured): string
+    private function resolveHandoffMarkdown(SubagentProgressSnapshotDTO $progress, string $resultText): string
     {
         if (true !== RunStatus::tryFrom($progress->status)?->isTerminal()) {
             return '';
         }
 
-        if (!$structured && $this->isRedundantHandoff($progress, $resultText)) {
+        if ('' === trim($resultText) || $this->isRedundantHandoff($progress, $resultText)) {
             return '';
         }
 
@@ -190,17 +189,6 @@ final readonly class SubagentResultRenderer
 
     private function resolveResultText(TranscriptBlock $block): string
     {
-        $structured = $block->meta['subagent_result'] ?? null;
-        if (\is_array($structured)) {
-            if (false === ($structured['handoff_omitted'] ?? null) && \is_string($structured['handoff'] ?? null)) {
-                return $structured['handoff'];
-            }
-            $message = \is_string($structured['message'] ?? null) ? $structured['message'] : '';
-            $diagnostic = $structured['diagnostic'] ?? null;
-
-            return \is_string($diagnostic) ? $message."\n".$diagnostic : $message;
-        }
-
         $result = $block->meta['result'] ?? null;
 
         return \is_string($result) && '' !== $result ? $result : $block->text;

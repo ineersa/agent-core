@@ -54,7 +54,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         $to = TaskStatusEnum::fromMixed($input->to);
         $task = $this->store->read($input->task, $control);
         $lock = $this->states->lock($this->settings->repository, $task->number);
-        $transition = function () use ($task, $to, $input, $control): array {
+        $transition = function () use ($task, $to, $input, $control): string {
             // A local lock is cooperative, not a distributed GitHub lock. Always read
             // again under it and detect conflicting remote writes before publication.
             $current = $this->store->read($task->number, $control);
@@ -110,15 +110,11 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
             $control->timeoutSeconds,
         );
 
-        return $result;
+        return \is_array($result) ? ToolResult::structured($result) : $result;
     }
 
-    /**
-     * @param array<string,mixed>|null $state
-     *
-     * @return array<string, mixed>
-     */
-    private function start(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
+    /** @param array<string,mixed>|null $state */
+    private function start(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): string
     {
         $pr = $this->resolvePr($task, $state, $input, $control);
         if (null !== $pr && ('MERGED' === $pr->state || null !== $pr->mergedAt)) {
@@ -192,12 +188,8 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return ToolResult::text('Workspace ready; Workflow IN-PROGRESS.', ['task' => $published, 'branch' => $binding->branch, 'worktree' => $binding->worktree, 'setup' => 'passed']);
     }
 
-    /**
-     * @param array<string,mixed>|null $state
-     *
-     * @return array<string, mixed>
-     */
-    private function review(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): array
+    /** @param array<string,mixed>|null $state */
+    private function review(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, InvocationControl $control): string
     {
         if (null === $state || true !== ($state['setup_complete'] ?? false)) {
             throw new TaskTransitionException('No complete owned workspace on this machine. Resume IN-PROGRESS first.');
@@ -247,12 +239,8 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return ToolResult::text('Validation passed; PR ready for review.', ['task' => $published, 'pr' => $pr->url, 'validated_sha' => $sha, 'validation' => ['exit_code' => 0, 'outcome' => 'passed']]);
     }
 
-    /**
-     * @param array<string,mixed>|null $state
-     *
-     * @return array<string, mixed>
-     */
-    private function finish(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, TaskStatusEnum $to, InvocationControl $control): array
+    /** @param array<string,mixed>|null $state */
+    private function finish(GitHubTaskDTO $task, ?array $state, TaskInputDTO $input, TaskStatusEnum $to, InvocationControl $control): string
     {
         $done = TaskStatusEnum::DONE === $to;
         $reason = $done ? HookReasonEnum::Done : HookReasonEnum::Cancel;
@@ -448,12 +436,8 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         return 0 === $result->exitCode && !$result->timedOut && !$result->cancelled;
     }
 
-    /**
-     * @param array<string,mixed> $state
-     *
-     * @return array<string, mixed>
-     */
-    private function hookFailure(string $name, GitHubTaskDTO $task, array $state, ExecResultDTO $result): array
+    /** @param array<string,mixed> $state */
+    private function hookFailure(string $name, GitHubTaskDTO $task, array $state, ExecResultDTO $result): string
     {
         return ToolResult::text($name.' hook did not succeed. Workflow unchanged; preserve/repair resources and retry the same transition.', [
             'task' => $task, 'pending' => true, 'worktree' => $state['worktree'], 'hook' => $name,

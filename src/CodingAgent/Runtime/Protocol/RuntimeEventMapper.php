@@ -13,8 +13,6 @@ use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
@@ -357,17 +355,6 @@ final class RuntimeEventMapper
 
         if (true === ($typedResult->result['details']['backgrounded'] ?? false)) {
             $payload['backgrounded'] = true;
-        } else {
-            $details = $typedResult->result['details'] ?? null;
-            if (\in_array($typedResult->result['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)
-                && \is_array($details) && \is_bool($details['handoff_omitted'] ?? null)) {
-                $payload['subagent_result'] = [
-                    'handoff' => \is_string($details['handoff'] ?? null) ? $details['handoff'] : null,
-                    'handoff_omitted' => $details['handoff_omitted'],
-                    'message' => \is_string($details['message'] ?? null) ? $details['message'] : null,
-                    'diagnostic' => \is_string($details['diagnostic'] ?? null) ? $details['diagnostic'] : null,
-                ];
-            }
         }
 
         if (isset($p['duration_ms']) && \is_int($p['duration_ms'])) {

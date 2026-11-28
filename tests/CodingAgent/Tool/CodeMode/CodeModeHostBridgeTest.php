@@ -25,12 +25,9 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
-use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
@@ -63,20 +60,12 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
-use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationRequestDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
-use Ineersa\HatfieldExt\ObservationalMemory\Runtime\OmSettings;
-use Ineersa\HatfieldExt\ObservationalMemory\Tool\OmToolRegistrationFactory;
-use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
-use Ineersa\HatfieldExt\TaskWorkflow\Tool\ReadTaskHandler;
 use Ineersa\SqliteQueue\Client;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\NullLogger;
@@ -91,8 +80,6 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\HttpClient\MockHttpClient;
-use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -138,7 +125,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $runId = $this->prepareTopLevelRegistration('broker-launch');
         $owner = $container->get(CodeModeProcessOwner::class);
         $client = null;
-        $tasks = new TransitionFixture();
         try {
             $supervisor->start($paths);
             $_SERVER[$endpoint] = $paths->endpointPath;
@@ -152,16 +138,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             ]));
             $registry = $container->get(ToolRegistry::class);
             $this->assertNotContains('fixture_echo', $registry->activeToolNames());
-            $bridge = $container->get(ExtensionToolRegistryBridge::class);
-            $bridge->registerTool(new ToolRegistrationDTO(
-                name: 'read_task', description: 'Read offline GitHub task fixture.',
-                parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
-                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings),
-            ));
-            $memory = $this->offlineMemory($tasks->workspace->root);
-            $bridge->registerTool(OmToolRegistrationFactory::search($memory));
-            $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
-            $container->get(AgentArtifactRegistry::class)->create($runId, 'nested-artifact', 'nested-child', 'scout', AgentArtifactKindEnum::Subagent);
             $client = Client::connect($paths->endpointPath);
             $accessor = $container->get(StackToolExecutionContextAccessor::class);
             $context = new ToolContext($runId, 1, 'broker-launch', 'code_mode', new NullCancellationToken(), 5, 0, null, stepId: 'code-mode-bridge-test-step', retainOutput: true, attachmentOwnerToolCallId: 'attachment-owner');
@@ -179,14 +155,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $script = 'try { $mcp = tool("fixture_echo", ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
                 .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
                 .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
-                .' foreach (["subagent", "agent_resume", "agent_steer", "notify_parent", "fork", "agent_cancel"] as $blocked) { try { tool($blocked); throw new LogicException("Nested tool was accepted: ".$blocked); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } } }'
-                .' $retrieved = tool("agent_retrieve", ["artifact_id" => "nested-artifact", "mode" => "debug"]);'
-                .' try { tool("agent_retrieve", ["artifact_id" => "missing-artifact"]); } catch (RuntimeException $error) { $retrieveError = $error->getMessage(); }'
-                .' $task = tool("read_task", ["task" => "7"]);'
-                .' try { tool("read_task", ["task" => "7", "artifact" => "https://github.com/acme/project/issues/8#issuecomment-2"]); } catch (RuntimeException $error) { $taskError = $error->getMessage(); }'
-                .' $matches = tool("memory_search", ["query" => "retained"]);'
-                .' $recalled = tool("recall", ["id" => $matches["matches"][0]["id"]]);'
-                .' $invalidMemory = tool("memory_search", ["query" => " "]);'
+                .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
                 .' try { tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
                 .' $first = \Amp\async(static fn () => tool("read", ["path" => '.var_export($fixture, true).']));'
                 .' $second = \Amp\async(static function () {'
@@ -194,7 +163,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, $second->await(), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null, $retrieveError ?? null, $retrieved["artifact_dir"], $task["task"]["body"], $taskError ?? null, $recalled["content"], $invalidMemory["error"]];';
+                .' return [$refusal ?? null, $first->await(), $recursion ?? null, $second->await(), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -238,8 +207,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [, $mcpRequest, $invalidRequest, , , $retrieveRequest, , , , , , , $outerRequest] = $consume(13);
-            $this->assertSame('agent_retrieve', $retrieveRequest->name);
+            [, $mcpRequest, $invalidRequest, , , $outerRequest] = $consume(6);
             $this->assertSame('fixture_echo', $mcpRequest->name);
             $this->assertSame(['text' => 'cold worker fixture'], $mcpRequest->arguments);
             $this->assertSame('read', $invalidRequest->name);
@@ -356,13 +324,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('echo: cold worker fixture', json_encode($terminal['result'][5], \JSON_THROW_ON_ERROR));
             $this->assertSame(1_100_000, $terminal['result'][6]);
             $this->assertStringContainsString('does not match the declared output schema', $terminal['result'][7]);
-            $this->assertStringContainsString('Unknown artifact_id', $terminal['result'][8]);
-            $this->assertSame('artifacts/agents/nested-artifact', $terminal['result'][9]);
-            $this->assertSame('Specification', $terminal['result'][10]);
-            $this->assertIsString($terminal['result'][11]);
-            $this->assertStringContainsString('canonical issue artifact URL', $terminal['result'][11]);
-            $this->assertSame('Retained memory', $terminal['result'][12]);
-            $this->assertSame('invalid_query', $terminal['result'][13]);
             $this->assertSame([$outcome->deferredId], $owner->controllerInvocationIds($runId));
 
             $invoker = new ExtensionToolInvoker(
@@ -373,10 +334,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $payloads, $container->get(DenormalizerInterface::class),
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
-            $direct = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'direct-task', 'read_task', ['task' => '7']));
-            $this->assertFalse($direct->isError);
-            $this->assertCount(1, $direct->content);
-            $this->assertSame('Specification', json_decode($direct->text, true, flags: \JSON_THROW_ON_ERROR)['task']['body']);
             $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } return 42;';
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
@@ -532,7 +489,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 putenv(false === $previousSlot ? 'HATFIELD_CODE_MODE_REPLY_SLOT' : 'HATFIELD_CODE_MODE_REPLY_SLOT='.$previousSlot);
             }
         } finally {
-            $tasks->workspace->close();
             if (null === $previous) {
                 unset($_SERVER[$endpoint]);
             } else {
@@ -562,40 +518,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         (new Filesystem())->dumpFile($directory.'/mcp.json', json_encode(['mcpServers' => [
             'fixture' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../../Mcp/Fixtures/stdio-echo-server.php']],
         ]], \JSON_THROW_ON_ERROR));
-    }
-
-    private function offlineMemory(string $root): OmQueryService
-    {
-        $exec = $this->createStub(ExecInterface::class);
-        $exec->method('exec')->willReturn(new ExecResultDTO($root.'/.git'."\n".$root.'/.git', '', 0));
-        $id = str_repeat('a', 12);
-        $http = new MockHttpClient(static function (string $method, string $url, array $options) use ($id): MockResponse {
-            if ('DELETE' === $method) {
-                return new MockResponse('', ['http_code' => 204]);
-            }
-            $body = $options['body'];
-            $request = json_decode(\is_resource($body) ? stream_get_contents($body) : $body, true, flags: \JSON_THROW_ON_ERROR);
-            if (!isset($request['id'])) {
-                return new MockResponse('', ['http_code' => 202]);
-            }
-            $reply = ['jsonrpc' => '2.0', 'id' => $request['id']];
-            if ('server/discover' === $request['method']) {
-                $reply['error'] = ['code' => -32601, 'message' => 'Method not found'];
-            } elseif ('initialize' === $request['method']) {
-                $reply['result'] = ['protocolVersion' => $request['params']['protocolVersion'], 'serverInfo' => ['name' => 'test-librarian', 'version' => '1.0'], 'capabilities' => ['tools' => new \stdClass()]];
-            } else {
-                $value = match ($request['params']['name']) {
-                    'ensure_project' => ['ok' => true],
-                    'memory_search' => ['ok' => true, 'matches' => [['id' => $id]]],
-                    'recall' => ['ok' => true, 'content' => 'Retained memory'],
-                };
-                $reply['result'] = ['content' => [], 'structuredContent' => $value, 'isError' => false];
-            }
-
-            return new MockResponse(json_encode($reply, \JSON_THROW_ON_ERROR), ['response_headers' => ['Content-Type: application/json', 'Mcp-Session-Id: test-session']]);
-        });
-
-        return new OmQueryService($exec, $root, static fn (string $runId): bool => false, OmSettings::fromArray(['librarian' => ['url' => 'http://librarian.test/_mcp']]), librarianHttpClient: $http);
     }
 
     private function prepareTopLevelRegistration(string $toolCallId): string

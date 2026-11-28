@@ -30,12 +30,11 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
     ) {
     }
 
-    /** @return array<string, mixed> */
     public function __invoke(
         #[MapToolArguments]
         AgentRetrieveArgumentsDTO $arguments,
-    ): array {
-        return $this->toolRuntime->run(function () use ($arguments): array {
+    ): string {
+        return $this->toolRuntime->run(function () use ($arguments): string {
             $context = $this->contextAccessor->current();
             if (null === $context) {
                 throw new ToolCallException('The agent_retrieve tool requires an active parent run context.', retryable: false);
