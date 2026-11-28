@@ -283,12 +283,6 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
         Assert::assertSame('agent_command_rejected', $boundary->eventSpecs[0]['type']);
     }
 
-    public static function parentCompletionBoundaries(): iterable
-    {
-        yield 'before recipient admission' => [true];
-        yield 'after queueing, before consumption' => [false];
-    }
-
     private static function attributedOrigin(bool $notice = false): array
     {
         return ['retire_on_owner_cancel' => true, 'message_attribution' => [
