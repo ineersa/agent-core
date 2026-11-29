@@ -120,7 +120,7 @@ final class SessionActivityHookSubscriberTest extends IsolatedKernelTestCase
         $id = $this->sessions->createSession('Conversation');
         $before = $this->sessions->listSessions();
         $subscriber = self::getContainer()->get(SessionActivityHookSubscriber::class);
-        foreach (['agent_communication' => [], 'background_completion' => [], 'agent_task' => [], 'system_reminder' => true] as $key => $value) {
+        foreach (['agent_communication' => [], 'background_completion' => [], 'agent_task' => [], 'extension_message' => ['source' => 'hatfield-360'], 'system_reminder' => true] as $key => $value) {
             foreach (['follow_up', 'steer', 'append_message'] as $kind) {
                 $this->clock->modify('+1 minute');
                 $subscriber->handleAfterTurnCommit($this->context($id, [new AfterTurnCommitEventSummary(1, 'agent_command_queued', [

@@ -45,6 +45,10 @@ final class AutomaticMessageWidgetTest extends TestCase
             'guidance' => [['agent_communication' => ['tool_name' => 'agent_steer', 'source_run_id' => 'parent', 'lifecycle_id' => 'guidance-activity']], 'Parent guidance', TranscriptBlockKindEnum::System],
             'task' => [['agent_task' => ['artifact_id' => 'artifact']], 'Agent task', TranscriptBlockKindEnum::UserMessage],
             'reminder' => [['system_reminder' => true], 'System reminder', TranscriptBlockKindEnum::System],
+            // The extension label is shown on one sanitized line.
+            'extension' => [['extension_message' => ['source' => 'hatfield-360', 'label' => "Mail\nfrom\x1b heron", 'details' => ['message_id' => 'm1']]], 'Mail from heron', TranscriptBlockKindEnum::UserMessage],
+            // A preview replaces the extension's attribution line in the collapsed row.
+            'extension-preview' => [['extension_message' => ['source' => 'hatfield-360', 'label' => 'Agent mail', 'details' => [], 'preview' => 'Summary']], 'Agent mail', TranscriptBlockKindEnum::UserMessage],
         ];
         foreach ([40, 80] as $columns) {
             foreach ($sources as $name => [$metadata, $label, $kind]) {
@@ -52,6 +56,7 @@ final class AutomaticMessageWidgetTest extends TestCase
                     'notice' => "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'guidance' => "Agent message from parent task owner (guidance) run parent, activity guidance-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'code' => "Background code_mode result (run_id: source, tool_call_id: call, invocation: invocation).\n\n",
+                    'extension-preview' => "Message from heron, an external agent open in Hatfield 360.\n\n",
                     default => '',
                 };
                 yield $name.'-'.$columns => [$columns, $metadata, $label, $kind, $preamble];
@@ -120,7 +125,8 @@ final class AutomaticMessageWidgetTest extends TestCase
     public function testMismatchedPreambleKeepsOriginalFirstLine(): void
     {
         foreach (self::automaticSources() as [$columns, $metadata, $label, $kind, $preamble]) {
-            if ('' === $preamble) {
+            // An extension preview is not derived from a preamble.
+            if ('' === $preamble || isset($metadata['extension_message'])) {
                 continue;
             }
             if (isset($metadata['agent_communication'])) {
@@ -170,12 +176,12 @@ final class AutomaticMessageWidgetTest extends TestCase
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
         $state = new TuiSessionState('run');
-        foreach ([['human', 'Real human steering', []], ['automatic', 'Hidden automatic handoff', ['background_completion' => ['kind' => 'subagent', 'identity' => 'automatic']]]] as $index => [$identity, $text, $metadata]) {
+        foreach ([['human', 'Real human steering', []], ['automatic', 'Hidden automatic handoff', ['background_completion' => ['kind' => 'subagent', 'identity' => 'automatic']]], ['extension', 'Hidden extension mail', ['extension_message' => ['source' => 'hatfield-360', 'label' => 'Agent mail from heron', 'details' => []]]]] as $index => [$identity, $text, $metadata]) {
             $event = $mapper->toRuntimeEvent(new RunEvent('run', $index + 1, 1, 'agent_command_queued', [
                 'kind' => 'steer', 'idempotency_key' => $identity,
                 'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => $text]], 'metadata' => $metadata],
             ]));
-            if ('automatic' === $identity) {
+            if ('human' !== $identity) {
                 $this->assertNull($event);
             } else {
                 $this->assertNotNull($event);
@@ -188,6 +194,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $plain = $harness->plainScreenText();
         $this->assertStringContainsString('Real human steering', $plain);
         $this->assertStringNotContainsString('Hidden automatic handoff', $plain);
+        $this->assertStringNotContainsString('Hidden extension mail', $plain);
         $this->assertSame(['human' => 'Real human steering'], $state->queuedUserMessages);
     }
 }

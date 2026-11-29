@@ -8,6 +8,8 @@ use Amp\DeferredFuture;
 use Amp\Socket\ServerSocket;
 use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
+use Ineersa\AgentCore\Tests\Support\NullRunOperationalStatusReader;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ExtensionsConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -17,6 +19,7 @@ use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
+use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum as Event;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -40,6 +43,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Validator\Validation;
 
 use function Amp\async;
 use function Amp\Socket\listen;
@@ -69,7 +73,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $dispatcher = new EventDispatcher();
             $events = new ExtensionSessionEventPublisher($dispatcher, $logger);
             $store = self::getContainer()->get(HatfieldSessionStore::class);
-            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger);
+            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger, Validation::createValidator(), new NullRunOperationalStatusReader(), new InMemoryEventStore(), $this->createStub(AgentSessionClient::class));
             $api = $this->createStub(ExtensionApiInterface::class);
             $api->method('session')->willReturn($session);
             $manager = new ExtensionManager(

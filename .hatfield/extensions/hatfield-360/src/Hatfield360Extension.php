@@ -37,6 +37,7 @@ use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\NullLogger;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -55,6 +56,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     // /reload replaces the extension instance, not the explicit launch.
     private static int $sequence = 0;
     private ?StatusClient $client = null;
+    private ?MailTools $mail = null;
     private bool $canBootstrap = false;
     private ?SessionContextInterface $session = null;
     private string $sessionId = '';
@@ -132,6 +134,8 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function register(ExtensionApiInterface $api): void
     {
+        $this->mail = new MailTools($api, $this->logger ?? new NullLogger());
+        $this->mail->register();
         $api->registerCommand(new CommandDefinitionDTO('h360-notify', description: 'Send an additional Hatfield 360 notification', usage: '/h360-notify <title> | <body>', acceptsArguments: true), $this);
         $this->session = $api->session();
         $this->client = StatusClient::fromEnvironment();
@@ -175,6 +179,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onSessionSelected(SessionSelectedEvent $event): void
     {
+        $this->mail?->onSessionSelected();
         if ($this->closing || (null === $this->client && !$this->canBootstrap)) {
             return;
         }
@@ -236,6 +241,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onTurnStarted(TurnStartedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         // Internal model/tool steps stay in the same logical response.
         if (!$this->observes($event->sessionId) || 'working' === ($this->turn['status'] ?? null)) {
             return;
@@ -255,16 +261,19 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onTurnCompleted(TurnCompletedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'completed');
     }
 
     public function onTurnFailed(TurnFailedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'failed');
     }
 
     public function onTurnCancelled(TurnCancelledEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'cancelled');
     }
 

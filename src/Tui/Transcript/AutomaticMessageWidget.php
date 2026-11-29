@@ -41,6 +41,8 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $this->label = match (true) {
             \is_array($agent) => AgentSteerTool::NAME === ($agent['tool_name'] ?? null) ? 'Parent guidance' : 'Agent notice',
             \is_array($producer['agent_task'] ?? null) => 'Agent task',
+            // Extension-supplied: one sanitized line, like the summary.
+            \is_string($producer['extension_message']['label'] ?? null) => str_replace(["\n", "\t"], ' ', StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($producer['extension_message']['label']))),
             true === ($producer['system_reminder'] ?? null) => 'System reminder',
             default => match ($completion['kind'] ?? 'completion') {
                 'bash' => 'Bash completion',
@@ -88,6 +90,9 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
     /** @param array<string, mixed> $producer */
     private function summaryBody(string $text, array $producer): string
     {
+        if (\is_string($producer['extension_message']['preview'] ?? null)) {
+            return $producer['extension_message']['preview'];
+        }
         $agent = $producer['agent_communication'] ?? null;
         $completion = $producer['background_completion'] ?? null;
         $prefix = '';

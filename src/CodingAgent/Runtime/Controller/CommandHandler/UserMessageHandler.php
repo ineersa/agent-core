@@ -59,9 +59,11 @@ final readonly class UserMessageHandler
             default => UserCommandTypeEnum::Message,
         };
 
+        $metadata = $command->payload['metadata'] ?? null;
         $this->client->send($runId, new UserCommand(
             type: $commandType,
             text: (string) ($command->payload['text'] ?? ''),
+            payload: \is_array($metadata) ? ['metadata' => $metadata] : [],
         ));
 
         // Events are NOT iterated here — they arrive through the controller's

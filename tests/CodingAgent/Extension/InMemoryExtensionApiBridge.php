@@ -21,6 +21,7 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
@@ -44,6 +45,9 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
  */
 final class InMemoryExtensionApiBridge implements ExtensionApiInterface
 {
+    /** Receives session()->sendMessage(); unset means no selected session. */
+    public ?\Closure $sessionMessageSink = null;
+
     private string $cwd;
 
     /**
@@ -238,7 +242,11 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
     public function session(): SessionContextInterface
     {
         // Registration-only processes have no selected session.
-        return new class implements SessionContextInterface {
+        return new class($this->sessionMessageSink) implements SessionContextInterface {
+            public function __construct(private readonly ?\Closure $sink)
+            {
+            }
+
             public function getSessionId(): string
             {
                 return '';
@@ -252,6 +260,14 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
             public function getBackgroundSnapshot(): BackgroundSnapshotDTO
             {
                 return new BackgroundSnapshotDTO('', null, null);
+            }
+
+            public function sendMessage(SessionMessageDTO $message): void
+            {
+                if (null === $this->sink) {
+                    throw new \LogicException('No session is selected.');
+                }
+                ($this->sink)($message);
             }
         };
     }

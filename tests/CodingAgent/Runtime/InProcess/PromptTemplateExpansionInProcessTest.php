@@ -10,7 +10,10 @@ use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
+use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\UserMessageHandler;
+use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 
@@ -75,6 +78,29 @@ final class PromptTemplateExpansionInProcessTest extends PerMethodIsolatedKernel
 
         $this->assertCount(1, $this->spyRunner->followUpMessages);
         $this->assertSame('Follow-up: qux', $this->msgText($this->spyRunner->followUpMessages[0]));
+    }
+
+    public function testAutomaticFollowUpKeepsProvenanceAndIsNotExpanded(): void
+    {
+        $this->writeTemplate('review', 'expanded:$@');
+        $metadata = ['extension_message' => ['source' => 'hatfield-360', 'label' => 'Agent mail from heron', 'details' => []]];
+
+        $this->client()->send('run-1', new UserCommand(type: UserCommandTypeEnum::FollowUp, text: '/review please', payload: ['metadata' => $metadata]));
+
+        $this->assertCount(1, $this->spyRunner->followUpMessages);
+        $this->assertSame('/review please', $this->msgText($this->spyRunner->followUpMessages[0]));
+        $this->assertSame($metadata, $this->spyRunner->followUpMessages[0]->metadata);
+    }
+
+    public function testControllerFollowUpCommandForwardsProvenance(): void
+    {
+        $metadata = ['extension_message' => ['source' => 'hatfield-360', 'label' => 'Agent mail from heron', 'details' => []]];
+        $handler = self::getContainer()->get(UserMessageHandler::class);
+
+        $handler(new ControllerCommandEvent(new RuntimeCommand('cmd_1', 'follow_up', 'run-1', ['text' => 'Hello', 'metadata' => $metadata]), static function (): void {}));
+
+        $this->assertCount(1, $this->spyRunner->followUpMessages);
+        $this->assertSame($metadata, $this->spyRunner->followUpMessages[0]->metadata);
     }
 
     public function testAnswerHumanIsNotExpanded(): void
