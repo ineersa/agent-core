@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\ThemeRegistry;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\Test;
@@ -120,10 +121,58 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     }
 
     #[Test]
-    public function noPromptBuildsNoRequest(): void
+    public function noPromptWithoutOptionsBuildsNoRequest(): void
     {
-        $this->assertNull($this->buildInitialRequest('', 'llama_cpp_test/test', 'high'));
         $this->assertNull($this->buildInitialRequest('', '', ''));
+    }
+
+    #[Test]
+    #[DataProvider('draftSelections')]
+    public function noPromptBuildsPendingDraftRequest(string $model, string $reasoning): void
+    {
+        $request = $this->buildInitialRequest('', $model, $reasoning);
+
+        $this->assertNotNull($request);
+        $this->assertSame('', $request->prompt);
+        $this->assertSame('', $request->runId);
+        $this->assertSame('' !== $model ? $model : null, $request->model);
+        $this->assertSame('' !== $reasoning ? $reasoning : null, $request->reasoning);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function draftSelections(): iterable
+    {
+        yield 'both' => ['llama_cpp_test/alt', 'high'];
+        yield 'only model' => ['llama_cpp_test/alt', ''];
+        yield 'only reasoning' => ['', 'high'];
+    }
+
+    /** @param class-string<\Throwable> $exception */
+    #[Test]
+    #[DataProvider('invalidDraftSelections')]
+    public function publicStartupRejectsInvalidDraftSelection(string $option, string $value, string $exception, string $message): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+
+        try {
+            $this->expectException($exception);
+            $this->expectExceptionMessage($message);
+            $this->invokePublicAgentCommand([
+                'command' => 'agent',
+                '--transport' => 'in-process',
+                $option => $value,
+            ]);
+        } finally {
+            $this->restoreArmedSharedState();
+        }
+    }
+
+    /** @return iterable<string, array{string, string, class-string<\Throwable>, string}> */
+    public static function invalidDraftSelections(): iterable
+    {
+        yield 'malformed model' => ['--model', 'invalid', \InvalidArgumentException::class, 'Invalid --model value "invalid".'];
+        yield 'unavailable model' => ['--model', 'llama_cpp_test/missing', \RuntimeException::class, 'Model "llama_cpp_test/missing" is not available.'];
+        yield 'invalid reasoning' => ['--reasoning', 'invalid', \InvalidArgumentException::class, 'Invalid reasoning level "invalid".'];
     }
 
     #[Test]
@@ -181,7 +230,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         $this->assertSame('llama_cpp_test', $session->modelProvider);
         $this->assertSame('alt', $session->modelName);
         $this->assertSame('high', $session->reasoning);
-        $this->assertNull($this->buildInitialRequest('', 'llama_cpp_test/alt', 'high'));
     }
 
     #[Test]
@@ -262,7 +310,12 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     {
         // Seed a second available model before AppConfig boots so public resume
         // can prove a real --model override without depending on host ~/.hatfield.
-        file_put_contents($classCwd.'/.hatfield/settings.yaml', <<<'YAML'
+        $settingsDir = $classCwd.'/.hatfield';
+        self::assertSame($settingsDir, realpath($settingsDir));
+        $settingsPath = $settingsDir.'/settings.yaml';
+        self::assertSame($settingsPath, realpath($settingsPath));
+        self::assertFalse(is_link($settingsPath));
+        file_put_contents($settingsPath, <<<'YAML'
 ai:
     default_model: llama_cpp_test/test
     default_reasoning: medium

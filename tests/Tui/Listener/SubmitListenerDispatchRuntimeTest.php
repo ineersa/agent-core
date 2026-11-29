@@ -48,6 +48,7 @@ use Ineersa\Tui\ImagePaste\PastedImagePendingDTO;
 use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
 use Ineersa\Tui\Listener\CompactCommandHandler;
+use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Listener\PendingModelSelection;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Listener\SubmitListener;
@@ -983,8 +984,8 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
             runId: '',
             cwd: $this->tempCwd,
             options: [],
-            model: 'llama_cpp_test/test',
-            reasoning: 'off',
+            model: 'llama_cpp_test/alt',
+            reasoning: 'high',
         );
 
         $nextId = 1;
@@ -1001,15 +1002,21 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         });
         $em->method('find')->willReturn(null);
 
+        $appConfig = self::footerAppConfig($this->tempCwd);
         $sessionStore = new HatfieldSessionStore(
-            appConfig: new AppConfig(
-                tui: new TuiConfig(theme: 'default'),
-                logging: new LoggingConfig(),
-                sessions: new SessionsConfig(),
-                cwd: $this->tempCwd,
-            ),
+            appConfig: $appConfig,
             entityManager: $em,
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+
+        $modelService = new ModelSelectionService(
+            $appConfig,
+            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
+            new SettingsOverrideWriter(new SettingsPathResolver($this->tempCwd, $this->tempCwd), PropertyAccess::createPropertyAccessor(), new Filesystem()),
+            $sessionStore,
+        );
+        (new FooterStateInitializer($appConfig, $modelService))->initialize($this->state);
+        $this->assertSame('alt', $this->state->footerModel);
+        $this->assertSame('high', $this->state->footerReasoning);
 
         $png = file_get_contents(__DIR__.'/../E2E/fixtures/paste-test-1x1.png');
         $this->assertNotFalse($png);
@@ -1022,8 +1029,8 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
             ->with($this->callback(static function (StartRunRequest $req): bool {
                 return str_contains($req->prompt, 'view_image')
                     && str_contains($req->prompt, 'attachments/pasted-image-1.png')
-                    && 'llama_cpp_test/test' === $req->model
-                    && 'off' === $req->reasoning;
+                    && 'llama_cpp_test/alt' === $req->model
+                    && 'high' === $req->reasoning;
             }))
             ->willReturn(new RunHandle('draft-paste-run'));
 
@@ -1137,6 +1144,15 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
                                 'input' => ['text'],
                                 'tool_calling' => true,
                                 'reasoning' => false,
+                            ],
+                            'alt' => [
+                                'name' => 'alt',
+                                'context_window' => 32768,
+                                'max_tokens' => 32768,
+                                'input' => ['text'],
+                                'tool_calling' => true,
+                                'reasoning' => true,
+                                'reasoning_levels' => ['off', 'high'],
                             ],
                         ],
                     ],

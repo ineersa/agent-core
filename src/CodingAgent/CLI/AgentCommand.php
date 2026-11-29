@@ -215,12 +215,14 @@ final class AgentCommand
             // Explicit resume overrides update the session selection before any
             // request is built or InteractiveMode starts. Omitted options keep
             // the existing session values.
-            $this->applyResumeSelectionOverrides($sessionId, $model, $reasoning);
+            $this->prepareStartupSelection($model, $reasoning, $sessionId);
+        } elseif ('' === $prompt) {
+            $this->prepareStartupSelection($model, $reasoning);
         }
 
         $exitCode = $this->interactiveMode->run(
             client: $client,
-            request: self::buildInitialRequest($prompt, $model, $reasoning),
+            request: '' === $prompt && '' !== $sessionId ? null : self::buildInitialRequest($prompt, $model, $reasoning),
             sessionId: $sessionId,
         );
         // Reload and session switches shut the client down, which clears the
@@ -233,12 +235,12 @@ final class AgentCommand
     /**
      * Build the initial StartRunRequest from CLI options.
      *
-     * Model/reasoning ride the initial request, so a request exists only
-     * when --prompt starts a session eagerly.
+     * An empty prompt carries the selection into the draft without starting
+     * a run. The first submitted prompt replaces it.
      */
     private static function buildInitialRequest(string $prompt, string $model, string $reasoning): ?StartRunRequest
     {
-        if ('' === $prompt) {
+        if ('' === $prompt && '' === $model && '' === $reasoning) {
             return null;
         }
 
@@ -250,13 +252,10 @@ final class AgentCommand
     }
 
     /**
-     * Persist explicit --model/--reasoning onto a resumed session before boot.
-     *
-     * Prompt-less resume has no StartRunRequest carrier. The session row is the
-     * selection owner, so overrides must write through ModelSelectionService
-     * before InteractiveMode / footer resolution run.
+     * Validate explicit selections before boot. Only resume writes to a
+     * session row; a draft holds its overrides in the pending request.
      */
-    private function applyResumeSelectionOverrides(string $sessionId, string $model, string $reasoning): void
+    private function prepareStartupSelection(string $model, string $reasoning, ?string $sessionId = null): void
     {
         // Validate explicit reasoning before any write so a later reasoning
         // failure cannot leave a partially applied model override.
@@ -269,10 +268,14 @@ final class AgentCommand
             if (null === $ref) {
                 throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $model));
             }
-            $this->modelSelectionService->changeModel($ref, $sessionId);
+            if (null === $sessionId) {
+                $this->modelSelectionService->assertModelAvailable($ref);
+            } else {
+                $this->modelSelectionService->changeModel($ref, $sessionId);
+            }
         }
 
-        if ('' !== $reasoning) {
+        if (null !== $sessionId && '' !== $reasoning) {
             $this->modelSelectionService->changeReasoning($reasoning, $sessionId);
         }
     }

@@ -80,6 +80,17 @@ final class ModelSelectionService
     //  Persistence (model)
     // ──────────────────────────────────────────────
 
+    public function assertModelAvailable(AiModelReference $model): void
+    {
+        $catalog = $this->appConfig->catalog;
+        if (null === $catalog) {
+            throw new \RuntimeException('No AI configuration available.');
+        }
+        if (!$catalog->isAvailable($model)) {
+            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model->toString()));
+        }
+    }
+
     /**
      * Change the model for the current session.
      *
@@ -91,14 +102,7 @@ final class ModelSelectionService
      */
     public function changeModel(AiModelReference $model, string $sessionId): void
     {
-        $catalog = $this->appConfig->catalog;
-        if (null === $catalog) {
-            throw new \RuntimeException('No AI configuration available.');
-        }
-        if (!$catalog->isAvailable($model)) {
-            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model->toString()));
-        }
-
+        $this->assertModelAvailable($model);
         $this->persistModel($model->toString(), $model->providerId, $model->modelName, $sessionId);
 
         // Clamp reasoning to the new model's supported levels.
