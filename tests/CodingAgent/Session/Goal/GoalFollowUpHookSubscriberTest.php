@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Session\Goal;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Handler\HookDispatcher;
-use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
@@ -24,15 +23,12 @@ use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDis
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
-use PHPUnit\Framework\Attributes\WithEnvironmentVariable;
 
-#[WithEnvironmentVariable('HATFIELD_CONSUMER_STDOUT_EVENTS', '0')]
 final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
 {
     public function testYieldingToBackgroundChildDoesNotCreateReminderLoop(): void
@@ -87,17 +83,11 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $this->assertCount(1, $pending);
         $this->assertSame(CoreCommandKind::FollowUp, $pending[0]->kind);
         $this->assertTrue($pending[0]->payload['message']['metadata']['system_reminder']);
-        $goals = $container->get(SessionGoalService::class);
-        $this->assertTrue($goals->pause($id));
-        $mailbox = $container->get(CommandMailboxPolicy::class);
-        $decision = $mailbox->applyPendingTurnStartCommands($state);
-        $this->assertSame([], $decision->state->messages);
-        $this->assertSame('agent_command_rejected', $decision->eventSpecs[0]['type']);
     }
 
     #[TestWith([false])]
     #[TestWith([true])]
-    public function testThirdReadOnlyAutomaticExchangePausesBeforeFourthReminder(bool $includeOtherTool): void
+    public function testThirdReadOnlyAutomaticExchangePausesAndSendsOneStopInstruction(bool $includeOtherTool): void
     {
         $container = self::getContainer();
         $id = $container->get(HatfieldSessionStore::class)->createSession('', 'Objective');
@@ -107,7 +97,8 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $commit = $container->get(RunCommit::class);
         $transport = $container->get('messenger.transport.run_control');
         $input = RunEvent::forAppend($id, 0, 'run_started', ['payload' => ['messages' => []]]);
-        foreach (range(1, $includeOtherTool ? 7 : 4) as $exchange) {
+        $stopAfter = $includeOtherTool ? 7 : 4;
+        foreach (range(1, $stopAfter + 1) as $exchange) {
             $tool = RunEvent::forAppend($id, $exchange, 'tool_execution_start', ['tool_name' => 'get_goal']);
             $started = match ($exchange) {
                 2 => [$input, $tool, RunEvent::forAppend($id, $exchange + 1, 'agent_command_applied', ['kind' => CoreCommandKind::AppendMessage, 'message' => ['role' => 'user', 'content' => [], 'metadata' => ['system_reminder' => true]]]), RunEvent::forAppend($id, $exchange + 1, 'tool_execution_start', ['tool_name' => 'get_goal'])],
@@ -125,20 +116,20 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
             $transport->reset();
             $state = $commit->commit($state, $reducer->replay($state, $events), $events);
             $sent = $transport->getSent();
-            if (($includeOtherTool ? 7 : 4) === $exchange) {
-                $this->assertSame([], $sent, 'No fourth automatic request.');
+            if ($stopAfter + 1 === $exchange) {
+                $this->assertSame([], $sent, 'The stop response does not trigger another follow-up.');
                 break;
             }
             $this->assertCount(1, $sent);
+            $text = $sent[0]->getMessage()->payload['message']['content'][0]['text'];
+            $goals = $container->get(SessionGoalService::class);
+            $this->assertSame($stopAfter === $exchange, $goals->isPaused($id));
+            $this->assertStringContainsString($stopAfter === $exchange ? 'Stop pursuing' : 'get_goal first', $text);
             $input = RunEvent::forAppend($id, $exchange, 'agent_command_applied', ['kind' => CoreCommandKind::FollowUp, ...$sent[0]->getMessage()->payload]);
         }
         $goals = $container->get(SessionGoalService::class);
         $this->assertSame('Objective', $goals->get($id));
         $this->assertTrue($goals->isPaused($id));
-        $notices = array_values(array_filter(iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($id)), static fn ($event): bool => 'goal_paused' === ($event->payload['kind'] ?? null)));
-        $this->assertCount(1, $notices);
-        $this->assertSame(0, $notices[0]->seq);
-        $this->assertStringContainsString('Use /goal resume', $notices[0]->payload['text']);
         $hook = $container->get(GoalFollowUpHookSubscriber::class);
         $this->assertSame([], $hook->prepareAfterTurnCommit($this->context($id, 'agent_end', 'completed'), $state->lastSeq));
     }
