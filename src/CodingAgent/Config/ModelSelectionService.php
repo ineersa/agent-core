@@ -91,17 +91,6 @@ final class ModelSelectionService
         }
     }
 
-    private function assertModelAvailable(AiModelReference $model): void
-    {
-        $catalog = $this->appConfig->catalog;
-        if (null === $catalog) {
-            throw new \RuntimeException('No AI configuration available.');
-        }
-        if (!$catalog->isAvailable($model)) {
-            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model->toString()));
-        }
-    }
-
     /**
      * Change the model for the current session.
      *
@@ -378,6 +367,17 @@ final class ModelSelectionService
     public function getSupportedReasoningLevels(string $sessionId): array
     {
         return $this->resolver->getSupportedReasoningLevels($sessionId);
+    }
+
+    private function assertModelAvailable(AiModelReference $model): void
+    {
+        $catalog = $this->appConfig->catalog;
+        if (null === $catalog) {
+            throw new \RuntimeException('No AI configuration available.');
+        }
+        if (!$catalog->isAvailable($model)) {
+            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model->toString()));
+        }
     }
 
     // ──────────────────────────────────────────────

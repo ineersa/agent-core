@@ -299,7 +299,7 @@ final class SubmitListener implements TuiListenerRegistrar
             // A selection-only request is still unconsumed if an earlier
             // pasted-image validation failure left the session ID allocated.
             $shouldStartFirstRun = null === $state->handle
-                && ('' === $state->sessionId || '' === ($state->request?->prompt ?? ''));
+                && ('' === $state->sessionId || '' === ($state->request->prompt ?? ''));
 
             $text = self::promotePastedImagesInPrompt(
                 $text,

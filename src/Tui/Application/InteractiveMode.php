@@ -140,7 +140,7 @@ final readonly class InteractiveMode
         // therefore iterates once per session, not infinitely.
         $targetSessionId = $sessionId;
         $targetRequest = $request;
-        $isDraft = '' === $sessionId && '' === ($request?->prompt ?? '');
+        $isDraft = '' === $sessionId && '' === ($request->prompt ?? '');
 
         // Set true once per session switch and intentionally never reset
         // to false — every later switch iteration also needs a fresh
