@@ -138,6 +138,13 @@ flowchart TD
     Reply --> Waiter["Waiting invocation resolves if incarnation matches"]
 ```
 
+Native Bash returns its canonical structured result through the nested toolbox.
+A known nonzero exit stays a result the script can branch on; supervision,
+log-writer, timeout and cancellation failures still surface as exceptions.
+Before constructing the result, Bash bounds inlined command output for the
+model cap or the broker reply budget, whichever applies to the invocation.
+Retained references point to native command logs, not serialized results.
+
 ## Scheduling
 
 The optional built-in `SchedulingExtension` registers the main-only `schedule`

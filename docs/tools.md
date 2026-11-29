@@ -57,7 +57,17 @@ applies to edits called from `code_mode`; it is an edit-lock limit, not a genera
 nested-tool deadline. Maintainer diagnostics are described in the repository's
 `docs/datadog.md`, under “Edit lock contention”.
 
-## Bash timeouts
+## Bash results and timeouts
+
+A completed Bash call reports `state: completed`, combined stdout and stderr in
+`output`, an integer `exit_code` and `pid`, and `output_truncated` plus
+`output_path`. When output is capped, `output` is a bounded preview and
+`output_path` points to the retained command log; inspect it with a bounded
+`read`. Otherwise `output_truncated` is false and `output_path` is null. A
+nonzero command exit still reports these fields and is marked unsuccessful.
+An accepted background call reports only `state: backgrounded` and `pid`;
+completion is notified separately. Supervision failures, cancellation and
+timeouts retain their diagnostics instead of reporting a completed command.
 
 Foreground Bash uses its configured default when `timeout` is omitted, capped
 by any configured maximum. Once backgrounded, Bash honors an explicit timeout
@@ -121,11 +131,13 @@ return $excerpts;
 ```
 
 `tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Nested `read` and
-foreground `bash` return available text without model presentation caps. Explicit
-read ranges and Bash log retention limits still apply. Replies must fit the 8 MiB
-serialized transport limit; use ranges for large files and retained logs for large
-Bash output. Use `json_decode()`,
+Values stay as returned; strings are not implicitly decoded. Nested `read`
+returns text. Nested `bash` returns the completed map described above; check
+`$result['exit_code']` and read `$result['output']`, even for a nonzero exit.
+Nested Bash uses the 8 MiB serialized reply limit rather than the model's
+presentation cap, and retains a command log when the output cannot fit. You
+cannot request background Bash from inside a script; background the script
+itself if necessary. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
 throw `RuntimeException`; catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite

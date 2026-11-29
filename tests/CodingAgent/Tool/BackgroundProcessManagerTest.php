@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Kernel;
@@ -30,6 +31,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\LoggerInterface;
@@ -151,11 +153,11 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     {
         $marker = $this->directory.'/execution-count';
         $command = 'printf x >> '.escapeshellarg($marker).'; printf ordinary-output';
-        $this->assertSame('ordinary-output', $this->invoke($this->manager, $command));
+        $this->assertSame('ordinary-output', $this->invoke($this->manager, $command)->structuredContent['output']);
         $listener = $this->sessionListener();
         $listener->onSessionShutdown(new ControllerSessionShutdownEvent($this->runId));
         $listener->onSessionStarting(new ControllerSessionStartingEvent($this->runId));
-        $this->assertSame('ordinary-output', $this->invoke($this->newManager(), $command));
+        $this->assertSame('ordinary-output', $this->invoke($this->newManager(), $command)->structuredContent['output']);
         $this->assertSame('x', file_get_contents($marker));
         $records = $this->store->sessionSnapshots($this->runId);
         $this->assertCount(1, $records);
@@ -166,7 +168,7 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         $this->assertTrue(BackgroundProcessFixture::delete(self::getContainer(), $records[0]->id));
         $listener->onSessionShutdown(new ControllerSessionShutdownEvent($this->runId));
         $listener->onSessionStarting(new ControllerSessionStartingEvent($this->runId));
-        $this->assertSame('ordinary-output', $this->invoke($this->newManager(), $command));
+        $this->assertSame('ordinary-output', $this->invoke($this->newManager(), $command)->structuredContent['output']);
         $this->assertSame('x', file_get_contents($marker));
 
         $listener->onSessionShutdown(new ControllerSessionShutdownEvent($this->runId, permanentDeletion: true));
@@ -209,13 +211,13 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $acknowledgment = $this->invoke($this->manager, $command, true);
             $peer = stream_socket_accept($server, 2);
             $this->assertIsResource($peer);
-            $this->assertStringContainsString('Command moved to background.', $acknowledgment);
+            $this->assertSame('backgrounded', $acknowledgment->structuredContent['state']);
             $records = $this->store->backgroundSnapshots($this->runId);
             $this->assertCount(1, $records, 'No owner bus or receipt is involved.');
             $this->assertNotNull($records[0]->backgroundedAt);
             $this->assertSame(0, $this->manager->shutdownCleanup());
             $other = $this->newManager();
-            $this->assertSame($acknowledgment, $this->invoke($other, $command, true));
+            $this->assertSame($acknowledgment->structuredContent, $this->invoke($other, $command, true)->structuredContent);
             $this->assertSame(0, $other->shutdownCleanup(), 'Replayed acceptance never takes foreground ownership.');
             $this->assertSame('x', file_get_contents($marker));
             $this->sessionListener()->onSessionShutdown(new ControllerSessionShutdownEvent($this->runId));
@@ -295,9 +297,9 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
                     return 'cancel' === $mode;
                 });
                 $accessor = new StackToolExecutionContextAccessor();
-                $tool = new BashTool($other, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), new BashToolConfig());
+                $tool = new BashTool($other, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), new BashToolConfig());
                 $ack = $accessor->with(new ToolContext($this->runId, 1, 'call', 'bash', $token, 30, stepId: 'step'), static fn () => $tool(new BashArgumentsDTO(command: $command)));
-                $this->assertStringContainsString('Command moved to background.', $ack);
+                $this->assertSame(['state' => 'backgrounded', 'pid' => $first->pid], $ack->structuredContent);
             } else {
                 $accept();
                 if ('release' === $mode) {
@@ -538,14 +540,14 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         return new BackgroundProcessManager($this->store, $lifecycle, $config, $logger ?? new NullLogger());
     }
 
-    private function invoke(BackgroundProcessManager $manager, string $command, bool $backgrounded = false): string
+    private function invoke(BackgroundProcessManager $manager, string $command, bool $backgrounded = false): ToolResult
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $tool = new BashTool($manager, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), new BashToolConfig(pollIntervalMicros: 1_000));
+        $tool = new BashTool($manager, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), new BashToolConfig(pollIntervalMicros: 1_000));
 
         return $accessor->with(
             new ToolContext($this->runId, 1, 'call', 'bash', new NullCancellationToken(), 30, stepId: 'step'),
-            static fn (): string => $tool(new BashArgumentsDTO(command: $command, backgrounded: $backgrounded)),
+            static fn () => $tool(new BashArgumentsDTO(command: $command, backgrounded: $backgrounded)),
         );
     }
 
