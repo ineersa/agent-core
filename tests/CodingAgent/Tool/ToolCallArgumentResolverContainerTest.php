@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -101,7 +102,11 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
         $toolbox = new FaultTolerantToolbox(self::getContainer()->get(ToolboxInterface::class));
         $result = $toolbox->execute(new ToolCall('call-bash-long', 'bash', ['command' => 'echo accepted', 'timeout' => 3601]));
 
-        $this->assertStringContainsString('accepted', (string) $result->getResult());
+        $outcome = $result->getResult();
+        $this->assertInstanceOf(ToolResult::class, $outcome);
+        $this->assertFalse($outcome->isError);
+        $this->assertSame(0, $outcome->structuredContent['exit_code']);
+        $this->assertSame("accepted\n", $outcome->structuredContent['output']);
     }
 
     public function testContainerValidatorEnforcesReadFileTargetClassConstraint(): void

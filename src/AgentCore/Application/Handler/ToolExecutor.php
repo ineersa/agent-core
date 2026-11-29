@@ -218,10 +218,10 @@ final class ToolExecutor implements ToolExecutorInterface
             // interruption can register, cancel owned children, and complete.
             // Overwriting them with a stale error leaves children running and
             // parent deferred completion waiting forever for registration.
-            // Successful completed results also survive a later cancel signal;
+            // Completed successes and structured outcomes survive a later cancel signal;
             // handlers that lose to cancel before returning must throw/return
             // an explicit cancellation outcome themselves.
-            if (!$alreadyCancelled && $result->isError && !$this->isDeferredOutcomeResult($result)) {
+            if (!$alreadyCancelled && $result->isError && null === $result->structuredContent && !$this->isDeferredOutcomeResult($result)) {
                 $errorType = \is_array($details) ? ($details['error_type'] ?? null) : null;
                 if (ToolCallException::class === $errorType) {
                     $details['cancelled'] = true;

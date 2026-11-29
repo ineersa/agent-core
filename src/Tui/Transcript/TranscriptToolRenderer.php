@@ -225,6 +225,9 @@ final readonly class TranscriptToolRenderer
             if (null !== $result && ($this->toolResultFacts->toolResultIsUnsuccessful($result) || ($communication && [] === $arguments))) {
                 $text = $this->toolResultFacts->toolResultBodyText($result)."\n\n".(\is_string($text) ? $text : '');
             }
+            if (null !== $result && $this->isBashToolName($name) && true === ($result->meta['backgrounded'] ?? false)) {
+                $text = $this->toolResultFacts->toolResultBodyText($result);
+            }
             $body = new TextWidget(StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(\is_string($text) ? $text : '')));
             $body->setStyle(new Style(padding: Padding::from([0, 0, 0, 2])));
             $content->add(new TranscriptBodyPreviewWidget(
@@ -580,8 +583,11 @@ final readonly class TranscriptToolRenderer
             return null;
         }
 
+        $retained = !$this->displayState->previewableBlocksExpanded ? $this->toolResultFacts->collapsedRetainedBashOutput($resultBlock) : null;
+
         return new TranscriptBodyPreviewWidget(
-            body: $body,
+            body: null === $retained ? $body : StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($retained['output'])),
+            previewLabel: $retained['label'] ?? null,
             lineLimit: $this->collapsedResultPreviewLineLimit(),
             fromEnd: $this->isBashToolName($toolName),
             prependBlankLine: $prependBlankLine,

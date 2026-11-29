@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -33,6 +34,12 @@ final readonly class TranscriptToolResultFacts
     {
         $map = $block->meta['structuredContent'] ?? null;
         if (\is_array($map)) {
+            if (BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
+                $bash = $this->bashBody($map);
+                if (null !== $bash) {
+                    return $bash;
+                }
+            }
             $structured = [] === $map ? '{}' : trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
             $text = $block->meta['result'] ?? '';
 
@@ -62,9 +69,45 @@ final readonly class TranscriptToolResultFacts
         return $text;
     }
 
+    /** @return array{output: string, label: string}|null */
+    public function collapsedRetainedBashOutput(TranscriptBlock $block): ?array
+    {
+        $map = $block->meta['structuredContent'] ?? null;
+        if (BashTool::NAME !== ($block->meta['tool_name'] ?? null) || !\is_array($map)
+            || 'completed' !== ($map['state'] ?? null) || true !== ($map['output_truncated'] ?? null)
+            || !\is_string($map['output_path'] ?? null) || !\is_string($map['output'] ?? null) || !\is_int($map['exit_code'] ?? null)) {
+            return null;
+        }
+        $exit = $map['exit_code'];
+        $label = 'Retained log (Ctrl+O)';
+
+        return ['output' => $map['output'], 'label' => 0 === $exit ? $label : "Command failed with exit code {$exit}.\n".$label];
+    }
+
     public function metaIsTruthy(mixed $value): bool
     {
         return true === $value || 1 === $value || '1' === $value;
+    }
+
+    /** @param array<string, mixed> $map */
+    private function bashBody(array $map): ?string
+    {
+        $pid = $map['pid'] ?? null;
+        if ('backgrounded' === ($map['state'] ?? null) && \is_int($pid)) {
+            return "Command moved to background.\nPID: {$pid}";
+        }
+        $exit = $map['exit_code'] ?? null;
+        $output = $map['output'] ?? null;
+        if ('completed' !== ($map['state'] ?? null) || !\is_int($exit) || !\is_string($output)) {
+            return null;
+        }
+        $body = 0 === $exit ? $output : "Command failed with exit code {$exit}.".('' === $output ? '' : "\n\nOutput:\n".$output);
+        $path = $map['output_path'] ?? null;
+        if (true === ($map['output_truncated'] ?? false) && \is_string($path)) {
+            $body .= ('' === $body ? '' : "\n\n")."[Bash output truncated]\nRetained log: {$path}";
+        }
+
+        return $body;
     }
 
     private function compactSuccessfulEditWriteResultBody(TranscriptBlock $block, string $result): string

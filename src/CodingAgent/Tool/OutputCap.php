@@ -71,13 +71,8 @@ final class OutputCap
         $this->maybeCleanup();
 
         $cap = $this->resolveCap($path);
-        // Bytes bound grapheme count from above. Retain UTF-8 validation so
-        // malformed short output still follows UnicodeString's refusal path.
-        if (\strlen($text) <= $cap && mb_check_encoding($text, 'UTF-8')) {
-            return null;
-        }
-        $charCount = u($text)->length();
-        if ($charCount <= $cap) {
+        $charCount = $this->oversizedCharacterCount($text, $cap);
+        if (null === $charCount) {
             return null;
         }
 
@@ -98,6 +93,75 @@ final class OutputCap
             tokenEstimate: (int) ceil($charCount / 4),
             noticeText: $this->buildCappedNotice($text, $cap, $savedPath),
         );
+    }
+
+    public function fitsDefaultOutput(string $text): bool
+    {
+        return null === $this->oversizedCharacterCount($text, $this->resolveCap(null));
+    }
+
+    public function defaultOutputTail(string $text): string
+    {
+        $cap = $this->resolveCap(null);
+
+        return $cap > 0 ? u($text)->slice(-$cap)->toString() : '';
+    }
+
+    /**
+     * Apply the default budget to the command output of a recognized native Bash result.
+     * Anything outside the closed, bounded envelope uses the generic result budget.
+     *
+     * @param array<string, mixed>|null                         $map
+     * @param (callable(callable(resource): void): string)|null $persist
+     *
+     * @return array<string, mixed>|null
+     */
+    public function capBashOutcome(?array $map, bool $isError, ?string $runId, ?callable $persist = null): ?array
+    {
+        $pid = $map['pid'] ?? null;
+        if (!\is_int($pid) || $pid < 1 || $pid > 2147483647) {
+            return null;
+        }
+        if ('backgrounded' === ($map['state'] ?? null)) {
+            return !$isError && 2 === \count($map) ? $map : null;
+        }
+        $output = $map['output'] ?? null;
+        $exit = $map['exit_code'] ?? null;
+        $truncated = $map['output_truncated'] ?? null;
+        if ('completed' !== ($map['state'] ?? null) || 6 !== \count($map)
+            || !\array_key_exists('output_path', $map) || !\is_string($output)
+            || !\is_int($exit) || $exit < 0 || $exit > 255 || $isError !== (0 !== $exit) || !\is_bool($truncated)) {
+            return null;
+        }
+        $path = $map['output_path'];
+        if ($truncated ? !\is_string($path) || \strlen($path) > 4096 || !str_starts_with($path, '/') || 0 !== preg_match('/[\x00-\x1f\x7f]/u', $path) : null !== $path) {
+            return null;
+        }
+        if ($this->fitsDefaultOutput($output)) {
+            return $map;
+        }
+        if (!$truncated) {
+            $path = $this->capIfNeeded($output, $runId, persist: $persist)?->savedPath;
+        }
+
+        return [...$map, 'output' => $this->defaultOutputTail($output), 'output_truncated' => true, 'output_path' => $path];
+    }
+
+    /**
+     * Retain an already captured stream directly, without staging a second copy.
+     *
+     * @param resource                                          $stream
+     * @param (callable(callable(resource): void): string)|null $persist
+     */
+    public function retainStream(string $runId, $stream, int $limit, ?callable $persist = null): string
+    {
+        $write = static function ($handle) use ($stream, $limit): void {
+            if ($limit !== stream_copy_to_stream($stream, $handle, $limit)) {
+                throw new \RuntimeException('Failed to retain output stream bytes.');
+            }
+        };
+
+        return null === $persist ? $this->persistUsing($runId, $write) : $persist($write);
     }
 
     /** @param array<string, mixed>|null $structuredContent */
@@ -265,12 +329,7 @@ STRING;
             if (null === $runId || '' === trim($runId)) {
                 throw new \LogicException('OutputCap requires a run ID when persisting oversized output.');
             }
-            $write = static function ($handle) use ($stream, $bytes): void {
-                if ($bytes !== stream_copy_to_stream($stream, $handle)) {
-                    throw new \RuntimeException('Failed to persist captured tool output.');
-                }
-            };
-            $savedPath = null === $persist ? $this->persistUsing($runId, $write) : $persist($write);
+            $savedPath = $this->retainStream($runId, $stream, $bytes, $persist);
 
             return ['output_cap' => ['saved_path' => $savedPath, 'byte_count' => $bytes]];
         } finally {
@@ -356,6 +415,18 @@ STRING;
         } finally {
             $lock->release();
         }
+    }
+
+    private function oversizedCharacterCount(string $text, int $cap): ?int
+    {
+        // Bytes bound grapheme count from above. Malformed short output must
+        // still follow UnicodeString's refusal path.
+        if (\strlen($text) <= $cap && mb_check_encoding($text, 'UTF-8')) {
+            return null;
+        }
+        $count = u($text)->length();
+
+        return $count > $cap ? $count : null;
     }
 
     /** @param callable(resource): void $write */

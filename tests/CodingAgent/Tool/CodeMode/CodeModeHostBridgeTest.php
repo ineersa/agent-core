@@ -394,6 +394,25 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                         if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
                     }
                 }
+                foreach ([['printf hello', 'hello', 0], [':', '', 0], ['printf failing >&2; exit 7', 'failing', 7]] as [$command, $output, $exit]) {
+                    $bash = tool('bash', ['command' => $command]);
+                    if (!is_int($bash['pid']) || $bash !== [
+                        'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
+                        'pid' => $bash['pid'], 'output_truncated' => false, 'output_path' => null,
+                    ]) { $errors[] = 'Unexpected Bash outcome'; }
+                }
+                $large = tool('bash', ['command' => "printf '%08400000d' 0; printf end-of-output"]);
+                if ($large['output_truncated'] !== true || $large['exit_code'] !== 0 ||
+                    !str_ends_with($large['output'], 'end-of-output') || filesize($large['output_path']) !== 8400013 ||
+                    file_get_contents($large['output_path'], false, null, -13) !== 'end-of-output') {
+                    $errors[] = 'Missing retained Bash output';
+                }
+                try {
+                    tool('bash', ['command' => ':', 'backgrounded' => true]);
+                    $errors[] = 'Nested background launch was not refused';
+                } catch (RuntimeException $e) {
+                    if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
+                }
                 if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
                 return 42;
                 PHP;
@@ -414,11 +433,21 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(16, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(21, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
             }
+
+            $bashApi = $this->createMock(ExtensionApiInterface::class);
+            $bashApi->method('tools')->willReturn($invoker);
+            $scheduler(['action' => 'create', 'tool' => 'bash', 'arguments' => ['command' => 'printf scheduled; exit 7'], 'every' => '30 seconds'],
+                new ToolInvocationContextDTO($runId));
+            $jobs = iterator_to_array($scheduler->jobs($runId), false);
+            $bashJob = $jobs[1];
+            $bashApi->expects($this->once())->method('notifyOwner')->with($this->callback(static fn ($notice) => $notice->runId === $runId
+                && str_contains($notice->text, '"output":"scheduled","exit_code":7')));
+            $scheduler->handle($bashApi, $bashJob->payload, 'scheduled-bash-occurrence', null);
 
             $direct = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'direct-task', 'read_task', ['task' => '7']));
             $this->assertFalse($direct->isError, $direct->text);

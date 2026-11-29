@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
@@ -39,6 +40,7 @@ final class BashTool implements HatfieldToolProviderInterface
         private readonly ToolRuntime $toolRuntime,
         private readonly LoggerInterface $logger,
         private readonly ToolPayloadStoreInterface $payloads,
+        private readonly OutputCap $outputCap,
         private readonly BashToolConfig $config = new BashToolConfig(),
     ) {
     }
@@ -46,8 +48,8 @@ final class BashTool implements HatfieldToolProviderInterface
     public function __invoke(
         #[MapToolArguments]
         BashArgumentsDTO $arguments,
-    ): string {
-        return $this->toolRuntime->run(function () use ($arguments): string {
+    ): ToolResult {
+        return $this->toolRuntime->run(function () use ($arguments): ToolResult {
             $command = trim($arguments->command);
             $timeout = $this->resolveTimeout($arguments);
             $context = $this->contextAccessor->current();
@@ -222,7 +224,7 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $sessionId,
         int $pid,
         ?string $toolCallId,
-    ): string {
+    ): ToolResult {
         if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
             return $this->backgroundAcknowledgment($pid);
         }
@@ -252,7 +254,7 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $toolCallId,
         ?string &$retainedOutputPath,
         bool $scoped,
-        ?callable $renderError = null,
+        callable $renderError,
     ): string {
         try {
             $programmatic = $this->contextAccessor->current()?->programmaticOutput() ?? false;
@@ -264,20 +266,14 @@ final class BashTool implements HatfieldToolProviderInterface
 
             if ($programmatic) {
                 if (!$result->truncated) {
-                    $reply = null === $renderError
-                        ? ['ok' => true, 'result' => '']
-                        : ['ok' => false, 'error' => $renderError('')];
+                    $reply = ['ok' => false, 'error' => $renderError('')];
                     if ($this->fitsProgrammaticLog($result->content, \strlen(CodeModeReplyTransportFactory::encode($reply)))) {
                         return $result->content;
                     }
                 }
                 $path = $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
-                $notice = 'Bash output exceeds the code-mode reply size limit. Retained log: '.$path;
-                if (null === $renderError) {
-                    throw new ToolCallException($notice, retryable: false);
-                }
 
-                return $notice;
+                return 'Bash output exceeds the code-mode reply size limit. Retained log: '.$path;
             }
 
             if ($result->totalBytes >= BashLogWriter::PREFIX) {
@@ -350,21 +346,80 @@ final class BashTool implements HatfieldToolProviderInterface
             throw new ToolCallException('Bash output retention requires a readable command log.', retryable: false);
         }
 
-        $retainedOutputPath = $this->payloads->saveAttachment($runId, $this->contextAccessor->current()?->attachmentOwnerToolCallId() ?? $toolCallId, static function ($handle) use ($logPath): void {
-            $source = fopen($logPath, 'rb');
-            if (false === $source) {
-                throw new \RuntimeException('Failed to open Bash log for retention.');
+        $source = fopen($logPath, 'rb');
+        if (false === $source) {
+            throw new \RuntimeException('Failed to open Bash log for retention.');
+        }
+        $owner = $this->contextAccessor->current()?->attachmentOwnerToolCallId() ?? $toolCallId;
+        try {
+            $size = fstat($source)['size'] ?? null;
+            if (null === $size) {
+                throw new \RuntimeException('Failed to measure Bash log for retention.');
             }
-            try {
-                if (false === stream_copy_to_stream($source, $handle, BashLogWriter::LIMIT)) {
-                    throw new \RuntimeException('Failed to retain Bash log bytes.');
-                }
-            } finally {
-                fclose($source);
-            }
-        });
+            $retainedOutputPath = $this->outputCap->retainStream(
+                $runId,
+                $source,
+                min($size, BashLogWriter::LIMIT),
+                fn (callable $write): string => $this->payloads->saveAttachment($runId, $owner, $write),
+            );
+        } finally {
+            fclose($source);
+        }
 
         return $retainedOutputPath;
+    }
+
+    private function completedResult(
+        NativeBashObservationDTO $entity,
+        int $exitCode,
+        ?string $runId,
+        ?string $toolCallId,
+        ?string &$retainedOutputPath,
+        bool $scoped,
+    ): ToolResult {
+        try {
+            $programmatic = $this->contextAccessor->current()?->programmaticOutput() ?? false;
+            $tail = $this->manager->readLogTailForNativePaths(
+                $entity->logPath,
+                $entity->statusPath,
+                $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars,
+            );
+            if (!is_readable($entity->logPath)) {
+                throw new ToolCallException($tail->content, retryable: false);
+            }
+            $map = [
+                'state' => 'completed',
+                'output' => $tail->content,
+                'exit_code' => $exitCode,
+                'pid' => $entity->pid,
+                'output_truncated' => false,
+                'output_path' => null,
+            ];
+            // Model caps apply to command output only. The nested toolbox
+            // instead uses a transport budget that includes envelope overhead.
+            $truncated = $tail->truncated || $tail->totalBytes >= BashLogWriter::PREFIX;
+            if (!$truncated) {
+                $truncated = $programmatic
+                    ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
+                    : !$this->outputCap->fitsDefaultOutput($tail->content);
+            }
+            if ($truncated) {
+                $map['output_truncated'] = true;
+                $map['output_path'] = $tail->totalBytes >= BashLogWriter::PREFIX && $scoped
+                    ? $entity->logPath
+                    : $this->retainNativeLog($entity->logPath, $runId, $toolCallId, $retainedOutputPath);
+                $map['output'] = mb_strcut($tail->content, -768, null, 'UTF-8');
+                if (!$programmatic) {
+                    $map['output'] = $this->outputCap->defaultOutputTail($map['output']);
+                }
+            }
+
+            return $this->outcome($map, 0 !== $exitCode);
+        } catch (MalformedToolResultException|ToolCallException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            throw new ToolCallException(\sprintf('Failed to read Bash output: %s', $exception->getMessage()), retryable: false, previous: $exception);
+        }
     }
 
     private function handleFinished(
@@ -373,7 +428,7 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $toolCallId,
         ?string &$retainedOutputPath,
         bool $scoped,
-    ): string {
+    ): ToolResult {
         $pid = $entity->pid;
         $exitCode = $entity->exitCode;
         $status = $entity->status;
@@ -389,7 +444,10 @@ final class BashTool implements HatfieldToolProviderInterface
             'status_path' => $entity->statusPath,
         ]);
 
-        $succeeded = BackgroundProcessStatusEnum::Finished === $status && 0 === $exitCode;
+        if (BackgroundProcessStatusEnum::Finished === $status && null !== $exitCode && 0 === $entity->logWriterExitCode) {
+            return $this->completedResult($entity, $exitCode, $sessionId, $toolCallId, $retainedOutputPath, $scoped);
+        }
+
         $failure = null !== $exitCode
             ? \sprintf('Command failed with exit code %d.', $exitCode)
             : 'Command supervision ended without an exit status.';
@@ -411,25 +469,21 @@ final class BashTool implements HatfieldToolProviderInterface
                 );
         }
         $renderError = match (true) {
-            $succeeded => null,
             0 !== $entity->logWriterExitCode => static fn (string $output): string => \sprintf("Bash log writer failed with exit code %d; workload exited with code %d.\n\nPartial output:\n%s", $entity->logWriterExitCode, $exitCode, $output),
             default => static fn (string $output): string => \sprintf("%s\n\nOutput:\n%s%s", $failure, $output, $logHint),
         };
         $output = $this->readOutputForNativePaths($entity->logPath, $entity->statusPath, $sessionId, $toolCallId, $retainedOutputPath, $scoped, $renderError);
-        if (null !== $renderError) {
-            throw new ToolCallException($renderError($output), retryable: false);
-        }
-
-        return $output;
+        throw new ToolCallException($renderError($output), retryable: false);
     }
 
-    private function backgroundAcknowledgment(int $pid): string
+    private function backgroundAcknowledgment(int $pid): ToolResult
     {
-        return \sprintf(
-            "Command moved to background.\nPID: %d\n\nYou will be notified when the process finishes. Use bg_status log pid=%d to inspect output or bg_status stop pid=%d to stop it.",
-            $pid,
-            $pid,
-            $pid,
-        );
+        return $this->outcome(['state' => 'backgrounded', 'pid' => $pid]);
+    }
+
+    /** @param array<string, mixed> $map */
+    private function outcome(array $map, bool $isError = false): ToolResult
+    {
+        return new ToolResult($this->contextAccessor->current()?->toolCallId() ?? '', self::NAME, [], isError: $isError, structuredContent: $map);
     }
 }

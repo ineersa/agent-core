@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
@@ -353,7 +354,9 @@ final class RuntimeEventMapper
             $payload['result'] = $resultText;
         }
 
-        if (true === ($typedResult->result['details']['backgrounded'] ?? false)) {
+        $structuredContent = $typedResult->result['structuredContent'] ?? null;
+        if (true === ($typedResult->result['details']['backgrounded'] ?? false)
+            || (!$isError && BashTool::NAME === ($typedResult->result['tool_name'] ?? null) && 'backgrounded' === ($structuredContent['state'] ?? null))) {
             $payload['backgrounded'] = true;
         }
 
@@ -362,7 +365,6 @@ final class RuntimeEventMapper
         }
 
         $isUserCancelled = $isError && 'cancelled' === ($typedResult->error['type'] ?? null);
-        $structuredContent = $typedResult->result['structuredContent'] ?? null;
         if (!$isUserCancelled && null !== $structuredContent) {
             $payload['structuredContent'] = $structuredContent;
         }

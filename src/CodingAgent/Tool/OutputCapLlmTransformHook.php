@@ -18,10 +18,8 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 /**
  * Defense-in-depth LLM-bound output capping for tool-result text.
  *
- * The primary output capping now lives in OutputCapToolResultProcessor,
- * which runs immediately after tool execution and before canonical
- * ToolResult/AgentMessage construction. Per-tool OutputCap calls have
- * been removed from ReadFileTool, BashTool, and BgStatusTool.
+ * Producers such as Bash may bound their own payload before returning it.
+ * OutputCapToolResultProcessor applies the generic post-execution budget.
  *
  * This hook remains as a safety net for any tool-role AgentMessage
  * that reaches the LLM boundary with oversized text — for example
@@ -59,6 +57,22 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
     {
         if ('tool' !== $message->role) {
             return $message;
+        }
+
+        if (BashTool::NAME === $message->toolName && [] === $message->content
+            && null !== $map = $this->outputCap->capBashOutcome($message->structuredContent, $message->isError, $runId)) {
+            return $map === $message->structuredContent ? $message : new AgentMessage(
+                role: $message->role,
+                content: [],
+                timestamp: $message->timestamp,
+                name: $message->name,
+                toolCallId: $message->toolCallId,
+                toolName: $message->toolName,
+                details: $message->details,
+                isError: $message->isError,
+                metadata: $message->metadata,
+                structuredContent: $map,
+            );
         }
 
         // Skip messages already capped by the primary tool-result processor.

@@ -21,11 +21,13 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
@@ -35,6 +37,7 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\BashToolConfig;
+use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
@@ -60,6 +63,8 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\OutputCap;
+use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
@@ -76,6 +81,7 @@ use Symfony\AI\Agent\Toolbox\Event\ToolCallArgumentsResolved;
 use Symfony\AI\Agent\Toolbox\EventListener\ValidateToolCallArgumentsListener;
 use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
 use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver;
+use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -190,7 +196,8 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertStringContainsString("\nPID: ", $result->content[0]['text']);
             $this->assertStringContainsString('Inspect the retained log with read.', $result->content[0]['text']);
         } else {
-            $this->assertSame($text, $result->content[0]['text']);
+            $this->assertSame([], $result->content);
+            $this->assertSame('completed', $result->structuredContent['state']);
         }
         $records = $this->recordsForSession($this->sessionId);
         $this->assertCount(1, $records, 'The command must execute exactly once');
@@ -216,12 +223,11 @@ final class BashToolTest extends IsolatedKernelTestCase
             ThemeColorEnum::Error->value => '#ff3366',
             ThemeColorEnum::Text->value => '',
         ]);
-        // Full output is visible when expanded. TuiCollapsedToolCardVirtualRenderTest
-        // covers bounded failed previews and the Ctrl+O expansion/collapse cycle.
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
         $harness = new VirtualTuiHarness(
             sessionId: $this->sessionId,
             palette: $palette,
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: true),
+            displayState: $displayState,
         );
         $harness->screen()->setWorkingVisible(false);
         foreach ($events as $event) {
@@ -231,7 +237,15 @@ final class BashToolTest extends IsolatedKernelTestCase
             $harness->screen()->setTranscriptBlocks($projector->blocks());
             $harness->render();
         }
+        if (str_contains($text, 'preview-tail')) {
+            $this->assertStringContainsString('preview-tail', $harness->plainScreenText());
+            $this->assertDoesNotMatchRegularExpression('/^[ ]+preview-head$/m', $harness->plainScreenText());
+        }
+        $displayState->previewableBlocksExpanded = true;
+        $harness->screen()->setTranscriptBlocks($projector->blocks());
+        $harness->render();
         $plain = $harness->plainScreenText();
+        $this->assertStringNotContainsString('state: completed', $plain);
         foreach (array_filter(explode("\n", $text)) as $line) {
             $this->assertStringContainsString($line, $plain);
         }
@@ -242,11 +256,15 @@ final class BashToolTest extends IsolatedKernelTestCase
 
     public static function commandOutcomes(): iterable
     {
-        yield 'reported exit 1 without output' => ["bash -c 'exit 1'", "Command failed with exit code 1.\n\nOutput:\n", true];
+        yield 'reported exit 1 without output' => ["bash -c 'exit 1'", 'Command failed with exit code 1.', true];
         yield 'exit 42 retains output' => ['echo "before error" && exit 42', "Command failed with exit code 42.\n\nOutput:\nbefore error\n", true];
-        yield 'explicit exit still records status' => ['exit 1; :', "Command failed with exit code 1.\n\nOutput:\n", true];
+        yield 'explicit exit still records status' => ['exit 1; :', 'Command failed with exit code 1.', true];
         // Kill only this fixture's owned supervisor before its status-file write.
         yield 'supervisor lost without status' => ['kill -KILL "$PPID"; exit 0', 'Command supervision ended without an exit status.', true];
+        yield 'bounded collapsed preview then full expansion' => [
+            "printf 'preview-head\\nline-one\\nline-two\\nline-three\\nline-four\\npreview-tail\\n'",
+            "preview-head\nline-one\nline-two\nline-three\nline-four\npreview-tail\n", false,
+        ];
         yield 'successful diagnostic-looking text' => ["printf 'Command failed with exit code 1.'", 'Command failed with exit code 1.', false];
     }
 
@@ -254,16 +272,10 @@ final class BashToolTest extends IsolatedKernelTestCase
     {
         $this->createManager();
 
-        try {
-            $result = $this->withContext($this->sessionId, function () {
-                return ($this->makeBashTool())(new BashArgumentsDTO(command: 'nonexistent_command_xyz_123'));
-            });
-            $this->fail('Expected native command failure.');
-        } catch (ToolCallException $exception) {
-            $result = $exception->getMessage();
-        }
-        $this->assertIsString($result);
-        $this->assertStringContainsString('Command failed with exit code 127.', $result);
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: 'nonexistent_command_xyz_123')));
+        $this->assertTrue($result->isError);
+        $this->assertSame(127, $result->structuredContent['exit_code']);
+        $this->assertStringContainsString('command not found', $result->structuredContent['output']);
     }
 
     /* ── Timeout ── */
@@ -478,7 +490,7 @@ final class BashToolTest extends IsolatedKernelTestCase
 
             $result = $executor->execute($call);
             $this->assertFalse($result->isError, 'Later cancellation must not rewrite a successful background acknowledgment.');
-            $this->assertStringContainsString('Command moved to background.', $result->content[0]['text'] ?? '');
+            $this->assertSame('backgrounded', $result->structuredContent['state']);
 
             $records = $this->recordsForSession($this->sessionId);
             $this->assertCount(1, $records);
@@ -569,7 +581,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             return ($this->makeBashTool())(new BashArgumentsDTO(command: 'echo "ok"', timeout: 30));
         });
 
-        $this->assertStringContainsString('ok', $result);
+        $this->assertSame("ok\n", $result->structuredContent['output']);
     }
 
     /* ── Background prompt acceptance ── */
@@ -589,13 +601,12 @@ final class BashToolTest extends IsolatedKernelTestCase
             new BashArgumentsDTO(command: 'head -c 104858600 /dev/zero; printf end-of-output'),
         ));
 
-        $this->assertStringContainsString('discarded 1141 bytes', $result);
-        $this->assertStringContainsString('end-of-output', $result);
-        $this->assertStringNotContainsString('Full output saved', $result);
-        $this->assertSame(1, preg_match('/^\[Bash retained log: \d+ bytes;[^\n]*\]\n([^\n]+)/', $result, $matches));
-        $this->assertFileExists($matches[1]);
-        $this->assertSame($this->tmpDir, \dirname($matches[1]));
-        $this->assertLessThanOrEqual(100 * 1024 * 1024, filesize($matches[1]));
+        $map = $result->structuredContent;
+        $this->assertTrue($map['output_truncated']);
+        $this->assertStringContainsString('discarded 1141 bytes', $map['output']);
+        $this->assertStringContainsString('end-of-output', $map['output']);
+        $this->assertFileExists($map['output_path']);
+        $this->assertLessThanOrEqual(100 * 1024 * 1024, filesize($map['output_path']));
     }
 
     public function testWriterFailureDoesNotReportSuccessfulWorkloadAsToolSuccess(): void
@@ -620,38 +631,64 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame(0, $records[0]->exitCode);
     }
 
-    public function testOutputCapping(): void
+    #[TestWith(['printf hello; printf error >&2', 'helloerror', 0])]
+    #[TestWith(["printf 'token=synthetic-credential-shaped-value'; exit 7", 'token=synthetic-credential-shaped-value', 7])]
+    #[TestWith([':', '', 0])]
+    public function testCanonicalCompletedOutcomeHasOnlyStructuredContent(string $command, string $output, int $exit): void
     {
-        // Output capping is now handled centrally by OutputCapToolResultProcessor,
-        // not by individual tools. This test verifies that BashTool returns raw
-        // output unchanged, without embedding any cap notice in the result string.
         $this->createManager();
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+        $this->assertInstanceOf(ToolResult::class, $result);
+        $this->assertSame([], $result->content);
+        $this->assertNull($result->details);
+        $this->assertNull($result->programmaticResult);
+        $this->assertSame(0 !== $exit, $result->isError);
+        $this->assertSame([
+            'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
+            'pid' => $this->recordsForSession($this->sessionId)[0]->pid,
+            'output_truncated' => false, 'output_path' => null,
+        ], $result->structuredContent);
+        $messages = self::getContainer()->get(AgentMessageConverter::class)->convertAgentMessages([
+            new AgentMessage('tool', $result->content, toolCallId: $result->toolCallId, toolName: $result->toolName, structuredContent: $result->structuredContent),
+        ]);
+        $this->assertCount(1, $messages);
+        $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
+        $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
+    }
 
-        $result = $this->withContext($this->sessionId, function () {
-            return ($this->makeBashTool())(new BashArgumentsDTO(command: 'echo "this is a very long output that should be truncated"'));
-        });
-
-        // Tool returns raw output; capping is centralized.
-        $this->assertStringContainsString('this is a very long output', $result);
-        $this->assertStringNotContainsString('Output capped', $result);
+    #[TestWith([':', '', false])]
+    #[TestWith(["printf '%060d' 0", '00000', true])]
+    public function testNativeBashCapsOnlyCommandOutput(string $command, string $expected, bool $truncated): void
+    {
+        $this->createManager();
+        $cap = new OutputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5), new LockFactory(new FlockStore($this->tmpDir)), $this->logger, $this->toolRuntime);
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool($cap))(new BashArgumentsDTO(command: $command)));
+        $this->assertSame($expected, $result->structuredContent['output']);
+        $this->assertSame($truncated, $result->structuredContent['output_truncated']);
+        $path = $result->structuredContent['output_path'];
+        if ($truncated) {
+            $this->assertSame(str_repeat('0', 60), file_get_contents($path));
+        } else {
+            $this->assertNull($path);
+        }
     }
 
     /**
      * Thesis: multi-megabyte completed bash output is never fully loaded into
      * the model-facing result. BashTool uses bounded log-tail reads and returns
-     * a compact notice with exact total bytes and a retained attachment path.
+     * a compact preview with a retained attachment path.
      * The full log is streamed into a retained attachment before returning.
      */
-    public function testOversizedCompletedOutputReturnsBoundedNoticeWithoutLoadingFullLog(): void
+    #[TestWith([1024, 3_000_000], 'native read bound')]
+    #[TestWith([30_000, 21_000], 'model cap below native read bound')]
+    public function testOversizedCompletedOutputRetainsCommandLogWithoutSecondSpill(int $readBound, int $totalBytes): void
     {
         $this->bashConfig = new BashToolConfig(
             defaultTimeoutSeconds: 30,
             pollIntervalMicros: 50_000,
-            logTailChars: 1024,
+            logTailChars: $readBound,
         );
         $this->createManager();
-
-        $totalBytes = 3_000_000;
         $result = $this->withContext($this->sessionId, function () use ($totalBytes) {
             // Write a large deterministic blob via PHP (project-contract runtime).
             return ($this->makeBashTool())(new BashArgumentsDTO(command: \sprintf(
@@ -660,22 +697,14 @@ final class BashToolTest extends IsolatedKernelTestCase
             )));
         });
 
-        $this->assertStringContainsString('Bash output truncated:', $result);
-        $this->assertStringContainsString($totalBytes.' bytes', $result);
-        $this->assertStringContainsString('Full output saved for inspection:', $result);
-        $this->assertStringContainsString('Next: inspect a bounded byte window', $result);
-        $this->assertStringNotContainsString('tokens', $result, 'Bounded bash notice must not invent token estimates');
-        // Notice itself must stay compact (well under generic OutputCap default).
-        $this->assertLessThan(2000, \strlen($result), 'Bounded notice must remain compact');
+        $map = $result->structuredContent;
+        $this->assertTrue($map['output_truncated']);
+        $this->assertLessThan(1024, \strlen($map['output']));
+        $this->assertFileExists($map['output_path']);
+        $this->assertSame($totalBytes, filesize($map['output_path']));
 
-        // The retained attachment survives native-sidecar cleanup.
-        if (preg_match('/Full output saved for inspection:\n(.+)/', $result, $matches)) {
-            $logPath = trim($matches[1]);
-            $this->assertFileExists($logPath);
-            $this->assertSame($totalBytes, filesize($logPath));
-        } else {
-            $this->fail('Expected retained attachment path in bounded notice');
-        }
+        $call = ToolCallBuilder::create($result->toolCallId)->withToolName('bash')->withRunId($this->sessionId)->build();
+        $this->assertSame($result, self::getContainer()->get(OutputCapToolResultProcessor::class)->process($result, $call));
 
         $outputCapDir = $this->tmpDir.'/output-cap';
         if (is_dir($outputCapDir)) {
@@ -762,9 +791,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $tool = $this->makeBashTool();
         $result = ($tool)(new BashArgumentsDTO(command: 'echo "no context test"'));
 
-        $this->assertStringContainsString('no context test', $result);
-        $this->assertStringNotContainsString('timed out', $result);
-        $this->assertStringNotContainsString('cancelled', $result);
+        $this->assertSame("no context test\n", $result->structuredContent['output']);
     }
 
     /* ── Session scoping ── */
@@ -852,8 +879,8 @@ final class BashToolTest extends IsolatedKernelTestCase
             fclose($releaseEndpoint);
         }
 
-        $this->assertStringContainsString(self::DATETIME_MARKER, $result);
-        $this->assertStringNotContainsString(self::COMPOSER_MARKER, $result);
+        $this->assertStringContainsString(self::DATETIME_MARKER, $result->structuredContent['output']);
+        $this->assertStringNotContainsString(self::COMPOSER_MARKER, $result->structuredContent['output']);
 
         $entities = $this->recordsForSession($this->sessionId);
         $this->assertGreaterThanOrEqual(2, \count($entities));
@@ -948,7 +975,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertSame(['tc_bash'], array_column($initial, 'toolCallId'));
             $result = $executor->execute($call);
             $this->assertFalse($result->isError);
-            $acknowledgment = $result->content[0]['text'] ?? '';
+            $acknowledgment = $result->structuredContent;
             $receipt = ToolCallResultFactory::fromExecuteToolCallAndToolResult($first, $result);
             $collected = TestToolBatchCoordination::collect($batch, $store, $receipt);
             $this->assertTrue($collected->accepted);
@@ -958,7 +985,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertTrue($duplicate->duplicate);
             $this->assertSame([], $duplicate->effectsToDispatch);
             $this->assertNotNull($selected);
-            $this->assertStringContainsString('Command moved to background.', $acknowledgment);
+            $this->assertSame(['state' => 'backgrounded', 'pid' => $selected->pid], $acknowledgment);
             $record = $this->manager->findByRecordId($selected->id, $session);
             $this->assertNotNull($record);
             // Foreground selection addresses the actual launch record.
@@ -1013,7 +1040,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $poll->invoke($poller);
             $poll->invoke($poller);
             $this->assertNotNull($this->manager->findByRecordId($selected->id)?->completionNotifiedAt);
-            $this->assertSame($result->content, $executor->execute($call)->content, 'Native completion must not overwrite the original acknowledgment cache.');
+            $this->assertSame($result->structuredContent, $executor->execute($call)->structuredContent, 'Native completion must not overwrite the original acknowledgment cache.');
             $this->assertCount(2, $store->load($session, 1, 'detach-step')->results);
             $this->assertCount(1, $this->recordsForSession($session));
         } finally {
@@ -1032,19 +1059,20 @@ final class BashToolTest extends IsolatedKernelTestCase
         $before = glob($this->tmpDir.'/*.{log,status,pid}', \GLOB_BRACE) ?: [];
         $command = 0 === $outputBytes ? 'printf nested-clean' : "head -c {$outputBytes} /dev/zero; printf end-of-output";
         $result = $this->contextAccessor->with($outer, fn () => $this->contextAccessor->with($inner, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command))));
-        if ($outputBytes > 100 * 1024 * 1024) {
-            $this->assertSame(1, preg_match('/^\[Bash retained log: \d+ bytes;[^\n]*\]\n([^\n]+)/', $result, $matches));
-            $this->assertFileExists($matches[1]);
-            $this->assertLessThanOrEqual(100 * 1024 * 1024, filesize($matches[1]));
-            $tail = file_get_contents($matches[1], offset: -128);
-            $this->assertStringContainsString("end-of-output\n[Bash output retention limit: discarded 1141 bytes", $tail);
-        } elseif ($outputBytes > 0) {
-            $this->assertSame(1, preg_match('/Full output saved for inspection:\n(.+)/', $result, $matches));
-            $attachment = trim($matches[1]);
+        $map = $result->structuredContent;
+        if ($outputBytes > 0) {
+            $this->assertTrue($map['output_truncated']);
+            $attachment = $map['output_path'];
             $this->assertFileExists($attachment);
-            $this->assertSame($outputBytes + \strlen('end-of-output'), filesize($attachment));
+            if ($outputBytes > 100 * 1024 * 1024) {
+                $this->assertLessThanOrEqual(100 * 1024 * 1024, filesize($attachment));
+                $this->assertStringContainsString("end-of-output\n[Bash output retention limit: discarded 1141 bytes", file_get_contents($attachment, offset: -128));
+            } else {
+                $this->assertSame($outputBytes + \strlen('end-of-output'), filesize($attachment));
+            }
         } else {
-            $this->assertSame('nested-clean', $result);
+            $this->assertSame('nested-clean', $map['output']);
+            $this->assertFalse($map['output_truncated']);
         }
         $after = glob($this->tmpDir.'/*.{log,status,pid}', \GLOB_BRACE) ?: [];
         $this->assertSame($before, $after);
@@ -1053,19 +1081,16 @@ final class BashToolTest extends IsolatedKernelTestCase
 
     #[TestWith([0])]
     #[TestWith([7])]
-    public function testCodeModeBashReturnsFullLogOrIncludesItInTheActualFailure(int $exit): void
+    public function testProgrammaticBashPreservesOutputAboveModelLimitForKnownExit(int $exit): void
     {
         $this->createManager();
         $context = new ToolContext($this->sessionId, 1, 'tc_programmatic_bash', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
         $command = "printf '%030000d' 0; printf end-of-output; exit {$exit}";
         $output = str_repeat('0', 30000).'end-of-output';
-        if (0 !== $exit) {
-            $this->expectException(ToolCallException::class);
-            $this->expectExceptionMessage("Command failed with exit code {$exit}.\n\nOutput:\n".$output);
-        }
-
         $result = $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
-        $this->assertSame($output, $result);
+        $this->assertSame(0 !== $exit, $result->isError);
+        $this->assertSame($exit, $result->structuredContent['exit_code']);
+        $this->assertSame($output, $result->structuredContent['output']);
     }
 
     public function testProgrammaticTimeoutKeepsOutputAboveModelTailLimit(): void
@@ -1086,16 +1111,14 @@ final class BashToolTest extends IsolatedKernelTestCase
     {
         $this->createManager();
         $context = new ToolContext($this->sessionId, 1, 'large-failure', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
-        try {
-            $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%08400000d' 0; printf end-of-output; exit 7")));
-            $this->fail('Expected Bash failure.');
-        } catch (ToolCallException $e) {
-            $this->assertStringContainsString('Command failed with exit code 7.', $e->getMessage());
-            $this->assertLessThan(4096, \strlen($e->getMessage()));
-            $this->assertSame(1, preg_match('/Retained log: (.*)/', $e->getMessage(), $match));
-            $this->assertFileExists($match[1]);
-            $this->assertSame('end-of-output', file_get_contents($match[1], offset: -13));
-        }
+        $result = $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%08400000d' 0; printf end-of-output; exit 7")));
+        $map = $result->structuredContent;
+        $this->assertTrue($result->isError);
+        $this->assertSame(7, $map['exit_code']);
+        $this->assertTrue($map['output_truncated']);
+        $this->assertLessThan(4096, \strlen($map['output']));
+        $this->assertFileExists($map['output_path']);
+        $this->assertSame('end-of-output', file_get_contents($map['output_path'], offset: -13));
     }
 
     /* ── Helpers ── */
@@ -1148,11 +1171,8 @@ final class BashToolTest extends IsolatedKernelTestCase
         try {
             $context = new ToolContext($this->sessionId, 1, 'tc_child', 'bash', $token, 2, stepId: 'child-step');
             $result = $accessor->with($context, static fn () => $tool(new BashArgumentsDTO(command: $command, timeout: 2)));
-            if ($result instanceof ToolResult) {
-                $result = $result->content[0]['text'] ?? '';
-            }
             $this->assertTrue($checked);
-            $this->assertStringContainsString('Command moved to background.', $result);
+            $this->assertSame('backgrounded', $result->structuredContent['state']);
             $records = $this->recordsForSession($this->sessionId);
             $this->assertCount(1, $records);
             $this->assertNotNull($records[0]->backgroundedAt);
@@ -1187,7 +1207,7 @@ final class BashToolTest extends IsolatedKernelTestCase
     /**
      * Create a BashTool with the configured dependencies.
      */
-    private function makeBashTool(): BashTool
+    private function makeBashTool(?OutputCap $cap = null): BashTool
     {
         return new BashTool(
             manager: $this->manager,
@@ -1195,6 +1215,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             toolRuntime: $this->toolRuntime,
             logger: $this->logger,
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
+            outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
             config: $this->bashConfig,
         );
     }
@@ -1280,7 +1301,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             stepId: $stepId,
         );
 
-        return $this->unwrapBashOutcome($this->contextAccessor->with($context, $callback));
+        return $this->contextAccessor->with($context, $callback);
     }
 
     private function prepareTopLevelBash(
@@ -1303,15 +1324,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         );
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $sessionId, 1, $stepId, [$call]);
-    }
-
-    private function unwrapBashOutcome(mixed $outcome): mixed
-    {
-        if ($outcome instanceof ToolResult) {
-            return $outcome->content[0]['text'] ?? '';
-        }
-
-        return $outcome;
     }
 
     /**
