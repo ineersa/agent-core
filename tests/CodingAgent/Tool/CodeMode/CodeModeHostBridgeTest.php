@@ -67,6 +67,8 @@ use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
@@ -151,6 +153,21 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $memory = $this->offlineMemory($tasks->workspace->root);
             $bridge->registerTool(OmToolRegistrationFactory::search($memory));
             $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            $bridge->registerTool(new ToolRegistrationDTO('native_response', 'Exercise registered DTO results.', [
+                'type' => 'object', 'properties' => ['kind' => ['type' => 'string']], 'required' => ['kind'],
+            ], new class implements ExtensionToolHandlerInterface {
+                public function __invoke(array $arguments): ToolResponseDTO
+                {
+                    return match ($arguments['kind']) {
+                        'text' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'one'], ['type' => 'text', 'text' => 'two']]),
+                        'mixed' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]),
+                        'empty' => new ToolResponseDTO(),
+                        'map' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'not the value']], structuredContent: []),
+                        'error' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'actual content diagnostic']], isError: true),
+                        default => throw new \RuntimeException('actual execution diagnostic'),
+                    };
+                }
+            }));
             $catalog = $container->get(McpToolCatalogStoreInterface::class);
             $catalog->write($runId, new McpToolCatalogDTO(runId: $runId, servers: [
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
@@ -356,7 +373,30 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture', AgentArtifactKindEnum::Subagent);
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); } return 42;';
+            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $standaloneScript .= <<<'PHP'
+                $errors = [];
+                $expect = static function ($name, $args, $expected) use (&$errors): void {
+                    try {
+                        if (tool($name, $args) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
+                    } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
+                };
+                $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
+                $expect('native_response', ['kind' => 'text'], "one\ntwo");
+                $expect('native_response', ['kind' => 'mixed'], [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]);
+                $expect('native_response', ['kind' => 'empty'], '');
+                $expect('native_response', ['kind' => 'map'], []);
+                foreach (['error' => 'actual content diagnostic', 'exception' => 'actual execution diagnostic'] as $kind => $diagnostic) {
+                    try {
+                        tool('native_response', ['kind' => $kind]);
+                        $errors[] = 'Expected ' . $kind;
+                    } catch (RuntimeException $e) {
+                        if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
+                    }
+                }
+                if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
+                return 42;
+                PHP;
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
             $api->method('tools')->willReturn($invoker);
@@ -374,7 +414,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(9, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(16, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -580,7 +620,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $value = match ($request['params']['name']) {
                     'ensure_project' => ['ok' => true],
                     'memory_search' => ['ok' => true, 'matches' => [['id' => $id]]],
-                    'recall' => ['ok' => true, 'content' => 'Retained memory'],
+                    'recall' => $request['params']['arguments']['id'] === $id
+                        ? ['ok' => true, 'content' => 'Retained memory']
+                        : ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true],
                 };
                 $reply['result'] = ['content' => [], 'structuredContent' => $value, 'isError' => false];
             }

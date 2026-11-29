@@ -6,6 +6,7 @@ namespace Ineersa\AgentCore\Domain\Message;
 
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Symfony\Component\Serializer\Attribute\Ignore;
+use Symfony\Component\Serializer\Attribute\SerializedName;
 
 final readonly class AgentMessage
 {
@@ -26,6 +27,7 @@ final readonly class AgentMessage
         public bool $isError = false,
         public array $metadata = [],
         /** @var array<string, mixed>|null */
+        #[SerializedName('structuredContent')]
         public ?array $structuredContent = null,
     ) {
     }

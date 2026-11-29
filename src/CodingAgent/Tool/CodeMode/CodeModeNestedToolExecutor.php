@@ -80,14 +80,12 @@ final readonly class CodeModeNestedToolExecutor
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
-            if ($result->isError) {
-                $text = MessageContentText::join($result->content, textPartsOnly: true);
-                $message = $result->structuredContent['message'] ?? null;
-                throw new ToolCallException('' !== trim($text) ? $text : (\is_string($message) && '' !== trim($message) ? $message : 'Nested tool returned an error.'), retryable: false);
-            }
-
             if (null !== $result->structuredContent) {
                 return $result->structuredContent;
+            }
+            if ($result->isError) {
+                $text = MessageContentText::join($result->content, textPartsOnly: true);
+                throw new ToolCallException('' !== trim($text) ? $text : 'Nested tool returned an error.', retryable: false);
             }
             if (null === $result->programmaticResult) {
                 throw new ToolCallException('Typed tool result has no programmatic value.', retryable: false);

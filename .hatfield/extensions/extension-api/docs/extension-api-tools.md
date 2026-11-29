@@ -41,7 +41,10 @@ handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its optional
 map. Keep independent presentation text in `content`, not a serialized copy.
 Legacy return forms (including strings and arrays) remain supported. Output capping
 happens after execution. Registered calls expose the map separately on
-`ToolInvocationResultDTO::structuredContent`.
+`ToolInvocationResultDTO::structuredContent`. Code-mode `tool()` returns the map
+as-is, including when `isError` is true. Without a map, a successful typed result
+returns newline-joined text, the intact block list if any block is non-text, or
+`''` for empty content. Content-only errors and execution exceptions still throw.
 
 ## Hook interfaces
 
@@ -95,7 +98,10 @@ Rewrite and result hooks receive the flat provider-visible argument map (typed b
 `registerToolResultHook()` runs after tool execution in registration order. Return
 `ToolResultDecisionDTO::keep()` or `ToolResultDecisionDTO::replace(?bool $isError,
 ?array $content, ?array $details)`; later hooks see the replaced values. A throwing
-result hook is logged and skipped.
+result hook is logged and skipped. The context exposes the canonical
+`structuredContent` separately from `content` and `details`: `null` means absent,
+and `[]` means a present empty map. Replacing `content` clears the map for later
+hooks, without changing the live result.
 
 **Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`
 events expose readonly result data, so replacement decisions from

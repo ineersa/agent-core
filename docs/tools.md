@@ -166,11 +166,18 @@ The canonical response carries `structuredContent`, not an encoded text block
 or a duplicate value in `details`. Registered extension invocations expose the
 same field; MCP bridges return it as MCP `structuredContent`.
 
+`tool()` returns a valid structured map as data even when the tool marks the
+outcome as an error. For example, an ambiguous `recall` result can carry candidate
+IDs for a retry. Execution exceptions and content-only error results still throw
+with the original diagnostic. For extension `ToolResponseDTO` without a map,
+`tool()` returns joined text for text-only content, the original block list for
+mixed or non-text content, and `''` for no content. A present empty map takes
+precedence over content.
+
 The TUI renders structured fields directly. Provider adapters serialize the
 value only when their wire protocol requires text. Existing output caps still
 apply: an oversized direct result can become a retained-output notice rather
-than retaining a second uncapped inline value. Execution failures remain
-failures; domain outcomes such as pending task recovery remain data.
+than retaining a second uncapped inline value.
 
 ### Trust and unsupported operations
 
