@@ -24,12 +24,15 @@ use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDis
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
+use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\Attributes\WithEnvironmentVariable;
 
+#[WithEnvironmentVariable('HATFIELD_CONSUMER_STDOUT_EVENTS', '0')]
 final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
 {
     public function testYieldingToBackgroundChildDoesNotCreateReminderLoop(): void
@@ -132,6 +135,10 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $goals = $container->get(SessionGoalService::class);
         $this->assertSame('Objective', $goals->get($id));
         $this->assertTrue($goals->isPaused($id));
+        $notices = array_values(array_filter(iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($id)), static fn ($event): bool => 'goal_paused' === ($event->payload['kind'] ?? null)));
+        $this->assertCount(1, $notices);
+        $this->assertSame(0, $notices[0]->seq);
+        $this->assertStringContainsString('Use /goal resume', $notices[0]->payload['text']);
         $hook = $container->get(GoalFollowUpHookSubscriber::class);
         $this->assertSame([], $hook->prepareAfterTurnCommit($this->context($id, 'agent_end', 'completed'), $state->lastSeq));
     }
