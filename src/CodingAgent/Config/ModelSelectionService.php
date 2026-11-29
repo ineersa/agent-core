@@ -77,10 +77,21 @@ final class ModelSelectionService
     }
 
     // ──────────────────────────────────────────────
-    //  Persistence (model)
+    //  Selection (model)
     // ──────────────────────────────────────────────
 
-    public function assertModelAvailable(AiModelReference $model): void
+    /** Seed draft controls from startup options without persisting defaults. */
+    public function applyDraftSelection(?AiModelReference $model, ?string $reasoning): void
+    {
+        if (null !== $model) {
+            $this->assertModelAvailable($model);
+        }
+        if (null !== $model || null !== $reasoning) {
+            $this->syncAppConfigAi(defaultModel: $model?->toString(), defaultReasoning: $reasoning);
+        }
+    }
+
+    private function assertModelAvailable(AiModelReference $model): void
     {
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {

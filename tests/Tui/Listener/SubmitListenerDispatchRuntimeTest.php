@@ -973,8 +973,9 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
     }
 
     #[Test]
+    #[DataProvider('draftPastedImageCases')]
     #[AllowMockObjectsWithoutExpectations]
-    public function dispatchRuntimeStartsRunForPreconfiguredDraftWithPastedImage(): void
+    public function dispatchRuntimeStartsRunForPreconfiguredDraftWithPastedImage(bool $missingImage): void
     {
         $this->state->sessionId = '';
         $this->state->handle = null;
@@ -1018,17 +1019,24 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         $this->assertSame('alt', $this->state->footerModel);
         $this->assertSame('high', $this->state->footerReasoning);
 
-        $png = file_get_contents(__DIR__.'/../E2E/fixtures/paste-test-1x1.png');
-        $this->assertNotFalse($png);
         $staged = $this->tempCwd.'/staged-paste-1.png';
-        file_put_contents($staged, $png);
+        $this->assertSame($this->tempCwd, realpath($this->tempCwd));
+        $this->assertFileDoesNotExist($staged);
+        $this->assertFalse(is_link($staged));
+        if (!$missingImage) {
+            $png = file_get_contents(__DIR__.'/../E2E/fixtures/paste-test-1x1.png');
+            $this->assertNotFalse($png);
+            file_put_contents($staged, $png);
+        }
         $this->state->pastedImagePendingByIndex[1] = new PastedImagePendingDTO($staged);
 
         $this->client->expects($this->once())
             ->method('start')
-            ->with($this->callback(static function (StartRunRequest $req): bool {
-                return str_contains($req->prompt, 'view_image')
+            ->with($this->callback(static function (StartRunRequest $req) use ($missingImage): bool {
+                return ($missingImage ? 'describe the issue' === $req->prompt : (
+                    str_contains($req->prompt, 'view_image')
                     && str_contains($req->prompt, 'attachments/pasted-image-1.png')
+                ))
                     && 'llama_cpp_test/alt' === $req->model
                     && 'high' === $req->reasoning;
             }))
@@ -1037,9 +1045,25 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         $this->dispatchSubmit('describe [Image #1]', $sessionStore);
 
         $this->assertNotSame('', $this->state->sessionId);
+        if ($missingImage) {
+            $allocatedSessionId = $this->state->sessionId;
+            $this->assertNull($this->state->handle);
+            $this->assertSame('', $this->state->request->prompt);
+            $this->dispatchSubmit('describe the issue', $sessionStore);
+            $this->assertSame($allocatedSessionId, $this->state->sessionId);
+        } else {
+            $this->assertStringContainsString('view_image', $this->state->request->prompt ?? '');
+        }
+
         $this->assertSame(RunActivityStateEnum::Starting, $this->state->activity);
         $this->assertNotNull($this->state->handle);
-        $this->assertStringContainsString('view_image', $this->state->request->prompt ?? '');
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function draftPastedImageCases(): iterable
+    {
+        yield 'valid image' => [false];
+        yield 'corrected submit after missing image' => [true];
     }
 
     // ── Helpers ─────────────────────────────────────────────────────
@@ -1152,7 +1176,7 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
                                 'input' => ['text'],
                                 'tool_calling' => true,
                                 'reasoning' => true,
-                                'reasoning_levels' => ['off', 'high'],
+                                'thinking_level_map' => ['high' => 'high'],
                             ],
                         ],
                     ],

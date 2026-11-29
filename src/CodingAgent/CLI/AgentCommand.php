@@ -263,19 +263,22 @@ final class AgentCommand
             throw new \InvalidArgumentException(\sprintf('Invalid reasoning level "%s". Valid levels: %s.', $reasoning, implode(', ', ThinkingLevelEnum::values())));
         }
 
-        if ('' !== $model) {
-            $ref = AiModelReference::tryParse($model);
-            if (null === $ref) {
-                throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $model));
-            }
-            if (null === $sessionId) {
-                $this->modelSelectionService->assertModelAvailable($ref);
-            } else {
-                $this->modelSelectionService->changeModel($ref, $sessionId);
-            }
+        $ref = '' !== $model ? AiModelReference::tryParse($model) : null;
+        if ('' !== $model && null === $ref) {
+            throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $model));
         }
 
-        if (null !== $sessionId && '' !== $reasoning) {
+        if (null === $sessionId) {
+            $this->modelSelectionService->applyDraftSelection($ref, '' !== $reasoning ? $reasoning : null);
+
+            return;
+        }
+
+        if (null !== $ref) {
+            $this->modelSelectionService->changeModel($ref, $sessionId);
+        }
+
+        if ('' !== $reasoning) {
             $this->modelSelectionService->changeReasoning($reasoning, $sessionId);
         }
     }

@@ -296,10 +296,10 @@ final class SubmitListener implements TuiListenerRegistrar
         PastedImageSubmissionService $pastedImageSubmissionService,
     ): void {
         try {
-            // Capture first-run intent before pasted-image promotion may create a session id
-            // (e.g. lazy /new --model draft still has handle=null and a preconfigured request).
+            // A selection-only request is still unconsumed if an earlier
+            // pasted-image validation failure left the session ID allocated.
             $shouldStartFirstRun = null === $state->handle
-                && (null === $state->request || '' === $state->sessionId);
+                && ('' === $state->sessionId || '' === ($state->request?->prompt ?? ''));
 
             $text = self::promotePastedImagesInPrompt(
                 $text,

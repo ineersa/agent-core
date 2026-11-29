@@ -24,6 +24,7 @@ use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -142,6 +143,49 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
         }
     }
 
+    public function testSelectionOnlyRequestMountsAsDraft(): void
+    {
+        $observed = [];
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->expects($this->never())->method('persist');
+        $mode = $this->createInteractiveMode(new ProcessMemorySnapshotLogger(new NullLogger()), [
+            new class($observed) implements TuiListenerRegistrar {
+                /** @param array<string, mixed> $observed */
+                public function __construct(private array &$observed)
+                {
+                }
+
+                public function register(TuiRuntimeContext $context): void
+                {
+                    $context->lifecycle->subscribe(function (TuiSessionLifecycleEventTypeEnum $type) use ($context): void {
+                        if (TuiSessionLifecycleEventTypeEnum::SessionEnded !== $type) {
+                            $this->observed = [
+                                'event' => $type,
+                                'sessionId' => $context->state->sessionId,
+                                'request' => $context->state->request,
+                            ];
+                        }
+                    });
+                    $context->ticks->add(static function () use ($context): ?bool {
+                        $context->tui->stop();
+
+                        return null;
+                    });
+                }
+            },
+        ], entityManager: $entityManager);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->never())->method('start');
+        $request = new StartRunRequest(prompt: '', model: 'provider/selected', reasoning: 'high');
+
+        $this->assertSame(0, $mode->run(client: $client, request: $request));
+        $this->assertSame([
+            'event' => TuiSessionLifecycleEventTypeEnum::SessionDraftStarted,
+            'sessionId' => '',
+            'request' => $request,
+        ], $observed);
+    }
+
     public function testThrowingCheckpointAllowsSessionSwitchContinuation(): void
     {
         $calls = 0;
@@ -244,6 +288,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
         ProcessMemorySnapshotLogger $snapshot,
         array $extraRegistrars,
         TuiTranscriptConfig $transcript = new TuiTranscriptConfig(),
+        ?EntityManagerInterface $entityManager = null,
     ): InteractiveMode {
         $cwd = TestDirectoryIsolation::createProjectTempDir('interactive-mem-');
         $this->tempDirs[] = $cwd;
@@ -256,7 +301,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
         );
         $sessionStore = new HatfieldSessionStore(
             $appConfig,
-            $this->createStub(EntityManagerInterface::class),
+            $entityManager ?? $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $historyProvider = $this->createStub(HistoryProviderInterface::class);
         $sessionInit = new SessionInitializer(

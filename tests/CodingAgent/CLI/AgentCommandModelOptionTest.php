@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Ineersa\CodingAgent\CLI\AgentCommand;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\SettingsLayerEnum;
+use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -15,6 +19,8 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
+use Ineersa\Tui\Listener\PendingModelSelection;
+use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -33,6 +39,8 @@ use Symfony\Component\DependencyInjection\Container;
  *
  * Public startup contract for --resume/--model/--reasoning:
  *  - prompt-bearing launches still ride StartRunRequest,
+ *  - fresh prompt-less launches retain explicit selection in a pending request,
+ *  - malformed or unavailable draft --model values fail at startup,
  *  - prompt-less --resume with explicit options updates session selection
  *    through the real container AgentCommand before InteractiveMode::run,
  *  - omitted resume options preserve the existing session selection,
@@ -173,6 +181,59 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         yield 'malformed model' => ['--model', 'invalid', \InvalidArgumentException::class, 'Invalid --model value "invalid".'];
         yield 'unavailable model' => ['--model', 'llama_cpp_test/missing', \RuntimeException::class, 'Model "llama_cpp_test/missing" is not available.'];
         yield 'invalid reasoning' => ['--reasoning', 'invalid', \InvalidArgumentException::class, 'Invalid reasoning level "invalid".'];
+    }
+
+    #[Test]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function publicDraftSelectionSeedsModelControlsWithoutWritingSettings(): void
+    {
+        $container = self::getContainer();
+        $writer = $container->get(SettingsOverrideWriter::class);
+        $userSettings = $writer->layerPath(SettingsLayerEnum::User, '');
+        $this->assertNotNull($this->previousHome);
+        $this->assertSame(\dirname($this->homeDir), \dirname($this->previousHome));
+        $this->assertSame($this->previousHome.'/.hatfield/settings.yaml', $userSettings);
+        $this->assertSame(\dirname($userSettings), realpath(\dirname($userSettings)));
+        $this->assertSame($userSettings, realpath($userSettings));
+        $this->assertFalse(is_link($userSettings));
+        $originalSettings = file_get_contents($userSettings);
+        $this->assertIsString($originalSettings);
+
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+
+        try {
+            $this->invokePublicAgentCommand([
+                'command' => 'agent',
+                '--transport' => 'in-process',
+                '--model' => 'llama_cpp_test/alt',
+                '--reasoning' => 'high',
+            ]);
+            $this->fail('Armed InteractiveMode abort must surface after draft selection is prepared');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('is not registered', $e->getMessage());
+        } finally {
+            $this->restoreArmedSharedState();
+        }
+
+        $this->assertSame($originalSettings, file_get_contents($userSettings));
+
+        $models = $container->get(ModelSelectionService::class);
+        $this->assertSame('llama_cpp_test/alt', $models->getCurrentModel('')?->toString());
+        $this->assertSame('llama_cpp_test/test', $models->nextFavoriteModel('')?->toString());
+        $this->assertSame('off', $models->nextReasoningLevel(''));
+
+        $state = new TuiSessionState(sessionId: '', resuming: false);
+        $state->request = $this->buildInitialRequest('', 'llama_cpp_test/alt', 'high');
+        $next = $models->nextFavoriteModel('');
+        $this->assertInstanceOf(AiModelReference::class, $next);
+        try {
+            PendingModelSelection::updateModel($models, $next, $state);
+        } finally {
+            file_put_contents($userSettings, $originalSettings);
+        }
+        $this->assertSame('llama_cpp_test/test', $state->request?->model);
+        $this->assertSame('high', $state->request->reasoning);
     }
 
     #[Test]
@@ -319,6 +380,7 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
 ai:
     default_model: llama_cpp_test/test
     default_reasoning: medium
+    favorite_models: [llama_cpp_test/test, llama_cpp_test/alt]
     providers:
         llama_cpp_test:
             type: generic
@@ -337,7 +399,7 @@ ai:
                     input: [text]
                     tool_calling: true
                     reasoning: true
-                    reasoning_levels: [off, low, medium, high]
+                    thinking_level_map: {low: low, medium: medium, high: high}
                 alt:
                     id: alt
                     name: alt
@@ -346,7 +408,7 @@ ai:
                     input: [text]
                     tool_calling: true
                     reasoning: true
-                    reasoning_levels: [off, low, medium, high]
+                    thinking_level_map: {medium: medium, high: high}
 YAML);
     }
 
