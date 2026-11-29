@@ -97,6 +97,42 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertTrue($foundSentinel, 'Persisted file must contain the full sentinel');
     }
 
+    public function testStructuredOnlyToolMessageIsCappedWithoutLeakingTheMap(): void
+    {
+        $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
+        $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
+        $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', structuredContent: ['value' => str_repeat('x', 100)]);
+
+        [$transformed] = $hook->transformContext([$message], null, 'test-run');
+
+        $this->assertNull($transformed->structuredContent);
+        $this->assertStringContainsString('Output capped', $transformed->content[0]['text']);
+    }
+
+    public function testOnlyBoundedChildOmissionIsExemptFromLateCap(): void
+    {
+        $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50, docCap: 50));
+        $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
+        $map = [
+            'artifact_id' => 'agent_saved', 'agent_run_id' => 'child', 'status' => 'completed',
+            'handoff' => null, 'handoff_omitted' => true, 'mode' => 'handoff',
+        ];
+        $valid = new AgentMessage('tool', [], toolCallId: 'valid', toolName: 'subagent', structuredContent: $map);
+        $this->assertSame([$valid], $hook->transformContext([$valid], null, 'test-run'));
+
+        foreach ([
+            ['fixture', $map],
+            ['subagent', array_replace($map, ['handoff' => 'Unexpected body'])],
+            ['subagent', $map + ['extra' => 'Unexpected field']],
+            ['subagent', $map + ['message' => str_repeat('x', 2048), 'retrieval_hint' => str_repeat('y', 2048)]],
+        ] as $index => [$tool, $invalid]) {
+            $message = new AgentMessage('tool', [], toolCallId: 'invalid-'.$index, toolName: $tool, structuredContent: $invalid);
+            [$transformed] = $hook->transformContext([$message], null, 'test-run');
+            $this->assertNull($transformed->structuredContent);
+            $this->assertStringContainsString('Output capped', $transformed->content[0]['text']);
+        }
+    }
+
     /* ── Details fallback capping ── */
 
     public function testToolMessageWithEmptyTextButLargeDetailsIsCapped(): void

@@ -247,7 +247,7 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
             $this->assertSame($expected, $index->entryPage($this->log, $this->path, 'indexed', after: 0)['rows']);
             $db = $this->db();
             try {
-                $this->assertSame(10, (int) $db->fetchOne('SELECT version FROM index_meta'));
+                $this->assertSame(12, (int) $db->fetchOne('SELECT version FROM index_meta'));
                 $this->assertSame('CREATE INDEX unresolved_commands ON command_record (source_anchor, seq) WHERE target_anchor IS NULL AND suppressed = 0', $db->fetchOne("SELECT sql FROM sqlite_master WHERE name = 'unresolved_commands'"));
                 $this->assertSame('CREATE INDEX turn_answers ON turn_anchor (answer_seq) WHERE retained = 1 AND answer_seq IS NOT NULL', $db->fetchOne("SELECT sql FROM sqlite_master WHERE name = 'turn_answers'"));
             } finally {
@@ -886,7 +886,7 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
     {
         $expected = get_object_vars($reader->read('indexed', 1, 800));
         $actual = get_object_vars($reader->read('indexed', 0, 800));
-        unset($expected['historyLines'], $actual['historyLines']);
+        unset($expected['historyRecords'], $actual['historyRecords']);
         $this->assertSame($expected, $actual);
     }
 

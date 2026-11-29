@@ -18,6 +18,8 @@ use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 
 final readonly class CodeModeReplyTransportFactory
 {
+    public const int MAX_REPLY_BYTES = 8_388_608;
+
     public function __construct(
         private TransportFactory $factory,
         private SessionToolPayloadStore $payloads,
@@ -27,14 +29,26 @@ final readonly class CodeModeReplyTransportFactory
     }
 
     /** @param array<string, mixed> $reply */
+    public static function encode(array $reply): string
+    {
+        return json_encode($reply, \JSON_THROW_ON_ERROR);
+    }
+
+    /** Bytes added to an existing JSON string by a valid UTF-8 fragment. */
+    public static function stringPayloadBytes(string $fragment): int
+    {
+        return \strlen(json_encode($fragment, \JSON_THROW_ON_ERROR)) - 2;
+    }
+
+    /** @param array<string, mixed> $reply */
     public function publish(string $workspace, ToolPayloadReferenceDTO $root, array $reply): ToolPayloadReferenceDTO
     {
         // Give each publication its own body: consuming a duplicate must not
         // delete the body another delivery still references.
         $id = 'code-mode-'.bin2hex(random_bytes(32));
         try {
-            $encoded = json_encode(CodeModeValueCodec::assertEncodable($reply, 'Code-mode result'), \JSON_THROW_ON_ERROR);
-            if (\strlen($encoded) > 8_388_608) {
+            $encoded = self::encode(CodeModeValueCodec::assertEncodable($reply, 'Code-mode result'));
+            if (\strlen($encoded) > self::MAX_REPLY_BYTES) {
                 throw new \RuntimeException('Code-mode result exceeds 8388608 bytes.');
             }
         } catch (\RuntimeException|\JsonException $error) {

@@ -217,6 +217,14 @@ final class OutputCapTest extends TestCase
         }
     }
 
+    public function testStructuredDocumentFitsOnlyWithinBothConfiguredAndHardCaps(): void
+    {
+        $map = ['handoff' => str_repeat('x', 600)];
+        $this->assertFalse($this->outputCap(new OutputCapConfig(docCap: 500))->fitsDocumentMap($map, 50_000));
+        $this->assertFalse($this->outputCap(new OutputCapConfig(docCap: 60_000))->fitsDocumentMap(['handoff' => str_repeat('x', 50_000)], 50_000));
+        $this->assertTrue($this->outputCap(new OutputCapConfig(docCap: 1000))->fitsDocumentMap($map, 50_000));
+    }
+
     public function testSmallTextIsNotCapped(): void
     {
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir));

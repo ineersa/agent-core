@@ -20,6 +20,7 @@ bypass approvals or sandbox it.
 | `bash` | Shell commands with local permissions, timeout and cancellation limits. |
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. Unavailable while a session goal is active. |
+| `session_store` | Keep small JSON working values for this conversation and its subagents. |
 | `code_mode` | Opt-in PHP scripts calling tools through `tool(name, arguments)`. |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `get_goal` / `set_goal` / `clear_goal` | Main-only tools to read, replace, or complete/remove the session objective. |
@@ -62,6 +63,20 @@ Foreground Bash uses its configured default when `timeout` is omitted, capped
 by any configured maximum. Once backgrounded, Bash honors an explicit timeout
 from launch. If `timeout` is omitted, the configured maximum applies from launch;
 without a configured maximum there is no background deadline.
+
+## Session working values
+
+`session_store` supports `save` (with `key` and `value`), `load` and `delete`
+(with `key`), `list`, and `clear`. A load returns the value itself, including
+`null`; a missing key is an error on load and harmless on delete. List returns
+keys and sizes, not values. Clear removes all entries for the conversation.
+
+Each value can use up to 262,144 serialized UTF-8 bytes. Keys and serialized
+values together can use up to 1,048,576 bytes. Failed saves preserve the previous
+value; nothing is evicted. The store is shared with subagents and survives
+compaction and resume. Updates take effect immediately, even if the script later
+fails, and are not rewound with history. Deleting the owning session removes its
+store. Use files for large data; storing a path does not keep that file alive.
 
 ## code_mode
 
@@ -106,7 +121,11 @@ return $excerpts;
 ```
 
 `tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Use `json_decode()`,
+Values stay as returned; strings are not implicitly decoded. Nested `read` and
+foreground `bash` return available text without model presentation caps. Explicit
+read ranges and Bash log retention limits still apply. Replies must fit the 8 MiB
+serialized transport limit; use ranges for large files and retained logs for large
+Bash output. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
 throw `RuntimeException`; catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
@@ -137,6 +156,28 @@ foreground tool wait or replace the script's final result.
 The owner comes from the invocation, including for background, scheduled,
 and child-owned scripts. This is not `notify_parent`: existing mailbox
 rules determine when the owner sees the notice and whether it is forwarded.
+
+### Structured tool results
+
+Task-workflow tools, `memory_search`, `recall`, and `agent_retrieve` return
+native maps from `tool()`. Read their fields directly; do not decode JSON or TOON.
+For example, `return tool('read_task', ['task' => '711'])['task']['title'];`.
+The canonical response carries `structuredContent`, not an encoded text block
+or a duplicate value in `details`. Registered extension invocations expose the
+same field; MCP bridges return it as MCP `structuredContent`.
+
+`tool()` returns a valid structured map as data even when the tool marks the
+outcome as an error. For example, an ambiguous `recall` result can carry candidate
+IDs for a retry. Execution exceptions and content-only error results still throw
+with the original diagnostic. For extension `ToolResponseDTO` without a map,
+`tool()` returns joined text for text-only content, the original block list for
+mixed or non-text content, and `''` for no content. A present empty map takes
+precedence over content.
+
+The TUI renders structured fields directly. Provider adapters serialize the
+value only when their wire protocol requires text. Existing output caps still
+apply: an oversized direct result can become a retained-output notice rather
+than retaining a second uncapped inline value.
 
 ### Trust and unsupported operations
 

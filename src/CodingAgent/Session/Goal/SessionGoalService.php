@@ -38,6 +38,23 @@ final readonly class SessionGoalService
         return $this->sessions->findGoal($runId);
     }
 
+    public function isPaused(string $runId): bool
+    {
+        return $this->sessions->goalState($runId)['paused'] ?? false;
+    }
+
+    public function pause(string $runId): bool
+    {
+        $goal = $this->sessions->goalState($runId);
+
+        return null !== $goal && $this->sessions->pauseGoal($runId, $goal['objective']);
+    }
+
+    public function resume(string $runId, string $objective): bool
+    {
+        return $this->sessions->resumeGoal($runId, $objective);
+    }
+
     /** Agent completion must not erase a replacement submitted during its work. */
     public function clear(string $runId, string $expectedObjective): bool
     {
@@ -46,10 +63,10 @@ final readonly class SessionGoalService
         return $this->sessions->clearGoalIfMatches($runId, $expectedObjective);
     }
 
-    public function set(string $runId, ?string $objective): ?string
+    public function set(string $runId, ?string $objective, bool $restart = false): ?string
     {
         $objective = null === $objective ? null : $this->validateObjective($objective);
-        if (!$this->sessions->updateGoal($runId, $objective)) {
+        if (!$this->sessions->updateGoal($runId, $objective, $restart)) {
             throw new GoalAccessException('Goals are available only to the owning persistent main session.');
         }
 

@@ -32,7 +32,6 @@ Producers/consumers and App-layer workers: `../../Application/AGENTS.md`.
 
 - Messages stay infrastructure-agnostic value objects
 - Who dispatches/handles is Application / CodingAgent ownership, not TOON indexes
-- Do not document removed types (`CollectToolBatch` is not in the tree)
 
 ## Immutable child-launch input
 

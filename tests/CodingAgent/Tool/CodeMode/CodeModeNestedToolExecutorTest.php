@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult as ToolboxResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -25,6 +26,15 @@ final class CodeModeNestedToolExecutorTest extends TestCase
     {
         foreach ([null, ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]] as $value) {
             $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$value])));
+        }
+    }
+
+    public function testStructuredResultIsReturnedAsNativeMap(): void
+    {
+        foreach ([[], ['value' => [null, false, 42]]] as $map) {
+            foreach ([false, true] as $isError) {
+                $this->assertSame($map, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: $isError, structuredContent: $map)));
+            }
         }
     }
 
@@ -55,7 +65,8 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         yield 'empty programmatic slot' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: []), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'wrong programmatic slot key' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [1 => null]), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'extra programmatic slot value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [null, 42]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'Nested tool returned an error.'];
+        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'presentation'];
+        yield 'no diagnostic' => [new ToolResult('nested-call', 'fixture', [], isError: true), 'Nested tool returned an error.'];
         yield 'malformed content despite safe programmatic value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], programmaticResult: [42]), ToolResultText::FAILURE_MESSAGE];
 
         $opaque = new class implements \JsonSerializable, \Stringable {
@@ -73,11 +84,19 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], programmaticResult: [42]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
     }
 
+    public function testExecutionExceptionPreservesOriginalDiagnostic(): void
+    {
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Original handler diagnostic');
+        $this->execute(new \RuntimeException('Original handler diagnostic'));
+    }
+
     private function execute(mixed $value): mixed
     {
         $toolbox = $this->createMock(ToolboxInterface::class);
         $toolbox->expects($this->once())->method('execute')->willReturnCallback(
-            static fn (ToolCall $call): ToolboxResult => new ToolboxResult($call, $value),
+            static fn (ToolCall $call): ToolboxResult => $value instanceof \Throwable
+                ? throw ToolExecutionException::executionFailed($call, $value) : new ToolboxResult($call, $value),
         );
         $executor = new CodeModeNestedToolExecutor(
             new StackToolExecutionContextAccessor(),

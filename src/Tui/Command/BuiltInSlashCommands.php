@@ -132,8 +132,8 @@ final class BuiltInSlashCommands
             ),
             new CommandMetadata(
                 name: 'goal',
-                description: 'Show, set, edit or clear the session goal',
-                usage: '/goal [objective | edit | clear | cancel]',
+                description: 'Show, set, edit, pause, resume or clear the session goal',
+                usage: '/goal [objective | edit | pause | resume | clear | cancel]',
                 acceptsArguments: true,
             ),
         ];

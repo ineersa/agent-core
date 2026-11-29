@@ -51,9 +51,26 @@ final class ToolResultText
         return null;
     }
 
+    public static function structuredFailure(mixed $value): ?string
+    {
+        if (null === $value) {
+            return null;
+        }
+        if (!\is_array($value)) {
+            return self::INSPECTION_FAILURE_MESSAGE;
+        }
+        foreach (array_keys($value) as $key) {
+            if (!\is_string($key)) {
+                return self::INSPECTION_FAILURE_MESSAGE;
+            }
+        }
+
+        return self::failureMessage($value);
+    }
+
     public static function finalize(ToolResult $result): ToolResult
     {
-        $failure = self::failureMessage($result->content) ?? self::failureMessage($result->details);
+        $failure = self::failureMessage($result->content) ?? self::failureMessage($result->details) ?? self::structuredFailure($result->structuredContent);
         if (null === $failure) {
             return $result;
         }

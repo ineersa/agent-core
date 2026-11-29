@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tool;
 
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskTransitionException;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
@@ -28,7 +29,7 @@ final readonly class UpdateTaskHandler implements ContextualExtensionToolHandler
         }
         $control = InvocationControl::fromContext($context);
         $task = $this->store->read($input->task, $control);
-        $result = $this->states->lock($this->settings->repository, $task->number)->withLock(function () use ($task, $input, $arguments, $hasEdit, $control): string {
+        $result = $this->states->lock($this->settings->repository, $task->number)->withLock(function () use ($task, $input, $arguments, $hasEdit, $control): ToolResponseDTO {
             $task = $this->store->read($task->number, $control);
             $result = [];
             if ($hasEdit && null !== $input->artifact) {

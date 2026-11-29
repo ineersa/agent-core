@@ -91,8 +91,10 @@ final class SubmissionRunHandlerTest extends IsolatedKernelTestCase
         Assert::assertSame([], $duplicate->postCommitActions);
         $completion = $duplicate->postCommitEffects[0]->completion;
         Assert::assertInstanceOf(CompleteDeferredToolCall::class, $completion);
-        Assert::assertSame('source_accepted', $completion->details['status']);
-        Assert::assertStringContainsString('does not confirm receiver delivery or attention', $completion->content[0]['text']);
+        Assert::assertSame('source_accepted', $completion->structuredContent['status']);
+        Assert::assertSame([], $completion->content);
+        Assert::assertNull($completion->details);
+        Assert::assertStringContainsString('does not confirm receiver delivery or attention', $completion->structuredContent['message']);
     }
 
     public function testStaleSourceIsRefusedWithoutAReceiptOrDestinationEffect(): void

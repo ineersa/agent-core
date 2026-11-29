@@ -73,6 +73,11 @@ final class CompactionTokenEstimator
     {
         $text = MessageContentText::join($message->content, textPartsOnly: false);
 
+        if ('tool' === $message->role && null !== $message->structuredContent) {
+            $map = json_encode((object) $message->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
+            $text = '' === $text ? $map : $text."\n".$map;
+        }
+
         if ($message->isCustomRole()) {
             $text = \sprintf('[%s] %s', $message->role, $text);
         }

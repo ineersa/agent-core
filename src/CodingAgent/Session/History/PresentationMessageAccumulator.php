@@ -17,8 +17,8 @@ final class PresentationMessageAccumulator
     public bool $hasAssistant = false;
     public ?string $excerpt = null;
     public string $excerptRawPrefix = '';
-    /** @var list<string> */
-    public array $lines = [];
+    /** @var list<array{role: string, summary: string}> */
+    public array $records = [];
     private int $generatedCount = 0;
     private bool $firstIsSystem = false;
     private int $leadingSurvivingSystems = 0;
@@ -48,7 +48,7 @@ final class PresentationMessageAccumulator
         $this->hasAssistant = $state['hasAssistant'];
         $this->excerpt = $state['excerpt'];
         $this->excerptRawPrefix = $state['excerptRawPrefix'];
-        $this->lines = $state['lines'];
+        $this->records = $state['records'];
         $this->generatedCount = $state['generatedCount'];
         $this->firstIsSystem = $state['firstIsSystem'];
         $this->leadingSurvivingSystems = $state['leadingSurvivingSystems'];
@@ -100,11 +100,9 @@ final class PresentationMessageAccumulator
         if (mb_strlen($normalized) > $this->summaryChars) {
             $normalized = mb_substr($normalized, 0, $this->summaryChars - 1).'…';
         }
-        $tool = null !== $message->toolName && '' !== $message->toolName ? ' tool='.$message->toolName : '';
-        $tool .= null !== $message->toolCallId && '' !== $message->toolCallId ? ' tool_call_id='.$message->toolCallId : '';
-        $this->lines[] = \sprintf('- role=%s%s%s — %s', $message->role, $tool, $message->isError ? ' error=yes' : '', $normalized);
-        if (\count($this->lines) > $this->limit) {
-            array_shift($this->lines);
+        $this->records[] = ['role' => $message->role, 'summary' => $normalized];
+        if (\count($this->records) > $this->limit) {
+            array_shift($this->records);
         }
     }
 
@@ -119,7 +117,7 @@ final class PresentationMessageAccumulator
         $this->leadingSurvivingSystems = $context->leadingSurvivingSystems + ($context->survivingPrefixEnded ? 0 : $leadingSystems);
         $this->survivingPrefixEnded = $context->survivingPrefixEnded || $this->survivingPrefixEnded;
         $this->eligibleCount += $context->eligibleCount;
-        $this->lines = array_values(\array_slice([...$context->lines, ...$this->lines], -$this->limit));
+        $this->records = array_values(\array_slice([...$context->records, ...$this->records], -$this->limit));
         if (null === $this->excerpt) {
             $this->excerpt = $context->excerpt;
             $this->excerptRawPrefix = $context->excerptRawPrefix;

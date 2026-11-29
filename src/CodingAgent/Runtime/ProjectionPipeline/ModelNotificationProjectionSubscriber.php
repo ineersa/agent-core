@@ -142,6 +142,7 @@ final readonly class ModelNotificationProjectionSubscriber implements EventSubsc
         // Collect existing metadata, preserving everything except the
         // full visible text (which is now compact).
         $meta = $existing->meta;
+        unset($meta['structuredContent']);
         $meta['compact_label'] = true;
         $meta['tool_call_id'] = $toolCallId;
 

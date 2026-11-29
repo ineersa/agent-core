@@ -54,6 +54,44 @@ final class SubagentResultRendererTest extends TestCase
         $this->assertStringContainsString('DETAILS_fork', $expanded->plainScreenText());
     }
 
+    public function testNativeResumeHandoffAndOmissionAreReadable(): void
+    {
+        $progress = $this->snapshot(['status' => 'completed', 'agent_name' => 'scout', 'artifact_id' => 'a1', 'agent_run_id' => 'child', 'task_summary' => 'inspect', 'model' => 'model', 'reasoning' => 'low']);
+        $handoff = implode("\n", array_map(static fn (int $i): string => 'Unique handoff line '.$i, range(1, 20)));
+        $block = new TranscriptBlock(id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
+            'tool_name' => 'agent_resume', 'subagent_progress' => $progress,
+            'structuredContent' => ['handoff' => $handoff, 'handoff_omitted' => false],
+        ]);
+        $collapsed = new VirtualTuiHarness(rows: 45);
+        $collapsed->screen()->setTranscriptBlocks([$block]);
+        $this->assertStringContainsString('Ctrl+O to expand handoff', $collapsed->plainScreenText());
+        $this->assertStringNotContainsString('Unique handoff line 20', $collapsed->plainScreenText());
+        $expanded = new VirtualTuiHarness(rows: 45, displayState: new TranscriptDisplayState(previewableBlocksExpanded: true));
+        $expanded->screen()->setTranscriptBlocks([$block]);
+        $this->assertStringContainsString('Unique handoff line 20', $expanded->plainScreenText());
+        $meta = $block->meta;
+        $meta['structuredContent'] = ['handoff' => null, 'handoff_omitted' => true, 'retrieval_hint' => 'Use agent_retrieve with this artifact_id.'];
+        $collapsed->screen()->setTranscriptBlocks([$block->with(meta: $meta)]);
+        $this->assertStringContainsString('Use agent_retrieve with this artifact_id.', $collapsed->plainScreenText());
+        $this->assertStringNotContainsString('Ctrl+O to expand handoff', $collapsed->plainScreenText());
+    }
+
+    public function testOmittedHandoffShowsExactHistorySelectorWithoutProgress(): void
+    {
+        $id = '12345678-abcd-1234-abcd-123456789abc';
+        $harness = new VirtualTuiHarness(rows: 30, columns: 150);
+        $harness->screen()->setTranscriptBlocks([new TranscriptBlock(
+            id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
+                'tool_name' => 'agent_resume',
+                'structuredContent' => [
+                    'handoff' => null, 'handoff_omitted' => true, 'artifact_id' => 'agent_frozen',
+                    'mode' => 'handoff_history', 'handoff_id' => $id, 'retrieval_hint' => 'Use agent_retrieve for the saved handoff.',
+                ],
+            ],
+        )]);
+        $this->assertStringContainsString('agent_retrieve artifact_id=agent_frozen mode=handoff_history handoff_id='.$id, $harness->plainScreenText());
+    }
+
     public function testFactoryBuildsStructuredSubagentBlock(): void
     {
         $progress = [

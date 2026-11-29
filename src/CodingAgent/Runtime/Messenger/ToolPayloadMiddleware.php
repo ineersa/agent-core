@@ -132,6 +132,7 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
                         $body->result['details'] ?? null,
                         $body->isError,
                         $body->error,
+                        $body->result['structuredContent'] ?? null,
                     );
                 }
 
@@ -242,7 +243,7 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
             if (null === $correlation) {
                 throw new ToolPayloadException('Active deferred completion has no registered correlation.');
             }
-            $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $message->content, $message->details, $message->isError, $message->error);
+            $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $message->content, $message->details, $message->isError, $message->error, $message->structuredContent);
 
             return $this->payloads->publish($result);
         });

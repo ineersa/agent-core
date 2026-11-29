@@ -11,6 +11,8 @@ use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
+use Symfony\Component\Serializer\Encoder\JsonEncode;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 use function Amp\delay;
 use function Symfony\Component\String\u;
@@ -96,6 +98,57 @@ final class OutputCap
             tokenEstimate: (int) ceil($charCount / 4),
             noticeText: $this->buildCappedNotice($text, $cap, $savedPath),
         );
+    }
+
+    /** @param array<string, mixed>|null $structuredContent */
+    public function outputForRetention(string $text, ?array $structuredContent): string
+    {
+        if (null === $structuredContent) {
+            return $text;
+        }
+
+        // This representation is for size measurement and overflow artifacts only.
+        $encoded = (new JsonEncode())->encode((object) $structuredContent, JsonEncoder::FORMAT, [
+            JsonEncode::OPTIONS => \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR,
+        ]);
+
+        return '' === $text ? $encoded : $text."\n".$encoded;
+    }
+
+    /** @param array<string, mixed> $map */
+    public function fitsDocumentMap(array $map, int $ceiling): bool
+    {
+        return u($this->outputForRetention('', $map))->length() <= min($this->config->docCap, $ceiling);
+    }
+
+    /** @param array<string, mixed>|null $map */
+    public function isBoundedChildOmission(?array $map): bool
+    {
+        if (null === $map || true !== ($map['handoff_omitted'] ?? false)
+            || !\array_key_exists('handoff', $map) || null !== $map['handoff']
+            || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
+            || [] !== array_diff(array_keys($map), ['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])) {
+            return false;
+        }
+        foreach (['artifact_id', 'agent_run_id'] as $field) {
+            if (!\is_string($map[$field] ?? null) || 1 !== preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $map[$field])) {
+                return false;
+            }
+        }
+        foreach (['message', 'retrieval_hint'] as $field) {
+            if (\array_key_exists($field, $map) && (!\is_string($map[$field]) || \strlen($map[$field]) > 2048)) {
+                return false;
+            }
+        }
+        $id = $map['handoff_id'] ?? null;
+        if (null === $id ? 'handoff' !== ($map['mode'] ?? null) :
+            ('handoff_history' !== ($map['mode'] ?? null) || !\is_string($id) || 1 !== preg_match('/^[a-f0-9-]{36}$/Di', $id))) {
+            return false;
+        }
+
+        // Preserve the small retrieval envelope even when the document budget
+        // is smaller than the selector itself. Never exempt body or extra fields.
+        return \strlen($this->outputForRetention('', $map)) <= 4096;
     }
 
     /**

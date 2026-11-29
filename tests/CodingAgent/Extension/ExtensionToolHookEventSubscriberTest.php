@@ -485,6 +485,41 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame($value, $result->getResult());
     }
 
+    #[TestWith([null, false])]
+    #[TestWith([[], false])]
+    #[TestWith([['value' => 42], false])]
+    #[TestWith([['error' => 'ambiguous'], true, false])]
+    #[TestWith([['value' => 42], false, false])]
+    public function testResultHooksSeeCanonicalMapUntilContentIsReplaced(?array $map, bool $error, bool $hasPresentation = true): void
+    {
+        $seen = [];
+        $registry = new ExtensionHookRegistry();
+        foreach ([ToolResultDecisionDTO::keep(), ToolResultDecisionDTO::replace(content: []), ToolResultDecisionDTO::keep()] as $decision) {
+            $registry->addToolResultHook(new class($seen, $decision) implements ToolResultHookInterface {
+                public function __construct(private array &$seen, private ToolResultDecisionDTO $decision)
+                {
+                }
+
+                public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
+                {
+                    $this->seen[] = [$context->structuredContent, $context->isError, $context->content, $context->details];
+
+                    return $this->decision;
+                }
+            });
+        }
+        $content = $hasPresentation ? [['type' => 'text', 'text' => 'presentation']] : [];
+        $value = new DomainToolResult('call', 'fixture', $content, isError: $error, structuredContent: $map);
+        (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
+            tool: new \stdClass(),
+            definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
+            arguments: [],
+            result: new ToolResult(new ToolCall('call', 'fixture', []), $value),
+        ));
+        $this->assertSame([[$map, $error, $content, []], [$map, $error, $content, []], [null, $error, [], []]], $seen);
+        $this->assertSame($map, $value->structuredContent);
+    }
+
     public function testResultHookFailureIsLoggedAndSkipped(): void
     {
         $hook = new class implements ToolResultHookInterface {

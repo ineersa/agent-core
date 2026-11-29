@@ -15,6 +15,8 @@ namespace Ineersa\Hatfield\ExtensionApi\Tool;
 interface ContextualExtensionToolHandlerInterface
 {
     /**
+     * Return a {@see DTO\ToolResponseDTO} for native structured output. Legacy return forms remain supported.
+     *
      * @param array<string, mixed> $arguments
      */
     public function __invoke(array $arguments, ToolInvocationContextDTO $context): mixed;

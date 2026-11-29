@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Session\Goal\Exception\GoalAccessException;
+use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\DispatchRuntime;
@@ -30,7 +31,21 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
             if ('' === $text) {
                 return new TranscriptMessage(null === $goal
                     ? 'No session goal. Set one with /goal <objective>.'
-                    : "Session goal:\n".$goal."\n\n/goal edit · /goal clear (or cancel)", 'system');
+                    : ($this->goals->isPaused($this->state->sessionId) ? "Session goal (paused):\n" : "Session goal:\n").$goal."\n\n/goal edit · /goal pause · /goal resume · /goal clear (or cancel)", 'system');
+            }
+            if ('pause' === strtolower($text)) {
+                if (!$this->goals->pause($this->state->sessionId)) {
+                    return new TranscriptMessage(null === $goal ? 'No session goal to pause.' : 'Session goal is already paused or changed.', 'system');
+                }
+
+                return new TranscriptMessage('Session goal paused. Already running work uses the normal interrupt controls. Use /goal resume to continue.', 'system');
+            }
+            if ('resume' === strtolower($text)) {
+                if (null === $goal || !$this->goals->resume($this->state->sessionId, $goal)) {
+                    return new TranscriptMessage(null === $goal ? 'No session goal to resume.' : 'Session goal is not paused.', 'system');
+                }
+
+                return new DispatchRuntime(GoalFollowUpHookSubscriber::FOLLOW_UP.' '.GoalFollowUpHookSubscriber::PURSUIT_RULES);
             }
             if ('edit' === strtolower($text)) {
                 if (null === $goal) {
@@ -53,10 +68,10 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 // SubmitListener promotes the draft and persists this before its normal start().
                 $this->state->pendingGoal = $goal;
             } else {
-                $this->goals->set($this->state->sessionId, $goal);
+                $this->goals->set($this->state->sessionId, $goal, restart: true);
             }
 
-            return new DispatchRuntime("Pursue this session goal:\n".$goal."\nVerify the full objective against current evidence before clearing it with clear_goal. A final answer alone does not complete the goal.");
+            return new DispatchRuntime("Pursue this session goal:\n".$goal."\nVerify the full objective against current evidence before clearing it with clear_goal. A final answer alone does not complete the goal. ".GoalFollowUpHookSubscriber::PURSUIT_RULES);
         } catch (GoalAccessException|ValidationFailedException $exception) {
             return new TranscriptMessage($exception->getMessage(), 'system', 'error');
         }

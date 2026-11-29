@@ -1149,6 +1149,24 @@ You are a helpful assistant.
     }
 
     #[Test]
+    public function exportsCanonicalStructuredToolResultEscapedExactlyOnce(): void
+    {
+        $result = $this->toolEndPayload('recall-call', 'recall', '');
+        $result['tool_result']['result']['content'] = [];
+        $result['tool_result']['result']['structuredContent'] = ['evidence' => '<b>unique & unsafe</b>'];
+        $this->setupEventsFile('test-session', [
+            $this->makeEvent(1, 1, 'tool_execution_end', $result),
+            $this->makeEvent(2, 1, 'tool_batch_committed'),
+        ]);
+        $path = $this->projectDir.'/structured.html';
+        $this->createHandler('test-session')->handle(new SlashCommand('export', $path, '/export '.$path));
+
+        $html = file_get_contents($path);
+        $this->assertSame(1, substr_count($html, '&quot;evidence&quot;: &quot;&lt;b&gt;unique &amp; unsafe&lt;/b&gt;&quot;'));
+        $this->assertStringNotContainsString('<b>unique & unsafe</b>', $html);
+    }
+
+    #[Test]
     public function rendersToolCallArgumentsFromAssistantMessage(): void
     {
         // Tool call args come from llm_step_completed.assistant_message.tool_calls.

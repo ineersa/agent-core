@@ -22,6 +22,7 @@ final class RuntimeEventMapperTest extends TestCase
         $codec = new ToolExecutionEndPayloadCodec($serializer);
         $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
         $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call-1', 0, [
+            'structuredContent' => [],
             'content' => [
                 ['type' => 'text', 'text' => 'first'],
                 ['type' => 'thinking', 'text' => 'hidden'],
@@ -35,5 +36,6 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertNotNull($event);
         $this->assertSame(RuntimeEventTypeEnum::ToolExecutionCompleted->value, $event->type);
         $this->assertSame("first\nlast", $event->payload['result'] ?? null);
+        $this->assertSame([], $event->payload['structuredContent'] ?? null);
     }
 }

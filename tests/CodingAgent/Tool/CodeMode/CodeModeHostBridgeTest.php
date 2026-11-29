@@ -25,9 +25,12 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
+use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
@@ -60,12 +63,22 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
+use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationRequestDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
+use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
+use Ineersa\HatfieldExt\ObservationalMemory\Runtime\OmSettings;
+use Ineersa\HatfieldExt\ObservationalMemory\Tool\OmToolRegistrationFactory;
+use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
+use Ineersa\HatfieldExt\TaskWorkflow\Tool\ReadTaskHandler;
 use Ineersa\SqliteQueue\Client;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\NullLogger;
@@ -80,6 +93,8 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -124,10 +139,35 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $previous = $_SERVER[$endpoint] ?? null;
         $runId = $this->prepareTopLevelRegistration('broker-launch');
         $owner = $container->get(CodeModeProcessOwner::class);
+        $tasks = new TransitionFixture();
         $client = null;
         try {
             $supervisor->start($paths);
             $_SERVER[$endpoint] = $paths->endpointPath;
+            $bridge = $container->get(ExtensionToolRegistryBridge::class);
+            $bridge->registerTool(new ToolRegistrationDTO(
+                name: 'read_task', description: 'Read offline GitHub task fixture.',
+                parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
+                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings),
+            ));
+            $memory = $this->offlineMemory($tasks->workspace->root);
+            $bridge->registerTool(OmToolRegistrationFactory::search($memory));
+            $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            $bridge->registerTool(new ToolRegistrationDTO('native_response', 'Exercise registered DTO results.', [
+                'type' => 'object', 'properties' => ['kind' => ['type' => 'string']], 'required' => ['kind'],
+            ], new class implements ExtensionToolHandlerInterface {
+                public function __invoke(array $arguments): ToolResponseDTO
+                {
+                    return match ($arguments['kind']) {
+                        'text' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'one'], ['type' => 'text', 'text' => 'two']]),
+                        'mixed' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]),
+                        'empty' => new ToolResponseDTO(),
+                        'map' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'not the value']], structuredContent: []),
+                        'error' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'actual content diagnostic']], isError: true),
+                        default => throw new \RuntimeException('actual execution diagnostic'),
+                    };
+                }
+            }));
             $catalog = $container->get(McpToolCatalogStoreInterface::class);
             $catalog->write($runId, new McpToolCatalogDTO(runId: $runId, servers: [
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
@@ -163,7 +203,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, $second->await(), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
+                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -314,12 +354,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('Invalid code-mode call request.', $terminal['result'][0] ?? null);
             $this->assertStringContainsString('broker nested read', $terminal['result'][1]);
             $this->assertStringContainsString('Tool "code_mode" is not supported', $terminal['result'][2]);
-            $nestedPath = $terminal['result'][3]['output_cap']['saved_path'];
+            $this->assertSame(hash('sha256', $nestedBytes), $terminal['result'][3]);
             $container->get(OutputCap::class)->cleanupRun($runId, 'test');
-            $this->assertSame(hash('sha256', $nestedBytes), hash_file('sha256', $nestedPath));
             $attachments = array_column($payloads->attachmentReferences($runId, 'attachment-owner'), 'path');
-            $this->assertContains($nestedPath, $attachments);
-            $this->assertTrue(array_any($attachments, static fn (string $path): bool => $path !== $nestedPath && str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
+            $this->assertTrue(array_any($attachments, static fn (string $path): bool => str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
             $this->assertSame(str_repeat('x', 1100000), $terminal['result'][4]);
             $this->assertStringContainsString('echo: cold worker fixture', json_encode($terminal['result'][5], \JSON_THROW_ON_ERROR));
             $this->assertSame(1_100_000, $terminal['result'][6]);
@@ -334,7 +372,31 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $payloads, $container->get(DenormalizerInterface::class),
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } return 42;';
+            $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture', AgentArtifactKindEnum::Subagent);
+            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $standaloneScript .= <<<'PHP'
+                $errors = [];
+                $expect = static function ($name, $args, $expected) use (&$errors): void {
+                    try {
+                        if (tool($name, $args) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
+                    } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
+                };
+                $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
+                $expect('native_response', ['kind' => 'text'], "one\ntwo");
+                $expect('native_response', ['kind' => 'mixed'], [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]);
+                $expect('native_response', ['kind' => 'empty'], '');
+                $expect('native_response', ['kind' => 'map'], []);
+                foreach (['error' => 'actual content diagnostic', 'exception' => 'actual execution diagnostic'] as $kind => $diagnostic) {
+                    try {
+                        tool('native_response', ['kind' => $kind]);
+                        $errors[] = 'Expected ' . $kind;
+                    } catch (RuntimeException $e) {
+                        if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
+                    }
+                }
+                if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
+                return 42;
+                PHP;
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
             $api->method('tools')->willReturn($invoker);
@@ -352,20 +414,34 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(4, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(16, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
             }
 
+            $direct = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'direct-task', 'read_task', ['task' => '7']));
+            $this->assertFalse($direct->isError, $direct->text);
+            $this->assertSame([], $direct->content);
+            $this->assertSame('', $direct->text);
+            $this->assertSame('Specification', $direct->structuredContent['task']['body']);
+
+            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])) { throw new LogicException("Missing prior working value"); }'
+                .' try { tool("session_store", ["action" => "load", "key" => "missing"]); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
+                .' tool("session_store", ["action" => "save", "key" => "prior", "value" => 43]); throw new RuntimeException("after committed save");';
             $previousSlot = getenv('HATFIELD_CODE_MODE_REPLY_SLOT');
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=extension_agent');
             try {
                 $standalone = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
-                    $runId, 'sequential-extension', 'code_mode', ['script' => $standaloneScript, 'timeout_seconds' => 5],
+                    $runId, 'sequential-extension', 'code_mode', ['script' => $failingScript, 'timeout_seconds' => 5],
                 )));
-                $consume(3);
-                $this->assertSame('42', trim($standalone->await(new TimeoutCancellation(3))->text));
+                $consume(5);
+                $failure = $standalone->await(new TimeoutCancellation(3));
+                $this->assertTrue($failure->isError);
+                $this->assertStringContainsString('after committed save', $failure->text);
+                $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
+                $this->assertFalse($saved->isError, $saved->text);
+                $this->assertSame('43', trim($saved->text));
             } finally {
                 putenv(false === $previousSlot ? 'HATFIELD_CODE_MODE_REPLY_SLOT' : 'HATFIELD_CODE_MODE_REPLY_SLOT='.$previousSlot);
             }
@@ -498,6 +574,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $client?->close();
             $owner->cleanup($runId);
             $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $tasks->workspace->close();
         }
     }
 
@@ -518,6 +595,42 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         (new Filesystem())->dumpFile($directory.'/mcp.json', json_encode(['mcpServers' => [
             'fixture' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../../Mcp/Fixtures/stdio-echo-server.php']],
         ]], \JSON_THROW_ON_ERROR));
+    }
+
+    private function offlineMemory(string $root): OmQueryService
+    {
+        $exec = $this->createStub(ExecInterface::class);
+        $exec->method('exec')->willReturn(new ExecResultDTO($root.'/.git'."\n".$root.'/.git', '', 0));
+        $id = str_repeat('a', 12);
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use ($id): MockResponse {
+            if ('DELETE' === $method) {
+                return new MockResponse('', ['http_code' => 204]);
+            }
+            $body = $options['body'];
+            $request = json_decode(\is_resource($body) ? stream_get_contents($body) : $body, true, flags: \JSON_THROW_ON_ERROR);
+            if (!isset($request['id'])) {
+                return new MockResponse('', ['http_code' => 202]);
+            }
+            $reply = ['jsonrpc' => '2.0', 'id' => $request['id']];
+            if ('server/discover' === $request['method']) {
+                $reply['error'] = ['code' => -32601, 'message' => 'Method not found'];
+            } elseif ('initialize' === $request['method']) {
+                $reply['result'] = ['protocolVersion' => $request['params']['protocolVersion'], 'serverInfo' => ['name' => 'test-librarian', 'version' => '1.0'], 'capabilities' => ['tools' => new \stdClass()]];
+            } else {
+                $value = match ($request['params']['name']) {
+                    'ensure_project' => ['ok' => true],
+                    'memory_search' => ['ok' => true, 'matches' => [['id' => $id]]],
+                    'recall' => $request['params']['arguments']['id'] === $id
+                        ? ['ok' => true, 'content' => 'Retained memory']
+                        : ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true],
+                };
+                $reply['result'] = ['content' => [], 'structuredContent' => $value, 'isError' => false];
+            }
+
+            return new MockResponse(json_encode($reply, \JSON_THROW_ON_ERROR), ['response_headers' => ['Content-Type: application/json', 'Mcp-Session-Id: test-session']]);
+        });
+
+        return new OmQueryService($exec, $root, static fn (string $runId): bool => false, OmSettings::fromArray(['librarian' => ['url' => 'http://librarian.test/_mcp']]), librarianHttpClient: $http);
     }
 
     private function prepareTopLevelRegistration(string $toolCallId): string

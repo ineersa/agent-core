@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
@@ -33,7 +34,7 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
  * - Output is plain file text (no line-number prefix).
  * - Offset and limit are 1-indexed (DTO-validated).
  * - Output passes through OutputCap for character capping and byte-safe capture.
- * - Large output is truncated at 2000 lines by default.
+ * - Model-facing reads use a default 2000-line window.
  * - Continuation hint appended when truncation occurs.
  * - Cancellation checkpoints wrap the read path.
  * - Unselected prefix/suffix lines are skipped in bounded chunks so a small
@@ -88,8 +89,26 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             // DTO constraint (ValidateToolCallArgumentsListener).
             $context = $this->contextAccessor->current();
 
+            $programmatic = $context?->programmaticOutput() ?? false;
+            $chunks = $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit, $programmatic));
+            if ($programmatic) {
+                $result = '';
+                $bytes = \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => '']));
+                foreach ($chunks as $chunk) {
+                    // Validated chunks end at UTF-8 boundaries; JSON string
+                    // payload lengths are additive after removing each pair of quotes.
+                    $bytes += CodeModeReplyTransportFactory::stringPayloadBytes($chunk);
+                    if ($bytes > CodeModeReplyTransportFactory::MAX_REPLY_BYTES) {
+                        throw new ToolCallException('Code-mode read result exceeds 8388608 bytes; use offset and limit or read a smaller file.', retryable: false);
+                    }
+                    $result .= $chunk;
+                }
+
+                return $result;
+            }
+
             return $this->outputCap->capture(
-                $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit)),
+                $chunks,
                 $context?->runId(),
                 $context?->retainOutput() ? fn (callable $write): string => ($this->payloads)()->saveAttachment($context->runId(), $context->attachmentOwnerToolCallId(), $write) : null,
             );
@@ -155,7 +174,7 @@ final class ReadFileTool implements HatfieldToolProviderInterface
      *
      * @return \Generator<string>
      */
-    private function readSelectedContent(string $resolvedPath, ?int $offset, ?int $limit): \Generator
+    private function readSelectedContent(string $resolvedPath, ?int $offset, ?int $limit, bool $programmatic): \Generator
     {
         $handle = @fopen($resolvedPath, 'rb');
         if (false === $handle) {
@@ -164,7 +183,7 @@ final class ReadFileTool implements HatfieldToolProviderInterface
 
         try {
             $start = null !== $offset ? max(0, $offset - 1) : 0;
-            $effectiveLimit = $limit ?? self::DEFAULT_LINE_LIMIT;
+            $effectiveLimit = $limit ?? ($programmatic ? \PHP_INT_MAX : self::DEFAULT_LINE_LIMIT);
             $bytesUntilCheckpoint = 0;
 
             for ($skipped = 0; $skipped < $start; ++$skipped) {
@@ -199,6 +218,10 @@ final class ReadFileTool implements HatfieldToolProviderInterface
                 }
                 yield $pending."\n";
                 ++$selected;
+            }
+
+            if ($programmatic) {
+                return;
             }
 
             $totalLines = $start + $selected;

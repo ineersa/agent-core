@@ -67,7 +67,11 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
         );
 
         $this->assertSame($isError, $responses[2]['result']['isError'] ?? false);
-        $text = Toon::decode($responses[2]['result']['content'][0]['text']);
+        if (!$isError) {
+            $this->assertSame([], $responses[2]['result']['content']);
+            $this->assertSame($searchResult + ['isError' => false], $responses[2]['result']['structuredContent']);
+        }
+        $text = $isError ? Toon::decode($responses[2]['result']['content'][0]['text']) : $responses[2]['result']['structuredContent'];
         $this->assertSame($isError ? $error : null, $text['error'] ?? null);
     }
 
@@ -120,7 +124,7 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
         $this->assertTrue($responses[2]['result']['isError']);
         $this->assertSame('TypeError: Librarian fixture type mismatch', $responses[2]['result']['content'][0]['text']);
         $this->assertFalse($responses[3]['result']['isError'] ?? false);
-        $this->assertTrue(Toon::decode($responses[3]['result']['content'][0]['text'])['ok']);
+        $this->assertTrue($responses[3]['result']['structuredContent']['ok']);
         $logs = array_values(array_filter($logger->records, static fn (array $record): bool => 'om.claude.tool_failed' === $record['message']));
         $this->assertCount(1, $logs);
         $context = $logs[0]['context'];

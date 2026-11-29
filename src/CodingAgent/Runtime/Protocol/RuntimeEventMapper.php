@@ -362,6 +362,10 @@ final class RuntimeEventMapper
         }
 
         $isUserCancelled = $isError && 'cancelled' === ($typedResult->error['type'] ?? null);
+        $structuredContent = $typedResult->result['structuredContent'] ?? null;
+        if (!$isUserCancelled && null !== $structuredContent) {
+            $payload['structuredContent'] = $structuredContent;
+        }
 
         $type = match (true) {
             $runEvent->type === RunEventTypeEnum::ToolCallAcknowledged->value => RuntimeEventTypeEnum::ToolCallAcknowledged->value,

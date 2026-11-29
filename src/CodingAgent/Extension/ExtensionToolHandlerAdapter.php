@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Extension;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 
@@ -45,13 +48,26 @@ final readonly class ExtensionToolHandlerAdapter
                 throw new \LogicException('A tool execution context with runId is required for contextual extension tools.');
             }
 
-            return ($this->extensionHandler)($arguments, new ToolInvocationContextDTO(
+            $response = ($this->extensionHandler)($arguments, new ToolInvocationContextDTO(
                 runId: $runId,
                 cancellationToken: new ExtensionToolCancellationTokenAdapter($current->cancellationToken()),
                 timeoutSeconds: $current->timeoutSeconds(),
             ));
+        } else {
+            $response = ($this->extensionHandler)($arguments);
+        }
+        if (!$response instanceof ToolResponseDTO) {
+            return $response;
+        }
+        $context = $this->contextAccessor->requireCurrent();
+
+        $programmaticResult = null;
+        if (null === $response->structuredContent) {
+            $programmaticResult = [array_all($response->content, static fn (array $block): bool => 'text' === ($block['type'] ?? null))
+                ? MessageContentText::join($response->content, textPartsOnly: true)
+                : $response->content];
         }
 
-        return ($this->extensionHandler)($arguments);
+        return new ToolResult($context->toolCallId(), $context->toolName(), $response->content, isError: $response->isError, programmaticResult: $programmaticResult, structuredContent: $response->structuredContent);
     }
 }

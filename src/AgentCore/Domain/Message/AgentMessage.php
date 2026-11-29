@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Domain\Message;
 
+use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Symfony\Component\Serializer\Attribute\Ignore;
+use Symfony\Component\Serializer\Attribute\SerializedName;
 
 final readonly class AgentMessage
 {
@@ -24,6 +26,9 @@ final readonly class AgentMessage
         public mixed $details = null,
         public bool $isError = false,
         public array $metadata = [],
+        /** @var array<string, mixed>|null */
+        #[SerializedName('structuredContent')]
+        public ?array $structuredContent = null,
     ) {
     }
 
@@ -59,6 +64,11 @@ final readonly class AgentMessage
             }
         }
 
+        $structuredContent = $payload['structuredContent'] ?? null;
+        if (null !== $failure = ToolResultText::structuredFailure($structuredContent)) {
+            throw new \InvalidArgumentException('Invalid AgentMessage structuredContent: '.$failure);
+        }
+
         return new self(
             role: $role,
             content: $content,
@@ -69,6 +79,7 @@ final readonly class AgentMessage
             details: $payload['details'] ?? null,
             isError: \is_bool($payload['is_error'] ?? null) ? $payload['is_error'] : false,
             metadata: \is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [],
+            structuredContent: $structuredContent,
         );
     }
 
@@ -113,6 +124,10 @@ final readonly class AgentMessage
 
         if ([] !== $this->metadata) {
             $payload['metadata'] = $this->metadata;
+        }
+
+        if (null !== $this->structuredContent) {
+            $payload['structuredContent'] = $this->structuredContent;
         }
 
         return $payload;

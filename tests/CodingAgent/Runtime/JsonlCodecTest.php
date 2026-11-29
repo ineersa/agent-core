@@ -25,6 +25,16 @@ final class JsonlCodecTest extends TestCase
         stream_wrapper_unregister('jsonl-test');
     }
 
+    public function testRuntimeWireDistinguishesEmptyMapFromEmptyList(): void
+    {
+        $event = new RuntimeEvent('tool_execution.completed', 'run', 1, ['structuredContent' => [], 'list' => []]);
+        $line = JsonlCodec::encodeEvent($event);
+        $payload = json_decode($line, flags: \JSON_THROW_ON_ERROR)->payload;
+        $this->assertInstanceOf(\stdClass::class, $payload->structuredContent);
+        $this->assertSame([], $payload->list);
+        $this->assertSame($event->payload, JsonlCodec::decodeEvent($line)->payload);
+    }
+
     public function testEncodeAndDecodeCommand(): void
     {
         $command = new RuntimeCommand(
