@@ -199,7 +199,7 @@ final class ModelCommandHandler implements SlashCommandHandler
 
         $favorites = $this->modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
-        $currentModel = $this->modelService->getCurrentModel($this->state->sessionId);
+        $currentModel = $this->modelService->resolveInitialModel('' === $this->state->sessionId ? $this->state->request?->model : null, $this->state->sessionId);
         $currentStr = null !== $currentModel ? $currentModel->toString() : null;
 
         $lines = ['Available models:', ''];

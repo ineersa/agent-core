@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Command\SlashCommandCatalog;
@@ -137,8 +138,8 @@ final class ModelControlListenerTest extends TestCase
 
         $harness = new VirtualTuiHarness(sessionId: '1');
         $state = new TuiSessionState('');
-        $state->footerModel = 'deepseek-v4-pro';
-        $state->request = null;
+        $state->footerModel = 'flash';
+        $state->request = new StartRunRequest(prompt: '', model: 'llama_cpp/flash', reasoning: 'high');
 
         $catalog = new SlashCommandCatalog();
         $context = $this->buildTuiContext()
@@ -159,9 +160,11 @@ final class ModelControlListenerTest extends TestCase
         $harness->startInputLoop();
         $harness->sendInput("\x10");
 
-        $this->assertSame('flash', $state->footerModel);
+        $this->assertSame('deepseek-v4-pro', $state->footerModel);
         $this->assertNotNull($state->request);
-        $this->assertSame('llama_cpp/flash', $state->request->model);
+        $this->assertSame('deepseek/deepseek-v4-pro', $state->request->model);
+        $this->assertSame('high', $state->request->reasoning);
+        $this->assertSame('high', $state->footerReasoning);
         $harness->stopInputLoop();
     }
 
@@ -175,8 +178,9 @@ final class ModelControlListenerTest extends TestCase
 
         $harness = new VirtualTuiHarness(sessionId: '1');
         $state = new TuiSessionState('');
-        $state->footerReasoning = 'medium';
-        $harness->screen()->applyEditorBorderColor('medium');
+        $state->request = new StartRunRequest(prompt: '', reasoning: 'low');
+        $state->footerReasoning = 'low';
+        $harness->screen()->applyEditorBorderColor('low');
         $beforeBorder = $this->editorBottomBorderSgr($harness->ansiOutput());
         $this->assertNotNull($beforeBorder);
 
@@ -199,10 +203,10 @@ final class ModelControlListenerTest extends TestCase
         $harness->startInputLoop();
         $harness->sendInput($sequence);
 
-        $this->assertSame('high', $state->footerReasoning);
+        $this->assertSame('medium', $state->footerReasoning);
         $screen = $harness->plainScreenText();
         $this->assertStringContainsString('reasoning', $screen);
-        $this->assertStringContainsString('high', $screen);
+        $this->assertStringContainsString('medium', $screen);
         $this->assertNotSame($beforeBorder, $this->editorBottomBorderSgr($harness->ansiOutput()));
         $harness->stopInputLoop();
     }

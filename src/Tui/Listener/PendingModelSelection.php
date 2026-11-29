@@ -40,7 +40,7 @@ final class PendingModelSelection
             cwd: '',
         );
         $carrier = $carrier->withModel($model->toString());
-        $reasoning = $modelService->getDisplayReasoning($state->sessionId);
+        $reasoning = $modelService->getDisplayReasoning($state->sessionId, $carrier->reasoning);
         $state->request = $carrier->withReasoning('' !== $reasoning ? $reasoning : null);
     }
 

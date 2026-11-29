@@ -86,7 +86,7 @@ final readonly class FooterStateInitializer
         AppConfig $appConfig,
     ): void {
         $state->footerModel = self::shortModelName($ref->toString());
-        $state->footerReasoning = $modelService->getDisplayReasoning($state->sessionId);
+        $state->footerReasoning = $modelService->getDisplayReasoning($state->sessionId, '' === $state->sessionId ? $state->request?->reasoning : null);
         $state->contextWindow = self::resolveContextWindowForRef($appConfig, $ref);
     }
 

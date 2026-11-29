@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Picker\FavoritePickerController;
@@ -86,19 +87,13 @@ class ModelPickerControllerTest extends TestCase
     public function testBuildItemsStaticMarksCurrentModel(): void
     {
         $service = $this->buildService();
-        $state = new TuiSessionState('test');
+        $state = new TuiSessionState('');
+        $state->request = new StartRunRequest(prompt: '', model: 'llama_cpp/flash');
 
         $items = ModelPickerController::buildItemsStatic($service, $state, $this->createTheme());
-
-        // Current model (default) should have ❯ marker (visual only, no description)
-        $currentFound = false;
-        foreach ($items as $item) {
-            if (str_contains($item['label'], '❯')) {
-                $currentFound = true;
-                break;
-            }
-        }
-        $this->assertTrue($currentFound, 'Current model should be marked with ❯');
+        $current = array_values(array_filter($items, static fn (array $item): bool => str_contains($item['label'], '❯')));
+        $this->assertCount(1, $current);
+        $this->assertStringContainsString('llama_cpp/flash', $current[0]['label']);
     }
 
     #[Test]

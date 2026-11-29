@@ -80,17 +80,6 @@ final class ModelSelectionService
     //  Selection (model)
     // ──────────────────────────────────────────────
 
-    /** Seed draft controls from startup options without persisting defaults. */
-    public function applyDraftSelection(?AiModelReference $model, ?string $reasoning): void
-    {
-        if (null !== $model) {
-            $this->assertModelAvailable($model);
-        }
-        if (null !== $model || null !== $reasoning) {
-            $this->syncAppConfigAi(defaultModel: $model?->toString(), defaultReasoning: $reasoning);
-        }
-    }
-
     /**
      * Change the model for the current session.
      *
@@ -277,14 +266,14 @@ final class ModelSelectionService
      *
      * Callers persist via {@see changeModel()} / PendingModelSelection.
      */
-    public function nextFavoriteModel(string $sessionId): ?AiModelReference
+    public function nextFavoriteModel(string $sessionId, ?string $explicitModel = null): ?AiModelReference
     {
         $favorites = $this->getFavoriteModels();
         if ([] === $favorites) {
             return null;
         }
 
-        $current = $this->getCurrentModel($sessionId);
+        $current = $this->resolveInitialModel($explicitModel, $sessionId);
         $currentStr = null !== $current ? $current->toString() : null;
 
         $pos = null !== $currentStr ? array_search($currentStr, $favorites, true) : false;
@@ -304,14 +293,14 @@ final class ModelSelectionService
      *
      * Callers persist via {@see changeReasoning()} / PendingModelSelection.
      */
-    public function nextReasoningLevel(string $sessionId): ?string
+    public function nextReasoningLevel(string $sessionId, ?string $explicitModel = null, ?string $explicitReasoning = null): ?string
     {
-        if (!$this->supportsThinkingLevelsForSession($sessionId)) {
+        if (!$this->resolver->supportsThinkingLevelsForSession($sessionId, $explicitModel)) {
             return null;
         }
 
-        $current = $this->getCurrentReasoning($sessionId);
-        $levels = $this->getSupportedReasoningLevels($sessionId);
+        $current = $this->resolveInitialReasoning($explicitReasoning, $sessionId);
+        $levels = $this->resolver->getSupportedReasoningLevels($sessionId, $explicitModel);
 
         $pos = array_search($current, $levels, true);
         if (false === $pos) {
@@ -343,9 +332,9 @@ final class ModelSelectionService
      * Clamps to the model's supported levels so that a persisted xhigh
      * becomes high when the active model only supports up to high.
      */
-    public function getDisplayReasoning(string $sessionId): string
+    public function getDisplayReasoning(string $sessionId, ?string $explicitReasoning = null): string
     {
-        return $this->resolver->getDisplayReasoning($sessionId);
+        return $this->resolver->getDisplayReasoning($sessionId, $explicitReasoning);
     }
 
     /**
@@ -369,7 +358,7 @@ final class ModelSelectionService
         return $this->resolver->getSupportedReasoningLevels($sessionId);
     }
 
-    private function assertModelAvailable(AiModelReference $model): void
+    public function assertModelAvailable(AiModelReference $model): void
     {
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {

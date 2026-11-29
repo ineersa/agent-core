@@ -182,13 +182,13 @@ final class ModelResolver
      * otherwise returns the current reasoning clamped to the model's supported
      * levels (e.g. xhigh → high when the model only supports up to high).
      */
-    public function getDisplayReasoning(string $sessionId): string
+    public function getDisplayReasoning(string $sessionId, ?string $explicitReasoning = null): string
     {
         if (!$this->supportsThinkingLevelsForSession($sessionId)) {
             return 'off';
         }
 
-        $level = $this->getCurrentReasoning($sessionId);
+        $level = $this->resolveInitialReasoning($explicitReasoning, $sessionId);
         $model = $this->getCurrentModel($sessionId);
 
         if (null === $model) {
@@ -201,14 +201,14 @@ final class ModelResolver
     /**
      * Does the current session's model support reasoning-level cycling?
      */
-    public function supportsThinkingLevelsForSession(string $sessionId): bool
+    public function supportsThinkingLevelsForSession(string $sessionId, ?string $explicitModel = null): bool
     {
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {
             return false;
         }
 
-        $model = $this->getCurrentModel($sessionId);
+        $model = $this->resolveInitialModel($explicitModel, $sessionId);
 
         return null !== $model && $catalog->supportsThinkingLevels($model);
     }
@@ -227,14 +227,14 @@ final class ModelResolver
      *
      * @return list<string>
      */
-    public function getSupportedReasoningLevels(string $sessionId): array
+    public function getSupportedReasoningLevels(string $sessionId, ?string $explicitModel = null): array
     {
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {
             return ThinkingLevelEnum::values();
         }
 
-        $model = $this->getCurrentModel($sessionId);
+        $model = $this->resolveInitialModel($explicitModel, $sessionId);
         if (null === $model) {
             return ThinkingLevelEnum::values();
         }

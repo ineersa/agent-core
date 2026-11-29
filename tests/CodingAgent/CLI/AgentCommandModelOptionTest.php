@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Ineersa\CodingAgent\CLI\AgentCommand;
-use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
@@ -19,8 +18,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
-use Ineersa\Tui\Listener\PendingModelSelection;
-use Ineersa\Tui\Runtime\TuiSessionState;
+use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -186,7 +184,7 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     #[Test]
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function publicDraftSelectionSeedsModelControlsWithoutWritingSettings(): void
+    public function publicDraftSelectionLeavesDefaultsForNextDraft(): void
     {
         $container = self::getContainer();
         $writer = $container->get(SettingsOverrideWriter::class);
@@ -219,21 +217,10 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         $this->assertSame($originalSettings, file_get_contents($userSettings));
 
         $models = $container->get(ModelSelectionService::class);
-        $this->assertSame('llama_cpp_test/alt', $models->getCurrentModel('')?->toString());
-        $this->assertSame('llama_cpp_test/test', $models->nextFavoriteModel('')?->toString());
-        $this->assertSame('off', $models->nextReasoningLevel(''));
-
-        $state = new TuiSessionState(sessionId: '', resuming: false);
-        $state->request = $this->buildInitialRequest('', 'llama_cpp_test/alt', 'high');
-        $next = $models->nextFavoriteModel('');
-        $this->assertInstanceOf(AiModelReference::class, $next);
-        try {
-            PendingModelSelection::updateModel($models, $next, $state);
-        } finally {
-            file_put_contents($userSettings, $originalSettings);
-        }
-        $this->assertSame('llama_cpp_test/test', $state->request?->model);
-        $this->assertSame('high', $state->request->reasoning);
+        $nextDraft = $container->get(SessionInitializer::class)->initializeDraft();
+        $this->assertNull($nextDraft->request);
+        $this->assertSame('llama_cpp_test/test', $models->resolveInitialModel($nextDraft->request?->model, $nextDraft->sessionId)?->toString());
+        $this->assertSame('medium', $models->resolveInitialReasoning($nextDraft->request?->reasoning, $nextDraft->sessionId));
     }
 
     #[Test]

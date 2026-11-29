@@ -68,7 +68,7 @@ final class ModelControlListener implements TuiListenerRegistrar
             }
             $event->stopPropagation();
 
-            $nextRef = $modelService->nextFavoriteModel($state->sessionId);
+            $nextRef = $modelService->nextFavoriteModel($state->sessionId, '' === $state->sessionId ? $state->request?->model : null);
             if (null === $nextRef) {
                 return;
             }
@@ -97,7 +97,7 @@ final class ModelControlListener implements TuiListenerRegistrar
             // Only cycle when the current model supports thinking levels.
             // When the model does not support thinking, do nothing — no
             // status entry, no footer colour change, no misleading feedback.
-            $nextLevel = $modelService->nextReasoningLevel($state->sessionId);
+            $nextLevel = $modelService->nextReasoningLevel($state->sessionId, '' === $state->sessionId ? $state->request?->model : null, '' === $state->sessionId ? $state->request?->reasoning : null);
             if (null === $nextLevel) {
                 return;
             }

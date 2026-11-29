@@ -269,7 +269,9 @@ final class AgentCommand
         }
 
         if (null === $sessionId) {
-            $this->modelSelectionService->applyDraftSelection($ref, '' !== $reasoning ? $reasoning : null);
+            if (null !== $ref) {
+                $this->modelSelectionService->assertModelAvailable($ref);
+            }
 
             return;
         }

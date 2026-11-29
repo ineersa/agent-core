@@ -182,7 +182,7 @@ final class ModelPickerController
         $ordered = $modelService->getOrderedModels();
         $favorites = $modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
-        $currentModel = $modelService->getCurrentModel($state->sessionId);
+        $currentModel = $modelService->resolveInitialModel('' === $state->sessionId ? $state->request?->model : null, $state->sessionId);
         $currentStr = null !== $currentModel ? $currentModel->toString() : null;
 
         $items = [];

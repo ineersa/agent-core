@@ -446,6 +446,7 @@ final class SubmitListener implements TuiListenerRegistrar
         TuiSessionLifecycleDispatcher $lifecycle,
         LoggerInterface $logger,
         string $eventType,
+        bool $transferSelection = false,
     ): void {
         if ('' !== $state->sessionId) {
             return;
@@ -453,6 +454,9 @@ final class SubmitListener implements TuiListenerRegistrar
 
         $state->sessionId = $sessionStore->createSession($seedPrompt, $state->pendingGoal);
         $state->pendingGoal = null;
+        if ($transferSelection) {
+            self::moveDraftModelSelectionToSession($state, $sessionStore);
+        }
         $screen->updateSessionId($state->sessionId);
         $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionStarted);
         $logger->info('Draft session promoted to real session', [
@@ -503,6 +507,7 @@ final class SubmitListener implements TuiListenerRegistrar
             $lifecycle,
             $logger,
             'draft_promoted_paste',
+            transferSelection: true,
         );
 
         return $pastedImageSubmissionService->resolveSubmittedText($text, $state, $screen);
@@ -513,7 +518,7 @@ final class SubmitListener implements TuiListenerRegistrar
      *
      * Carries the pending request's cwd, options, model and reasoning forward.
      * On first submit that is the draft selection (/new --model, picker);
-     * after a first-input shell command the selection already lives on the
+     * after first-input shell or image promotion the selection already lives on the
      * session row (see moveDraftModelSelectionToSession()).
      */
     private static function startRun(

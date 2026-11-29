@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
@@ -58,6 +59,8 @@ use Ineersa\Tui\Question\QuestionRequest;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
+use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
+use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
@@ -990,18 +993,28 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         );
 
         $nextId = 1;
-        $persisted = null;
+        $session = null;
         $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('persist')->willReturnCallback(static function ($entity) use (&$persisted) {
-            $persisted = $entity;
+        $em->method('persist')->willReturnCallback(static function ($entity) use (&$session) {
+            $session = $entity;
         });
-        $em->method('flush')->willReturnCallback(static function () use (&$persisted, &$nextId) {
-            if ($persisted instanceof HatfieldSession) {
-                $persisted->id = $nextId++;
-                $persisted = null;
+        $em->method('flush')->willReturnCallback(static function () use (&$session, &$nextId) {
+            if ($session instanceof HatfieldSession) {
+                $session->id = $nextId++;
             }
         });
-        $em->method('find')->willReturn(null);
+        $em->method('find')->willReturnCallback(static function () use (&$session): ?HatfieldSession {
+            return $session;
+        });
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchAssociative')->willReturnCallback(static function () use (&$session): array {
+            return ['model' => $session?->model, 'reasoning' => $session?->reasoning, 'provider_cache_key' => null];
+        });
+        $em->method('getConnection')->willReturn($connection);
+        TestDirectoryIsolation::createHatfieldTree($this->tempCwd);
+        $settings = $this->tempCwd.'/.hatfield/settings.yaml';
+        $this->assertSame($settings, realpath($settings));
+        $this->assertFalse(is_link($settings));
 
         $appConfig = self::footerAppConfig($this->tempCwd);
         $sessionStore = new HatfieldSessionStore(
@@ -1037,24 +1050,40 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
                     str_contains($req->prompt, 'view_image')
                     && str_contains($req->prompt, 'attachments/pasted-image-1.png')
                 ))
-                    && 'llama_cpp_test/alt' === $req->model
-                    && 'high' === $req->reasoning;
+                    && null === $req->model && null === $req->reasoning;
             }))
             ->willReturn(new RunHandle('draft-paste-run'));
 
-        $this->dispatchSubmit('describe [Image #1]', $sessionStore);
+        $started = [];
+        $lifecycle = new TuiSessionLifecycleDispatcher();
+        $lifecycle->subscribe(function (TuiSessionLifecycleEventTypeEnum $type) use (&$started, $sessionStore): void {
+            if (TuiSessionLifecycleEventTypeEnum::SessionStarted === $type) {
+                $metadata = $sessionStore->findModelMetadata($this->state->sessionId);
+                $started[] = [$this->state->sessionId, $metadata?->model, $metadata?->reasoning];
+            }
+        });
+        $this->dispatchSubmit('describe [Image #1]', $sessionStore, lifecycle: $lifecycle);
 
         $this->assertNotSame('', $this->state->sessionId);
+        $this->assertSame([[$this->state->sessionId, 'llama_cpp_test/alt', 'high']], $started);
         if ($missingImage) {
             $allocatedSessionId = $this->state->sessionId;
             $this->assertNull($this->state->handle);
             $this->assertSame('', $this->state->request->prompt);
-            $this->dispatchSubmit('describe the issue', $sessionStore);
+            $selected = AiModelReference::tryParse('llama_cpp_test/test');
+            $this->assertNotNull($selected);
+            PendingModelSelection::updateModel($modelService, $selected, $this->state);
+            PendingModelSelection::updateReasoning($modelService, 'low', $this->state);
+            $this->dispatchSubmit('describe the issue', $sessionStore, lifecycle: $lifecycle);
             $this->assertSame($allocatedSessionId, $this->state->sessionId);
+            $this->assertCount(1, $started);
         } else {
             $this->assertStringContainsString('view_image', $this->state->request->prompt ?? '');
         }
 
+        $metadata = $sessionStore->findModelMetadata($this->state->sessionId);
+        $this->assertSame($missingImage ? 'llama_cpp_test/test' : 'llama_cpp_test/alt', $metadata?->model);
+        $this->assertSame($missingImage ? 'low' : 'high', $metadata?->reasoning);
         $this->assertSame(RunActivityStateEnum::Starting, $this->state->activity);
         $this->assertNotNull($this->state->handle);
     }
@@ -1077,7 +1106,7 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
      *
      * @return ChatScreen the screen after dispatch (for state inspection)
      */
-    private function dispatchSubmit(string $text, ?HatfieldSessionStore $sessionStore = null, ?PromptHistory $history = null, ?SubmissionRouter $router = null, ?ChatScreen $screen = null, ?Tui $tui = null): ChatScreen
+    private function dispatchSubmit(string $text, ?HatfieldSessionStore $sessionStore = null, ?PromptHistory $history = null, ?SubmissionRouter $router = null, ?ChatScreen $screen = null, ?Tui $tui = null, ?TuiSessionLifecycleDispatcher $lifecycle = null): ChatScreen
     {
         $tui ??= new Tui();
         if (null === $screen) {
@@ -1107,6 +1136,9 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
 
         if (null !== $sessionStore) {
             $builder = $builder->withSessionStore($sessionStore);
+        }
+        if (null !== $lifecycle) {
+            $builder->lifecycle = $lifecycle;
         }
 
         $context = $builder->build();
