@@ -124,6 +124,7 @@ final readonly class ImageGatingConvertHook implements ConvertToLlmHookInterface
                     details: $message->details,
                     isError: $message->isError,
                     metadata: $message->metadata,
+                    structuredContent: $message->structuredContent,
                 );
             } else {
                 $stripped[] = $message;

@@ -8,7 +8,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 
 final readonly class RunPresentationDTO
 {
-    /** @param list<string> $historyLines */
+    /** @param list<array{role: string, summary: string}> $historyRecords */
     public function __construct(
         public RunStatus $status,
         public int $turnNo,
@@ -21,7 +21,7 @@ final readonly class RunPresentationDTO
         public bool $includeAssistantExcerpt,
         public bool $hasAssistantMessage,
         public int $eligibleMessageCount,
-        public array $historyLines,
+        public array $historyRecords,
     ) {
     }
 }

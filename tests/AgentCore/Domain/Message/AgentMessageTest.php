@@ -10,6 +10,17 @@ use PHPUnit\Framework\TestCase;
 
 final class AgentMessageTest extends TestCase
 {
+    public function testImportedStructuredMapDistinguishesAbsentFromEmptyAndRefusesList(): void
+    {
+        $payload = ['role' => 'tool', 'content' => []];
+        $this->assertNull(AgentMessage::fromPayload($payload)->structuredContent);
+        $this->assertNull(AgentMessage::fromPayload($payload + ['structuredContent' => null])->structuredContent);
+        $this->assertSame([], AgentMessage::fromPayload($payload + ['structuredContent' => []])->structuredContent);
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid AgentMessage structuredContent');
+        AgentMessage::fromPayload($payload + ['structuredContent' => ['not a map']]);
+    }
+
     public function testFromPayloadReturnsNullWhenRequiredFieldsAreNull(): void
     {
         $this->assertNull(AgentMessage::fromPayload([

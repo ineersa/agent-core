@@ -26,74 +26,6 @@ final class AgentArtifactRetrievalService
 
     public const int HISTORY_SUMMARY_CHARS = 240;
 
-    private const string TEMPLATE_HANDOFF_HEADER = <<<'MD'
-# Subagent handoff
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-- status: {status}
-MD;
-
-    private const string TEMPLATE_METADATA = <<<'MD'
-# Subagent artifact metadata
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-
-- status: {status}
-- created_at: {created_at}
-{started_at_line}{completed_at_line}{summary_line}{failure_reason_line}{needs_clarification_line}{child_state_section}{event_log_section}
-MD;
-
-    private const string TEMPLATE_EVENTS_HEADER = <<<'MD'
-# Subagent recent events
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-
-{summary_line}
-MD;
-
-    private const string TEMPLATE_HISTORY_HEADER = <<<'MD'
-# Subagent message history (bounded)
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-
-{summary_line}
-MD;
-
-    private const string TEMPLATE_HANDOFF_HISTORY_HEADER = <<<'MD'
-# Subagent handoff history
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-MD;
-
-    private const string TEMPLATE_DEBUG = <<<'MD'
-# Subagent artifact debug paths
-
-- artifact_id: {artifact_id}
-- agent_run_id: {agent_run_id}
-- agent_name: {agent_name}
-- parent_run_id: {parent_run_id}
-
-- status: {status}
-- artifact_dir: {artifact_dir}
-- metadata_path: {metadata_path}
-- events_path: {events_path}
-MD;
-
     public function __construct(
         private readonly AgentArtifactRegistry $artifactRegistry,
         private readonly AgentChildRunDirectory $childRunDirectory,
@@ -104,7 +36,8 @@ MD;
     ) {
     }
 
-    public function retrieve(string $parentRunId, AgentRetrieveArgumentsDTO $args): string
+    /** @return array<string, mixed> */
+    public function retrieve(string $parentRunId, AgentRetrieveArgumentsDTO $args): array
     {
         if ('' === trim($parentRunId)) {
             throw new ToolCallException('agent_retrieve requires an active parent run context.', retryable: false);
@@ -129,13 +62,13 @@ MD;
             default => null,
         };
 
-        return match ($mode) {
-            AgentRetrieveModeEnum::Handoff => $this->renderHandoff($entry),
-            AgentRetrieveModeEnum::Metadata => $this->renderMetadata($entry, $childState),
-            AgentRetrieveModeEnum::Events => $this->renderEvents($entry, $limit),
-            AgentRetrieveModeEnum::History => $this->renderHistory($entry, $limit, $childState),
-            AgentRetrieveModeEnum::HandoffHistory => $this->renderHandoffHistory($entry, $args->trimmedHandoffId()),
-            AgentRetrieveModeEnum::Debug => $this->renderDebug($entry),
+        return $this->identityVars($entry) + ['mode' => $mode->value, 'status' => $entry->status->value] + match ($mode) {
+            AgentRetrieveModeEnum::Handoff => ['handoff' => $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId)],
+            AgentRetrieveModeEnum::Metadata => $this->metadata($entry, $childState),
+            AgentRetrieveModeEnum::Events => $this->events($entry, $limit),
+            AgentRetrieveModeEnum::History => ['messages' => $childState->historyRecords ?? [], 'eligible_message_count' => $childState->eligibleMessageCount ?? 0],
+            AgentRetrieveModeEnum::HandoffHistory => $this->handoffHistory($entry, $args->trimmedHandoffId()),
+            AgentRetrieveModeEnum::Debug => ['artifact_dir' => $entry->paths->artifactDir, 'metadata_path' => $entry->paths->metadataPath, 'events_path' => $entry->paths->eventsPath],
         };
     }
 
@@ -184,135 +117,58 @@ MD;
         return $byArtifact ?? $byRun ?? throw new ToolCallException('Unable to resolve subagent artifact.', retryable: false);
     }
 
-    private function renderHandoff(AgentArtifactEntryDTO $entry): string
+    /** @return array<string, mixed> */
+    private function metadata(AgentArtifactEntryDTO $entry, ?RunPresentationDTO $state): array
     {
-        $handoff = $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId);
-        $header = $this->renderTemplate(self::TEMPLATE_HANDOFF_HEADER, $this->identityVars($entry) + [
-            'status' => $entry->status->value,
-        ]);
-
-        if ('' === trim($handoff)) {
-            return $header."\n\n_(No handoff content stored.)_";
+        $metadata = ['created_at' => $entry->createdAt->format(\DateTimeInterface::ATOM)];
+        foreach (['started_at' => $entry->startedAt, 'completed_at' => $entry->completedAt] as $key => $date) {
+            if (null !== $date) {
+                $metadata[$key] = $date->format(\DateTimeInterface::ATOM);
+            }
         }
-
-        return $header."\n\n".$handoff;
-    }
-
-    private function renderMetadata(AgentArtifactEntryDTO $entry, ?RunPresentationDTO $state): string
-    {
-        $vars = $this->identityVars($entry) + [
-            'status' => $entry->status->value,
-            'created_at' => $entry->createdAt->format(\DateTimeInterface::ATOM),
-            'started_at_line' => null !== $entry->startedAt
-                ? '- started_at: '.$entry->startedAt->format(\DateTimeInterface::ATOM)."\n"
-                : '',
-            'completed_at_line' => null !== $entry->completedAt
-                ? '- completed_at: '.$entry->completedAt->format(\DateTimeInterface::ATOM)."\n"
-                : '',
-            'summary_line' => null !== $entry->summary && '' !== trim($entry->summary)
-                ? '- summary: '.$this->truncateLine($entry->summary, 500)."\n"
-                : '',
-            'failure_reason_line' => null !== $entry->failureReason && '' !== trim($entry->failureReason)
-                ? '- failure_reason: '.$this->truncateLine($entry->failureReason, 500)."\n"
-                : '',
-            'needs_clarification_line' => null !== $entry->needsClarification && '' !== trim($entry->needsClarification)
-                ? '- needs_clarification: '.$this->truncateLine($entry->needsClarification, 500)."\n"
-                : '',
-            'child_state_section' => '',
-            'event_log_section' => '',
-        ];
-
-        if (null !== $state) {
-            $vars['child_state_section'] = implode("\n", [
-                '',
-                '## Child run state',
-                '- run_status: '.$state->status->value,
-                '- turn_no: '.\sprintf('%d', $state->turnNo),
-                '- last_seq: '.\sprintf('%d', $state->lastSeq),
-                '- message_count: '.\sprintf('%d', $state->messageCount),
-                '- pending_tool_calls: '.\sprintf('%d', $state->pendingToolCallCount),
-            ])."\n";
+        foreach (['summary' => $entry->summary, 'failure_reason' => $entry->failureReason, 'needs_clarification' => $entry->needsClarification] as $key => $text) {
+            if (null !== $text && '' !== trim($text)) {
+                $metadata[$key] = $this->truncateLine($text, 500);
+            }
         }
-
         $eventCount = $state->eventCount ?? 0;
         if (null === $state) {
             foreach ($this->eventStore->rangeFor($entry->agentRunId, 1, \PHP_INT_MAX) as $event) {
                 ++$eventCount;
             }
+        } else {
+            $metadata['child_state'] = [
+                'run_status' => $state->status->value, 'turn_no' => $state->turnNo, 'last_seq' => $state->lastSeq,
+                'message_count' => $state->messageCount, 'pending_tool_calls' => $state->pendingToolCallCount,
+            ];
         }
-        $vars['event_log_section'] = implode("\n", [
-            '',
-            '## Event log',
-            '- event_count: '.\sprintf('%d', $eventCount),
-        ]);
 
-        return rtrim($this->renderTemplate(self::TEMPLATE_METADATA, $vars));
+        return $metadata + ['event_count' => $eventCount];
     }
 
-    private function renderEvents(AgentArtifactEntryDTO $entry, int $limit): string
+    /** @return array<string, mixed> */
+    private function events(AgentArtifactEntryDTO $entry, int $limit): array
     {
         $eventCount = 0;
         $slice = [];
         foreach ($this->eventStore->rangeFor($entry->agentRunId, 1, \PHP_INT_MAX) as $event) {
             ++$eventCount;
-            // Retain bounded sanitized strings, never decoded event payloads.
-            $slice[] = \sprintf(
-                '- seq=%d turn=%d type=%s at=%s — %s',
-                $event->seq,
-                $event->turnNo,
-                $event->type,
-                $event->createdAt->format(\DateTimeInterface::ATOM),
-                $this->summarizeEvent($event),
-            );
+            // Retain bounded sanitized summaries, never decoded event payloads.
+            $slice[] = [
+                'seq' => $event->seq, 'turn_no' => $event->turnNo, 'type' => $event->type,
+                'created_at' => $event->createdAt->format(\DateTimeInterface::ATOM), 'summary' => $this->summarizeEvent($event),
+            ];
             if (\count($slice) > $limit) {
                 array_shift($slice);
             }
         }
 
-        $summaryLine = [] === $slice
-            ? ''
-            : \sprintf('Showing last %d of %d events (sanitized summaries only).', \count($slice), $eventCount)."\n";
-
-        $lines = [rtrim($this->renderTemplate(self::TEMPLATE_EVENTS_HEADER, $this->identityVars($entry) + [
-            'summary_line' => $summaryLine,
-        ]))];
-
-        foreach ($slice as $line) {
-            $lines[] = $line;
-        }
-
-        if ([] === $slice) {
-            $lines[] = '_(No events recorded.)_';
-        }
-
-        return implode("\n", $lines);
+        return ['events' => $slice, 'event_count' => $eventCount];
     }
 
-    private function renderHistory(AgentArtifactEntryDTO $entry, int $limit, ?RunPresentationDTO $state): string
+    /** @return array<string, mixed> */
+    private function handoffHistory(AgentArtifactEntryDTO $entry, ?string $handoffId): array
     {
-        $slice = $state->historyLines ?? [];
-        $summaryLine = [] === $slice
-            ? ''
-            : \sprintf('Showing last %d of %d eligible messages (system, user-context, and tool results omitted).', \count($slice), $state->eligibleMessageCount)."\n";
-        $lines = [rtrim($this->renderTemplate(self::TEMPLATE_HISTORY_HEADER, $this->identityVars($entry) + [
-            'summary_line' => $summaryLine,
-        ]))];
-
-        foreach ($slice as $line) {
-            $lines[] = $line;
-        }
-
-        if ([] === $slice) {
-            $lines[] = '_(No eligible messages in child state.)_';
-        }
-
-        return implode("\n", $lines);
-    }
-
-    private function renderHandoffHistory(AgentArtifactEntryDTO $entry, ?string $handoffId): string
-    {
-        $header = rtrim($this->renderTemplate(self::TEMPLATE_HANDOFF_HISTORY_HEADER, $this->identityVars($entry)));
-
         if (null !== $handoffId) {
             try {
                 $body = $this->artifactRegistry->readHandoffHistoryEntry($entry->parentRunId, $entry->artifactId, $handoffId);
@@ -320,45 +176,15 @@ MD;
                 throw new ToolCallException($e->getMessage(), retryable: false);
             }
 
-            return $header."\n\n## Handoff {$handoffId}\n\n".$body;
+            return ['handoff_id' => $handoffId, 'handoff' => $body];
         }
 
         $entries = $this->artifactRegistry->listHandoffHistory($entry->parentRunId, $entry->artifactId);
-        $lines = [$header, '', 'Handoffs (oldest → newest). Pass handoff_id=<uuid> to fetch one body. Latest remains mode=handoff.'];
 
-        if ([] === $entries) {
-            $lines[] = '_(No handoffs.)_';
-
-            return implode("\n", $lines);
-        }
-
-        foreach ($entries as $row) {
-            $status = $row['status'] ?? 'unknown';
-            $summary = $row['summary'] ?? '';
-            $created = $row['created_at'] ?? '';
-            $summaryPart = '' !== trim((string) $summary) ? ' — '.$this->truncateLine((string) $summary, 160) : '';
-            $lines[] = \sprintf(
-                '- id=%s created_at=%s status=%s%s',
-                $row['id'],
-                $created,
-                $status,
-                $summaryPart,
-            );
-        }
-
-        return implode("\n", $lines);
-    }
-
-    private function renderDebug(AgentArtifactEntryDTO $entry): string
-    {
-        $p = $entry->paths;
-
-        return $this->renderTemplate(self::TEMPLATE_DEBUG, $this->identityVars($entry) + [
-            'status' => $entry->status->value,
-            'artifact_dir' => $p->artifactDir,
-            'metadata_path' => $p->metadataPath,
-            'events_path' => $p->eventsPath,
-        ]);
+        return ['handoffs' => array_map(fn (array $row): array => [
+            'id' => $row['id'], 'status' => $row['status'] ?? 'unknown', 'created_at' => $row['created_at'] ?? '',
+            'summary' => $this->truncateLine((string) ($row['summary'] ?? ''), 160),
+        ], $entries)];
     }
 
     /**
@@ -372,19 +198,6 @@ MD;
             'agent_name' => $entry->agentName,
             'parent_run_id' => $entry->parentRunId,
         ];
-    }
-
-    /**
-     * @param array<string, string> $vars
-     */
-    private function renderTemplate(string $template, array $vars): string
-    {
-        $replacements = [];
-        foreach ($vars as $key => $value) {
-            $replacements['{'.$key.'}'] = $value;
-        }
-
-        return strtr($template, $replacements);
     }
 
     private function loadChildPresentation(AgentArtifactEntryDTO $entry, int $limit): ?RunPresentationDTO

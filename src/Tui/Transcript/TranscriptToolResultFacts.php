@@ -31,6 +31,14 @@ final readonly class TranscriptToolResultFacts
 
     public function toolResultBodyText(TranscriptBlock $block): string
     {
+        $map = $block->meta['structuredContent'] ?? null;
+        if (\is_array($map)) {
+            $structured = [] === $map ? '{}' : trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
+            $text = $block->meta['result'] ?? '';
+
+            return \is_string($text) && '' !== $text ? $text."\n".$structured : $structured;
+        }
+
         $result = $block->meta['result'] ?? null;
         if (\is_string($result) && '' !== $result) {
             return $this->compactSuccessfulEditWriteResultBody($block, $result);

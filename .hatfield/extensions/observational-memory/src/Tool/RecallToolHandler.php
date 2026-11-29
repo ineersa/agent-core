@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\ObservationalMemory\Tool;
 
-use HelgeSverre\Toon\Toon;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
 
@@ -13,9 +13,7 @@ use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
  *
  * Resolve project-wide IDs; the matched record determines the evidence session.
  *
- * Returns TOON-encoded structured results for model correction; never logs recalled payloads.
- * Cooperative cancel/timeout maps are returned as plain structured arrays (not TOON) so
- * ToolExecutor can preserve cancelled/timed_out control flags in domain details.
+ * Returns native structured results, including cooperative cancellation and timeout flags.
  */
 final class RecallToolHandler implements OmToolHandlerInterface
 {
@@ -28,8 +26,7 @@ final class RecallToolHandler implements OmToolHandlerInterface
     {
         $result = $this->result($arguments, $context);
 
-        // Keep cooperative interrupt maps as arrays for ToolExecutor control-flag promotion.
-        return true === ($result['cancelled'] ?? false) || true === ($result['timed_out'] ?? false) ? $result : Toon::encode($result);
+        return new ToolResponseDTO(structuredContent: $result, isError: false === ($result['ok'] ?? null) || true === ($result['isError'] ?? false));
     }
 
     public function result(array $arguments, ToolInvocationContextDTO $context): array

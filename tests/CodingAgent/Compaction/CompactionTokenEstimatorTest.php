@@ -37,6 +37,13 @@ final class CompactionTokenEstimatorTest extends TestCase
         $this->assertLessThan(10, $tokens, 'Token estimate should be text-only, not JSON-envelope');
     }
 
+    public function testStructuredOnlyToolResultContributesToTokenBudget(): void
+    {
+        $message = new AgentMessage('tool', [], structuredContent: ['answer' => str_repeat('a', 100)]);
+        $this->assertSame('{"answer":"'.str_repeat('a', 100).'"}', $this->estimator->messageToText($message));
+        $this->assertGreaterThan(25, $this->estimator->estimateMessageTokens($message));
+    }
+
     /**
      * Thesis: A custom-role message includes the [role] prefix in estimation.
      */

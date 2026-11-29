@@ -33,7 +33,12 @@ final class JsonlCodec
      */
     public static function encodeEvent(RuntimeEvent $event): string
     {
-        return self::encodeLine($event->toArray());
+        $wire = $event->toArray();
+        if (\is_array($wire['payload']['structuredContent'] ?? null)) {
+            $wire['payload']['structuredContent'] = (object) $wire['payload']['structuredContent'];
+        }
+
+        return self::encodeLine($wire);
     }
 
     /**

@@ -8,6 +8,8 @@ use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Handler\ExecuteToolCallWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
+use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -16,9 +18,14 @@ use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\FinalizeToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
+use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\StartRun;
+use Ineersa\AgentCore\Domain\Message\StartRunPayload;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Run\RunMetadata;
+use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
@@ -39,11 +46,50 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\Serialization\Serializer as MessengerSerializer;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Uid\Uuid;
 
 final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
 {
+    public function testConfiguredSerializerUsesCanonicalStructuredContent(): void
+    {
+        $container = self::getContainer();
+        $serializer = $container->get(SerializerInterface::class);
+        $normalizer = $container->get(NormalizerInterface::class);
+        $maps = [null, [], ['value' => [1, false]]];
+        $messages = [];
+        foreach ($maps as $map) {
+            $message = new AgentMessage('tool', [], structuredContent: $map);
+            $messages[] = $message;
+            $normalized = $normalizer->normalize($message);
+            $this->assertIsArray($normalized);
+            $hydrated = AgentMessage::fromPayload($normalized);
+            $this->assertNotNull($hydrated);
+            $this->assertSame($map, $hydrated->structuredContent);
+            $json = $serializer->serialize($message, 'json');
+            $payload = json_decode($json, true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertArrayNotHasKey('structured_content', $payload);
+            $this->assertSame($map, $payload['structuredContent'] ?? null);
+            $this->assertSame($map, $serializer->deserialize($json, AgentMessage::class, 'json')->structuredContent);
+        }
+        $this->assertNull($serializer->deserialize('{"role":"tool","content":[]}', AgentMessage::class, 'json')->structuredContent);
+
+        $state = RunState::queued('seeded-structure');
+        $handler = new StartRunHandler(new EventFactory(), $normalizer);
+        $result = $handler->handle(new StartRun($state->runId, 0, 'start', 1, 'start-key', new StartRunPayload(
+            messages: $messages,
+            metadata: new RunMetadata(model: 'test/model'),
+        )), $state);
+        $this->assertCount(1, $result->events);
+        $seeded = $result->events[0]->payload['payload']['messages'];
+        $this->assertArrayNotHasKey('structuredContent', $seeded[0]);
+        $this->assertSame([], $seeded[1]['structuredContent']);
+        $this->assertSame($maps[2], $seeded[2]['structuredContent']);
+        $replayed = $container->get(RunStateReducer::class)->replay($state, $result->events);
+        $this->assertSame($maps, array_column($replayed->messages, 'structuredContent'));
+    }
+
     public function testLargeHistoryDoesNotGrowTransportOrBatchAndSiblingMutationDoesNotReadInput(): void
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('input-size');
@@ -117,10 +163,11 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
                 ['type' => 'encrypted_thinking', 'data' => 'encrypted-value'],
                 ['type' => 'attachment', 'reference' => 'private-attachment-ref'],
             ], new \DateTimeImmutable('2026-10-02T10:00:00+00:00'), name: 'assistant-name', details: ['custom' => 42], metadata: ['tool_calls' => [['id' => 'read-1', 'name' => 'read', 'arguments' => ['path' => 'x']]], 'provider' => 'custom-provider']),
-            new AgentMessage('tool', [['type' => 'text', 'text' => 'read-result']], toolCallId: 'read-1', toolName: 'read', details: ['exit_code' => 0], metadata: ['nondefault' => true]),
+            new AgentMessage('tool', [['type' => 'text', 'text' => 'read-result']], toolCallId: 'read-1', toolName: 'read', details: ['exit_code' => 0], metadata: ['nondefault' => true], structuredContent: ['answer' => 42]),
         ];
         $reference = $store->publish('fork', $runId, 1, 'step', 'fork-call', 'model', 'AGENTS BODY', $messages);
         $serializer = new MessengerSerializer(self::getContainer()->get(SerializerInterface::class), 'json');
+        $this->assertStringContainsString('"structuredContent":{"answer":42}', file_get_contents($this->payloadPath($runId, 'fork-call')));
         $call = $serializer->decode($serializer->encode(new Envelope($this->call($reference))))->getMessage();
         $call = $call->withHumanInputAnswer(new ToolCallHumanInputAnswerDTO('question', ['approved' => true], [], []));
         $this->assertSame($reference->sha256, $call->launchContext->sha256);

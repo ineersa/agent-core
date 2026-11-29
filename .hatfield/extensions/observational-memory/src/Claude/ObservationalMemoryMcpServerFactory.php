@@ -111,13 +111,10 @@ final readonly class ObservationalMemoryMcpServerFactory
 
             return CallToolResult::error([new TextContent($origin::class.': '.$origin->getMessage())]);
         }
-        // The same TOON text Hatfield receives. Invalid arguments,
-        // upstream tool errors (`ok: false` or `isError: true`),
-        // cancellation and timeouts are MCP tool errors.
-        $content = [new TextContent(Toon::encode($result))];
+        // Keep existing diagnostics and error flags on rejected/interrupt outcomes.
         $failed = false === ($result['ok'] ?? null) || true === ($result['isError'] ?? false)
             || true === ($result['cancelled'] ?? false) || true === ($result['timed_out'] ?? false);
 
-        return $failed ? CallToolResult::error($content) : new CallToolResult($content);
+        return $failed ? CallToolResult::error([new TextContent(Toon::encode($result))]) : new CallToolResult([], structuredContent: (object) $result);
     }
 }

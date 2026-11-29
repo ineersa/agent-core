@@ -222,12 +222,13 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     public function onToolCallSucceeded(ToolCallSucceeded $event): void
     {
         $result = $event->getResult()->getResult();
-        // Observe the presentation, not the typed result's programmatic payload.
+        // Observe canonical result data, not the internal programmatic fallback.
         $this->runResultHooks(
             toolCall: $event->getResult()->getToolCall(),
             isError: $result instanceof DomainToolResult && $result->isError,
             content: $result instanceof DomainToolResult ? $result->content : $this->contentBlocks($result),
             details: $result instanceof DomainToolResult ? [] : ['raw_result' => $result],
+            structuredContent: $result instanceof DomainToolResult ? $result->structuredContent : null,
         );
     }
 
@@ -440,8 +441,9 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     /**
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>             $details
+     * @param array<string, mixed>|null        $structuredContent
      */
-    private function runResultHooks(ToolCall $toolCall, bool $isError, array $content, array $details): void
+    private function runResultHooks(ToolCall $toolCall, bool $isError, array $content, array $details, ?array $structuredContent = null): void
     {
         $currentIsError = $isError;
         $currentDetails = $details;
@@ -453,6 +455,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                     isError: $currentIsError,
                     content: $content,
                     details: $currentDetails,
+                    structuredContent: $structuredContent,
                 ));
             } catch (\Throwable $exception) {
                 $this->logger?->error('extension.tool_result_hook_failed', [
@@ -477,7 +480,10 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
             }
 
             $currentIsError = $decision->isError ?? $currentIsError;
-            $content = $decision->content ?? $content;
+            if (null !== $decision->content) {
+                $content = $decision->content;
+                $structuredContent = null;
+            }
             $currentDetails = $decision->details ?? $currentDetails;
         }
     }
@@ -548,8 +554,9 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     /**
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>             $details
+     * @param array<string, mixed>|null        $structuredContent
      */
-    private function toolResultContext(ToolCall $toolCall, bool $isError, array $content, array $details): ToolResultContextDTO
+    private function toolResultContext(ToolCall $toolCall, bool $isError, array $content, array $details, ?array $structuredContent): ToolResultContextDTO
     {
         $current = $this->contextAccessor?->current();
 
@@ -568,6 +575,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                 'timeout_seconds' => $current?->timeoutSeconds(),
                 'result_replacement_mutable' => false,
             ],
+            structuredContent: $structuredContent,
         );
     }
 

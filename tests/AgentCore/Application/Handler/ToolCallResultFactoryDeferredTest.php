@@ -34,9 +34,11 @@ final class ToolCallResultFactoryDeferredTest extends TestCase
             $correlation,
             [['type' => 'text', 'text' => 'done']],
             details: ['tool_idempotency_key' => 'custom-key'],
+            structuredContent: ['status' => 'completed'],
         );
 
         $this->assertSame('custom-key', $result->result['tool_idempotency_key']);
+        $this->assertSame(['status' => 'completed'], $result->result['structuredContent']);
         $this->assertSame($correlation->idempotencyKey, $result->idempotencyKey());
     }
 

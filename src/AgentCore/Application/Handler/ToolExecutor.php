@@ -448,6 +448,7 @@ final class ToolExecutor implements ToolExecutorInterface
             content: $existing->content,
             details: $existing->details,
             isError: $existing->isError,
+            structuredContent: $existing->structuredContent,
         );
 
         return $this->withExecutionMetadata($reused, $policy, $toolIdempotencyKey, null, $reason);
@@ -486,6 +487,7 @@ final class ToolExecutor implements ToolExecutorInterface
             content: $result->content,
             details: $details,
             isError: $result->isError,
+            structuredContent: $result->structuredContent,
         );
     }
 
@@ -517,7 +519,8 @@ final class ToolExecutor implements ToolExecutorInterface
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
             }
             $failure = ToolResultText::failureMessage($rawResult->content)
-                ?? ToolResultText::failureMessage($rawResult->details);
+                ?? ToolResultText::failureMessage($rawResult->details)
+                ?? ToolResultText::structuredFailure($rawResult->structuredContent);
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
@@ -530,6 +533,7 @@ final class ToolExecutor implements ToolExecutorInterface
                 $rawResult->content,
                 $rawResult->details,
                 $rawResult->isError,
+                structuredContent: $rawResult->structuredContent,
             );
         }
 

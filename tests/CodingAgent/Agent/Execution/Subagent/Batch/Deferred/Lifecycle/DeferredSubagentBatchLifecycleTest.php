@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
+use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
@@ -34,6 +35,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\CommitSubagentProgress;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -55,7 +57,9 @@ use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
@@ -94,6 +98,7 @@ use Ineersa\CodingAgent\Application\Pipeline\BackgroundChildInvocationHandler;
 use Ineersa\CodingAgent\Application\Pipeline\ChildBackgroundCoordinationHandler;
 use Ineersa\CodingAgent\Application\Pipeline\CommitSubagentProgressHandler;
 use Ineersa\CodingAgent\Application\Pipeline\SubagentProgressCoordinationHandler;
+use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
@@ -108,12 +113,17 @@ use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\OutputCap;
+use Ineersa\CodingAgent\Tool\OutputCapLlmTransformHook;
+use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 use Symfony\Component\Messenger\Handler\HandlersLocator;
 use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\Middleware\HandleMessageMiddleware;
@@ -384,7 +394,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $appended = [];
         $spy = $this->createSpyProgressAppender($appended);
         $commandBus = new TestMessageBus();
-        $delivery = $this->buildLifecycleDelivery($commandBus, $spy);
+        $delivery = $this->buildLifecycleDelivery($commandBus, $spy, docCap: 'failed' === $scenario ? 160 : null);
         $batch = $repo->findByLifecycleId($lifecycle);
         $progress = new DeferredSubagentBatchProgressDeliveryService(
             $repo,
@@ -448,25 +458,26 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertFalse($complete->isError);
         $this->assertNull($complete->error);
         $this->assertNull($complete->details);
-        $presentation = $complete->content[0]['text'];
+        $this->assertSame([], $complete->content);
+        $map = $complete->structuredContent;
+        $this->assertSame($c1['artifactId'], $map['artifact_id']);
 
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $art = $registry->get($parent, $c1['artifactId']);
         $this->assertNotNull($art);
         if ('completed' === $scenario) {
             $this->assertSame(AgentArtifactStatusEnum::Completed, $art->status);
-            $this->assertStringStartsWith('Subagent s-nat completed.', $presentation);
-            $this->assertStringContainsString('Artifact: '.$c1['artifactId'], $presentation);
-            $this->assertStringContainsString("Handoff:\n\nall done", $presentation);
-            $this->assertStringNotContainsString('agent_retrieve', $presentation);
-            $this->assertStringContainsString('all done', $presentation);
+            $this->assertSame('completed', $map['status']);
+            $this->assertFalse($map['handoff_omitted']);
+            $this->assertStringContainsString('all done', $map['handoff']);
         } elseif ('failed' === $scenario) {
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
-            $this->assertStringStartsWith('Subagent s-nat failed:', $presentation);
-            $this->assertStringContainsString('boom-msg', $presentation);
+            $this->assertSame('failed', $map['status']);
+            $this->assertOmittedCanonicalResult($complete, 'boom-msg');
+            $this->assertStringContainsString('boom-msg', $registry->readHandoff($parent, $c1['artifactId']));
         } else {
             $this->assertSame(AgentArtifactStatusEnum::Cancelled, $art->status);
-            $this->assertStringStartsWith('Subagent s-nat was cancelled.', $presentation);
+            $this->assertSame('cancelled', $map['status']);
         }
 
         $this->assertCount(1, $registry->listHandoffHistory($parent, $c1['artifactId']));
@@ -475,6 +486,15 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($inputPath);
         $this->assertCount(0, $commandBus->messages);
         $this->assertCount(1, $registry->listHandoffHistory($parent, $c1['artifactId']));
+        if ('failed' === $scenario) {
+            $registry->update($parent, $c1['artifactId'], handoffContent: 'Newer handoff after resume');
+            $this->assertSame('Newer handoff after resume', $registry->readHandoff($parent, $c1['artifactId']));
+            $retrieved = self::getContainer()->get(AgentArtifactRetrievalService::class)->retrieve($parent, new AgentRetrieveArgumentsDTO(
+                artifact_id: $map['artifact_id'], mode: $map['mode'], handoff_id: $map['handoff_id'],
+            ));
+            $this->assertSame($map['handoff_id'], $retrieved['handoff_id']);
+            $this->assertStringContainsString('boom-msg', $retrieved['handoff']);
+        }
     }
 
     #[DataProvider('singleInterruptionScenarioProvider')]
@@ -532,7 +552,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $appended = [];
         $spy = $this->createSpyProgressAppender($appended);
         $commandBus = new TestMessageBus();
-        $lifecycleDelivery = $this->buildLifecycleDelivery($commandBus, $spy);
+        $lifecycleDelivery = $this->buildLifecycleDelivery($commandBus, $spy, docCap: 'timeout' === $kind ? 160 : null);
         $batch = $repo->findByLifecycleId($lifecycle);
         $progressDelivery = new DeferredSubagentBatchProgressDeliveryService($repo, $this->createSnapshotFactory(), $spy, new TestLogger());
         if ('no_projection' !== $variant) {
@@ -668,7 +688,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertCount(1, $commandBus->messages);
         $complete = $commandBus->messages[0];
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
-        $presentation = $complete->content[0]['text'];
+        $this->assertSame([], $complete->content);
+        $map = $complete->structuredContent;
+        $this->assertSame($c1['artifactId'], $map['artifact_id']);
 
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $art = $registry->get($parent, $c1['artifactId']);
@@ -678,7 +700,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertFalse($complete->isError);
             $this->assertNull($complete->error);
             $this->assertNull($complete->details);
-            $this->assertStringStartsWith('Subagent s-int timed out after '.$timeoutSecs.' seconds.', $presentation);
+            $this->assertOmittedCanonicalResult($complete, 'Child run timed out.');
+            $this->assertStringContainsString('timed out', strtolower($registry->readHandoff($parent, $c1['artifactId'])));
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
             $this->assertSame('Child run timed out.', $art->failureReason);
             $this->assertSame('Timed out after '.$timeoutSecs.'s.', $art->summary ?? '');
@@ -702,7 +725,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertTrue($complete->isError);
             $this->assertTrue($complete->details['cancelled'] ?? false);
             $this->assertTrue($complete->error['cancelled'] ?? false);
-            $this->assertStringStartsWith('Subagent s-int cancelled by parent run.', $presentation);
+            $this->assertSame('Cancelled by parent run.', $map['message']);
             $this->assertSame(AgentArtifactStatusEnum::Cancelled, $art->status);
             $this->assertSame('Cancelled by parent run.', $art->summary);
             if ('running_projection' === $variant) {
@@ -1150,7 +1173,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertNotNull($outcome->childPresentation);
         $this->assertSame('partial', $outcome->childPresentation->assistantExcerpt);
         $this->assertSame(1, $outcome->childPresentation->messageCount);
-        $this->assertSame([], $outcome->childPresentation->historyLines);
+        $this->assertSame([], $outcome->childPresentation->historyRecords);
     }
 
     public function testCanonicalChildReadFailureDegradesToSummaryWithoutPresentation(): void
@@ -1309,6 +1332,19 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         }
         $ack = $handler->handle($request, $state);
         $this->assertContains(RunEventTypeEnum::ToolExecutionEnd->value, array_column($ack->events, 'type'));
+        $end = array_find($ack->events, static fn (RunEvent $event): bool => RunEventTypeEnum::ToolExecutionEnd->value === $event->type);
+        $this->assertNotNull($end);
+        $result = $container->get(ToolExecutionEndPayloadCodec::class)->fromEventPayload($end->payload)->result;
+        if ('fork' === $toolName) {
+            $this->assertArrayNotHasKey('structuredContent', $result);
+            $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
+        } else {
+            $this->assertSame([], $result['content']);
+            $this->assertSame(['artifact_id', 'agent_run_id', 'status', 'message'], array_keys($result['structuredContent']));
+            $this->assertSame('backgrounded', $result['structuredContent']['status']);
+            $this->assertSame($child['artifactId'], $result['structuredContent']['artifact_id']);
+            $this->assertSame($child['childRunId'], $result['structuredContent']['agent_run_id']);
+        }
         $this->assertStringContainsString($child['artifactId'], json_encode($ack->events, \JSON_THROW_ON_ERROR));
         $this->assertStringContainsString('Child invocation moved to background', json_encode($ack->events, \JSON_THROW_ON_ERROR));
         $mark = $ack->postCommitActions[0];
@@ -1317,7 +1353,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertSame([], $handler->handle($request, $state)->events, 'Duplicate launch intent cannot acknowledge twice.');
         $this->assertSame(DeferredToolCompletionStatusEnum::Completed, $container->get(DeferredToolCompletionRepositoryInterface::class)->status($id));
         $late = new TestMessageBus();
-        $dispatcher = new DeferredSubagentBatchCompletionDispatcher($container->get(DeferredToolCompletionRepositoryInterface::class), $repo, $late, new TestLogger(), $container->get(ToolLaunchInputStoreInterface::class), $container->get(SubagentChildRunArtifactFinalizer::class));
+        $dispatcher = new DeferredSubagentBatchCompletionDispatcher($container->get(DeferredToolCompletionRepositoryInterface::class), $repo, $late, new TestLogger(), $container->get(ToolLaunchInputStoreInterface::class), $container->get(SubagentChildRunArtifactFinalizer::class), $container->get(OutputCap::class));
         $kind = 'fork' === $toolName ? AgentArtifactKindEnum::Fork : AgentArtifactKindEnum::Subagent;
         $container->get(AgentArtifactRegistry::class)->create($parent, $child['artifactId'], $child['childRunId'], 'scout', $kind);
         $outcome = new ChildRunTerminalOutcomeDTO(new ChildRunIdentityDTO($parent, $child['childRunId'], $child['artifactId'], 'scout', 'inspect', $kind), AgentArtifactStatusEnum::Completed, summary: 'HANDOFF');
@@ -1422,7 +1458,41 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         );
     }
 
-    private function buildLifecycleDelivery(TestMessageBus $commandBus, ?SubagentProgressEventAppender $spyAppender = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null): DeferredSubagentBatchLifecycleDeliveryService
+    private function assertOmittedCanonicalResult(CompleteDeferredToolCall $completion, string $diagnostic): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $completion = $serializer->deserialize($serializer->serialize($completion, 'json'), CompleteDeferredToolCall::class, 'json');
+        $correlation = self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class)->findByDeferredId($completion->deferredId);
+        $this->assertNotNull($correlation);
+        $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $completion->content, $completion->details, $completion->isError, $completion->error, $completion->structuredContent);
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $recovered = $codec->fromEventPayload($codec->toEventPayload($result));
+        $map = $recovered->result['structuredContent'];
+        $this->assertSame([], $recovered->result['content']);
+        $this->assertNull($recovered->result['details']);
+        $this->assertSame($completion->structuredContent, $map);
+        $this->assertTrue($map['handoff_omitted']);
+        $this->assertNull($map['handoff']);
+        $this->assertStringContainsString($diagnostic, $map['message']);
+        $this->assertStringContainsString('agent_retrieve', $map['retrieval_hint']);
+        $reducer = new RunStateReducer($serializer, $codec, messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory());
+        $state = $reducer->replay(RunState::queued($correlation->runId), [
+            new RunEvent($correlation->runId, 1, $correlation->turnNo, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)),
+            new RunEvent($correlation->runId, 2, $correlation->turnNo, RunEventTypeEnum::ToolBatchCommitted->value, []),
+        ]);
+        $this->assertCount(1, $state->messages);
+        $this->assertSame($map, $state->messages[0]->structuredContent);
+        $this->assertSame([], $state->messages[0]->content);
+        $this->assertArrayNotHasKey('structuredContent', $state->messages[0]->details);
+        $cap = new OutputCap(new OutputCapConfig(docCap: 160), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
+        $hook = new OutputCapLlmTransformHook($cap, $serializer);
+        $this->assertSame($state->messages, $hook->transformContext($state->messages, null, $correlation->runId));
+        $this->assertSame('handoff_history', $map['mode']);
+        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $this->assertStringContainsString($diagnostic, $registry->readHandoffHistoryEntry($correlation->runId, $map['artifact_id'], $map['handoff_id']));
+    }
+
+    private function buildLifecycleDelivery(TestMessageBus $commandBus, ?SubagentProgressEventAppender $spyAppender = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null): DeferredSubagentBatchLifecycleDeliveryService
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $ignoredProgress = [];
@@ -1439,6 +1509,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $completionLogger ?? new TestLogger(),
             $launchInputStore ?? self::getContainer()->get(ToolLaunchInputStoreInterface::class),
             self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
+            null === $docCap ? self::getContainer()->get(OutputCap::class) : new OutputCap(new OutputCapConfig(docCap: $docCap), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class)),
         );
         $outcomeFactory = $this->createOutcomeFactory();
         $handoffRenderer = self::getContainer()->get(SubagentChildRunHandoffRenderer::class);

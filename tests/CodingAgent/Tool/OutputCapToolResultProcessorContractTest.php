@@ -53,6 +53,20 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         }
     }
 
+    public function testStructuredOnlyOverflowRetainsArtifactAndDropsCanonicalMap(): void
+    {
+        $processor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50)), AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $call = new ToolCall('call-1', 'fixture', [], 0, runId: 'test-run');
+        $small = new ToolResult('call-1', 'fixture', [], structuredContent: []);
+        $this->assertSame($small, $processor->process($small, $call));
+
+        $map = ['value' => str_repeat('A', 300)];
+        $processed = $processor->process(new ToolResult('call-1', 'fixture', [], structuredContent: $map), $call);
+        $this->assertNull($processed->structuredContent);
+        $this->assertSame('fixture completed', $processed->content[0]['text']);
+        $this->assertSame($map, json_decode(file_get_contents($processed->details['output_cap']['saved_path']), true, flags: \JSON_THROW_ON_ERROR));
+    }
+
     public function testOversizedResultProducesNotificationAndCompactContent(): void
     {
         // Cap set low so our test text triggers capping.

@@ -4,9 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Claude\TaskWorkflowMcpServerFactory;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\WorkspaceFixture;
+use Mcp\Schema\Request\CallToolRequest;
+use Mcp\Schema\Result\CallToolResult;
+use Mcp\Server\RequestContext;
+use Mcp\Server\Session\SessionInterface;
 use Mcp\Server\Transport\StdioTransport;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -14,6 +21,30 @@ use Symfony\Component\Yaml\Yaml;
 
 final class TaskWorkflowMcpServerFactoryTest extends TestCase
 {
+    public function testEmptyNativeMapRoundTripsAsAnSdkObject(): void
+    {
+        $handler = new class implements ExtensionToolHandlerInterface {
+            public function __invoke(array $arguments): ToolResponseDTO
+            {
+                return new ToolResponseDTO(structuredContent: []);
+            }
+        };
+        $registration = new ToolRegistrationDTO('empty_map', 'Return an empty map', ['type' => 'object'], $handler);
+        $context = new RequestContext($this->createStub(SessionInterface::class), new CallToolRequest('empty_map', []));
+        // The production registration set has no empty-map outcome; drive its actual
+        // SDK adapter with a fixture registration rather than adding a production tool.
+        $call = new \ReflectionMethod(TaskWorkflowMcpServerFactory::class, 'callTool');
+        $result = $call->invoke(new TaskWorkflowMcpServerFactory(new NullLogger()), $registration, $context);
+        $this->assertInstanceOf(CallToolResult::class, $result);
+        $wire = json_encode($result, \JSON_THROW_ON_ERROR);
+        $decoded = json_decode($wire, flags: \JSON_THROW_ON_ERROR);
+        $this->assertSame([], $decoded->content);
+        $this->assertInstanceOf(\stdClass::class, $decoded->structuredContent);
+        $roundTrip = CallToolResult::fromArray((array) $decoded);
+        $this->assertTrue($roundTrip->hasStructuredContent());
+        $this->assertSame($wire, json_encode($roundTrip, \JSON_THROW_ON_ERROR));
+    }
+
     public function testLateLinkingUsesTheHostClockInsideTheStdioHandlerFiber(): void
     {
         $fixture = new TransitionFixture();
@@ -35,7 +66,8 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
             ], $factory);
 
             $this->assertFalse($responses[3]['result']['isError']);
-            $this->assertStringContainsString('Validation passed; PR ready for review.', $responses[3]['result']['content'][0]['text']);
+            $this->assertSame([], $responses[3]['result']['content']);
+            $this->assertSame('Validation passed; PR ready for review.', $responses[3]['result']['structuredContent']['message']);
             $this->assertSame('CODE-REVIEW', $fixture->status);
             $this->assertEquals($start->modify('+3 seconds'), $fixture->clock->now());
             $this->assertDirectoryDoesNotExist($fixture->workspace->root.'/.hatfield/skills');
