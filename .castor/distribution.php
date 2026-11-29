@@ -1261,13 +1261,20 @@ function distribution_smoke_bash_completion($listener, array $pipes, $release): 
                 $observed[] = [$type, $payload];
             }
             if ('tool_execution.completed' === $type && 'call_bash_foreground' === $id) {
-                $returned = str_contains($payload['result'] ?? '', 'BASH_FOREGROUND');
+                $result = $payload['structuredContent'] ?? [];
+                $returned = false === ($payload['is_error'] ?? null)
+                    && 'completed' === ($result['state'] ?? null)
+                    && 0 === ($result['exit_code'] ?? null)
+                    && 'BASH_FOREGROUND' === ($result['output'] ?? null);
             }
-            if (null === $backgroundPid && 'tool_execution.completed' === $type && 'call_bash_background' === $id
-                && preg_match('/^Command moved to background\.\nPID: ([1-9][0-9]*)\n/', $payload['result'] ?? '', $match)) {
-                $backgroundPid = (int) $match[1];
-                fwrite($release, "complete\n");
-                fflush($release);
+            if (null === $backgroundPid && 'tool_execution.completed' === $type && 'call_bash_background' === $id) {
+                $result = $payload['structuredContent'] ?? [];
+                if (false === ($payload['is_error'] ?? null) && 'backgrounded' === ($result['state'] ?? null)
+                    && is_int($result['pid'] ?? null) && $result['pid'] > 0) {
+                    $backgroundPid = $result['pid'];
+                    fwrite($release, "complete\n");
+                    fflush($release);
+                }
             }
             if (null !== $backgroundPid && 'bg_process.completed' === $type && $backgroundPid === ($payload['pid'] ?? null)) {
                 $finished = 0 === ($payload['exit_code'] ?? null) && 'BASH_BACKGROUND' === ($payload['output_tail'] ?? null);
