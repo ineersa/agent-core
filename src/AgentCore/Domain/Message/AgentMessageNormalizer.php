@@ -105,6 +105,7 @@ final readonly class AgentMessageNormalizer
         // the model-facing tool content is that notification text — not the raw/full
         // output and not a JSON envelope. First matching typed row wins; DTO guarantees
         // nonblank text + toolCallId for this delivery.
+        $structuredContent = $result->result['structuredContent'] ?? null;
         $notificationText = null;
         foreach ($modelNotifications as $notif) {
             if ('tool_result_replace' === $notif->delivery) {
@@ -115,6 +116,7 @@ final readonly class AgentMessageNormalizer
 
         if (null !== $notificationText) {
             $text = $notificationText;
+            $structuredContent = null;
         } else {
             // Normal tool-result path: extract text from content parts.
             // Do NOT JSON-encode the full ToolCallResult with details.raw_result
@@ -135,7 +137,7 @@ final readonly class AgentMessageNormalizer
             }
 
             // If still empty, produce a compact label so the model knows what happened.
-            if ('' === $text) {
+            if ('' === $text && null === $structuredContent) {
                 $toolLabel = \is_string($result->result['tool_name'] ?? null) && '' !== $result->result['tool_name']
                     ? $result->result['tool_name']
                     : null;
@@ -146,10 +148,7 @@ final readonly class AgentMessageNormalizer
         }
 
         // Build content parts: start with the standard text part
-        $content = [[
-            'type' => 'text',
-            'text' => $text,
-        ]];
+        $content = '' === $text ? [] : [['type' => 'text', 'text' => $text]];
 
         // Copy attachment references declared by the tool into content parts.
         $rawResult = $result->result['details']['raw_result'] ?? null;
@@ -206,7 +205,8 @@ final readonly class AgentMessageNormalizer
             content: $content,
             toolCallId: $result->toolCallId,
             toolName: $toolName,
-            details: $result->result,
+            details: \is_array($result->result) ? array_diff_key($result->result, ['structuredContent' => true]) : $result->result,
+            structuredContent: $structuredContent,
             isError: $result->isError,
             metadata: [
                 'order_index' => $result->orderIndex,

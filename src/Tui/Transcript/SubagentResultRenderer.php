@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Transcript;
 
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -50,7 +51,7 @@ final readonly class SubagentResultRenderer
 
         $toolName = $block->meta['tool_name'] ?? null;
 
-        return ChildLaunchToolName::SUBAGENT === $toolName
+        return \in_array($toolName, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME], true)
             || isset($block->meta['subagent_progress'])
             || isset($block->meta['subagent_final']);
     }
@@ -62,6 +63,11 @@ final readonly class SubagentResultRenderer
 
         if ($progress instanceof SubagentProgressSnapshotDTO) {
             return $this->buildProgressWidget($block, $theme, $progress, $resultText);
+        }
+
+        $map = $block->meta['structuredContent'] ?? null;
+        if (\is_string($map['handoff'] ?? null)) {
+            return $this->buildHandoffMarkdownWidget($map['handoff'], $theme);
         }
 
         if ('' !== $resultText) {
@@ -81,7 +87,8 @@ final readonly class SubagentResultRenderer
     ): AbstractWidget {
         $resultColor = $this->resultColor($block);
         $isError = ThemeColorEnum::Error === $resultColor;
-        $handoffMarkdown = $isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText);
+        $map = $block->meta['structuredContent'] ?? null;
+        $handoffMarkdown = \is_array($map) ? ($map['handoff'] ?? '') : ($isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText));
         $expandHandoffHint = ('' !== $handoffMarkdown && $this->handoffNeedsExpandHint($handoffMarkdown))
             ? 'Ctrl+O to expand handoff'
             : null;
@@ -94,9 +101,10 @@ final readonly class SubagentResultRenderer
             expandHandoffHint: $expandHandoffHint,
         ));
 
-        if ($isError && '' !== trim($resultText)) {
+        if ('' !== trim($resultText) && ($isError || \is_array($map))) {
             $container->add($this->buildResultTextWidget($resultText, $theme, $resultColor));
-        } elseif ('' !== $handoffMarkdown) {
+        }
+        if ('' !== $handoffMarkdown) {
             $container->add($this->buildHandoffMarkdownWidget($handoffMarkdown, $theme));
         }
 
@@ -189,6 +197,11 @@ final readonly class SubagentResultRenderer
 
     private function resolveResultText(TranscriptBlock $block): string
     {
+        $map = $block->meta['structuredContent'] ?? null;
+        if (\is_array($map)) {
+            return implode("\n", array_filter([$map['message'] ?? '', $map['retrieval_hint'] ?? ''], is_string(...)));
+        }
+
         $result = $block->meta['result'] ?? null;
 
         return \is_string($result) && '' !== $result ? $result : $block->text;

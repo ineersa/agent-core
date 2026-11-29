@@ -28,6 +28,13 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         }
     }
 
+    public function testStructuredResultIsReturnedAsNativeMap(): void
+    {
+        foreach ([[], ['value' => [null, false, 42]]] as $map) {
+            $this->assertSame($map, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: $map)));
+        }
+    }
+
     public function testNativeArrayIsNotInterpretedAsTypedResult(): void
     {
         $value = ['raw_result' => null, 'isError' => true, 'items' => [1, false]];

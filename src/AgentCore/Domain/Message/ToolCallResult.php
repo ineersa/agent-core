@@ -43,6 +43,7 @@ final readonly class ToolCallResult extends AbstractAgentBusMessage
     public function finalized(): self
     {
         $failure = ToolResultText::failureMessage($this->result)
+            ?? ToolResultText::structuredFailure($this->result['structuredContent'] ?? null)
             ?? ToolResultText::failureMessage($this->error)
             ?? ToolResultText::failureMessage($this->pendingHumanInput?->waitingHumanEventPayload())
             ?? ToolResultText::failureMessage($this->pendingHumanInput?->questionId);

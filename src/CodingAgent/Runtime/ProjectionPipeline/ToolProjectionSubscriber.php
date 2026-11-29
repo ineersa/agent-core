@@ -297,6 +297,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         if ('' !== $result) {
             $meta['result'] = $result;
         }
+        if (\is_array($p['structuredContent'] ?? null)) {
+            $meta['structuredContent'] = $p['structuredContent'];
+        }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {
                 $meta['tool_name'] = $existing->meta['tool_name'];
@@ -337,6 +340,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         ];
         if ('' !== $result) {
             $meta['result'] = $result;
+        }
+        if (\is_array($p['structuredContent'] ?? null)) {
+            $meta['structuredContent'] = $p['structuredContent'];
         }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {

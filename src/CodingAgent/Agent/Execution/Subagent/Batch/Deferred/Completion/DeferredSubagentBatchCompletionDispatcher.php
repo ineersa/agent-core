@@ -5,18 +5,20 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion;
 
 use Doctrine\ORM\OptimisticLockException;
+use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\DTO\SubagentChildRunArtifactPublicationDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Tool\OutputCap;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Exception\ExceptionInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -34,6 +36,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private LoggerInterface $logger,
         private ToolLaunchInputStoreInterface $launchInputStore,
         private SubagentChildRunArtifactFinalizer $artifactFinalizer,
+        private OutputCap $outputCap,
     ) {
     }
 
@@ -78,7 +81,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         $this->dispatchCompletion(
             $batch->lifecycleId, $batch->parentRunId, $batch->parentToolCallId,
             $batch->projectionVersion, $source->presentation, $source->isError, $source->errorEnvelope,
-            $publication->identity,
+            $publication,
         );
 
         return true;
@@ -95,8 +98,9 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         string $presentation,
         bool $isError,
         ?array $errorEnvelope,
-        ChildRunIdentityDTO $identity,
+        SubagentChildRunArtifactPublicationDTO $publication,
     ): void {
+        $identity = $publication->identity;
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         if (null === $deferredStatus) {
             $this->logger->info('deferred_subagent_batch.completion_waiting_for_registration', [
@@ -153,13 +157,31 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             return;
         }
 
+        $fork = ChildLaunchToolName::FORK === $this->deferredToolCompletionRepository->findByDeferredId($lifecycleId)?->toolName;
+        $diagnostic = $publication->failureReason ?? (AgentArtifactStatusEnum::Cancelled === $publication->status ? $publication->summary : null);
+        $message = null === $diagnostic ? null : mb_substr($diagnostic, 0, 500);
+        $map = [
+            'artifact_id' => $identity->artifactId,
+            'agent_run_id' => $identity->childRunId,
+            'status' => $publication->status->value,
+            'handoff' => '' === trim($publication->handoffContent) ? null : $publication->handoffContent,
+            'handoff_omitted' => false,
+            ...null !== $message ? ['message' => $message] : [],
+        ];
+        if (null !== $map['handoff'] && !$this->outputCap->fitsDocumentMap($map, 50_000)) {
+            $map['handoff'] = null;
+            $map['handoff_omitted'] = true;
+            $map['retrieval_hint'] = 'Use agent_retrieve with this artifact_id to inspect the handoff.';
+        }
+
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(
                 deferredId: $lifecycleId,
-                content: [['type' => 'text', 'text' => $presentation]],
+                content: $fork ? [['type' => 'text', 'text' => $presentation]] : [],
                 details: $errorEnvelope['details'] ?? null,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,
+                structuredContent: $fork ? null : $map,
             ));
         } catch (ExceptionInterface $exception) {
             throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);

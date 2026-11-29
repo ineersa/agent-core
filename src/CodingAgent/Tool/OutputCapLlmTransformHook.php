@@ -91,7 +91,7 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             }
         }
 
-        $combinedText = implode("\n", $textParts);
+        $combinedText = $this->outputCap->outputForRetention(implode("\n", $textParts), $message->structuredContent);
 
         // If there is no text content but details exists, the converter
         // will fall back to stringifying details (buildToolMessages).

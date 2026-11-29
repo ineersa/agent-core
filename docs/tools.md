@@ -157,6 +157,21 @@ The owner comes from the invocation, including for background, scheduled,
 and child-owned scripts. This is not `notify_parent`: existing mailbox
 rules determine when the owner sees the notice and whether it is forwarded.
 
+### Structured tool results
+
+Task-workflow tools, `memory_search`, `recall`, and `agent_retrieve` return
+native maps from `tool()`. Read their fields directly; do not decode JSON or TOON.
+For example, `return tool('read_task', ['task' => '711'])['task']['title'];`.
+The canonical response carries `structuredContent`, not an encoded text block
+or a duplicate value in `details`. Registered extension invocations expose the
+same field; MCP bridges return it as MCP `structuredContent`.
+
+The TUI renders structured fields directly. Provider adapters serialize the
+value only when their wire protocol requires text. Existing output caps still
+apply: an oversized direct result can become a retained-output notice rather
+than retaining a second uncapped inline value. Execution failures remain
+failures; domain outcomes such as pending task recovery remain data.
+
 ### Trust and unsupported operations
 
 Raw PHP filesystem/process functions bypass toolbox hooks and approvals. Use

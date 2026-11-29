@@ -102,14 +102,15 @@ final readonly class SubmissionRunHandler implements RunMessageHandler
 
     private function completion(SubmissionReceiptDTO $receipt): CompleteSubmissionDTO
     {
-        return new CompleteSubmissionDTO($receipt->sourceRunId, new CompleteDeferredToolCall($receipt->identity, [['type' => 'text', 'text' => 'Submission persisted at source. This does not confirm receiver delivery or attention.']], [
+        return new CompleteSubmissionDTO($receipt->sourceRunId, new CompleteDeferredToolCall($receipt->identity, [], structuredContent: [
             'submission_id' => $receipt->identity,
             'status' => 'source_accepted',
+            'message' => 'Submission persisted at source. This does not confirm receiver delivery or attention.',
         ]));
     }
 
     private function refuse(string $runId, string $identity, string $reason): HandlerResult
     {
-        return new HandlerResult(postCommitEffects: [new CompleteSubmissionDTO($runId, new CompleteDeferredToolCall($identity, [['type' => 'text', 'text' => $reason]], ['status' => 'source_refused'], true))]);
+        return new HandlerResult(postCommitEffects: [new CompleteSubmissionDTO($runId, new CompleteDeferredToolCall($identity, [['type' => 'text', 'text' => $reason]], isError: true, structuredContent: ['status' => 'source_refused']))]);
     }
 }

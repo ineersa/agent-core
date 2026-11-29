@@ -79,6 +79,14 @@ final readonly class CodeModeNestedToolExecutor
                 throw new ToolCallException($failure ?? 'Nested tool returned an error.', retryable: false);
             }
 
+            if (null !== $result->structuredContent) {
+                $failure = ToolResultText::structuredFailure($result->structuredContent);
+                if (null !== $failure) {
+                    throw new ToolCallException($failure, retryable: false);
+                }
+
+                return $result->structuredContent;
+            }
             if (null === $result->programmaticResult) {
                 throw new ToolCallException('Typed tool result has no programmatic value.', retryable: false);
             }

@@ -8,7 +8,9 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -105,6 +107,24 @@ final class RunStateReducerTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Canonical record read failed.');
         $this->reducer()->replay(RunState::queued('streaming'), $events);
+    }
+
+    public function testCommittedStructuredResultReplaysWithoutCopyingItIntoDetails(): void
+    {
+        $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
+            'tool_name' => 'fixture', 'content' => [], 'structuredContent' => ['value' => null],
+        ]);
+        $state = $this->reducer()->replay(RunState::queued('run'), [
+            new RunEvent('run', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)),
+            new RunEvent('run', 2, 1, RunEventTypeEnum::ToolBatchCommitted->value, []),
+        ]);
+
+        $this->assertCount(1, $state->messages);
+        $message = $state->messages[0];
+        $this->assertSame(['value' => null], $message->structuredContent);
+        $this->assertSame([], $message->content);
+        $this->assertArrayNotHasKey('structuredContent', $message->details);
     }
 
     private function reducer(): RunStateReducer

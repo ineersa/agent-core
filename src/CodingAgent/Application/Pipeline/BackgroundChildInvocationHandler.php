@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
+use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
@@ -66,8 +67,15 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
             // Natural completion won the race; let the existing lifecycle deliver it.
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId)]);
         }
+        $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive as a follow-up.';
+        $fork = ChildLaunchToolName::FORK === $correlation->toolName;
         $identity = \sprintf('%s (agent_id: %s, run_id: %s)', $child->agentName, $child->artifactId, $child->childRunId);
-        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => "Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive as a follow-up.\n".$identity]], ['backgrounded' => true], false, null);
+        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $fork ? [['type' => 'text', 'text' => $message."\n".$identity]] : [], ['backgrounded' => true], structuredContent: $fork ? null : [
+            'artifact_id' => $child->artifactId,
+            'agent_run_id' => $child->childRunId,
+            'status' => 'backgrounded',
+            'message' => $message,
+        ]);
         $result = $this->results->handle($ack, $state);
 
         // Reuse the canonical result/batch transition and its recoverable actions.

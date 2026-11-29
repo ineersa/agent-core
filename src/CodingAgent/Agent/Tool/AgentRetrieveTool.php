@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Agent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Tool\HatfieldToolProviderInterface;
@@ -33,8 +34,8 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
     public function __invoke(
         #[MapToolArguments]
         AgentRetrieveArgumentsDTO $arguments,
-    ): string {
-        return $this->toolRuntime->run(function () use ($arguments): string {
+    ): ToolResult {
+        return $this->toolRuntime->run(function () use ($arguments): ToolResult {
             $context = $this->contextAccessor->current();
             if (null === $context) {
                 throw new ToolCallException('The agent_retrieve tool requires an active parent run context.', retryable: false);
@@ -45,7 +46,7 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
                 throw new ToolCallException('agent_retrieve requires a valid parent run ID.', retryable: false);
             }
 
-            return $this->retrievalService->retrieve($parentRunId, $arguments);
+            return new ToolResult($context->toolCallId(), $context->toolName(), [], structuredContent: $this->retrievalService->retrieve($parentRunId, $arguments));
         });
     }
 

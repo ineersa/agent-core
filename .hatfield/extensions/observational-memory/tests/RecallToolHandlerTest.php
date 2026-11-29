@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\ObservationalMemory\Tests;
 
-use HelgeSverre\Toon\Toon;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\ObservationalMemory\Tests\Support\OmTestCase;
@@ -15,8 +14,8 @@ final class RecallToolHandlerTest extends OmTestCase
     public function testIdOnlyValidationAndChildRefusalAreStructured(): void
     {
         $handler = new RecallToolHandler($this->query($this->api(child: true)));
-        $this->assertSame('invalid_id', Toon::decode($handler([], new ToolInvocationContextDTO('child')))['error']);
-        $this->assertSame('main_only', Toon::decode($handler(['id' => str_repeat('a', 12)], new ToolInvocationContextDTO('child')))['error']);
+        $this->assertSame('invalid_id', $handler([], new ToolInvocationContextDTO('child'))->structuredContent['error']);
+        $this->assertSame('main_only', $handler(['id' => str_repeat('a', 12)], new ToolInvocationContextDTO('child'))->structuredContent['error']);
     }
 
     public function testCancellationRemainsControlMapNotEncodedText(): void

@@ -40,6 +40,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
     public function process(ToolResult $result, ToolCall $toolCall): ToolResult
     {
         $text = MessageContentText::join($result->content, textPartsOnly: true);
+        $text = $this->outputCap->outputForRetention($text, $result->structuredContent);
         if ('' === $text) {
             return $result;
         }

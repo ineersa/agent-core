@@ -24,6 +24,8 @@ final readonly class AgentMessage
         public mixed $details = null,
         public bool $isError = false,
         public array $metadata = [],
+        /** @var array<string, mixed>|null */
+        public ?array $structuredContent = null,
     ) {
     }
 
@@ -69,6 +71,7 @@ final readonly class AgentMessage
             details: $payload['details'] ?? null,
             isError: \is_bool($payload['is_error'] ?? null) ? $payload['is_error'] : false,
             metadata: \is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [],
+            structuredContent: $payload['structuredContent'] ?? null,
         );
     }
 
@@ -113,6 +116,10 @@ final readonly class AgentMessage
 
         if ([] !== $this->metadata) {
             $payload['metadata'] = $this->metadata;
+        }
+
+        if (null !== $this->structuredContent) {
+            $payload['structuredContent'] = $this->structuredContent;
         }
 
         return $payload;

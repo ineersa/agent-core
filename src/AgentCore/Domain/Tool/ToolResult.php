@@ -19,6 +19,8 @@ final readonly class ToolResult
         public mixed $details = null,
         public bool $isError = false,
         public ?array $programmaticResult = null,
+        /** @var array<string, mixed>|null */
+        public ?array $structuredContent = null,
     ) {
     }
 }

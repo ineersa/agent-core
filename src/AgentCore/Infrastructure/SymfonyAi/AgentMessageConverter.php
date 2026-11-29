@@ -439,7 +439,8 @@ final class AgentMessageConverter
 
     private function messagesEqual(AgentMessage $left, AgentMessage $right): bool
     {
-        return $left->role === $right->role
+        return $left->structuredContent === $right->structuredContent
+            && $left->role === $right->role
             && $left->content === $right->content
             && $left->name === $right->name
             && $left->toolCallId === $right->toolCallId
@@ -548,6 +549,10 @@ final class AgentMessageConverter
                 ? $message->details['arguments']
                 : [];
 
+            if (null !== $message->structuredContent) {
+                $structuredText = $this->stringify((object) $message->structuredContent);
+                $textContent = '' === $textContent ? $structuredText : $textContent."\n".$structuredText;
+            }
             $content = '' !== $textContent
                 ? $textContent
                 : $this->stringify($message->details ?? ['is_error' => $message->isError]);

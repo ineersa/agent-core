@@ -24,6 +24,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
@@ -66,13 +67,19 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
                     $this->projection->replace(new RunState($context->runId, RunStatus::Completed));
                 }
 
-                return 'native handler returned';
+                return ($arguments['structured'] ?? false) ? new ToolResponseDTO(structuredContent: ['value' => null]) : 'native handler returned';
             }
         };
         $api->registerTool(new ToolRegistrationDTO('native_probe', 'Observe native context', ['type' => 'object'], $handler, timeoutSeconds: 10));
         $budget = $invoker->invoke(new ToolInvocationRequestDTO($run, 'budget', 'native_probe', []));
         $this->assertFalse($budget->isError);
         $this->assertSame(10, $handler->budget);
+        $this->assertNull($budget->structuredContent);
+        $structured = $invoker->invoke(new ToolInvocationRequestDTO($run, 'structured', 'native_probe', ['structured' => true]));
+        $this->assertFalse($structured->isError, $structured->text);
+        $this->assertSame(['value' => null], $structured->structuredContent);
+        $this->assertSame('', $structured->text);
+        $this->assertSame([], $structured->content);
 
         $path = $this->isolatedCwd().'/large.txt';
         file_put_contents($path, str_repeat('x', 1_200_000)."\n");

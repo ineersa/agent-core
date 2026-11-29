@@ -89,6 +89,17 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         yield 'escaped tool details' => [true];
     }
 
+    public function testNativeMapAppearsOnceAndEmptyMapRemainsAnObject(): void
+    {
+        foreach ([[[], '{}'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {
+            $message = new AgentMessage('tool', [['type' => 'text', 'text' => 'summary']], toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], structuredContent: $value);
+            $roundTrip = AgentMessage::fromPayload($message->toArray());
+            $this->assertSame($value, $roundTrip->structuredContent);
+            $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];
+            $this->assertSame("summary\n".$json, $converted->asText());
+        }
+    }
+
     public function testDetailsAndMetadataCountTowardRetentionWithoutChangingOutput(): void
     {
         foreach (['details', 'metadata'] as $field) {

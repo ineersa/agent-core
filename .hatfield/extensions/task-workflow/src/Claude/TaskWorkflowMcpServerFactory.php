@@ -8,6 +8,7 @@ use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\ExtensionCommandHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension;
@@ -112,6 +113,16 @@ final readonly class TaskWorkflowMcpServerFactory
             $this->logger->error('task_workflow.claude.tool_failed', ['component' => 'task_workflow', 'event_type' => 'tool_failed', 'run_id' => self::RUN_ID, 'tool' => $tool->name, 'exception_class' => $exception::class]);
 
             return CallToolResult::error([new TextContent($tool->name.' failed: '.$exception->getMessage())]);
+        }
+
+        if ($result instanceof ToolResponseDTO) {
+            $map = $result->structuredContent;
+
+            return CallToolResult::fromArray([
+                'content' => $result->content,
+                'isError' => $result->isError || true === ($map['cancelled'] ?? false) || true === ($map['timed_out'] ?? false),
+                ...null !== $map ? ['structuredContent' => (object) $map] : [],
+            ]);
         }
 
         return new CallToolResult([new TextContent(\is_string($result) ? $result : (string) json_encode($result, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))]);
