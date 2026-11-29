@@ -176,7 +176,7 @@ final class MailTools
         $reply = $this->request(['type' => 'send', 'to' => $to, 'text' => $text, ...(\is_string($replyTo) && '' !== $replyTo ? ['replyTo' => $replyTo] : [])]);
         if (true !== $reply->ok || null === $reply->messageId) {
             $code = null === $reply->error ? null : MailErrorCodeEnum::tryFrom($reply->error);
-            throw new MailRefusedException($code?->description() ?? 'The message was refused.'.(null === $reply->error ? '' : ' Hatfield 360 error: '.$reply->error), $code);
+            throw new MailRefusedException($code?->description() ?? 'The message was refused.'.(null === $reply->error ? '' : ' Hatfield 360 error: '.$reply->error));
         }
         $id = $reply->messageId;
 

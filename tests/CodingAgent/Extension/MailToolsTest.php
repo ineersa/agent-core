@@ -14,7 +14,6 @@ use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailRefusedException;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailUnavailableException;
-use Ineersa\HatfieldExt\Hatfield360\MailErrorCodeEnum;
 use Ineersa\HatfieldExt\Hatfield360\MailTools;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -135,7 +134,6 @@ final class MailToolsTest extends TestCase
             ($send->handler)(['to' => 'heron', 'text' => 'Answer', 'reply_to' => 'm1']);
             $this->fail('An unknown recipient must be refused.');
         } catch (MailRefusedException $exception) {
-            $this->assertSame(MailErrorCodeEnum::UnknownRecipient, $exception->errorCode);
             $this->assertSame('No open agent has that name. Run list_agents to see the names.', $exception->getMessage());
         }
         $peer->await($deadline);
