@@ -295,12 +295,12 @@ final class ModelSelectionService
      */
     public function nextReasoningLevel(string $sessionId, ?string $explicitModel = null, ?string $explicitReasoning = null): ?string
     {
-        if (!$this->resolver->supportsThinkingLevelsForSession($sessionId, $explicitModel)) {
+        if (!$this->supportsThinkingLevelsForSession($sessionId, $explicitModel)) {
             return null;
         }
 
         $current = $this->resolveInitialReasoning($explicitReasoning, $sessionId);
-        $levels = $this->resolver->getSupportedReasoningLevels($sessionId, $explicitModel);
+        $levels = $this->getSupportedReasoningLevels($sessionId, $explicitModel);
 
         $pos = array_search($current, $levels, true);
         if (false === $pos) {
@@ -313,9 +313,9 @@ final class ModelSelectionService
     /**
      * Does the current session's model support reasoning-level cycling?
      */
-    public function supportsThinkingLevelsForSession(string $sessionId): bool
+    public function supportsThinkingLevelsForSession(string $sessionId, ?string $explicitModel = null): bool
     {
-        return $this->resolver->supportsThinkingLevelsForSession($sessionId);
+        return $this->resolver->supportsThinkingLevelsForSession($sessionId, $explicitModel);
     }
 
     /**
@@ -353,9 +353,9 @@ final class ModelSelectionService
      *
      * @return list<string>
      */
-    public function getSupportedReasoningLevels(string $sessionId): array
+    public function getSupportedReasoningLevels(string $sessionId, ?string $explicitModel = null): array
     {
-        return $this->resolver->getSupportedReasoningLevels($sessionId);
+        return $this->resolver->getSupportedReasoningLevels($sessionId, $explicitModel);
     }
 
     public function assertModelAvailable(AiModelReference $model): void
