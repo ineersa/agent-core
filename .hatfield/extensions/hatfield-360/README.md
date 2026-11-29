@@ -79,7 +79,10 @@ only run `!` shell commands. Pending mail lives in the process and is lost if
 Hatfield exits first.
 
 `list_agents` shows open agents; `send_message` takes the recipient's `to`
-name, `text`, and an optional `reply_to` message ID. Each tool call opens its
+name, `text`, and an optional `reply_to` message ID. Results are structured:
+`list_agents` returns `agents`, and `send_message` returns `to`, `message_id`
+and `delivered` (false while the recipient is not receiving yet; the app queues
+it). Each tool call opens its
 own send-only connection, so it never replaces the receiving one. Without the
 app, the tools report that messaging is unavailable.
 

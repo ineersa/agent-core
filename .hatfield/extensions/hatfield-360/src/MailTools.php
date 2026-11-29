@@ -10,6 +10,7 @@ use Amp\Socket\ConnectException;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
@@ -52,7 +53,7 @@ final class MailTools
         $enabled = null !== $this->client;
         $this->registerTool('list_agents', 'List the agents open in Hatfield 360: name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you.', [], [], $this->listAgents(...), $enabled ? self::INSTRUCTIONS : []);
         $this->registerTool('send_message', 'Send a message to another agent open in Hatfield 360, by the name list_agents shows. An idle agent starts working on it; a busy one sees it at a safe boundary.', [
-            'to' => ['type' => 'string', 'description' => 'The recipient agent name, such as "heron".'],
+            'to' => ['type' => 'string', 'description' => 'The recipient agent name, such as "heron-482".'],
             'text' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'The message.'],
             'reply_to' => ['type' => 'string', 'description' => 'The message_id of the message you are answering, if any.'],
         ], ['to', 'text'], $this->sendMessage(...), $enabled ? self::INSTRUCTIONS : []);
@@ -138,7 +139,7 @@ final class MailTools
         $this->logger->log($level, 'hatfield_360.'.$eventType, ['component' => 'hatfield_360', 'event_type' => $eventType, 'run_id' => $sessionId, 'session_id' => $sessionId, 'message_id' => $messageId, 'pending' => \count($this->pending), 'exception_class' => $exception::class, 'error' => $exception->getMessage()]);
     }
 
-    private function listAgents(): string
+    private function listAgents(): ToolResponseDTO
     {
         $reply = $this->request(['type' => 'agents']);
         if (true !== $reply->ok || null === $reply->agents) {
@@ -158,11 +159,11 @@ final class MailTools
             ];
         }
 
-        return json_encode($agents, \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+        return new ToolResponseDTO(structuredContent: ['agents' => $agents]);
     }
 
     /** @param array<string, mixed> $arguments */
-    private function sendMessage(array $arguments): string
+    private function sendMessage(array $arguments): ToolResponseDTO
     {
         $to = $arguments['to'] ?? null;
         $text = $arguments['text'] ?? null;
@@ -179,10 +180,12 @@ final class MailTools
             throw new MailRefusedException($code?->description() ?? 'The message was refused.'.(null === $reply->error ? '' : ' Hatfield 360 error: '.$reply->error));
         }
         $id = $reply->messageId;
+        $delivered = true === $reply->delivered;
+        $text = $delivered
+            ? "Delivered to $to (message_id $id). Its answer, if any, arrives as an automatic message in this conversation; you don't need to wait for it."
+            : "Queued for $to (message_id $id): it isn't receiving messages yet. It is delivered when it connects, or returned to you after an hour.";
 
-        return true === $reply->delivered
-            ? "Delivered to $to (message_id $id). Its answer, if any, arrives as a channel event; you don't need to wait for it."
-            : "Queued for $to (message_id $id): its channel isn't connected yet. It is delivered when it connects, or returned to you after an hour.";
+        return new ToolResponseDTO([['type' => 'text', 'text' => $text]], ['to' => $to, 'message_id' => $id, 'delivered' => $delivered]);
     }
 
     /** @param array<string, mixed> $body */
@@ -215,9 +218,9 @@ final class MailTools
     }
 
     /** @param array<string, array<string, int|string>> $properties
-     * @param list<string>                           $required
-     * @param \Closure(array<string, mixed>): string $invoke
-     * @param list<string>                           $instructions
+     * @param list<string>                                    $required
+     * @param \Closure(array<string, mixed>): ToolResponseDTO $invoke
+     * @param list<string>                                    $instructions
      */
     private function registerTool(string $name, string $description, array $properties, array $required, \Closure $invoke, array $instructions = []): void
     {
@@ -226,7 +229,7 @@ final class MailTools
             {
             }
 
-            public function __invoke(array $arguments): string
+            public function __invoke(array $arguments): ToolResponseDTO
             {
                 return ($this->invoke)($arguments);
             }

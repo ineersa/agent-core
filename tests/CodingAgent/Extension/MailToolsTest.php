@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
+use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailRefusedException;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailUnavailableException;
 use Ineersa\HatfieldExt\Hatfield360\MailTools;
@@ -126,12 +127,21 @@ final class MailToolsTest extends TestCase
             $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
             $request = $this->nextRequest($socket, $deadline);
             self::assertSame(['type' => 'send', 'to' => 'heron', 'text' => 'Answer', 'replyTo' => 'm1', 'id' => 1], $request);
+            $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"messageId\":\"m2\",\"delivered\":true}\n");
+
+            $socket = $this->accept($deadline, receive: false);
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
+            $request = $this->nextRequest($socket, $deadline);
+            self::assertSame(['type' => 'send', 'to' => 'otter', 'text' => 'Answer', 'id' => 1], $request);
             $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":false,\"error\":\"unknown-recipient\"}\n");
         });
-        $response = json_decode(($roster->handler)([]), true, flags: \JSON_THROW_ON_ERROR);
-        $this->assertSame([['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working']], $response);
+        $this->assertEquals(new ToolResponseDTO(structuredContent: ['agents' => [['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working']]]), ($roster->handler)([]));
+        $this->assertEquals(new ToolResponseDTO(
+            [['type' => 'text', 'text' => "Delivered to heron (message_id m2). Its answer, if any, arrives as an automatic message in this conversation; you don't need to wait for it."]],
+            ['to' => 'heron', 'message_id' => 'm2', 'delivered' => true],
+        ), ($send->handler)(['to' => 'heron', 'text' => 'Answer', 'reply_to' => 'm1']));
         try {
-            ($send->handler)(['to' => 'heron', 'text' => 'Answer', 'reply_to' => 'm1']);
+            ($send->handler)(['to' => 'otter', 'text' => 'Answer']);
             $this->fail('An unknown recipient must be refused.');
         } catch (MailRefusedException $exception) {
             $this->assertSame('No open agent has that name. Run list_agents to see the names.', $exception->getMessage());
