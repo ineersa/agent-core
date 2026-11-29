@@ -546,6 +546,51 @@ final class OutputCapTest extends TestCase
         ];
     }
 
+    public function testBashFieldBudgetAcrossPrimaryAndReplay(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
+        $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
+        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $hook = new OutputCapLlmTransformHook($cap, $serializer);
+        $lower = new OutputCapLlmTransformHook($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5)), $serializer);
+        $call = new ToolCall('bash-cap', 'bash', [], 0, runId: 'test-run');
+        $empty = ['state' => 'completed', 'output' => '', 'exit_code' => 0, 'pid' => 123, 'output_truncated' => false, 'output_path' => null];
+        $inline = [...$empty, 'output' => str_repeat('x', 30)];
+        foreach ([$empty, ['state' => 'backgrounded', 'pid' => 123], $inline] as $map) {
+            $result = new ToolResult('bash-cap', 'bash', [], structuredContent: $map);
+            $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $map);
+            $this->assertSame($result, $processor->process($result, $call));
+            $this->assertSame($message, $hook->transformContext([$message], null, 'test-run')[0]);
+        }
+        $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $inline);
+        $replayed = $lower->transformContext([$message], null, 'test-run')[0];
+        $this->assertSame('xxxxx', $replayed->structuredContent['output']);
+        $this->assertTrue($replayed->structuredContent['output_truncated']);
+        $this->assertSame($inline['output'], file_get_contents($replayed->structuredContent['output_path']));
+        $this->assertSame($replayed, $lower->transformContext([$replayed], null, 'test-run')[0]);
+        $big = [...$empty, 'output' => str_repeat('z', 80)];
+        $processed = $processor->process(new ToolResult('bash-cap', 'bash', [], structuredContent: $big), $call);
+        $this->assertSame(str_repeat('z', 50), $processed->structuredContent['output']);
+        $reference = $processed->structuredContent['output_path'];
+        $this->assertSame($big['output'], file_get_contents($reference));
+        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $processed->structuredContent);
+        $this->assertSame($capped, $hook->transformContext([$capped], null, 'test-run')[0]);
+        $recapped = $lower->transformContext([$capped], null, 'test-run')[0];
+        $this->assertSame($reference, $recapped->structuredContent['output_path']);
+        $this->assertSame('zzzzz', $recapped->structuredContent['output']);
+        foreach ([...array_map(static fn ($map) => ['bash', $map], [
+            [...$empty, 'extra' => str_repeat('x', 60)],
+            [...$empty, 'pid' => '123'],
+            [...$empty, 'output_truncated' => true, 'output_path' => '/'.str_repeat('p', 4096)],
+            ['state' => 'backgrounded', 'pid' => 123, 'output' => str_repeat('x', 60)],
+        ]), ['other', $inline]] as [$name, $map]) {
+            $invalidCall = new ToolCall('bash-cap', $name, [], 0, runId: 'test-run');
+            $this->assertNull($processor->process(new ToolResult('bash-cap', $name, [], structuredContent: $map), $invalidCall)->structuredContent);
+            $invalid = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: $name, structuredContent: $map);
+            $this->assertNull($hook->transformContext([$invalid], null, 'test-run')[0]->structuredContent);
+        }
+    }
+
     public function testPrimaryAndLateHookAgreeOnDocClassification(): void
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);

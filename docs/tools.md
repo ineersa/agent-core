@@ -64,7 +64,11 @@ A completed Bash call reports `state: completed`, combined stdout and stderr in
 `output_path`. When output is capped, `output` is a bounded preview and
 `output_path` points to the retained command log; inspect it with a bounded
 `read`. Otherwise `output_truncated` is false and `output_path` is null. A
-nonzero command exit still reports these fields and is marked unsuccessful.
+nonzero command exit still reports these fields and is marked unsuccessful. Uncapped command output is
+returned verbatim for both zero and nonzero exits: tool execution exceptions,
+not command output, use diagnostic sanitization. Avoid printing secrets. The
+model cap applies only to the `output` field, not bounded Bash metadata. The
+code-mode reply limit still applies to the full serialized reply.
 An accepted background call reports only `state: backgrounded` and `pid`;
 completion is notified separately. Supervision failures, cancellation and
 timeouts retain their diagnostics instead of reporting a completed command.

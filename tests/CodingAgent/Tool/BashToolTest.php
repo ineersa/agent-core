@@ -37,6 +37,7 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\BashToolConfig;
+use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
@@ -630,16 +631,20 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame(0, $records[0]->exitCode);
     }
 
-    public function testCanonicalCompletedOutcomeHasOnlyStructuredContent(): void
+    #[TestWith(['printf hello; printf error >&2', 'helloerror', 0])]
+    #[TestWith(["printf 'token=synthetic-credential-shaped-value'; exit 7", 'token=synthetic-credential-shaped-value', 7])]
+    #[TestWith([':', '', 0])]
+    public function testCanonicalCompletedOutcomeHasOnlyStructuredContent(string $command, string $output, int $exit): void
     {
         $this->createManager();
-        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: 'printf hello; printf error >&2')));
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
         $this->assertInstanceOf(ToolResult::class, $result);
         $this->assertSame([], $result->content);
         $this->assertNull($result->details);
         $this->assertNull($result->programmaticResult);
+        $this->assertSame(0 !== $exit, $result->isError);
         $this->assertSame([
-            'state' => 'completed', 'output' => 'helloerror', 'exit_code' => 0,
+            'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
             'pid' => $this->recordsForSession($this->sessionId)[0]->pid,
             'output_truncated' => false, 'output_path' => null,
         ], $result->structuredContent);
@@ -649,6 +654,23 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertCount(1, $messages);
         $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
         $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
+    }
+
+    #[TestWith([':', '', false])]
+    #[TestWith(["printf '%060d' 0", '00000', true])]
+    public function testNativeBashCapsOnlyCommandOutput(string $command, string $expected, bool $truncated): void
+    {
+        $this->createManager();
+        $cap = new OutputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5), new LockFactory(new FlockStore($this->tmpDir)), $this->logger, $this->toolRuntime);
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool($cap))(new BashArgumentsDTO(command: $command)));
+        $this->assertSame($expected, $result->structuredContent['output']);
+        $this->assertSame($truncated, $result->structuredContent['output_truncated']);
+        $path = $result->structuredContent['output_path'];
+        if ($truncated) {
+            $this->assertSame(str_repeat('0', 60), file_get_contents($path));
+        } else {
+            $this->assertNull($path);
+        }
     }
 
     /**
@@ -1185,7 +1207,7 @@ final class BashToolTest extends IsolatedKernelTestCase
     /**
      * Create a BashTool with the configured dependencies.
      */
-    private function makeBashTool(): BashTool
+    private function makeBashTool(?OutputCap $cap = null): BashTool
     {
         return new BashTool(
             manager: $this->manager,
@@ -1193,7 +1215,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             toolRuntime: $this->toolRuntime,
             logger: $this->logger,
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
-            outputCap: self::getContainer()->get(OutputCap::class),
+            outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
             config: $this->bashConfig,
         );
     }

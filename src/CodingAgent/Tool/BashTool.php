@@ -395,19 +395,22 @@ final class BashTool implements HatfieldToolProviderInterface
                 'output_truncated' => false,
                 'output_path' => null,
             ];
-            // Charge envelope overhead at the destination's own budget. The
-            // nested toolbox skips model processors and uses the reply limit.
-            $fits = $programmatic
-                ? $this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
-                : $this->outputCap->fitsDefaultMap($map);
-            if ($tail->truncated || !$fits || $tail->totalBytes >= BashLogWriter::PREFIX) {
+            // Model caps apply to command output only. The nested toolbox
+            // instead uses a transport budget that includes envelope overhead.
+            $truncated = $tail->truncated || $tail->totalBytes >= BashLogWriter::PREFIX;
+            if (!$truncated) {
+                $truncated = $programmatic
+                    ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
+                    : !$this->outputCap->fitsDefaultOutput($tail->content);
+            }
+            if ($truncated) {
                 $map['output_truncated'] = true;
                 $map['output_path'] = $tail->totalBytes >= BashLogWriter::PREFIX && $scoped
                     ? $entity->logPath
                     : $this->retainNativeLog($entity->logPath, $runId, $toolCallId, $retainedOutputPath);
                 $map['output'] = mb_strcut($tail->content, -768, null, 'UTF-8');
-                if (!$programmatic && !$this->outputCap->fitsDefaultMap($map)) {
-                    $map['output'] = '';
+                if (!$programmatic) {
+                    $map['output'] = $this->outputCap->defaultOutputTail($map['output']);
                 }
             }
 

@@ -95,10 +95,56 @@ final class OutputCap
         );
     }
 
-    /** @param array<string, mixed> $map */
-    public function fitsDefaultMap(array $map): bool
+    public function fitsDefaultOutput(string $text): bool
     {
-        return null === $this->oversizedCharacterCount($this->outputForRetention('', $map), $this->resolveCap(null));
+        return null === $this->oversizedCharacterCount($text, $this->resolveCap(null));
+    }
+
+    public function defaultOutputTail(string $text): string
+    {
+        $cap = $this->resolveCap(null);
+
+        return $cap > 0 ? u($text)->slice(-$cap)->toString() : '';
+    }
+
+    /**
+     * Apply the default budget to the command output of a recognized native Bash result.
+     * Anything outside the closed, bounded envelope uses the generic result budget.
+     *
+     * @param array<string, mixed>|null                         $map
+     * @param (callable(callable(resource): void): string)|null $persist
+     *
+     * @return array<string, mixed>|null
+     */
+    public function capBashOutcome(?array $map, bool $isError, ?string $runId, ?callable $persist = null): ?array
+    {
+        $pid = $map['pid'] ?? null;
+        if (!\is_int($pid) || $pid < 1 || $pid > 2147483647) {
+            return null;
+        }
+        if ('backgrounded' === ($map['state'] ?? null)) {
+            return !$isError && 2 === \count($map) ? $map : null;
+        }
+        $output = $map['output'] ?? null;
+        $exit = $map['exit_code'] ?? null;
+        $truncated = $map['output_truncated'] ?? null;
+        if ('completed' !== ($map['state'] ?? null) || 6 !== \count($map)
+            || !\array_key_exists('output_path', $map) || !\is_string($output)
+            || !\is_int($exit) || $exit < 0 || $exit > 255 || $isError !== (0 !== $exit) || !\is_bool($truncated)) {
+            return null;
+        }
+        $path = $map['output_path'];
+        if ($truncated ? !\is_string($path) || \strlen($path) > 4096 || !str_starts_with($path, '/') || 0 !== preg_match('/[\x00-\x1f\x7f]/u', $path) : null !== $path) {
+            return null;
+        }
+        if ($this->fitsDefaultOutput($output)) {
+            return $map;
+        }
+        if (!$truncated) {
+            $path = $this->capIfNeeded($output, $runId, persist: $persist)?->savedPath;
+        }
+
+        return [...$map, 'output' => $this->defaultOutputTail($output), 'output_truncated' => true, 'output_path' => $path];
     }
 
     /**

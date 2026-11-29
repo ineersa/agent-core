@@ -17,9 +17,8 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 /**
  * Post-execution output capping via the generic ModelNotification system.
  *
- * Centralizes the OutputCap call that was previously scattered across
- * individual tools (ReadFileTool, BashTool, BgStatusTool).  Runs after
- * every tool execution, determines the applicable cap from tool arguments
+ * Applies the generic result budget after execution, including for producers
+ * such as Bash that bound command output themselves. Determines the cap from tool arguments
  * when a file-path argument is present, and when the output exceeds the
  * cap emits a generic ModelNotificationDTO with delivery=tool_result_replace.
  *
@@ -39,6 +38,15 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
 
     public function process(ToolResult $result, ToolCall $toolCall): ToolResult
     {
+        $runId = $toolCall->runId ?? ($toolCall->context['run_id'] ?? null);
+        $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
+        $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));
+        $persist = $retain ? fn (callable $write): string => $this->payloads->saveAttachment($runId, \is_string($attachmentOwner) ? $attachmentOwner : $toolCall->toolCallId, $write) : null;
+        if (BashTool::NAME === $toolCall->toolName && [] === $result->content
+            && null !== $map = $this->outputCap->capBashOutcome($result->structuredContent, $result->isError, \is_string($runId) ? $runId : null, $persist)) {
+            return $map === $result->structuredContent ? $result : new ToolResult($result->toolCallId, $result->toolName, [], $result->details, $result->isError, structuredContent: $map);
+        }
+
         $text = MessageContentText::join($result->content, textPartsOnly: true);
         $text = $this->outputCap->outputForRetention($text, $result->structuredContent);
         if ('' === $text) {
@@ -51,9 +59,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             $result->isError,
         );
 
-        $runId = $toolCall->runId ?? ($toolCall->context['run_id'] ?? null);
-        $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
-        $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));
         $raw = \is_array($result->details) ? ($result->details['raw_result'] ?? null) : null;
         $captured = 'read' === $toolCall->toolName && \is_array($raw) ? ($raw['output_cap'] ?? null) : null;
         if (\is_array($captured) && \is_string($captured['saved_path'] ?? null) && \is_int($captured['byte_count'] ?? null)) {
@@ -64,7 +69,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             $capResult = new OutputCapResult($savedPath, null, null, null, $notice, $bytes);
         } else {
             $capResult = $this->outputCap->capIfNeeded($text, \is_string($runId) ? $runId : null, $path,
-                $retain ? fn (callable $write): string => $this->payloads->saveAttachment($runId, \is_string($attachmentOwner) ? $attachmentOwner : $toolCall->toolCallId, $write) : null);
+                $persist);
         }
         if (null === $capResult) {
             return $result;

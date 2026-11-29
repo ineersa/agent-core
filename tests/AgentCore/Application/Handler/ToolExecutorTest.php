@@ -564,6 +564,28 @@ final class ToolExecutorTest extends TestCase
         $this->assertStringContainsString(str_repeat('x', 700).' END', $result->content[0]['text'], 'Explicit tool output must retain the existing central output-cap contract.');
     }
 
+    public function testStructuredErrorSurvivesCancellationAfterHandlerReturns(): void
+    {
+        $cancelled = false;
+        $token = $this->createStub(CancellationTokenInterface::class);
+        $token->method('isCancellationRequested')->willReturnCallback(static function () use (&$cancelled): bool {
+            return $cancelled;
+        });
+        $map = ['status' => 'rejected', 'reason' => 'actual outcome'];
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('execute')->willReturnCallback(static function (SymfonyToolCall $call) use (&$cancelled, $map): SymfonyToolResult {
+            $result = new ToolResult('structured-error', 'fixture', [], isError: true, structuredContent: $map);
+            $cancelled = true;
+
+            return new SymfonyToolResult($call, $result);
+        });
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, new StackToolExecutionContextAccessor(), PlatformCollaborators::toolSetResolver(), new MonotonicClock(), new RunTracer(new NullLogger()));
+        $result = $executor->execute(ToolCallBuilder::create('structured-error')->withToolName('fixture')->withContext(['cancel_token' => $token])->build());
+        $this->assertTrue($result->isError);
+        $this->assertSame($map, $result->structuredContent);
+        $this->assertArrayNotHasKey('stale_due_to_cancel', $result->details ?? []);
+    }
+
     public function testDeferredOutcomeSurvivesCancellationOverwrite(): void
     {
         $outcome = new DeferredToolCompletionOutcome('deferred-survive-1');

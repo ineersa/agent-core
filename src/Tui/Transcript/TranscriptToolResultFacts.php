@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -33,7 +34,7 @@ final readonly class TranscriptToolResultFacts
     {
         $map = $block->meta['structuredContent'] ?? null;
         if (\is_array($map)) {
-            if ('bash' === ($block->meta['tool_name'] ?? null)) {
+            if (BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
                 $bash = $this->bashBody($map);
                 if (null !== $bash) {
                     return $bash;
@@ -66,6 +67,21 @@ final readonly class TranscriptToolResultFacts
         }
 
         return $text;
+    }
+
+    /** @return array{output: string, label: string}|null */
+    public function collapsedRetainedBashOutput(TranscriptBlock $block): ?array
+    {
+        $map = $block->meta['structuredContent'] ?? null;
+        if (BashTool::NAME !== ($block->meta['tool_name'] ?? null) || !\is_array($map)
+            || 'completed' !== ($map['state'] ?? null) || true !== ($map['output_truncated'] ?? null)
+            || !\is_string($map['output_path'] ?? null) || !\is_string($map['output'] ?? null) || !\is_int($map['exit_code'] ?? null)) {
+            return null;
+        }
+        $exit = $map['exit_code'];
+        $label = 'Retained log (Ctrl+O)';
+
+        return ['output' => $map['output'], 'label' => 0 === $exit ? $label : "Command failed with exit code {$exit}.\n".$label];
     }
 
     public function metaIsTruthy(mixed $value): bool

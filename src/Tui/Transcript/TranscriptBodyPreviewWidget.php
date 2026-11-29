@@ -29,6 +29,7 @@ final class TranscriptBodyPreviewWidget extends AbstractWidget implements Parent
         private readonly ThemeColorEnum $color = ThemeColorEnum::ToolOutput,
         private readonly bool $detailsHidden = false,
         private readonly ?string $expandHint = null,
+        private readonly ?string $previewLabel = null,
     ) {
         if ($body instanceof AbstractWidget) {
             $this->attachChild($body);
@@ -70,8 +71,11 @@ final class TranscriptBodyPreviewWidget extends AbstractWidget implements Parent
             ? TranscriptPreviewEllipsis::style($this->theme, $hint)
             : $this->theme->color(ThemeColorEnum::Dim, $hint)))->render($context);
 
+        $labelLines = null === $this->previewLabel ? [] : (new TextWidget($this->theme->color($this->color, $this->previewLabel)))->render($context);
+
         return [
             ...($this->prependBlankLine ? [''] : []),
+            ...$labelLines,
             ...($this->fromEnd ? $hintLines : []),
             ...$preview['lines'],
             ...($this->fromEnd ? [] : $hintLines),

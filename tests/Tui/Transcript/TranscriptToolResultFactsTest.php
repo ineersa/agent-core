@@ -6,7 +6,9 @@ namespace Ineersa\Tui\Tests\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\Tui\Transcript\TranscriptToolResultFacts;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
@@ -177,5 +179,28 @@ final class TranscriptToolResultFactsTest extends TestCase
             meta: ['is_error' => false],
         );
         $this->assertFalse($this->facts->toolResultIsUnsuccessful($ok));
+    }
+
+    /** @param array<string, mixed> $map */
+    #[DataProvider('bashOutcomes')]
+    public function testBashBodyRendersOnlyRelevantFacts(array $map, string $expected): void
+    {
+        $block = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolResult, 'run', 1, 'bash', meta: [
+            'tool_name' => BashTool::NAME,
+            'structuredContent' => $map,
+        ]);
+
+        $this->assertSame($expected, $this->facts->toolResultBodyText($block));
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string}> */
+    public static function bashOutcomes(): iterable
+    {
+        $completed = ['state' => 'completed', 'output' => '', 'exit_code' => 0, 'pid' => 42, 'output_truncated' => false, 'output_path' => null];
+        yield 'empty' => [$completed, ''];
+        yield 'success' => [[...$completed, 'output' => 'hello'], 'hello'];
+        yield 'nonzero' => [[...$completed, 'exit_code' => 7, 'output' => 'diagnostic'], "Command failed with exit code 7.\n\nOutput:\ndiagnostic"];
+        yield 'capped' => [[...$completed, 'output' => 'tail', 'output_truncated' => true, 'output_path' => '/retained/log'], "tail\n\n[Bash output truncated]\nRetained log: /retained/log"];
+        yield 'backgrounded' => [['state' => 'backgrounded', 'pid' => 42], "Command moved to background.\nPID: 42"];
     }
 }
