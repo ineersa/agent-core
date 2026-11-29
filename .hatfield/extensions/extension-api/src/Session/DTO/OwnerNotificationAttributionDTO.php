@@ -13,6 +13,7 @@ final readonly class OwnerNotificationAttributionDTO
         public string $label,
         public ?string $replyTo = null,
         public bool $notice = false,
+        public ?string $displayBody = null,
     ) {
     }
 }

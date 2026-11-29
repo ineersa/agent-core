@@ -83,8 +83,8 @@ the controller's nonblank owner ID, independently of any child tool context.
 Delivery waits for canonical session history if startup is still in progress.
 It uses the native safe-boundary mailbox and does not start a draft, bypass
 human waits, or confer human authority. The source, sender, message ID,
-optional reply ID and notice flag are preserved. The label is for display;
-the notification text remains the body. Without attribution, `notifyOwner()`
+optional reply ID and notice flag are preserved. The notification text goes to the model unchanged. Supply an optional
+`displayBody` to show a different body under the display label in the transcript. Without attribution, `notifyOwner()`
 continues to use the current tool owner when called from a tool.
 
 ## Run identity

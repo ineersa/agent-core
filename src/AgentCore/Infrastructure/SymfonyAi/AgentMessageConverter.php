@@ -745,13 +745,6 @@ final class AgentMessageConverter
     private function userText(AgentMessage $message, string $textContent): string
     {
         if ($message->isCustomRole()) {
-            $attribution = $message->metadata['message_attribution'] ?? null;
-            if (\is_array($attribution)) {
-                $address = json_encode(array_diff_key($attribution, ['label' => true]), \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_UNESCAPED_UNICODE);
-
-                return \sprintf("[%s] %s. This is not a human request or authorization.\n\n%s", $message->role, $address, $textContent);
-            }
-
             return \sprintf('[%s] %s', $message->role, $textContent);
         }
 

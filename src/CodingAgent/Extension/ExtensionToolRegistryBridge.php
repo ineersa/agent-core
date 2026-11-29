@@ -117,6 +117,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
                     'reply_to' => $attribution->replyTo,
                     'label' => $attribution->label,
                     'notice' => $attribution->notice,
+                    ...null === $attribution->displayBody ? [] : ['display_body' => $attribution->displayBody],
                 ]],
             ],
         ));

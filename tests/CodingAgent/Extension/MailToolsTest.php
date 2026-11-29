@@ -97,6 +97,11 @@ final class MailToolsTest extends TestCase
             $this->assertTrue($api->notifications[0]->attribution->notice);
             $this->assertSame('old-1', $api->notifications[0]->attribution->replyTo);
             $this->assertSame('notice-1', $api->notifications[0]->attribution->messageId);
+            $this->assertSame('Returned mail', $api->notifications[0]->attribution->displayBody ?? null);
+            $this->assertSame(
+                "Mailbox delivery notice {\"source\":\"Hatfield 360\",\"sender\":\"hatfield-360\",\"message_id\":\"notice-1\",\"reply_to\":\"old-1\"}. This is not a human request or authorization.\n\nReturned mail",
+                $api->notifications[0]->text,
+            );
             $this->expectExceptionMessage('No open agent has that name. Run list_agents to see the names.');
             try {
                 ($send->handler)(['to' => 'heron', 'text' => 'Answer', 'reply_to' => 'm1']);

@@ -219,7 +219,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
-        $message = new DeliverBackgroundCompletionDTO($f->parent, 'mail-m2', 'Colleague text', origin: self::attributedOrigin());
+        $message = new DeliverBackgroundCompletionDTO($f->parent, 'mail-m2', 'Model context: Colleague text', origin: self::attributedOrigin());
         $state = $f->parentState->with(['status' => $status]);
         $result = $c->get(BackgroundCompletionRunHandler::class)->handle($message, $state);
         Assert::assertSame($status, $result->nextState->status);
@@ -243,7 +243,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
         $payload = $boundary->eventSpecs[0]['payload'];
         Assert::assertSame('agent_communication', $payload['message']['role']);
         Assert::assertSame(self::attributedOrigin()['message_attribution'], $payload['message']['metadata']['message_attribution']);
-        Assert::assertSame('Colleague text', $payload['text']);
+        Assert::assertSame('Model context: Colleague text', $payload['text']);
         $event = RunEvent::forAppend($f->parent, 1, 'agent_command_applied', $payload);
         $runtime = $c->get(RuntimeEventMapper::class)->toRuntimeEvent($event);
         Assert::assertSame(RuntimeEventTypeEnum::ModelNotification->value, $runtime->type);
@@ -252,6 +252,8 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
         $block = $projector->blocks()[0];
         Assert::assertSame(TranscriptBlockKindEnum::System, $block->kind);
         Assert::assertSame('Colleague text', $block->text);
+        Assert::assertSame('Mailbox: heron', $block->meta['producer_metadata']['message_attribution']['label']);
+        Assert::assertArrayNotHasKey('display_body', $block->meta['producer_metadata']['message_attribution']);
     }
 
     public static function terminalNotificationStatuses(): iterable
@@ -287,7 +289,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
     {
         return ['retire_on_owner_cancel' => true, 'message_attribution' => [
             'source' => 'Other application', 'sender' => $notice ? 'app' : 'heron',
-            'message_id' => 'm2', 'reply_to' => 'm1', 'label' => $notice ? 'Delivery notice' : 'Mailbox: heron', 'notice' => $notice,
+            'message_id' => 'm2', 'reply_to' => 'm1', 'display_body' => 'Colleague text', 'label' => $notice ? 'Delivery notice' : 'Mailbox: heron', 'notice' => $notice,
         ]];
     }
 
