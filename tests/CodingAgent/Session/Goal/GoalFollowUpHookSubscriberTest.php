@@ -27,6 +27,7 @@ use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\TestWith;
 
 final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
 {
@@ -82,6 +83,55 @@ final class GoalFollowUpHookSubscriberTest extends IsolatedKernelTestCase
         $this->assertCount(1, $pending);
         $this->assertSame(CoreCommandKind::FollowUp, $pending[0]->kind);
         $this->assertTrue($pending[0]->payload['message']['metadata']['system_reminder']);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testThirdReadOnlyAutomaticExchangePausesAndSendsOneStopInstruction(bool $includeOtherTool): void
+    {
+        $container = self::getContainer();
+        $id = $container->get(HatfieldSessionStore::class)->createSession('', 'Objective');
+        $state = new RunState($id, RunStatus::Running);
+        $container->get(ActiveRunContextInterface::class)->loadRecovered($state);
+        $reducer = $container->get(RunStateReducer::class);
+        $commit = $container->get(RunCommit::class);
+        $transport = $container->get('messenger.transport.run_control');
+        $input = RunEvent::forAppend($id, 0, 'run_started', ['payload' => ['messages' => []]]);
+        $stopAfter = $includeOtherTool ? 7 : 4;
+        foreach (range(1, $stopAfter + 1) as $exchange) {
+            $tool = RunEvent::forAppend($id, $exchange, 'tool_execution_start', ['tool_name' => 'get_goal']);
+            $started = match ($exchange) {
+                2 => [$input, $tool, RunEvent::forAppend($id, $exchange + 1, 'agent_command_applied', ['kind' => CoreCommandKind::AppendMessage, 'message' => ['role' => 'user', 'content' => [], 'metadata' => ['system_reminder' => true]]]), RunEvent::forAppend($id, $exchange + 1, 'tool_execution_start', ['tool_name' => 'get_goal'])],
+                3 => [$input],
+                default => [$input, $tool],
+            };
+            if ($includeOtherTool && 4 === $exchange) {
+                $started[] = RunEvent::forAppend($id, $exchange, 'tool_execution_start', ['tool_name' => 'read']);
+            }
+            $state = $commit->commit($state, $reducer->replay($state, $started), $started);
+            $events = [
+                RunEvent::forAppend($id, $exchange, 'llm_step_completed', ['step_id' => 'answer', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Answer']]]]),
+                RunEvent::forAppend($id, $exchange, 'agent_end', ['reason' => 'completed']),
+            ];
+            $transport->reset();
+            $state = $commit->commit($state, $reducer->replay($state, $events), $events);
+            $sent = $transport->getSent();
+            if ($stopAfter + 1 === $exchange) {
+                $this->assertSame([], $sent, 'The stop response does not trigger another follow-up.');
+                break;
+            }
+            $this->assertCount(1, $sent);
+            $text = $sent[0]->getMessage()->payload['message']['content'][0]['text'];
+            $goals = $container->get(SessionGoalService::class);
+            $this->assertSame($stopAfter === $exchange, $goals->isPaused($id));
+            $this->assertStringContainsString($stopAfter === $exchange ? 'Stop pursuing' : 'get_goal first', $text);
+            $input = RunEvent::forAppend($id, $exchange, 'agent_command_applied', ['kind' => CoreCommandKind::FollowUp, ...$sent[0]->getMessage()->payload]);
+        }
+        $goals = $container->get(SessionGoalService::class);
+        $this->assertSame('Objective', $goals->get($id));
+        $this->assertTrue($goals->isPaused($id));
+        $hook = $container->get(GoalFollowUpHookSubscriber::class);
+        $this->assertSame([], $hook->prepareAfterTurnCommit($this->context($id, 'agent_end', 'completed'), $state->lastSeq));
     }
 
     public function testRegisteredHookPreparesOneNativeFollowUpWithStableIdentity(): void

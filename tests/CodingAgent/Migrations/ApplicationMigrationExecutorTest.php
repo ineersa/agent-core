@@ -80,6 +80,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
 
         $executor();
 
+        $this->assertArrayHasKey('goal_paused', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $processColumns = $connection->createSchemaManager()->listTableColumns('background_process');
         $this->assertArrayHasKey('tool_call_id', $processColumns);
         $this->assertArrayHasKey('background_requested', $processColumns);

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\CodingAgent\Session\Goal\DTO\GoalObjectiveDTO;
+use Ineersa\CodingAgent\Session\Goal\GoalFollowUpHookSubscriber;
 use Ineersa\CodingAgent\Session\Goal\SessionGoalService;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
@@ -15,10 +16,15 @@ final readonly class SetGoalTool implements HatfieldToolProviderInterface
     {
     }
 
-    /** @return array{goal: ?string} */
+    /** @return array{goal: ?string, pursuit_instructions?: string} */
     public function __invoke(#[MapToolArguments] GoalObjectiveDTO $arguments): array
     {
-        return $this->runtime->run(fn (): array => ['goal' => $this->goals->set($this->context->current()?->runId() ?? '', $arguments->objective)]);
+        return $this->runtime->run(function () use ($arguments): array {
+            $runId = $this->context->current()?->runId() ?? '';
+            $goal = $this->goals->set($runId, $arguments->objective);
+
+            return ['goal' => $goal, ...($this->goals->isPaused($runId) ? [] : ['pursuit_instructions' => GoalFollowUpHookSubscriber::PURSUIT_RULES])];
+        });
     }
 
     public function definition(): ToolDefinitionDTO

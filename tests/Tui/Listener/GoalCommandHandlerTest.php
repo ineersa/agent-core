@@ -32,6 +32,7 @@ final class GoalCommandHandlerTest extends IsolatedKernelTestCase
             $this->assertSame($state->sessionId, $request->runId);
             $this->assertSame('Ship the feature', self::getContainer()->get(SessionGoalService::class)->get($state->sessionId));
             $this->assertStringContainsString('Ship the feature', $request->prompt);
+            $this->assertStringContainsString('ask_human is unavailable', $request->prompt);
 
             return new RunHandle($request->runId);
         });
@@ -71,6 +72,56 @@ final class GoalCommandHandlerTest extends IsolatedKernelTestCase
             $this->assertNull(self::getContainer()->get(SessionGoalService::class)->get($id));
             $this->assertSame(RunActivityStateEnum::Running, $state->activity);
             $this->assertStringContainsString('Session goal cleared', $harness->plainScreenText());
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
+    public function testPausePreservesObjectiveAndIsLocal(): void
+    {
+        $id = self::getContainer()->get(HatfieldSessionStore::class)->createSession('', 'Existing objective');
+        $state = new TuiSessionState($id);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->never())->method('send');
+        $client->expects($this->never())->method('start');
+        $harness = $this->mount($state, $client);
+        try {
+            $harness->sendInput('/goal pause');
+            $harness->sendInput("\r");
+            $harness->sendInput('/goal');
+            $harness->sendInput("\r");
+            $this->assertSame('Existing objective', self::getContainer()->get(SessionGoalService::class)->get($id));
+            $this->assertStringContainsString('Session goal (paused)', $harness->plainScreenText());
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
+    public function testOrdinaryResponseKeepsGoalPausedAndExplicitResumeRestartsPursuit(): void
+    {
+        $id = self::getContainer()->get(HatfieldSessionStore::class)->createSession('', 'Existing objective');
+        $goals = self::getContainer()->get(SessionGoalService::class);
+        $this->assertTrue($goals->pause($id));
+        $state = new TuiSessionState($id);
+        $state->handle = new RunHandle($id);
+        $state->activity = RunActivityStateEnum::Completed;
+        $client = $this->createMock(AgentSessionClient::class);
+        $commands = [];
+        $client->expects($this->exactly(2))->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$commands, $goals, $id): void {
+            $this->assertSame($id, $runId);
+            $this->assertSame([] === $commands, $goals->isPaused($id));
+            $commands[] = $command;
+        });
+        $harness = $this->mount($state, $client);
+        try {
+            $harness->sendInput('An ordinary message');
+            $harness->sendInput("\r");
+            $harness->sendInput('/goal resume');
+            $harness->sendInput("\r");
+            $this->assertSame('An ordinary message', $commands[0]->text);
+            $this->assertSame([], $commands[1]->payload);
+            $this->assertStringContainsString('ask_human is unavailable', $commands[1]->text);
+            $this->assertSame('Existing objective', $goals->get($id));
         } finally {
             $harness->stopInputLoop();
         }

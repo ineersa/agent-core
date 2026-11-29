@@ -82,7 +82,7 @@ to use `bg_status` for background Bash jobs. See
 | `/rename [session id] [new name]` | | Change a session's display name. |
 | `/reload` | | Reload settings and restart the session. Extension PHP code is not reloaded. |
 | `/history` | | Navigate conversation history, not file restore. |
-| `/goal [objective]` | | Show or replace the session objective; `edit` prefills it, `clear` or `cancel` removes it. |
+| `/goal [objective]` | | Show or replace the session objective; `edit` prefills it, `pause` and `resume` control pursuit, and `clear` or `cancel` removes it. |
 | `/model [provider/model]` | `/m` | Select an enabled model. |
 | `/model-favourites [provider/model]` | `/model-favourite` | Open the favourites picker, or toggle one model in `ai.favorite_models`. |
 | `/settings-show [group-or-path]` | | Inspect effective settings with their sources. |
@@ -127,11 +127,23 @@ work. Consumed completions, unrelated sessions and recurring schedule registrati
 do not block goal reminders. A Bash process explicitly launched in the background
 counts until its completion is consumed, even if it is a long-running watcher.
 
+`/goal pause` keeps the objective but stops automatic pursuit. It does not
+interrupt work already admitted; use the normal interrupt control for that.
+Ordinary user messages do not unpause a goal. `/goal resume` explicitly restarts
+pursuit by unpausing the goal and submitting an ordinary message. That exchange
+resets the streak. Hatfield does not send new pursuit reminders while a goal is
+paused. Already queued messages follow the normal queue rules.
+
+After three consecutive completed automatic goal continuations that use only
+`get_goal` or no tools across the entire exchange, Hatfield pauses the goal and
+sends one final follow-up instructing the agent to stop, rather than sending
+another pursuit reminder. Original and manual
+exchanges do not count; using another tool resets the streak. This guard does not
+detect loops involving other tools. The streak is tracked by the live run owner;
+a process restart starts a fresh count. The paused state itself persists.
+
 `/goal clear` and `/goal cancel` remove the objective immediately, including while
-the agent is busy. They do not stop already executing tools; use normal cancellation
-for that. A previously queued goal reminder instructs the agent to read the current
-goal first and do nothing if it has been cleared. Goals are mutable session metadata,
-not a versioned history timeline, and have no separate pause state or budget.
+work is running. They do not cancel work already admitted.
 
 While the owning main session has a goal, `ask_human` remains in the tool catalog but
 returns a tool-call error instead of opening a question, including in its forks and
