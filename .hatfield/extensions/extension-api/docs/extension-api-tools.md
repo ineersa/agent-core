@@ -36,7 +36,12 @@ Handlers implement one of:
 `ToolInvocationContextDTO` carries `runId`, optional `cancellationToken`
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
-handlers. Return a string or array; output capping happens after execution.
+handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its optional
+`structuredContent` is a string-keyed map: `null` is absent; `[]` is a present empty
+map. Keep independent presentation text in `content`, not a serialized copy.
+Legacy return forms (including strings and arrays) remain supported. Output capping
+happens after execution. Registered calls expose the map separately on
+`ToolInvocationResultDTO::structuredContent`.
 
 ## Hook interfaces
 

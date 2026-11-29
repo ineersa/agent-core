@@ -6,9 +6,11 @@ namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\TransformContextHookInterface;
+use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -66,6 +68,11 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
                 ? $message->details['model_notifications']
                 : null,
         )) {
+            return $message;
+        }
+
+        if ([] === $message->content && \in_array($message->toolName, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME], true)
+            && $this->outputCap->isBoundedChildOmission($message->structuredContent)) {
             return $message;
         }
 

@@ -204,8 +204,10 @@ rows to parse; debug paths remain relative and parent-scoped.
 
 Direct `subagent` and `agent_resume` responses carry `structuredContent` with
 `artifact_id`, `agent_run_id`, `status`, `handoff`, and `handoff_omitted`.
-Background acceptance is distinct from completion. An omitted handoff remains
-available through `agent_retrieve`; the TUI shows retrieval guidance instead
+Background acceptance returns `artifact_id`, `agent_run_id`, and `status: backgrounded`,
+with an explanatory message, not a terminal handoff. For an omitted handoff, use
+the returned `mode: handoff_history` and `handoff_id` with `agent_retrieve` to
+retrieve the original archived body, even after a later resume; the TUI shows retrieval guidance instead
 of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 
 `agent_steer` and `notify_parent` return a structured `submission_id` and

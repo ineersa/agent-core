@@ -23,6 +23,6 @@ final class RecallToolHandlerTest extends OmTestCase
         $token = $this->createStub(ToolCancellationTokenInterface::class);
         $token->method('isCancellationRequested')->willReturn(true);
         $handler = new RecallToolHandler($this->query($this->api()));
-        $this->assertTrue($handler(['id' => str_repeat('a', 12)], new ToolInvocationContextDTO('main', $token))['cancelled']);
+        $this->assertTrue($handler(['id' => str_repeat('a', 12)], new ToolInvocationContextDTO('main', $token))->structuredContent['cancelled']);
     }
 }

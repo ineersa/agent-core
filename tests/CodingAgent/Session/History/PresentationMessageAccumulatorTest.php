@@ -22,7 +22,7 @@ final class PresentationMessageAccumulatorTest extends TestCase
         $messages->refresh(new PresentationMessageAccumulator(2, 240));
         $this->assertSame(1, $messages->messageCount);
         $this->assertSame(1, $messages->eligibleCount);
-        $this->assertSame([['role' => 'user', 'tool_name' => null, 'tool_call_id' => null, 'is_error' => false, 'summary' => 'retained']], $messages->records);
+        $this->assertSame([['role' => 'user', 'summary' => 'retained']], $messages->records);
     }
 
     public function testHistoryMetadataAndExcerptSemanticsDoNotRetainMessageGraph(): void
@@ -35,7 +35,7 @@ final class PresentationMessageAccumulatorTest extends TestCase
         $this->assertNull($reference->get());
         $this->assertSame('Completed response', $messages->excerpt);
         $this->assertStringStartsWith('  Completed', $messages->excerptRawPrefix);
-        $this->assertSame([['role' => 'assistant', 'tool_name' => 'read', 'tool_call_id' => 'call', 'is_error' => true, 'summary' => 'Completed response']], $messages->records);
+        $this->assertSame([['role' => 'assistant', 'summary' => 'Completed response']], $messages->records);
         $messages->add(new AgentMessage('assistant', []));
         $this->assertSame('Completed response', $messages->excerpt, 'Tool-only assistant does not erase the last text-bearing assistant.');
         $messages->add(new AgentMessage('assistant', [['type' => 'text', 'text' => '']]));

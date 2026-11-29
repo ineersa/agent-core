@@ -158,6 +158,26 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         }
 
         $fork = ChildLaunchToolName::FORK === $this->deferredToolCompletionRepository->findByDeferredId($lifecycleId)?->toolName;
+        try {
+            $this->commandBus->dispatch(new CompleteDeferredToolCall(
+                deferredId: $lifecycleId,
+                content: $fork ? [['type' => 'text', 'text' => $presentation]] : [],
+                details: $errorEnvelope['details'] ?? null,
+                isError: $isError,
+                error: $errorEnvelope['error'] ?? null,
+                structuredContent: $fork ? null : $this->completionMap($publication),
+            ));
+        } catch (ExceptionInterface $exception) {
+            throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);
+        }
+
+        $this->markTerminalEnqueued($lifecycleId, $parentRunId, $parentToolCallId, $expectedProjectionVersion);
+    }
+
+    /** @return array<string, mixed> */
+    private function completionMap(SubagentChildRunArtifactPublicationDTO $publication): array
+    {
+        $identity = $publication->identity;
         $diagnostic = $publication->failureReason ?? (AgentArtifactStatusEnum::Cancelled === $publication->status ? $publication->summary : null);
         $message = null === $diagnostic ? null : mb_substr($diagnostic, 0, 500);
         $map = [
@@ -171,23 +191,14 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         if (null !== $map['handoff'] && !$this->outputCap->fitsDocumentMap($map, 50_000)) {
             $map['handoff'] = null;
             $map['handoff_omitted'] = true;
+            $map['mode'] = null === $publication->handoffId ? 'handoff' : 'handoff_history';
+            if (null !== $publication->handoffId) {
+                $map['handoff_id'] = $publication->handoffId;
+            }
             $map['retrieval_hint'] = 'Use agent_retrieve with this artifact_id to inspect the handoff.';
         }
 
-        try {
-            $this->commandBus->dispatch(new CompleteDeferredToolCall(
-                deferredId: $lifecycleId,
-                content: $fork ? [['type' => 'text', 'text' => $presentation]] : [],
-                details: $errorEnvelope['details'] ?? null,
-                isError: $isError,
-                error: $errorEnvelope['error'] ?? null,
-                structuredContent: $fork ? null : $map,
-            ));
-        } catch (ExceptionInterface $exception) {
-            throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);
-        }
-
-        $this->markTerminalEnqueued($lifecycleId, $parentRunId, $parentToolCallId, $expectedProjectionVersion);
+        return $map;
     }
 
     private function markTerminalEnqueued(

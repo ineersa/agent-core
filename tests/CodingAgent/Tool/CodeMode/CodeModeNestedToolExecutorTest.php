@@ -62,7 +62,9 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         yield 'empty programmatic slot' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: []), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'wrong programmatic slot key' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [1 => null]), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'extra programmatic slot value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [null, 42]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'Nested tool returned an error.'];
+        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'presentation'];
+        yield 'structured diagnostic' => [new ToolResult('nested-call', 'fixture', [], isError: true, structuredContent: ['message' => 'Actual diagnostic']), 'Actual diagnostic'];
+        yield 'no diagnostic' => [new ToolResult('nested-call', 'fixture', [], isError: true), 'Nested tool returned an error.'];
         yield 'malformed content despite safe programmatic value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], programmaticResult: [42]), ToolResultText::FAILURE_MESSAGE];
 
         $opaque = new class implements \JsonSerializable, \Stringable {

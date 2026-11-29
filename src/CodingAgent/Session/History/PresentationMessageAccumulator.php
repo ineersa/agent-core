@@ -17,7 +17,7 @@ final class PresentationMessageAccumulator
     public bool $hasAssistant = false;
     public ?string $excerpt = null;
     public string $excerptRawPrefix = '';
-    /** @var list<array{role: string, tool_name: ?string, tool_call_id: ?string, is_error: bool, summary: string}> */
+    /** @var list<array{role: string, summary: string}> */
     public array $records = [];
     private int $generatedCount = 0;
     private bool $firstIsSystem = false;
@@ -100,7 +100,7 @@ final class PresentationMessageAccumulator
         if (mb_strlen($normalized) > $this->summaryChars) {
             $normalized = mb_substr($normalized, 0, $this->summaryChars - 1).'…';
         }
-        $this->records[] = ['role' => $message->role, 'tool_name' => $message->toolName, 'tool_call_id' => $message->toolCallId, 'is_error' => $message->isError, 'summary' => $normalized];
+        $this->records[] = ['role' => $message->role, 'summary' => $normalized];
         if (\count($this->records) > $this->limit) {
             array_shift($this->records);
         }

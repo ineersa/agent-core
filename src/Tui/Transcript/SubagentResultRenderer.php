@@ -199,7 +199,15 @@ final readonly class SubagentResultRenderer
     {
         $map = $block->meta['structuredContent'] ?? null;
         if (\is_array($map)) {
-            return implode("\n", array_filter([$map['message'] ?? '', $map['retrieval_hint'] ?? ''], is_string(...)));
+            $hint = $map['retrieval_hint'] ?? '';
+            if (true === ($map['handoff_omitted'] ?? false) && \is_string($map['artifact_id'] ?? null)) {
+                $hint = 'Use agent_retrieve artifact_id='.$map['artifact_id'].' mode='.($map['mode'] ?? 'handoff');
+                if (\is_string($map['handoff_id'] ?? null)) {
+                    $hint .= ' handoff_id='.$map['handoff_id'];
+                }
+            }
+
+            return implode("\n", array_filter([$map['message'] ?? '', $hint], is_string(...)));
         }
 
         $result = $block->meta['result'] ?? null;

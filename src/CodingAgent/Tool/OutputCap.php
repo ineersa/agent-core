@@ -121,6 +121,36 @@ final class OutputCap
         return u($this->outputForRetention('', $map))->length() <= min($this->config->docCap, $ceiling);
     }
 
+    /** @param array<string, mixed>|null $map */
+    public function isBoundedChildOmission(?array $map): bool
+    {
+        if (null === $map || true !== ($map['handoff_omitted'] ?? false)
+            || !\array_key_exists('handoff', $map) || null !== $map['handoff']
+            || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
+            || [] !== array_diff(array_keys($map), ['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])) {
+            return false;
+        }
+        foreach (['artifact_id', 'agent_run_id'] as $field) {
+            if (!\is_string($map[$field] ?? null) || 1 !== preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $map[$field])) {
+                return false;
+            }
+        }
+        foreach (['message', 'retrieval_hint'] as $field) {
+            if (\array_key_exists($field, $map) && (!\is_string($map[$field]) || \strlen($map[$field]) > 2048)) {
+                return false;
+            }
+        }
+        $id = $map['handoff_id'] ?? null;
+        if (null === $id ? 'handoff' !== ($map['mode'] ?? null) :
+            ('handoff_history' !== ($map['mode'] ?? null) || !\is_string($id) || 1 !== preg_match('/^[a-f0-9-]{36}$/Di', $id))) {
+            return false;
+        }
+
+        // Preserve the small retrieval envelope even when the document budget
+        // is smaller than the selector itself. Never exempt body or extra fields.
+        return \strlen($this->outputForRetention('', $map)) <= 4096;
+    }
+
     /**
      * Cap-selection precedence: a real path argument, then synthetic paths for
      * document-report tools (including code_mode success and error text), otherwise

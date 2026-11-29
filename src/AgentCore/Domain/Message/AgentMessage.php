@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Domain\Message;
 
+use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Symfony\Component\Serializer\Attribute\Ignore;
 
 final readonly class AgentMessage
@@ -61,6 +62,11 @@ final readonly class AgentMessage
             }
         }
 
+        $structuredContent = $payload['structuredContent'] ?? null;
+        if (null !== $failure = ToolResultText::structuredFailure($structuredContent)) {
+            throw new \InvalidArgumentException('Invalid AgentMessage structuredContent: '.$failure);
+        }
+
         return new self(
             role: $role,
             content: $content,
@@ -71,7 +77,7 @@ final readonly class AgentMessage
             details: $payload['details'] ?? null,
             isError: \is_bool($payload['is_error'] ?? null) ? $payload['is_error'] : false,
             metadata: \is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [],
-            structuredContent: $payload['structuredContent'] ?? null,
+            structuredContent: $structuredContent,
         );
     }
 

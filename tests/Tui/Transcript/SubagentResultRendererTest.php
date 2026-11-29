@@ -76,6 +76,22 @@ final class SubagentResultRendererTest extends TestCase
         $this->assertStringNotContainsString('Ctrl+O to expand handoff', $collapsed->plainScreenText());
     }
 
+    public function testOmittedHandoffShowsExactHistorySelectorWithoutProgress(): void
+    {
+        $id = '12345678-abcd-1234-abcd-123456789abc';
+        $harness = new VirtualTuiHarness(rows: 30, columns: 150);
+        $harness->screen()->setTranscriptBlocks([new TranscriptBlock(
+            id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
+                'tool_name' => 'agent_resume',
+                'structuredContent' => [
+                    'handoff' => null, 'handoff_omitted' => true, 'artifact_id' => 'agent_frozen',
+                    'mode' => 'handoff_history', 'handoff_id' => $id, 'retrieval_hint' => 'Use agent_retrieve for the saved handoff.',
+                ],
+            ],
+        )]);
+        $this->assertStringContainsString('agent_retrieve artifact_id=agent_frozen mode=handoff_history handoff_id='.$id, $harness->plainScreenText());
+    }
+
     public function testFactoryBuildsStructuredSubagentBlock(): void
     {
         $progress = [

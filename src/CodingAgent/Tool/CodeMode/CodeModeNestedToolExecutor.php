@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Psr\Container\ContainerInterface;
@@ -74,17 +75,18 @@ final readonly class CodeModeNestedToolExecutor
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
             }
-            $failure = ToolResultText::failureMessage($result->content) ?? ToolResultText::failureMessage($result->details);
-            if (null !== $failure || $result->isError) {
-                throw new ToolCallException($failure ?? 'Nested tool returned an error.', retryable: false);
+            $failure = ToolResultText::failureMessage($result->content) ?? ToolResultText::failureMessage($result->details)
+                ?? ToolResultText::structuredFailure($result->structuredContent);
+            if (null !== $failure) {
+                throw new ToolCallException($failure, retryable: false);
+            }
+            if ($result->isError) {
+                $text = MessageContentText::join($result->content, textPartsOnly: true);
+                $message = $result->structuredContent['message'] ?? null;
+                throw new ToolCallException('' !== trim($text) ? $text : (\is_string($message) && '' !== trim($message) ? $message : 'Nested tool returned an error.'), retryable: false);
             }
 
             if (null !== $result->structuredContent) {
-                $failure = ToolResultText::structuredFailure($result->structuredContent);
-                if (null !== $failure) {
-                    throw new ToolCallException($failure, retryable: false);
-                }
-
                 return $result->structuredContent;
             }
             if (null === $result->programmaticResult) {

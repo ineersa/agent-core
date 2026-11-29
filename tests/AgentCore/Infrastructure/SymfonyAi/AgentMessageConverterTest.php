@@ -624,11 +624,12 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $calls = array_map(static fn (string $id): array => ['id' => $id, 'name' => 'bash', 'arguments' => []], $ids);
         $messages = [new AgentMessage(role: 'assistant', content: [], metadata: ['source_model' => 'codex/a', 'tool_calls' => $calls])];
         foreach ($ids as $id) {
-            $messages[] = new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'ok']], toolCallId: $id, toolName: 'bash');
+            $messages[] = new AgentMessage(role: 'tool', content: [], toolCallId: $id, toolName: 'bash', structuredContent: ['value' => $id]);
         }
         $bag = $this->converter->toMessageBagForTarget($messages, 'openai/b');
         $requestIds = [];
         foreach ($bag->getMessages()[0]->getToolCalls() as $index => $call) {
+            $this->assertSame(json_encode(['value' => $ids[$index]], \JSON_UNESCAPED_SLASHES), $bag->getMessages()[$index + 1]->asText());
             $requestIds[] = $call->getId();
             $this->assertMatchesRegularExpression('/^[a-zA-Z0-9_-]{1,40}$/', $call->getId());
             $this->assertSame($call->getId(), $bag->getMessages()[$index + 1]->getToolCall()->getId());
