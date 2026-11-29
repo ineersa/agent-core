@@ -9,6 +9,7 @@ use Amp\Socket\DnsSocketConnector;
 use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
+use Ineersa\HatfieldExt\Hatfield360\Validator\MailFrameValidator;
 use Psr\Log\LoggerInterface;
 
 use function Amp\async;
@@ -24,7 +25,7 @@ final class MailClient
 {
     private const int MAX_FRAME_BYTES = 65536;
     private const int TIMEOUT_SECONDS = 5;
-    private readonly MailProtocol $protocol;
+    private readonly MailFrameValidator $frames;
     private bool $receiving = false;
 
     public function __construct(
@@ -33,12 +34,13 @@ final class MailClient
         private readonly string $token,
         private readonly LoggerInterface $logger,
     ) {
-        $this->protocol = new MailProtocol();
+        $this->frames = new MailFrameValidator();
     }
 
     /**
-     * Connects once as the launch's receiver in the background and hands each
-     * pushed message to $deliver until the app closes the connection.
+     * Connects as the launch's receiver in the background and hands each
+     * pushed message to $deliver until the connection ends. A call while
+     * connected does nothing; a call after the connection ended reconnects.
      *
      * @param \Closure(array{id: string, from: string, text: string, replyTo: ?string}): void $deliver
      */
@@ -53,9 +55,16 @@ final class MailClient
             $buffer = '';
             try {
                 $socket = $this->connect(true, $buffer, new TimeoutCancellation(self::TIMEOUT_SECONDS));
-                foreach ($this->frames($socket, $buffer, null) as $frame) {
-                    if (null === $frame->message) {
-                        throw new \UnexpectedValueException('Unexpected Hatfield 360 '.$frame->type.' frame on the receiving connection.');
+                foreach ($this->lines($socket, $buffer, null) as $line) {
+                    try {
+                        $frame = $this->frames->decode($line);
+                        if (null === $frame->message) {
+                            throw new \UnexpectedValueException('Unexpected Hatfield 360 '.$frame->type.' frame on the receiving connection.');
+                        }
+                    } catch (\Throwable $exception) {
+                        // Framing is intact, so one bad frame skips only itself.
+                        $this->logFailure('receive_frame', $exception);
+                        continue;
                     }
                     $deliver(['id' => $frame->message['id'], 'from' => $frame->message['from'], 'text' => $frame->message['text'], 'replyTo' => $frame->message['replyTo']]);
                 }
@@ -63,6 +72,7 @@ final class MailClient
                 $this->logFailure('receive', $exception);
             } finally {
                 $socket?->close();
+                $this->receiving = false;
             }
         })->ignore();
     }
@@ -84,7 +94,8 @@ final class MailClient
                 throw new \UnexpectedValueException('Hatfield 360 mail frame exceeds 64 KiB.');
             }
             self::writeFrame($socket, $frame, $deadline);
-            foreach ($this->frames($socket, $buffer, $deadline) as $reply) {
+            foreach ($this->lines($socket, $buffer, $deadline) as $line) {
+                $reply = $this->frames->decode($line);
                 if ('result' !== $reply->type || 1 !== $reply->id) {
                     throw new \UnexpectedValueException('Unexpected Hatfield 360 '.$reply->type.' frame on a send-only connection.');
                 }
@@ -106,7 +117,8 @@ final class MailClient
         $socket = (new DnsSocketConnector())->connect('unix://'.$this->endpoint, cancellation: $deadline);
         try {
             self::writeFrame($socket, self::encode(['type' => 'hello', 'launchId' => $this->launchId, 'token' => $this->token, ...($receive ? [] : ['receive' => false])]), $deadline);
-            foreach ($this->frames($socket, $buffer, $deadline) as $frame) {
+            foreach ($this->lines($socket, $buffer, $deadline) as $line) {
+                $frame = $this->frames->decode($line);
                 if ('hello' !== $frame->type || true !== $frame->ok) {
                     throw new \UnexpectedValueException('Hatfield 360 mail hello refused: '.($frame->error ?? 'unexpected '.$frame->type.' frame'));
                 }
@@ -121,13 +133,13 @@ final class MailClient
     }
 
     /**
-     * Yields validated NDJSON frames until the peer closes the socket. The
-     * shared buffer keeps frames that arrived with an earlier one, such as
-     * queued mail drained right after the hello reply.
+     * Yields NDJSON lines until the peer closes the socket. The shared buffer
+     * keeps frames that arrived with an earlier one, such as queued mail
+     * drained right after the hello reply.
      *
-     * @return \Generator<int, MailFrameDTO>
+     * @return \Generator<int, string>
      */
-    private function frames(Socket $socket, string &$buffer, ?Cancellation $deadline): \Generator
+    private function lines(Socket $socket, string &$buffer, ?Cancellation $deadline): \Generator
     {
         while (true) {
             while (false !== $newline = strpos($buffer, "\n")) {
@@ -136,7 +148,7 @@ final class MailClient
                 }
                 $line = substr($buffer, 0, $newline);
                 $buffer = substr($buffer, $newline + 1);
-                yield $this->protocol->decode($line);
+                yield $line;
             }
             if (\strlen($buffer) > self::MAX_FRAME_BYTES) {
                 throw new \UnexpectedValueException('Hatfield 360 mail frame exceeds 64 KiB.');

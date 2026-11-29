@@ -90,6 +90,9 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
     /** @param array<string, mixed> $producer */
     private function summaryBody(string $text, array $producer): string
     {
+        if (\is_string($producer['extension_message']['preview'] ?? null)) {
+            return $producer['extension_message']['preview'];
+        }
         $agent = $producer['agent_communication'] ?? null;
         $completion = $producer['background_completion'] ?? null;
         $prefix = '';

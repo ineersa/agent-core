@@ -106,14 +106,21 @@ Other processes have no selected session.
 `sendMessage(SessionMessageDTO)` delivers a model-visible message to the
 selected session as a follow-up, the path of typed input: an idle or
 cancelled session starts a turn, and an active one receives it at its next
-safe boundary. While a cancellation is still in progress, the session rejects
-it. Like typed input, it continues from a `/history` selection and discards
-the turns after it. The model receives only `text`, as a user-role message without
-prompt-template expansion; write it so the model can tell who sent it. It is
-not human input and confers no authority. The transcript shows it as a dimmed
-automatic message headed by `label`, with `source` and the string `details`
-in the expanded view. It fails validation when no session is selected or
-`source`, `label` or `text` is blank. Deliver from an `Amp\async()` fiber or
+safe boundary. Like typed input, it continues from a `/history` selection and
+discards the turns after it. The model receives only `text`, as a user-role
+message without prompt-template expansion; write it so the model can tell who
+sent it. It is not human input and confers no authority. The transcript shows
+it as a dimmed automatic message headed by `label` and the optional `preview`
+(the first line of `text` when omitted), with the full text, `source` and the
+string `details` in the expanded view. A blank `source`, `label`, `text` or
+`preview` fails validation.
+
+When the session cannot take the message, `sendMessage` throws
+`SessionInputUnavailableException` and sends nothing: no session is selected,
+the session has no agent run yet (it holds only standalone `!` shell
+commands), or a cancellation is in progress. The TUI holds typed input in
+those cases; an extension keeps the message and retries on a later
+`SessionSelectedEvent` or turn event. Deliver from an `Amp\async()` fiber or
 a timer, not from inside a listener.
 
 To observe the selected session, implement Symfony's `EventSubscriberInterface`

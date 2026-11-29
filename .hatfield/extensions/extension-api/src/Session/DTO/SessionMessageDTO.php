@@ -12,12 +12,14 @@ final readonly class SessionMessageDTO
      * @param string                $label   transcript header, such as "Agent mail from heron"
      * @param string                $text    the complete text the model receives
      * @param array<string, string> $details presentation-only fields shown when automatic messages are expanded
+     * @param string|null           $preview collapsed transcript preview; the first line of the text when null
      */
     public function __construct(
         public string $source,
         public string $label,
         public string $text,
         public array $details = [],
+        public ?string $preview = null,
     ) {
     }
 }

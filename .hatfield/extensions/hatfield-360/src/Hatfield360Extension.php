@@ -179,7 +179,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onSessionSelected(SessionSelectedEvent $event): void
     {
-        $this->mail?->onSessionSelected($event);
+        $this->mail?->onSessionSelected();
         if ($this->closing || (null === $this->client && !$this->canBootstrap)) {
             return;
         }
@@ -241,6 +241,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onTurnStarted(TurnStartedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         // Internal model/tool steps stay in the same logical response.
         if (!$this->observes($event->sessionId) || 'working' === ($this->turn['status'] ?? null)) {
             return;
@@ -260,16 +261,19 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onTurnCompleted(TurnCompletedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'completed');
     }
 
     public function onTurnFailed(TurnFailedEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'failed');
     }
 
     public function onTurnCancelled(TurnCancelledEvent $event): void
     {
+        $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'cancelled');
     }
 

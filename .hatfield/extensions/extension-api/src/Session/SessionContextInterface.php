@@ -6,6 +6,7 @@ namespace Ineersa\Hatfield\ExtensionApi\Session;
 
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 
 /**
  * Session selected in the interactive process.
@@ -32,7 +33,9 @@ interface SessionContextInterface
      * The model receives only the text; it is not human input and confers no
      * authority. The transcript shows it as an automatic message under the label.
      *
-     * Fails validation when no session is selected or source, label or text is blank.
+     * Fails validation when source, label, text or a given preview is blank.
+     *
+     * @throws SessionInputUnavailableException when no session is selected, its agent run has not started, or a cancellation is in progress
      */
     public function sendMessage(SessionMessageDTO $message): void;
 }

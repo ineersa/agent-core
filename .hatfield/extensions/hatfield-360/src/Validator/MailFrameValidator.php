@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\HatfieldExt\Hatfield360;
+namespace Ineersa\HatfieldExt\Hatfield360\Validator;
 
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -14,8 +14,11 @@ use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
-/** Validates the app's tagged NDJSON replies before the client consumes them. */
-final readonly class MailProtocol
+/**
+ * Validates the app's tagged NDJSON frames before the client consumes them.
+ * Unknown fields are ignored so a newer app can add them.
+ */
+final readonly class MailFrameValidator
 {
     private Serializer $serializer;
     private ValidatorInterface $validator;
@@ -38,7 +41,7 @@ final readonly class MailProtocol
             'hello' => ['ok' => $bool, ...(true === ($frame['ok'] ?? null) ? ['name' => $string] : ['error' => $string])],
             'result' => ['id' => new Assert\Type('int'), 'ok' => $bool, ...match (true) {
                 true !== ($frame['ok'] ?? null) => ['error' => $string],
-                \array_key_exists('agents', $frame) => ['agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection([
+                \array_key_exists('agents', $frame) => ['agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection(allowExtraFields: true, fields: [
                     'name' => [$string, new Assert\NotNull()],
                     'provider' => new Assert\Choice(choices: ['hatfield', 'claude', null]),
                     'project' => $string,
@@ -50,7 +53,7 @@ final readonly class MailProtocol
                 ])])]],
                 default => ['messageId' => $string, 'delivered' => $bool],
             }],
-            'mail' => ['message' => new Assert\Collection([
+            'mail' => ['message' => new Assert\Collection(allowExtraFields: true, fields: [
                 'id' => [$string, new Assert\NotNull()], 'from' => [$string, new Assert\NotNull()],
                 'text' => [$string, new Assert\NotNull()], 'replyTo' => $string,
                 'sentAt' => [new Assert\Type(type: ['int', 'float']), new Assert\NotNull()],
@@ -61,7 +64,7 @@ final readonly class MailProtocol
             $field = [...(\is_array($field) ? $field : [$field]), new Assert\NotNull()];
         }
         unset($field);
-        $violations = $this->validator->validate($frame, new Assert\Collection(['type' => $string, ...$fields]));
+        $violations = $this->validator->validate($frame, new Assert\Collection(allowExtraFields: true, fields: ['type' => $string, ...$fields]));
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($frame, $violations);
         }

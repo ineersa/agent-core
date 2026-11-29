@@ -158,33 +158,67 @@ final class MailClientTest extends TestCase
         ], $mail);
     }
 
-    public function testReceiverLogsAnUnexpectedFrame(): void
+    public function testReceiverSkipsBadFramesAndReconnectsAfterTheConnectionFails(): void
     {
         $deadline = new TimeoutCancellation(5);
-        $logged = new DeferredFuture();
-        $logger = new class($logged) extends AbstractLogger {
-            public function __construct(private readonly DeferredFuture $logged)
+        $ended = new DeferredFuture();
+        $logger = new class($ended) extends AbstractLogger {
+            /** @var list<array<string, mixed>> */
+            public array $contexts = [];
+
+            public function __construct(private readonly DeferredFuture $ended)
             {
             }
 
             public function log($level, \Stringable|string $message, array $context = []): void
             {
-                $this->logged->complete($context);
+                $this->contexts[] = $context;
+                if ('receive' === $context['connection']) {
+                    $this->ended->complete();
+                }
             }
         };
-        $peer = async(function () use ($deadline): Socket {
-            $socket = $this->server->accept($deadline);
-            self::assertInstanceOf(Socket::class, $socket);
-            $lines = splitLines($socket, $deadline);
-            $lines->valid();
-            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n{\"type\":\"result\",\"id\":1,\"ok\":true,\"agents\":[]}\n");
+        $peer = async(function () use ($deadline): void {
+            $socket = $this->acceptReceiver($deadline);
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n"
+                ."{\"type\":\"result\",\"id\":1,\"ok\":true,\"agents\":[]}\n"
+                ."not json\n"
+                ."{\"type\":\"mail\",\"message\":{\"id\":\"m1\",\"from\":\"heron\",\"text\":\"Kept\",\"replyTo\":null,\"sentAt\":1,\"subject\":\"new field\"},\"priority\":1}\n"
+                .'{"type":"mail"');
+            $socket->close();
+        });
+        $mail = [];
+        $client = new MailClient($this->endpoint, 'launch', 'token', $logger);
+        $client->receive(static function (array $message) use (&$mail): void {
+            $mail[] = $message;
+        });
+        $peer->await($deadline);
+        $ended->getFuture()->await($deadline);
+
+        $this->assertSame([['id' => 'm1', 'from' => 'heron', 'text' => 'Kept', 'replyTo' => null]], $mail);
+        $this->assertSame(['receive_frame', 'receive_frame', 'receive'], array_column($logger->contexts, 'connection'));
+        $this->assertStringContainsString('Unexpected Hatfield 360 result frame on the receiving connection', $logger->contexts[0]['error']);
+        $this->assertStringContainsString('Incomplete Hatfield 360 mail frame', $logger->contexts[2]['error']);
+
+        // The failed connection no longer blocks a new receiver.
+        $reconnected = async(function () use ($deadline): Socket {
+            $socket = $this->acceptReceiver($deadline);
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
 
             return $socket;
         });
-        (new MailClient($this->endpoint, 'launch', 'token', $logger))->receive(static fn () => null);
-        $context = $logged->getFuture()->await($deadline);
-        $peer->await($deadline)->close();
-        $this->assertSame('receive', $context['connection']);
-        $this->assertStringContainsString('Unexpected Hatfield 360 result frame on the receiving connection', $context['error']);
+        $client->receive(static fn () => null);
+        $reconnected->await($deadline)->close();
+    }
+
+    private function acceptReceiver(TimeoutCancellation $deadline): Socket
+    {
+        $socket = $this->server->accept($deadline);
+        $this->assertInstanceOf(Socket::class, $socket);
+        $lines = splitLines($socket, $deadline);
+        $lines->valid();
+        $this->assertSame(['type' => 'hello', 'launchId' => 'launch', 'token' => 'token'], json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR));
+
+        return $socket;
     }
 }

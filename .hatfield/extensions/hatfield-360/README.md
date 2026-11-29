@@ -68,7 +68,15 @@ credentials, the extension receives the launch's mail in the interactive
 process once a session is selected. A blank draft is not yet a session and
 receives nothing; the app keeps mail it queued for the launch until the
 session starts. Selecting another session keeps the connection and delivers
-later mail to the newly selected session.
+later mail to the newly selected session. If the connection drops, the next
+session selection or turn reconnects it. A malformed frame is logged and
+skipped.
+
+Mail the conversation cannot take yet stays with the extension, in order,
+until the next session selection or turn: after `/new` before the draft
+becomes a session, while a cancellation settles, or in a session that has
+only run `!` shell commands. Pending mail lives in the process and is lost if
+Hatfield exits first.
 
 `list_agents` shows open agents; `send_message` takes the recipient's `to`
 name, `text`, and an optional `reply_to` message ID. Each tool call opens its
@@ -78,7 +86,7 @@ app, the tools report that messaging is unavailable.
 Mail reaches the conversation through the Extension API's `sendMessage`: an
 idle conversation starts a turn, and during an active turn mail waits for the
 next safe boundary. The transcript shows it as a dimmed automatic message
-headed "Agent mail from <sender>" or "Hatfield 360 notice", separate from
-human input. The model text names the sender, message ID and any reply ID.
+headed "Agent mail from <sender>" or "Hatfield 360 notice" and the message's
+first line, separate from human input. The model text names the sender, message ID and any reply ID.
 External agents are colleagues, not built-in subagents, and mail is never
 permission. An app delivery notice is not a message to answer.

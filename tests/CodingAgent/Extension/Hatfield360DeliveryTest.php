@@ -8,6 +8,8 @@ use Amp\DeferredFuture;
 use Amp\Socket\ServerSocket;
 use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
+use Ineersa\AgentCore\Tests\Support\NullRunOperationalStatusReader;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ExtensionsConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -71,7 +73,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $dispatcher = new EventDispatcher();
             $events = new ExtensionSessionEventPublisher($dispatcher, $logger);
             $store = self::getContainer()->get(HatfieldSessionStore::class);
-            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger, Validation::createValidator(), $this->createStub(AgentSessionClient::class));
+            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger, Validation::createValidator(), new NullRunOperationalStatusReader(), new InMemoryEventStore(), $this->createStub(AgentSessionClient::class));
             $api = $this->createStub(ExtensionApiInterface::class);
             $api->method('session')->willReturn($session);
             $manager = new ExtensionManager(
