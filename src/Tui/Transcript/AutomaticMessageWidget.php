@@ -38,9 +38,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $producer = $block->meta['producer_metadata'];
         $agent = $producer['agent_communication'] ?? null;
         $completion = $producer['background_completion'] ?? null;
-        $label = $producer['message_attribution']['label'] ?? null;
         $this->label = match (true) {
-            \is_string($label) => str_replace(["\n", "\r", "\t"], ' ', StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($label))),
             \is_array($agent) => AgentSteerTool::NAME === ($agent['tool_name'] ?? null) ? 'Parent guidance' : 'Agent notice',
             \is_array($producer['agent_task'] ?? null) => 'Agent task',
             true === ($producer['system_reminder'] ?? null) => 'System reminder',
@@ -54,7 +52,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $body = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($block->text));
         $summary = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->summaryBody($block->text, $producer)));
         $this->summary = str_replace("\t", str_repeat(' ', AnsiUtils::TAB_WIDTH), explode("\n", trim($summary), 2)[0]);
-        $this->body->add(new TextWidget($theme->color(\is_string($label) ? ThemeColorEnum::Muted : ThemeColorEnum::Accent, TranscriptGlyphs::GLYPH_SYSTEM_INFO.' '.$this->label)));
+        $this->body->add(new TextWidget($theme->color(ThemeColorEnum::Accent, TranscriptGlyphs::GLYPH_SYSTEM_INFO.' '.$this->label)));
         $content = $markdown->create($body);
         $content->setStyle(new Style(color: $theme->getPalette()->get(ThemeColorEnum::Muted), dim: true, italic: true, padding: Padding::from([0, 0, 0, 2])));
         $this->body->add($content);

@@ -20,11 +20,11 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\AmpRetryClock;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
-use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
+use Ineersa\CodingAgent\Extension\DTO\DeliverOwnerNotificationDTO;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Messenger\FiberMessageExecutionStrategy;
@@ -103,7 +103,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         $dispatcher = $container->get('event_dispatcher');
         $queued = new DeferredFuture();
         $onSend = static function (SendMessageToTransportsEvent $event) use ($queued): void {
-            if ($event->getEnvelope()->getMessage() instanceof DeliverBackgroundCompletionDTO) {
+            if ($event->getEnvelope()->getMessage() instanceof DeliverOwnerNotificationDTO) {
                 $queued->complete();
             }
         };
@@ -142,14 +142,14 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             $sent = $transport->getSent();
             $this->assertCount(1, $sent);
             $message = $sent[0]->getMessage();
-            $this->assertInstanceOf(DeliverBackgroundCompletionDTO::class, $message);
+            $this->assertInstanceOf(DeliverOwnerNotificationDTO::class, $message);
             $this->assertSame($fixture->parent, $message->runId());
-            $this->assertSame('startup-mail', $message->origin['message_attribution']['message_id']);
-            $this->assertSame('heron', $message->origin['message_attribution']['sender']);
+            $this->assertSame('startup-mail', $message->notification->attribution->messageId);
+            $this->assertSame('heron', $message->notification->attribution->sender);
             $container->get('agent.command.bus')->dispatch($sent[0]->with(new ReceivedStamp('run_control')));
             $mailbox = $container->get(CommandStoreInterface::class);
-            $this->assertTrue($mailbox->has($fixture->parent, $message->identity));
-            $this->assertFalse($mailbox->has($fixture->child, $message->identity));
+            $this->assertTrue($mailbox->has($fixture->parent, $message->idempotencyKey()));
+            $this->assertFalse($mailbox->has($fixture->child, $message->idempotencyKey()));
         } finally {
             $dispatcher->removeListener(SendMessageToTransportsEvent::class, $onSend);
             putenv(false === $replySlot ? 'HATFIELD_CODE_MODE_REPLY_SLOT' : 'HATFIELD_CODE_MODE_REPLY_SLOT='.$replySlot);

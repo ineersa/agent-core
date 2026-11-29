@@ -71,7 +71,8 @@ session starts, the app can deliver mail it queued for the launch.
 name, `text`, and an optional `reply_to` message ID. Without the app, the tools
 report that messaging is unavailable.
 
-Mail is shown as a dimmed Mailbox entry, separate from human input. An idle
+Mail is shown in the dimmed automatic transcript, with a Mailbox sender line
+separate from human input. An idle
 conversation can start a turn on mail; during an active turn, mail waits for
 Hatfield's next safe boundary. It does not answer human prompts or edit the
 user's draft. External agents are colleagues, not built-in subagents, and

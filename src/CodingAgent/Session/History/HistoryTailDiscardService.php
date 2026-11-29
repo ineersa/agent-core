@@ -52,7 +52,7 @@ final readonly class HistoryTailDiscardService implements HistoryTailDiscardInte
     public function isContextMutatingMessage(AbstractAgentBusMessage $message): bool
     {
         if ($message instanceof DeliverBackgroundCompletionDTO) {
-            if (null !== $message->deferredId || isset($message->origin['message_attribution'])) {
+            if (null !== $message->deferredId) {
                 return false;
             }
             // The processor has recovered pending transitions and holds the

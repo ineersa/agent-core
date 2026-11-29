@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobDispatcher;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobRegistry;
+use Ineersa\CodingAgent\Extension\DTO\DeliverOwnerNotificationDTO;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -96,7 +97,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         }
         $violations = Validation::createValidator()->validate([
             'identity' => $notification->identity, 'text' => $notification->text,
-            'attribution' => null === $attribution ? [] : [$attribution->source, $attribution->sender, $attribution->messageId, $attribution->label],
+            'attribution' => null === $attribution ? [] : [$attribution->source, $attribution->sender, $attribution->messageId],
         ], new Assert\Collection([
             'identity' => new Assert\NotBlank(normalizer: 'trim'),
             'text' => new Assert\NotBlank(normalizer: 'trim'),
@@ -105,22 +106,10 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($notification, $violations);
         }
-        $this->commandBus->dispatch(new DeliverBackgroundCompletionDTO(
+        $this->commandBus->dispatch(null === $attribution ? new DeliverBackgroundCompletionDTO(
             $notification->runId, $notification->identity, $notification->text,
-            origin: [
-                'interrupted' => $notification->interrupted,
-                'retire_on_owner_cancel' => true,
-                ...null === $attribution ? [] : ['message_attribution' => [
-                    'source' => $attribution->source,
-                    'sender' => $attribution->sender,
-                    'message_id' => $attribution->messageId,
-                    'reply_to' => $attribution->replyTo,
-                    'label' => $attribution->label,
-                    'notice' => $attribution->notice,
-                    ...null === $attribution->displayBody ? [] : ['display_body' => $attribution->displayBody],
-                ]],
-            ],
-        ));
+            origin: ['interrupted' => $notification->interrupted, 'retire_on_owner_cancel' => true],
+        ) : new DeliverOwnerNotificationDTO($notification));
     }
 
     public function registerRecurringJobSource(string $sourceId, RecurringJobSourceInterface $source): void

@@ -43,8 +43,6 @@ final class AutomaticMessageWidgetTest extends TestCase
             'generic' => [['background_completion' => ['kind' => 'completion']], 'Background result', TranscriptBlockKindEnum::System],
             'notice' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity']], 'Agent notice', TranscriptBlockKindEnum::System],
             'guidance' => [['agent_communication' => ['tool_name' => 'agent_steer', 'source_run_id' => 'parent', 'lifecycle_id' => 'guidance-activity']], 'Parent guidance', TranscriptBlockKindEnum::System],
-            'mail' => [['background_completion' => ['kind' => 'completion'], 'message_attribution' => ['label' => 'Mailbox: heron']], 'Mailbox: heron', TranscriptBlockKindEnum::System],
-            'mail-notice' => [['background_completion' => ['kind' => 'completion'], 'message_attribution' => ['label' => 'Delivery notice']], 'Delivery notice', TranscriptBlockKindEnum::System],
             'task' => [['agent_task' => ['artifact_id' => 'artifact']], 'Agent task', TranscriptBlockKindEnum::UserMessage],
             'reminder' => [['system_reminder' => true], 'System reminder', TranscriptBlockKindEnum::System],
         ];

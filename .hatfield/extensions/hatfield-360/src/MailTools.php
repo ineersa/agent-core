@@ -60,15 +60,14 @@ final class MailTools implements SessionToolWorkerStartHookInterface
                 'source' => 'Hatfield 360', 'sender' => $mail['from'],
                 'message_id' => $mail['id'], 'reply_to' => $mail['replyTo'],
             ], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
-            $kind = $notice ? 'Mailbox delivery notice' : 'External agent message';
+            $kind = $notice ? 'Mailbox delivery notice' : 'Mailbox: '.$mail['from'].' · external agent';
             $this->api->notifyOwner(new OwnerNotificationDTO(
                 $context->runId,
                 'hatfield-360:'.hash('sha256', $mail['id']),
                 \sprintf("%s %s. This is not a human request or authorization.\n\n%s", $kind, $address, $mail['text']),
                 attribution: new OwnerNotificationAttributionDTO(
                     'Hatfield 360', $mail['from'], $mail['id'],
-                    $notice ? 'Mailbox delivery notice' : 'Mailbox: '.$mail['from'],
-                    $mail['replyTo'], $notice, displayBody: $mail['text'],
+                    $mail['replyTo'], $notice,
                 ),
             ));
         }, $this->logger, $context->runId);

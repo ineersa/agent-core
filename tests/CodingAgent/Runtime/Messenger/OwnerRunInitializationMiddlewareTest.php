@@ -34,7 +34,6 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchRuntimeStartService;
-use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -46,7 +45,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\Exception\RecoverableMessageHandlingException;
 use Symfony\Component\Messenger\Middleware\MiddlewareInterface;
 use Symfony\Component\Messenger\Middleware\StackMiddleware;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -225,24 +223,6 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->consume($start);
         $this->assertSame(RunStatus::Queued, $this->registry()->requireLoaded($run)->status);
         $this->assertNull(self::getContainer()->get(EventStoreInterface::class)->latestSequenceFor($run));
-    }
-
-    public function testAttributedNotificationRetriesUntilRealSessionHistoryExists(): void
-    {
-        $run = $this->reserve();
-        $container = self::getContainer();
-        $message = new DeliverBackgroundCompletionDTO($run, 'early', 'Before start', origin: ['message_attribution' => ['source' => 'external']]);
-        try {
-            $this->consume($message);
-            $this->fail('Prehistory notification must be retried instead of creating a run.');
-        } catch (RecoverableMessageHandlingException $exception) {
-            $this->assertTrue($exception->forceRetry());
-        }
-        $this->assertNull($container->get(EventStoreInterface::class)->latestSequenceFor($run));
-        $bus = $container->get('agent.command.bus');
-        $bus->dispatch($this->start($run), [new ReceivedStamp('run_control')]);
-        $bus->dispatch($message, [new ReceivedStamp('run_control')]);
-        $this->assertTrue($container->get(CommandStoreInterface::class)->has($run, $message->identity));
     }
 
     public function testOrdinaryFollowUpCannotCreateReservedButEmptyRun(): void

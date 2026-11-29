@@ -66,6 +66,7 @@ framework:
         buses:
             agent.command.bus:
                 middleware:
+                    - Ineersa\CodingAgent\Extension\OwnerNotificationStartupMiddleware
                     - Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware
                     # The owner lock and pending-transition recovery precede body admission.
                     - Ineersa\CodingAgent\Runtime\Messenger\ToolPayloadMiddleware
@@ -123,6 +124,7 @@ framework:
             # TransportNamesStamp. Inline tool messages have no fallback route.
             Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO: run_control
             Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO: run_control
+            Ineersa\CodingAgent\Extension\DTO\DeliverOwnerNotificationDTO: run_control
             Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO: run_control
             Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO: run_control
             Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO: run_control

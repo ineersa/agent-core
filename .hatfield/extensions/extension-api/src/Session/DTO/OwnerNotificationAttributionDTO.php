@@ -10,10 +10,8 @@ final readonly class OwnerNotificationAttributionDTO
         public string $source,
         public string $sender,
         public string $messageId,
-        public string $label,
         public ?string $replyTo = null,
         public bool $notice = false,
-        public ?string $displayBody = null,
     ) {
     }
 }
