@@ -187,10 +187,12 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     public function send(string $runId, UserCommand $command): void
     {
         $text = $command->text ?? '';
+        // Host-provenance metadata marks automatic messages, not typed input.
+        $metadata = \is_array($command->payload['metadata'] ?? null) ? $command->payload['metadata'] : [];
 
-        // answer_human and shell_command carry
-        // machine/payload answers, so prompt templates do not expand them.
-        if (\in_array($command->type, [UserCommandTypeEnum::Message, UserCommandTypeEnum::Steer, UserCommandTypeEnum::FollowUp], true)) {
+        // answer_human and shell_command carry machine/payload answers, and
+        // automatic messages are not typed, so prompt templates do not expand them.
+        if ([] === $metadata && \in_array($command->type, [UserCommandTypeEnum::Message, UserCommandTypeEnum::Steer, UserCommandTypeEnum::FollowUp], true)) {
             $text = $this->promptTemplateService->expandPromptTemplate($text);
         }
 
@@ -200,6 +202,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 new AgentMessage(
                     role: 'user',
                     content: [['type' => 'text', 'text' => $text]],
+                    metadata: $metadata,
                 ),
             ),
             UserCommandTypeEnum::FollowUp => $this->runner->followUp(
@@ -207,6 +210,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 new AgentMessage(
                     role: 'user',
                     content: [['type' => 'text', 'text' => $text]],
+                    metadata: $metadata,
                 ),
             ),
             UserCommandTypeEnum::AppendMessage => $this->runner->appendMessage(
@@ -214,6 +218,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 new AgentMessage(
                     role: 'user',
                     content: [['type' => 'text', 'text' => $text]],
+                    metadata: $metadata,
                 ),
             ),
             UserCommandTypeEnum::AnswerHuman => $this->runner->answerHuman(

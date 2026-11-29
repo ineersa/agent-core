@@ -8,9 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
-use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
-use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface;
@@ -33,33 +31,9 @@ use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
-use Symfony\Component\Validator\Exception\ValidationFailedException;
 
 final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
 {
-    public function testSessionOwnerValidationIgnoresChildContextAndDoesNotRequireHistory(): void
-    {
-        $c = self::getContainer();
-        $contexts = $c->get(StackToolExecutionContextAccessor::class);
-        $owner = $c->get(HatfieldSessionStore::class)->createSession('prehistory owner');
-        $makeInvoker = static fn (string $id): ExtensionToolInvoker => new ExtensionToolInvoker(
-            static fn () => $c->get(ToolExecutorInterface::class), $contexts, $c->get(RunOperationalProjectionRepository::class),
-            $c->get(EventStoreInterface::class), $c->get(ToolExecutionResultStore::class), $c->get(ToolPayloadStoreInterface::class),
-            $c->get(DenormalizerInterface::class), $id, $c->get(ToolSetResolverInterface::class),
-        );
-        $invoker = $makeInvoker($owner);
-        $child = new ToolContext('child', 1, 'call', 'child-tool', $this->createStub(CancellationTokenInterface::class), null);
-        $contexts->with($child, static fn () => $invoker->assertSessionOwner($owner));
-        foreach ([[$invoker, 'child'], [$invoker, '0'.$owner], [$makeInvoker(''), '']] as [$candidate, $id]) {
-            try {
-                $candidate->assertSessionOwner($id);
-                $this->fail('Only the nonblank exact controller ID may admit asynchronous delivery.');
-            } catch (ValidationFailedException $exception) {
-                $this->assertNotEmpty($exception->getViolations());
-            }
-        }
-    }
-
     public function testNativeBudgetRetainedOutputsAndStickyCancellationSurviveProcessingFailure(): void
     {
         $container = self::getContainer();

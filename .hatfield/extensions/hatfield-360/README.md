@@ -64,16 +64,21 @@ never initiates manual Linux bootstrap.
 ## Agent mailbox
 
 When Hatfield 360 supplies `H360_MAIL_ENDPOINT` and the status launch
-credentials, the extension connects the session to the app's mailbox.
-A blank draft without a running Hatfield session is not yet connected; once the
-session starts, the app can deliver mail it queued for the launch.
-`list_agents` shows open agents; `send_message` takes the recipient's `to`
-name, `text`, and an optional `reply_to` message ID. Without the app, the tools
-report that messaging is unavailable.
+credentials, the extension receives the launch's mail in the interactive
+process once a session is selected. A blank draft is not yet a session and
+receives nothing; the app keeps mail it queued for the launch until the
+session starts. Selecting another session keeps the connection and delivers
+later mail to the newly selected session.
 
-Mail is shown in the dimmed automatic transcript, with a Mailbox sender line
-separate from human input. An idle
-conversation can start a turn on mail; during an active turn, mail waits for
-Hatfield's next safe boundary. It does not answer human prompts or edit the
-user's draft. External agents are colleagues, not built-in subagents, and
-mail is never permission. An app delivery notice is not a message to answer.
+`list_agents` shows open agents; `send_message` takes the recipient's `to`
+name, `text`, and an optional `reply_to` message ID. Each tool call opens its
+own send-only connection, so it never replaces the receiving one. Without the
+app, the tools report that messaging is unavailable.
+
+Mail reaches the conversation through the Extension API's `sendMessage`: an
+idle conversation starts a turn, and during an active turn mail waits for the
+next safe boundary. The transcript shows it as a dimmed automatic message
+headed "Agent mail from <sender>" or "Hatfield 360 notice", separate from
+human input. The model text names the sender, message ID and any reply ID.
+External agents are colleagues, not built-in subagents, and mail is never
+permission. An app delivery notice is not a message to answer.

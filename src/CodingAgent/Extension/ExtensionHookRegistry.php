@@ -8,7 +8,6 @@ use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorProviderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
@@ -60,8 +59,6 @@ final class ExtensionHookRegistry implements PromptContributorProviderInterface,
      * @var list<array{hook: AfterSessionStartHookInterface, owner: ?string}>
      */
     private array $sessionStartHooks = [];
-    /** @var list<array{hook: SessionToolWorkerStartHookInterface, owner: ?string}> */
-    private array $toolWorkerStartHooks = [];
 
     /**
      * @var list<array{hook: BeforeCompactionHookInterface, owner: ?string}>
@@ -164,17 +161,6 @@ final class ExtensionHookRegistry implements PromptContributorProviderInterface,
     public function sessionDeletedHooks(): array
     {
         return $this->filterHooks($this->sessionDeletedHooks, null);
-    }
-
-    public function addSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
-    {
-        $this->toolWorkerStartHooks[] = ['hook' => $hook, 'owner' => ExtensionRegistrationContext::currentOwnerClass()];
-    }
-
-    /** @return list<SessionToolWorkerStartHookInterface> */
-    public function sessionToolWorkerStartHooks(): array
-    {
-        return $this->filterHooks($this->toolWorkerStartHooks, null);
     }
 
     public function addSessionStartHook(AfterSessionStartHookInterface $hook): void

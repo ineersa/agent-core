@@ -14,7 +14,6 @@ use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
@@ -160,9 +159,6 @@ interface ExtensionApiInterface
      * worker-failure/crash gaps are repaired by recovery/compaction reads.
      */
     public function registerAfterTurnCommitHook(AfterTurnCommitHookInterface $hook): void;
-
-    /** Register a hook for startup of the session-owned shared tool worker. */
-    public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void;
 
     /**
      * Register a hook invoked once when an interactive controller session starts.

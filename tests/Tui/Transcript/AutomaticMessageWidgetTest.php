@@ -45,6 +45,8 @@ final class AutomaticMessageWidgetTest extends TestCase
             'guidance' => [['agent_communication' => ['tool_name' => 'agent_steer', 'source_run_id' => 'parent', 'lifecycle_id' => 'guidance-activity']], 'Parent guidance', TranscriptBlockKindEnum::System],
             'task' => [['agent_task' => ['artifact_id' => 'artifact']], 'Agent task', TranscriptBlockKindEnum::UserMessage],
             'reminder' => [['system_reminder' => true], 'System reminder', TranscriptBlockKindEnum::System],
+            // The extension label is shown on one sanitized line.
+            'extension' => [['extension_message' => ['source' => 'hatfield-360', 'label' => "Mail\nfrom\x1b heron", 'details' => ['message_id' => 'm1']]], 'Mail from heron', TranscriptBlockKindEnum::UserMessage],
         ];
         foreach ([40, 80] as $columns) {
             foreach ($sources as $name => [$metadata, $label, $kind]) {
@@ -170,12 +172,12 @@ final class AutomaticMessageWidgetTest extends TestCase
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
         $state = new TuiSessionState('run');
-        foreach ([['human', 'Real human steering', []], ['automatic', 'Hidden automatic handoff', ['background_completion' => ['kind' => 'subagent', 'identity' => 'automatic']]]] as $index => [$identity, $text, $metadata]) {
+        foreach ([['human', 'Real human steering', []], ['automatic', 'Hidden automatic handoff', ['background_completion' => ['kind' => 'subagent', 'identity' => 'automatic']]], ['extension', 'Hidden extension mail', ['extension_message' => ['source' => 'hatfield-360', 'label' => 'Agent mail from heron', 'details' => []]]]] as $index => [$identity, $text, $metadata]) {
             $event = $mapper->toRuntimeEvent(new RunEvent('run', $index + 1, 1, 'agent_command_queued', [
                 'kind' => 'steer', 'idempotency_key' => $identity,
                 'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => $text]], 'metadata' => $metadata],
             ]));
-            if ('automatic' === $identity) {
+            if ('human' !== $identity) {
                 $this->assertNull($event);
             } else {
                 $this->assertNotNull($event);
@@ -188,6 +190,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $plain = $harness->plainScreenText();
         $this->assertStringContainsString('Real human steering', $plain);
         $this->assertStringNotContainsString('Hidden automatic handoff', $plain);
+        $this->assertStringNotContainsString('Hidden extension mail', $plain);
         $this->assertSame(['human' => 'Real human steering'], $state->queuedUserMessages);
     }
 }

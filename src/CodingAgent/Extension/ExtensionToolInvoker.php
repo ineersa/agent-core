@@ -46,15 +46,6 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
     ) {
     }
 
-    /** Async callbacks belong to the controller even if a child tool is currently executing. */
-    public function assertSessionOwner(string $runId): void
-    {
-        $violations = Validation::createValidator()->validate($runId, [new Assert\NotBlank(normalizer: 'trim'), new Assert\IdenticalTo($this->controllerId)]);
-        if (0 !== $violations->count()) {
-            throw new ValidationFailedException($runId, $violations);
-        }
-    }
-
     public function assertOwner(string $runId): void
     {
         $owner = $this->context->current()?->runId() ?? $this->controllerId;

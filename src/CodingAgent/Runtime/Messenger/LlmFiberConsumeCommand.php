@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Messenger;
 
-use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeStandaloneRepliesService;
-use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
 use Ineersa\SqliteQueue\Messenger\Transport;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -20,7 +18,6 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 use Symfony\Component\Console\Style\SymfonyStyle;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\ScopedEventDispatcher;
 use Symfony\Component\Messenger\EventListener\StopWorkerOnMemoryLimitListener;
 use Symfony\Component\Messenger\RoutableMessageBus;
@@ -63,10 +60,8 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
         private readonly RoutableMessageBus $routableBus,
         private readonly ContainerInterface $receiverLocator,
         private readonly EventDispatcherInterface $eventDispatcher,
-        private readonly ExtensionHookRegistry $hooks,
         private readonly ?LoggerInterface $logger = null,
         private readonly ?CodeModeStandaloneRepliesService $codeModeReplies = null,
-        #[Autowire('%env(HATFIELD_SESSION_ID)%')] private readonly string $sessionId = '',
     ) {
         parent::__construct();
         // Supervisor keeps these explicit in argv; configure them here so their
@@ -212,19 +207,6 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
             $options = ['sleep' => 0];
             if (null !== $concurrency) {
                 $options['fetch_size'] = $concurrency;
-            }
-            if ('tool' === $transport && '' !== trim($this->sessionId)) {
-                $context = new AfterSessionStartHookContextDTO($this->sessionId);
-                foreach ($this->hooks->sessionToolWorkerStartHooks() as $hook) {
-                    try {
-                        $hook->onSessionToolWorkerStart($context);
-                    } catch (\Throwable $exception) {
-                        if (null === $this->logger) {
-                            throw $exception;
-                        }
-                        $this->logger->warning('extension.session_tool_worker_start_failed', ['run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'component' => 'extension', 'event_type' => 'session_tool_worker_start_failed', 'exception' => $exception]);
-                    }
-                }
             }
             $this->worker->run($options);
         } finally {

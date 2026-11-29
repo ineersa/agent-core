@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
+use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum as Event;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -40,6 +41,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Validator\Validation;
 
 use function Amp\async;
 use function Amp\Socket\listen;
@@ -69,7 +71,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $dispatcher = new EventDispatcher();
             $events = new ExtensionSessionEventPublisher($dispatcher, $logger);
             $store = self::getContainer()->get(HatfieldSessionStore::class);
-            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger);
+            $session = new ExtensionSessionContext($events, $store, self::getContainer()->get(BackgroundWorkSnapshotProvider::class), $logger, Validation::createValidator(), $this->createStub(AgentSessionClient::class));
             $api = $this->createStub(ExtensionApiInterface::class);
             $api->method('session')->willReturn($session);
             $manager = new ExtensionManager(

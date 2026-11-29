@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobDispatcher;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobRegistry;
-use Ineersa\CodingAgent\Extension\DTO\DeliverOwnerNotificationDTO;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -26,7 +25,6 @@ use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
@@ -89,27 +87,20 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
 
     public function notifyOwner(OwnerNotificationDTO $notification): void
     {
-        $attribution = $notification->attribution;
-        if (null === $attribution) {
-            $this->toolInvoker->assertOwner($notification->runId);
-        } else {
-            $this->toolInvoker->assertSessionOwner($notification->runId);
-        }
+        $this->toolInvoker->assertOwner($notification->runId);
         $violations = Validation::createValidator()->validate([
             'identity' => $notification->identity, 'text' => $notification->text,
-            'attribution' => null === $attribution ? [] : [$attribution->source, $attribution->sender, $attribution->messageId],
         ], new Assert\Collection([
             'identity' => new Assert\NotBlank(normalizer: 'trim'),
             'text' => new Assert\NotBlank(normalizer: 'trim'),
-            'attribution' => new Assert\All([new Assert\NotBlank(normalizer: 'trim')]),
         ]));
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($notification, $violations);
         }
-        $this->commandBus->dispatch(null === $attribution ? new DeliverBackgroundCompletionDTO(
+        $this->commandBus->dispatch(new DeliverBackgroundCompletionDTO(
             $notification->runId, $notification->identity, $notification->text,
             origin: ['interrupted' => $notification->interrupted, 'retire_on_owner_cancel' => true],
-        ) : new DeliverOwnerNotificationDTO($notification));
+        ));
     }
 
     public function registerRecurringJobSource(string $sourceId, RecurringJobSourceInterface $source): void
@@ -214,11 +205,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerSessionDeletedHook(AfterSessionDeletedHookInterface $hook): void
     {
         $this->hookRegistry->addSessionDeletedHook($hook);
-    }
-
-    public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
-    {
-        $this->hookRegistry->addSessionToolWorkerStartHook($hook);
     }
 
     public function registerSessionStartHook(AfterSessionStartHookInterface $hook): void

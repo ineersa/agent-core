@@ -480,6 +480,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
                 'text' => $command->text,
                 'question_id' => $command->payload['question_id'] ?? null,
                 'answer' => $command->payload['answer'] ?? null,
+                'metadata' => $command->payload['metadata'] ?? null,
             ], static fn (mixed $v): bool => null !== $v),
         };
 

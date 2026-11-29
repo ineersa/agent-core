@@ -559,6 +559,7 @@ final class RuntimeEventMapper
                 \is_array($metadata['agent_communication'] ?? null)
                 || \is_array($metadata['background_completion'] ?? null)
                 || \is_array($metadata['agent_task'] ?? null)
+                || \is_array($metadata['extension_message'] ?? null)
                 || true === ($metadata['system_reminder'] ?? null)
             ))) {
             return null;

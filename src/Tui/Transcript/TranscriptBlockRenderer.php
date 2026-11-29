@@ -56,6 +56,7 @@ final readonly class TranscriptBlockRenderer
         if (\is_array($producer) && (\is_array($producer['agent_communication'] ?? null)
             || \is_array($producer['background_completion'] ?? null)
             || \is_array($producer['agent_task'] ?? null)
+            || \is_array($producer['extension_message'] ?? null)
             || true === ($producer['system_reminder'] ?? null))) {
             return new AutomaticMessageWidget($block, $this->displayState, $theme, $this->markdown);
         }

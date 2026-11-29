@@ -60,7 +60,7 @@ final readonly class SessionActivityHookSubscriber implements HookSubscriberInte
         // Count mailbox acceptance once, not its later application. A user-role
         // message may be automatic traffic: use host provenance, never its text.
         $metadata = $event->payload['message']['metadata'] ?? [];
-        foreach (['agent_communication', 'background_completion', 'agent_task'] as $key) {
+        foreach (['agent_communication', 'background_completion', 'agent_task', 'extension_message'] as $key) {
             if (\is_array($event->payload[$key] ?? null) || \is_array($metadata[$key] ?? null)) {
                 return false;
             }

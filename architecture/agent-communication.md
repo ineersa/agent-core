@@ -87,12 +87,3 @@ Sources: [SubmissionFactory](../src/CodingAgent/Application/AgentCommunication/S
 [SubmissionCompletionHandler](../src/CodingAgent/Application/AgentCommunication/SubmissionCompletionHandler.php),
 [child tool policy](../src/CodingAgent/Agent/Execution/AgentToolPolicyResolver.php),
 [Messenger routes](../config/packages/messenger.yaml).
-
-## Attributed owner notifications
-
-Extensions can attach sender attribution to `notifyOwner()` from the owning
-session's shared tool worker. These notifications use the native
-`AppendMessage` mailbox through an Extension API host adapter. Admission does not authorize
-history divergence, a response to a human question, or a new turn after
-cancellation or failure. The canonical role remains `agent_communication`;
-the runtime projects the unmodified body as an automatic transcript entry.

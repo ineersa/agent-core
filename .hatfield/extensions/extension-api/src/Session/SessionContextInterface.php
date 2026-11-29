@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Hatfield\ExtensionApi\Session;
 
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 
 /**
  * Session selected in the interactive process.
@@ -22,4 +23,16 @@ interface SessionContextInterface
 
     /** Reads background agents, scripts and schedules of the selected session. */
     public function getBackgroundSnapshot(): BackgroundSnapshotDTO;
+
+    /**
+     * Delivers an automatic user-role message to the selected session as a
+     * follow-up, like typed input: an idle or cancelled session starts a turn,
+     * an active one receives it at its next safe boundary.
+     *
+     * The model receives only the text; it is not human input and confers no
+     * authority. The transcript shows it as an automatic message under the label.
+     *
+     * Fails validation when no session is selected or source, label or text is blank.
+     */
+    public function sendMessage(SessionMessageDTO $message): void;
 }

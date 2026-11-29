@@ -56,11 +56,10 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `exec` | Safe argv exec (no shell interpolation) |
 | `registerAfterTurnCommitHook` | Stable post-turn commits |
 | `registerSessionStartHook` | Interactive controller session start |
-| `registerSessionToolWorkerStartHook` | Startup of the selected session’s shared tool worker, not per child |
 | `registerSessionDeletedHook` | Permanent local deletion completed (captured target identity) |
 | `registerBeforeCompactionHook` | Compaction contribution/trim |
 | `sessionEvents` | Read canonical session events |
-| `session` + `Session\Event` subscribers | Selected interactive session and its live events |
+| `session` + `Session\Event` subscribers | Selected interactive session, its live events, and `sendMessage` automatic messages |
 | `isChildRun` | Host-owned session/native-child identity: child vs main run; unknown identity throws |
 | `agent` / extension-agent jobs | Isolated agent calls + async jobs |
 | `tools` | Standalone noninteractive invocation of registered tools |

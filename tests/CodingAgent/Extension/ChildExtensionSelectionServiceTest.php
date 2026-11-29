@@ -27,7 +27,6 @@ use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Lifecycle\SessionToolWorkerStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
@@ -213,10 +212,6 @@ final class ChildExtensionSelectionServiceTest extends TestCase
                 }
 
                 public function registerSessionDeletedHook(AfterSessionDeletedHookInterface $hook): void
-                {
-                }
-
-                public function registerSessionToolWorkerStartHook(SessionToolWorkerStartHookInterface $hook): void
                 {
                 }
 

@@ -69,25 +69,6 @@ before the event loop and before any turn. Use it for startup background work th
 call `dispatchExtensionAgentJob()` on the async extension_agent transport. The TUI parent
 process remains fail-closed for that dispatch path.
 
-### Session tool worker and attributed notifications
-
-`registerSessionToolWorkerStartHook()` registers a
-`SessionToolWorkerStartHookInterface`. Its `AfterSessionStartHookContextDTO`
-identifies the real session (`runId === session ID`). It runs in that
-controller's shared tool worker, not in the TUI or for individual child runs.
-It can run again when the worker is replaced. It may run before first-turn
-history exists; a never-prompted draft has no worker and does not invoke it.
-
-`notifyOwner()` with `OwnerNotificationAttributionDTO` accepts only
-the controller's nonblank owner ID, independently of any child tool context.
-Delivery waits for canonical session history if startup is still in progress.
-It uses the native safe-boundary mailbox and does not start a draft, bypass
-human waits, or confer human authority. The source, sender, message ID,
-optional reply ID and notice flag are preserved. Supply a single self-contained
-text body suitable for both the model and the automatic transcript. Without
-attribution, `notifyOwner()` continues to use the current tool owner when
-called from a tool.
-
 ## Run identity
 
 `isChildRun($runId)` returns true for a known named subagent or fork, false only
@@ -121,6 +102,19 @@ interval label, recurrence flag and nullable next run time; no tools, arguments,
 prompts or commands). A zero count means none; `null` counts or schedules mean
 inventory is unavailable. Each call reads storage, so do not call it in a loop.
 Other processes have no selected session.
+
+`sendMessage(SessionMessageDTO)` delivers a model-visible message to the
+selected session as a follow-up, the path of typed input: an idle or
+cancelled session starts a turn, and an active one receives it at its next
+safe boundary. While a cancellation is still in progress, the session rejects
+it. Like typed input, it continues from a `/history` selection and discards
+the turns after it. The model receives only `text`, as a user-role message without
+prompt-template expansion; write it so the model can tell who sent it. It is
+not human input and confers no authority. The transcript shows it as a dimmed
+automatic message headed by `label`, with `source` and the string `details`
+in the expanded view. It fails validation when no session is selected or
+`source`, `label` or `text` is blank. Deliver from an `Amp\async()` fiber or
+a timer, not from inside a listener.
 
 To observe the selected session, implement Symfony's `EventSubscriberInterface`
 on the extension class and subscribe to the data-only classes in
