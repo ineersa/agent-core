@@ -132,7 +132,7 @@ final class McpToolRegistrarTest extends TestCase
         } catch (ToolCallException $e) {
             $this->assertSame('MCP tool "read" (server "my-server"): '.TransportException::class.': Connection reset', $e->getMessage());
             $this->assertTrue($e->retryable());
-            $this->assertNull($e->hint());
+            $this->assertSame('If the operation is safe to repeat, retry the MCP tool call after the connection recovers.', $e->hint());
             $this->assertInstanceOf(ToolCallException::class, $e->getPrevious());
             $this->assertSame($connectionError, $e->getPrevious()->getPrevious());
             $this->assertSame($transportError, $connectionError->getPrevious());

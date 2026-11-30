@@ -210,8 +210,13 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $context = new ToolContext($id, 1, 'script', 'code_mode', $token, null);
         $executor = self::getContainer()->get(CodeModeNestedToolExecutor::class);
 
-        return self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
+        $response = self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
             static fn () => $executor->execute('nested', 'session_store', ['action' => $action] + $args, $context, $token));
+        $this->assertIsArray($response);
+        $this->assertSame(false, $response['isError']);
+        $this->assertArrayHasKey('structuredContent', $response);
+
+        return $response['structuredContent'];
     }
 
     /** @param array<string, mixed> $args */
