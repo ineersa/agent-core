@@ -1114,11 +1114,25 @@ function distribution_smoke_code_mode($listener, array $pipes, string $tmp): voi
 {
     $token = bin2hex(random_bytes(12));
     \CastorTasks\write_file_checked($tmp.'/code-mode-input.txt', $token);
-    if (!posix_mkfifo($tmp.'/code-mode-hold', 0600)) {
+    $holdServer = stream_socket_server('tcp://127.0.0.1:0');
+    if (false === $holdServer || false === ($holdAddress = stream_socket_get_name($holdServer, false))) {
         throw new RuntimeException('Unable to create packaged code-mode stop barrier.');
     }
+    stream_set_blocking($holdServer, false);
     $script = 'file_put_contents("code-mode-output.txt", json_encode(tool("read", ["path" => "code-mode-input.txt"]))); return 1;';
-    $hold = 'file_put_contents("code-mode-group.tmp", json_encode([posix_getpgid(0), getenv("HATFIELD_CODE_MODE_INVOCATION")])); rename("code-mode-group.tmp", "code-mode-group.json"); fopen("code-mode-hold", "rb");';
+    // The owned PHP process announces its identity over a connected socket,
+    // then suspends until Revolt observes TERM. Unlike a restarting blocking
+    // read, this cooperates with PHP signal dispatch without requiring KILL.
+    // Socket EOF alone does not prove that the wrapper/notifier group is gone.
+    $hold = '$peer = stream_socket_client('.var_export('tcp://'.$holdAddress, true).'); '
+        .'$suspension = \Revolt\EventLoop::getSuspension(); '
+        .'$observed = false; '
+        // The wrapper can forward TERM after the group signal. Keep the
+        // handler installed, without keeping the loop alive after observation.
+        .'\Revolt\EventLoop::onSignal(SIGTERM, static function ($watcher) use ($peer, $suspension, &$observed) { if ($observed) { return; } $observed = true; fwrite($peer, "TERM\\n"); \Revolt\EventLoop::unreference($watcher); $suspension->resume(); }); '
+        // Deferred callbacks run after queued signal watchers are activated.
+        .'\Revolt\EventLoop::defer(static function () use ($peer) { fwrite($peer, json_encode([posix_getpgid(0), getenv("HATFIELD_CODE_MODE_INVOCATION")])."\\n"); }); '
+        .'$suspension->suspend();';
     $delta = ['tool_calls' => []];
     foreach ([['call_code_mode_smoke', $script, false], ['call_code_mode_hold', $hold, true]] as $index => [$id, $body, $backgrounded]) {
         $delta['tool_calls'][] = [
@@ -1127,51 +1141,186 @@ function distribution_smoke_code_mode($listener, array $pipes, string $tmp): voi
         ];
     }
     distribution_send_smoke_tool_calls($listener, $pipes, $delta['tool_calls']);
+    distribution_observe_code_mode_smoke($pipes, $holdServer, $tmp, $token);
+}
+
+/**
+ * @param array<int, resource> $pipes
+ * @param resource             $holdServer
+ */
+function distribution_observe_code_mode_smoke(array $pipes, $holdServer, string $tmp, string $token): void
+{
     $stdout = '';
     $runId = '';
-    $returned = false;
-    $foregroundResult = 'no foreground completion event';
+    $foreground = null;
+    $holdResult = null;
     $accepted = false;
-    $stopping = null;
-    $probeSent = false;
-    $deadline = microtime(true) + 5;
+    $pgid = null;
+    $stopAck = $probeAck = $gone = false;
+    $errno = null;
+    $phase = 'readiness';
+    $started = hrtime(true);
+    $phaseStarted = $started;
+    $milestones = [];
+    $result = null;
+    $stop = [];
+    $holdPeer = null;
+    $holdInput = '';
+    $holdClosed = false;
     do {
         $stdout .= stream_get_contents($pipes[1]);
         while (false !== ($newline = strpos($stdout, "\n"))) {
             $event = json_decode(substr($stdout, 0, $newline), true);
             $stdout = substr($stdout, $newline + 1);
             $payload = $event['payload'] ?? [];
-            if ('tool_execution.completed' === ($event['type'] ?? null) && 'call_code_mode_smoke' === ($payload['tool_call_id'] ?? null)) {
-                $returned = '1' === ($payload['result'] ?? null);
-                // Only the isolated smoke's own result, bounded for CI diagnostics.
-                $foregroundResult = substr(json_encode(['is_error' => $payload['is_error'] ?? null, 'result' => $payload['result'] ?? null], \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), 0, 2000);
+            $type = $event['type'] ?? null;
+            $id = $payload['commandId'] ?? null;
+            if ('command.rejected' === $type && in_array($id, ['code-mode-stop', 'code-mode-alive'], true)) {
+                $result = $id.' rejected: '.substr((string) ($payload['reason'] ?? 'unknown reason'), 0, 500);
+                break 2;
             }
-            if ('tool_call.acknowledged' === ($event['type'] ?? null) && 'call_code_mode_hold' === ($payload['tool_call_id'] ?? null)) {
-                $accepted = true === ($payload['backgrounded'] ?? false);
+            if ('tool_execution.completed' === $type && 'call_code_mode_smoke' === ($payload['tool_call_id'] ?? null)) {
+                $foreground = substr(json_encode(['is_error' => $payload['is_error'] ?? null, 'result' => $payload['result'] ?? null], \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), 0, 500);
+                if ('1' !== ($payload['result'] ?? null) || false !== ($payload['is_error'] ?? null)) {
+                    $result = 'foreground code mode did not return 1';
+                    break 2;
+                }
+                $milestones['foreground_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
+            }
+            $completion = $payload['metadata']['background_completion'] ?? [];
+            if ('tool_execution.completed' === $type && 'call_code_mode_hold' === ($payload['tool_call_id'] ?? null)) {
+                $holdResult = substr(json_encode(['is_error' => $payload['is_error'] ?? null, 'result' => $payload['result'] ?? null], \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), 0, 500);
+            }
+            if ('model.notification' === $type && 'code_mode' === ($completion['kind'] ?? null) && 'call_code_mode_hold' === ($completion['tool_call_id'] ?? null)) {
+                $holdResult = substr((string) ($payload['text'] ?? ''), 0, 500);
+            }
+            // A stopped invocation may settle before its group disappears.
+            // Preserve that result without turning expected stop into failure.
+            if (null !== $holdResult && 'readiness' === $phase) {
+                $result = 'held code mode completed before stop';
+                break 2;
+            }
+            if ('tool_call.acknowledged' === $type && 'call_code_mode_hold' === ($payload['tool_call_id'] ?? null) && true === ($payload['backgrounded'] ?? false)) {
+                $accepted = true;
                 $runId = $event['runId'];
+                $milestones['backgrounded_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
             }
-            if ($probeSent && 'command.ack' === ($event['type'] ?? null) && 'code-mode-alive' === ($payload['commandId'] ?? null)) {
-                echo "  packaged code mode: return 1, nested read, stopped process group, controller responsive\n";
-
-                return;
+            if ('command.ack' === $type && 'code-mode-stop' === $id) {
+                $stopAck = true;
+                $milestones['stop_ack_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
+            }
+            if ('command.ack' === $type && 'code-mode-alive' === $id) {
+                $probeAck = true;
             }
         }
-        if ($returned && $accepted && null === $stopping && is_file($tmp.'/code-mode-group.json')) {
-            [$pgid, $invocation] = json_decode(file_get_contents($tmp.'/code-mode-group.json'), true, flags: \JSON_THROW_ON_ERROR);
+        if (null === $holdPeer && false !== ($peer = @stream_socket_accept($holdServer, 0))) {
+            $holdPeer = $peer;
+            stream_set_blocking($holdPeer, false);
+        }
+        if (null !== $holdPeer && !$holdClosed) {
+            $chunk = fread($holdPeer, 512);
+            if (false === $chunk) {
+                $result = 'unable to read held PHP barrier';
+                break;
+            }
+            $holdInput .= $chunk;
+            $holdClosed = '' === $chunk && feof($holdPeer);
+            if ('term' === $phase && "TERM\n" === $holdInput) {
+                $phase = 'completion';
+                $phaseStarted = hrtime(true);
+                $milestones['term_received_ms'] = intdiv($phaseStarted - $started, 1_000_000);
+            }
+            if ($holdClosed) {
+                if ('completion' !== $phase) {
+                    $result = 'held PHP disconnected without observing TERM';
+                }
+                $milestones['hold_eof_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
+            }
+        }
+        if ('readiness' === $phase && null !== $foreground && $accepted && str_contains($holdInput, "\n")) {
+            [$candidate, $invocation] = json_decode(trim($holdInput), true, flags: \JSON_THROW_ON_ERROR);
             $output = file_get_contents($tmp.'/code-mode-output.txt');
-            if (!str_contains($output, $token) || !is_int($pgid) || $pgid <= 1 || $pgid === posix_getpgid(0) || !posix_kill(-$pgid, 0) || !is_string($invocation) || '' === $invocation) {
-                throw new RuntimeException('Packaged code-mode smoke: invalid nested read or group evidence.');
+            if (!str_contains($output, $token) || !is_int($candidate) || $candidate <= 1 || $candidate === posix_getpgid(0) || !is_string($invocation) || '' === $invocation || '' === $runId) {
+                $result = 'invalid nested read or group evidence';
+                break;
             }
-            fwrite($pipes[0], json_encode(['v' => 1, 'id' => 'code-mode-stop', 'type' => 'stop_code_mode', 'runId' => $runId, 'payload' => ['deferred_id' => $invocation, 'tool_call_id' => 'call_code_mode_hold']], \JSON_THROW_ON_ERROR)."\n");
-            $stopping = ['pgid' => $pgid, 'invocation' => $invocation];
+            if (!posix_kill(-$candidate, 0)) {
+                $errno = posix_get_last_error();
+                $result = 'fixture process group not present at readiness';
+                break;
+            }
+            $pgid = $candidate;
+            $stop = ['v' => 1, 'id' => 'code-mode-stop', 'type' => 'stop_code_mode', 'runId' => $runId, 'payload' => ['deferred_id' => $invocation, 'tool_call_id' => 'call_code_mode_hold']];
+            $line = json_encode($stop, \JSON_THROW_ON_ERROR)."\n";
+            $holdInput = '';
+            $phase = 'term';
+            $phaseStarted = hrtime(true);
+            $milestones['stop_sent_ms'] = intdiv($phaseStarted - $started, 1_000_000);
+            if (strlen($line) !== fwrite($pipes[0], $line)) {
+                $result = 'unable to write stop command';
+                break;
+            }
         }
-        if (null !== $stopping && !$probeSent && !posix_kill(-$stopping['pgid'], 0) && 3 === posix_get_last_error()) {
-            fwrite($pipes[0], json_encode(['v' => 1, 'id' => 'code-mode-alive', 'type' => 'stop_code_mode', 'runId' => $runId, 'payload' => ['deferred_id' => $stopping['invocation'], 'tool_call_id' => 'call_code_mode_hold']], \JSON_THROW_ON_ERROR)."\n");
-            $probeSent = true;
+        if ('completion' === $phase && $holdClosed && !$gone) {
+            $errno = posix_kill(-$pgid, 0) ? 0 : posix_get_last_error();
+            if (3 === $errno) {
+                $gone = true;
+                $milestones['group_gone_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
+                // Only probe responsiveness after the original group is gone.
+                $stop['id'] = 'code-mode-alive';
+                $line = json_encode($stop, \JSON_THROW_ON_ERROR)."\n";
+                if (strlen($line) !== fwrite($pipes[0], $line)) {
+                    $result = 'unable to write responsiveness probe';
+                    break;
+                }
+            }
         }
-        usleep(50_000);
-    } while (microtime(true) < $deadline);
-    throw new RuntimeException(sprintf('Packaged code-mode smoke incomplete (returned=%d, accepted=%d, stop=%d, group gone=%d). Foreground: %s. %s', $returned, $accepted, null !== $stopping, $probeSent, $foregroundResult, stream_get_contents($pipes[2])));
+        if ($stopAck && $gone && $probeAck) {
+            echo "  packaged code mode: return 1, nested read, stopped process group, controller responsive\n";
+
+            return;
+        }
+        if (feof($pipes[1])) {
+            $result = 'controller stdout closed';
+            break;
+        }
+        // Wait for controller events or the actual held process connection.
+        // Only kernel group disappearance (after peer EOF) has no stream event.
+        $read = [$pipes[1]];
+        if (!$holdClosed) {
+            $read[] = $holdPeer ?? $holdServer;
+        }
+        $write = $except = null;
+        // Each real milestone has a safety cap; startup must not consume the
+        // stop-observation budget. No phase advances just because time passed.
+        $remainingUs = max(0, intdiv(5_000_000_000 - (hrtime(true) - $phaseStarted), 1000));
+        $waitUs = 'completion' === $phase && $holdClosed && !$gone ? min(50_000, $remainingUs) : $remainingUs;
+        if (false === stream_select($read, $write, $except, intdiv($waitUs, 1_000_000), $waitUs % 1_000_000)) {
+            $result = 'unable to wait for controller output';
+            break;
+        }
+    } while (hrtime(true) - $phaseStarted < 5_000_000_000);
+
+    $members = [];
+    if (null !== $pgid && !$gone) {
+        $errno = posix_kill(-$pgid, 0) ? 0 : posix_get_last_error();
+        $ps = new Process(['ps', '-ww', '-axo', 'pid=,ppid=,pgid=,stat=,comm='], timeout: 1);
+        try {
+            $ps->mustRun();
+            foreach (explode("\n", $ps->getOutput()) as $row) {
+                $fields = preg_split('/\s+/', trim($row), 5);
+                if ((string) $pgid === ($fields[2] ?? null)) {
+                    $members[] = substr(trim($row), 0, 200);
+                    if (8 === count($members)) {
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable $error) {
+            $members[] = 'ps: '.substr($error->getMessage(), 0, 500);
+        }
+    }
+    throw new RuntimeException(sprintf('Packaged code-mode smoke %s: %s; foreground=%s, hold_result=%s, backgrounded=%d, pgid=%s, stop_ack=%d, group_gone=%d, probe_ack=%d, probe_errno=%s, elapsed_ms=%s, members(pid ppid pgid stat comm)=%s. %s', $phase, $result ?? 'milestone timeout', $foreground ?? 'pending', $holdResult ?? 'pending', $accepted, $pgid ?? 'unknown', $stopAck, $gone, $probeAck, $errno ?? 'not probed', json_encode($milestones, \JSON_THROW_ON_ERROR), json_encode($members, \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), substr(stream_get_contents($pipes[2]), -2000)));
 }
 
 /**
