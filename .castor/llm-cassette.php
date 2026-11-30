@@ -33,9 +33,12 @@ function llm_cassette_record(bool $mcp = false): void
         if (0 !== $migrate['exitCode']) {
             throw new RuntimeException('Cassette test database migration failed: '.$migrate['output']);
         }
+        $selection = $mcp
+            ? 'tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php'
+            : '--filter=ConfiguredModelAgentRunnerCassetteTest';
         $result = run_test_command_bounded(
             'llm-cassette-record',
-            $prefix.'HATFIELD_PRIVATE_CASSETTE_DIR='.escapeshellarg($output->path).' '.\PHP_BINARY.' vendor/bin/phpunit --filter='.($mcp ? 'McpDiscoveryLiveTest' : 'ConfiguredModelAgentRunnerCassetteTest'),
+            $prefix.'HATFIELD_PRIVATE_CASSETTE_DIR='.escapeshellarg($output->path).' '.\PHP_BINARY.' vendor/bin/phpunit '.$selection,
             60,
             $output->path.'/recording.log',
         );

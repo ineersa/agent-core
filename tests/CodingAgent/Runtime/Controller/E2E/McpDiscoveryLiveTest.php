@@ -13,7 +13,9 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
 {
     protected function setUp(): void
     {
-        if (false === getenv('HATFIELD_PRIVATE_CASSETTE_DIR')) {
+        $capture = getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
+        // Ordinary Castor QA explicitly empties the opt-in capture environment.
+        if (false === $capture || '' === $capture) {
             $this->markTestSkipped('Requires castor llm:cassette:record --mcp.');
         }
         parent::setUp();
