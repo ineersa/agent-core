@@ -8,6 +8,7 @@ use Amp\Future;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
+use Ineersa\AgentCore\Application\Pipeline\RunContextAppender;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Contract\CommandConsumptionPolicyInterface;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
@@ -276,7 +277,7 @@ final class Hatfield360ExtensionTest extends TestCase
                     payload: ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Input']]]],
                 ));
             }
-            $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(), new CommandMailboxPolicy($store, [$policy]), new EventFactory(), tracer: new RunTracer(new NullLogger()), preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class));
+            $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(), new CommandMailboxPolicy($store, [$policy]), new EventFactory(), tracer: new RunTracer(new NullLogger()), preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class), contextAppender: new RunContextAppender());
             $result = $handler->handle(AdvanceRunMessageBuilder::create('42')->withTurnNo(1)->build(), new RunState('42', RunStatus::Completed, turnNo: 1, lastSeq: $seq));
             $starts = array_values(array_filter($result->events, static fn (RunEvent $event): bool => RunEventTypeEnum::TurnAdvanced->value === $event->type));
             $this->assertCount(1, $starts);

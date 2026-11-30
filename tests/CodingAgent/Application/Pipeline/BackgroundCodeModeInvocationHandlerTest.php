@@ -86,7 +86,10 @@ final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKer
         $run = $container->get(HatfieldSessionStore::class)->createSession('selected background completion');
         $call = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $run, 2, 'step', 1, 'key', 'host', 'code_mode', [], 0);
         $state = new RunState($run, RunStatus::Running);
-        $events = [RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['messages' => []]])];
+        $events = [RunEvent::forAppend($run, 0, 'run_started', ['payload' => [
+            'messages' => [],
+            'metadata' => ['session' => [], 'model' => 'openai/test-model'],
+        ]])];
         foreach ([1, 2] as $turn) {
             $events[] = RunEvent::forAppend($run, $turn, 'turn_advanced', ['turn_no' => $turn, 'step_id' => 'step']);
             $events[] = RunEvent::forAppend($run, $turn, 'llm_step_completed', ['step_id' => 'step', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Answer '.$turn]], 'tool_calls' => 2 === $turn ? [['id' => 'host', 'name' => 'code_mode', 'arguments' => []]] : []]]);

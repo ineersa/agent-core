@@ -12,6 +12,10 @@ use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedMetadataDTO;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedSessionMetadataDTO;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedToolsScopeDTO;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmCancelAwareHttpClient;
+use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSummaryDTO;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
@@ -55,6 +59,11 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
         RunStartedToolsScopeDTO::class,
         SubagentProgressSnapshotDTO::class,
         LibrarianResponseDTO::class,
+        // CodeModeCallRequestHandler normalizes these discovery replies with Serializer.
+        McpServerDescriptionDTO::class,
+        McpToolDescriptionDTO::class,
+        McpToolSearchResultDTO::class,
+        McpToolSummaryDTO::class,
     ];
 
     protected function shouldMarkMethodAsUsed(\ReflectionMethod $method): ?VirtualUsageData
