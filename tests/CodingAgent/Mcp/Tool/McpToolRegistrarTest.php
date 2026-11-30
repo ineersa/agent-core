@@ -19,13 +19,13 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\Exception\TransportException;
 
@@ -685,8 +685,6 @@ final class McpToolRegistrarTest extends TestCase
 
     private function makeThrowingInvoker(\Throwable $exception): McpToolInvoker
     {
-        $resultMapper = new McpResultMapper();
-
         $stubManager = new class($exception) implements McpConnectionManagerInterface {
             public function __construct(private \Throwable $exception)
             {
@@ -701,7 +699,7 @@ final class McpToolRegistrarTest extends TestCase
             {
             }
 
-            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
             {
                 throw $this->exception;
             }
@@ -710,7 +708,6 @@ final class McpToolRegistrarTest extends TestCase
         return new McpToolInvoker(
             $stubManager,
             $this->contextAccessor,
-            $resultMapper,
             $this->logger,
         );
     }

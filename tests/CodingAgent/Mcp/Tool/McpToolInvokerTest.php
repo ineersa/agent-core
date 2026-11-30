@@ -9,38 +9,54 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
-use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Mcp\Client\Exception\RequestException;
 use Mcp\Schema\JsonRpc\Error;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class McpToolInvokerTest extends TestCase
 {
+    public function testServerErrorReturnsItsCompleteResultWithoutSuccessSchemaValidation(): void
+    {
+        $raw = CallToolResult::fromArray([
+            'content' => [['type' => 'text', 'text' => 'Original server diagnostic', 'annotations' => ['priority' => 0.5]]],
+            'isError' => true,
+            'structuredContent' => null,
+            '_meta' => ['server.example/trace' => 'example'],
+        ]);
+        $manager = $this->createStub(McpConnectionManagerInterface::class);
+        $manager->method('callTool')->willReturn($raw);
+        $accessor = new StackToolExecutionContextAccessor();
+        $invoker = new McpToolInvoker($manager, $accessor, new TestLogger());
+
+        $result = $accessor->with(
+            new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null),
+            static fn () => $invoker->invoke('fixture', 'tool', []),
+        );
+
+        $this->assertSame($raw, $result);
+    }
+
     public function testStructuredNullKeepsOriginalPresentationAndInvocationIdentity(): void
     {
         $manager = $this->createStub(McpConnectionManagerInterface::class);
-        $content = [['type' => 'text', 'text' => 'original presentation']];
-        $manager->method('callTool')->willReturn(['content' => $content, 'isError' => false, 'structuredContent' => null]);
+        $raw = CallToolResult::fromArray(['content' => [['type' => 'text', 'text' => 'original presentation']], 'structuredContent' => null]);
+        $manager->method('callTool')->willReturn($raw);
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, new TestLogger());
         $result = $accessor->with(
             new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null),
-            static fn () => $invoker->invoke('fixture', 'tool', [], ['type' => 'null']),
+            static fn () => $invoker->invoke('fixture', 'tool', []),
         );
 
-        $this->assertInstanceOf(ToolResult::class, $result);
-        $this->assertSame('call', $result->toolCallId);
-        $this->assertSame('fixture_tool', $result->toolName);
-        $this->assertSame($content, $result->content);
-        $this->assertNull($result->details);
-        $this->assertSame([null], $result->programmaticResult);
+        $this->assertSame($raw, $result);
+        $this->assertTrue($result->hasStructuredContent());
     }
 
     public function testInvokePropagatesTokenBudgetAndMapsInterruption(): void
@@ -69,7 +85,7 @@ final class McpToolInvokerTest extends TestCase
             {
             }
 
-            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
             {
                 $this->runId = $runId;
                 $this->serverName = $serverName;
@@ -83,7 +99,7 @@ final class McpToolInvokerTest extends TestCase
         };
 
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, new TestLogger());
 
         try {
             $accessor->with(
@@ -138,14 +154,6 @@ final class McpToolInvokerTest extends TestCase
         $this->assertActionableFailure($manager, 'tool.invoke_failed', 'TypeError: Invalid reply type', $wrapped);
     }
 
-    public function testMappingPreservesActualError(): void
-    {
-        $manager = $this->createStub(McpConnectionManagerInterface::class);
-        // Deliberately break the adapter contract at runtime to exercise the mapping catch.
-        $manager->method('callTool')->willReturn(['content' => null, 'isError' => false]);
-        $this->assertActionableFailure($manager, 'tool.map_failed', 'TypeError: '.McpResultMapper::class.'::mergeTextContent()');
-    }
-
     public function testInvokeKeepsInvocationFailuresRetryable(): void
     {
         $manager = new class implements McpConnectionManagerInterface {
@@ -158,14 +166,14 @@ final class McpToolInvokerTest extends TestCase
             {
             }
 
-            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
             {
                 throw new McpClientInvocationException('MCP server dropped the connection.');
             }
         };
 
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, new TestLogger());
         $token = new class implements CancellationTokenInterface {
             public function isCancellationRequested(): bool
             {
@@ -190,7 +198,7 @@ final class McpToolInvokerTest extends TestCase
     {
         $accessor = new StackToolExecutionContextAccessor();
         $logger = new TestLogger();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), $logger);
+        $invoker = new McpToolInvoker($manager, $accessor, $logger);
         try {
             $accessor->with(
                 new ToolContext('run-fail', 1, 'call-fail', 'fixture_tool', new NullCancellationToken(), null),
@@ -200,7 +208,7 @@ final class McpToolInvokerTest extends TestCase
         } catch (ToolCallException $e) {
             $this->assertStringStartsWith($message, $e->getMessage());
             $this->assertSame($retryable, $e->retryable());
-            $this->assertNull($e->hint());
+            $this->assertSame($retryable ? 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.' : null, $e->hint());
             $cause = $e->getPrevious();
             if (null !== $original) {
                 $this->assertSame($original, $cause);

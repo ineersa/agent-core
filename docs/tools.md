@@ -96,26 +96,18 @@ store. Use files for large data; storing a path does not keep that file alive.
 
 Broker delivery can repeat a nested tool request. Individual tools own idempotency if they need it.
 
-`tool()` preserves native tool values: strings stay strings (even if they look
-like JSON), and scalars and arrays keep their types. A status field inside a
-successful value is data, not an exception.
-
-For MCP tools, `tool()` returns explicitly supplied structured content (including
-`null`); if it is absent, `tool()` returns MCP text. The output schema shown in a
-tool's description applies only to structured content, not to fallback text.
-Hatfield validates the original JSON against the declared schema, if any, before
-converting objects to associative PHP arrays. For example, read a returned object
-field as `$result['name']`. After conversion, `{}` and `[]` both become `[]`, and
-numeric object keys may become integer array keys, making an object look like a list.
-Model-facing MCP text remains separate from the value returned to the script.
-
-Tool invocation failures, including MCP-reported errors, transport failures,
-cancellation, and schema mismatches, are catchable as `RuntimeException` inside
-the script. An invalid structured result never falls back to text.
+`tool()` returns a complete response. Check `isError`, then use
+`structuredContent` if the key exists, or read `content` blocks otherwise.
+Native tools expose recovery guidance in `details` when available. MCP results
+retain the SDK response, including explicit `null`, content and metadata. In
+PHP the top-level result is an associative array; nested MCP JSON objects are
+`stdClass`, and JSON lists are arrays. Native tool maps use associative arrays. A
+server-reported error is data, not a transport exception. Owner cancellation and
+broker failures can still throw `RuntimeException`.
 
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
-Even `return tool('view_image', ...)` returns metadata without attaching the image;
+Even `return tool('view_image', ...)` returns the complete result without attaching the image;
 call `view_image` directly when the model needs to see it.
 
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
@@ -128,22 +120,19 @@ Example script to collect small excerpts without returning every intermediate:
 ```php
 $excerpts = [];
 foreach (['composer.json', 'config/bundles.php'] as $path) {
-    $text = tool('read', ['path' => $path, 'offset' => 1, 'limit' => 10]);
-    $excerpts[$path] = $text;
+    $response = tool('read', ['path' => $path, 'offset' => 1, 'limit' => 10]);
+    $excerpts[$path] = $response['content'];
 }
 return $excerpts;
 ```
 
 `tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Nested `read`
-returns text. Nested `bash` returns the completed map described above; check
-`$result['exit_code']` and read `$result['output']`, even for a nonzero exit.
-Nested Bash uses the 8 MiB serialized reply limit rather than the model's
-presentation cap, and retains a command log when the output cannot fit. You
-cannot request background Bash from inside a script; background the script
-itself if necessary. Use `json_decode()`,
-`toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
-throw `RuntimeException`; catch only when you can handle/report the failure.
+Nested Bash puts its usual outcome map in `structuredContent`; check the
+response status and read `exit_code` and `output` from that map. Nested Bash
+uses the 8 MiB serialized reply limit rather than the model's presentation cap.
+You cannot request background Bash inside a script; background the script itself
+if necessary. Use `json_decode()`, `toon_decode()` or `toon_encode()` explicitly
+when appropriate.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
 floats, invalid UTF-8 and cycles fail. Missing/null returns show `null`;
 `exit`/`die` without a return is not successful completion.
@@ -175,25 +164,17 @@ rules determine when the owner sees the notice and whether it is forwarded.
 
 ### Structured tool results
 
-Task-workflow tools, `memory_search`, `recall`, and `agent_retrieve` return
-native maps from `tool()`. Read their fields directly; do not decode JSON or TOON.
-For example, `return tool('read_task', ['task' => '711'])['task']['title'];`.
-The canonical response carries `structuredContent`, not an encoded text block
-or a duplicate value in `details`. Registered extension invocations expose the
-same field; MCP bridges return it as MCP `structuredContent`.
-
-`tool()` returns a valid structured map as data even when the tool marks the
-outcome as an error. For example, an ambiguous `recall` result can carry candidate
-IDs for a retry. Execution exceptions and content-only error results still throw
-with the original diagnostic. For extension `ToolResponseDTO` without a map,
-`tool()` returns joined text for text-only content, the original block list for
-mixed or non-text content, and `''` for no content. A present empty map takes
-precedence over content.
+Task-workflow tools, `memory_search`, `recall`, and `agent_retrieve` put their
+machine-readable map in `structuredContent`. For example,
+`return tool('read_task', ['task' => '711'])['structuredContent']['task']['title'];`.
+Structured error responses retain their payload: an ambiguous `recall` can
+include candidate IDs. Registered extension invocations expose the same map
+separately; MCP bridges return it as MCP `structuredContent`.
 
 The TUI renders structured fields directly. Provider adapters serialize the
 value only when their wire protocol requires text. Existing output caps still
-apply: an oversized direct result can become a retained-output notice rather
-than retaining a second uncapped inline value.
+apply to native tools: an oversized direct result can become a retained-output notice rather
+than retaining a second uncapped inline value. MCP responses use the SDK serialization without Hatfield output capping.
 
 ### Trust and unsupported operations
 

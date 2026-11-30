@@ -94,6 +94,9 @@ script process does not load the application kernel or open the state database.
 
 Nested calls are refused at two layers:
 
+Nested tool replies carry the complete native or MCP tool response. Broker and cancellation failures remain control errors, distinct from returned `isError`. MCP replies use SDK JSON serialization so explicit null and nested JSON object/list distinctions survive IPC.
+
+
 | Layer | Refused names |
 |---|---|
 | PHP bootstrap `tool()`, before any broker request | `subagent`, `fork`, `agent_resume`, `agent_cancel`, `agent_steer`, `notify_parent`, `ask_human` |

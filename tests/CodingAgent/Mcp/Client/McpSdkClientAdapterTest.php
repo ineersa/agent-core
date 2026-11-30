@@ -85,10 +85,10 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('failing');
 
-        $this->assertTrue($result['isError']);
-        $this->assertCount(1, $result['content']);
-        $this->assertSame('text', $result['content'][0]['type']);
-        $this->assertSame('something went wrong', $result['content'][0]['text']);
+        $this->assertTrue($result->isError);
+        $this->assertCount(1, $result->jsonSerialize()['content']);
+        $this->assertSame('text', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('something went wrong', $result->jsonSerialize()['content'][0]->jsonSerialize()['text']);
     }
 
     public function testCallToolCapsBudgetAndPassesCancellationToken(): void
@@ -117,7 +117,7 @@ class McpSdkClientAdapterTest extends TestCase
             });
 
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), serverTimeoutSeconds: 0.5);
-        $this->assertFalse($adapter->callTool('slow', cancellationToken: $token, timeoutSeconds: 2)['isError']);
+        $this->assertFalse($adapter->callTool('slow', cancellationToken: $token, timeoutSeconds: 2)->isError);
     }
 
     public function testCallToolMapsSdkCancellationAndTimeoutToInterrupted(): void
@@ -161,10 +161,10 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('ok-tool');
 
-        $this->assertFalse($result['isError']);
-        $this->assertCount(1, $result['content']);
-        $this->assertSame('text', $result['content'][0]['type']);
-        $this->assertSame('success', $result['content'][0]['text']);
+        $this->assertFalse($result->isError);
+        $this->assertCount(1, $result->jsonSerialize()['content']);
+        $this->assertSame('text', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('success', $result->jsonSerialize()['content'][0]->jsonSerialize()['text']);
     }
 
     public function testCallToolDistinguishesAbsentStructuredContentFromNull(): void
@@ -176,11 +176,11 @@ class McpSdkClientAdapterTest extends TestCase
         );
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
 
-        $this->assertArrayNotHasKey('structuredContent', $adapter->callTool('fixture'));
+        $this->assertFalse($adapter->callTool('fixture')->hasStructuredContent());
         $result = $adapter->callTool('fixture');
-        $this->assertArrayHasKey('structuredContent', $result);
-        $this->assertNull($result['structuredContent']);
-        $this->assertSame('presentation', $result['content'][0]['text']);
+        $this->assertTrue($result->hasStructuredContent());
+        $this->assertNull($result->structuredContent);
+        $this->assertSame('presentation', $result->jsonSerialize()['content'][0]->jsonSerialize()['text']);
     }
 
     public function testCallToolMapsTextContent(): void
@@ -193,8 +193,8 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('echo');
 
-        $this->assertSame('text', $result['content'][0]['type']);
-        $this->assertSame('hello world', $result['content'][0]['text']);
+        $this->assertSame('text', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('hello world', $result->jsonSerialize()['content'][0]->jsonSerialize()['text']);
     }
 
     public function testCallToolMapsImageContent(): void
@@ -207,9 +207,9 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('screenshot');
 
-        $this->assertSame('image', $result['content'][0]['type']);
-        $this->assertSame('base64data', $result['content'][0]['data']);
-        $this->assertSame('image/png', $result['content'][0]['mimeType']);
+        $this->assertSame('image', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('base64data', $result->jsonSerialize()['content'][0]->jsonSerialize()['data']);
+        $this->assertSame('image/png', $result->jsonSerialize()['content'][0]->jsonSerialize()['mimeType']);
     }
 
     public function testCallToolMapsAudioContent(): void
@@ -222,9 +222,9 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('listen');
 
-        $this->assertSame('audio', $result['content'][0]['type']);
-        $this->assertSame('base64audio', $result['content'][0]['data']);
-        $this->assertSame('audio/wav', $result['content'][0]['mimeType']);
+        $this->assertSame('audio', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('base64audio', $result->jsonSerialize()['content'][0]->jsonSerialize()['data']);
+        $this->assertSame('audio/wav', $result->jsonSerialize()['content'][0]->jsonSerialize()['mimeType']);
     }
 
     public function testCallToolMapsEmbeddedResourceText(): void
@@ -240,10 +240,10 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('read');
 
-        $this->assertSame('resource', $result['content'][0]['type']);
-        $this->assertSame('file:///app/readme.md', $result['content'][0]['resource']['uri']);
-        $this->assertSame('# Hello', $result['content'][0]['resource']['text']);
-        $this->assertSame('text/markdown', $result['content'][0]['resource']['mimeType']);
+        $this->assertSame('resource', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('file:///app/readme.md', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['uri']);
+        $this->assertSame('# Hello', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['text']);
+        $this->assertSame('text/markdown', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['mimeType']);
     }
 
     public function testCallToolMapsEmbeddedResourceBlob(): void
@@ -259,10 +259,10 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('fetch');
 
-        $this->assertSame('resource', $result['content'][0]['type']);
-        $this->assertSame('file:///app/binary.dat', $result['content'][0]['resource']['uri']);
-        $this->assertSame('aGVsbG8=', $result['content'][0]['resource']['blob']);
-        $this->assertSame('application/octet-stream', $result['content'][0]['resource']['mimeType']);
+        $this->assertSame('resource', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('file:///app/binary.dat', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['uri']);
+        $this->assertSame('aGVsbG8=', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['blob']);
+        $this->assertSame('application/octet-stream', $result->jsonSerialize()['content'][0]->jsonSerialize()['resource']->jsonSerialize()['mimeType']);
     }
 
     public function testCallToolMapsMultipleContentTypesTogether(): void
@@ -280,22 +280,22 @@ class McpSdkClientAdapterTest extends TestCase
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
         $result = $adapter->callTool('multi');
 
-        $this->assertTrue($result['isError']);
-        $this->assertCount(4, $result['content']);
+        $this->assertTrue($result->isError);
+        $this->assertCount(4, $result->jsonSerialize()['content']);
 
-        $this->assertSame('text', $result['content'][0]['type']);
-        $this->assertSame('text part', $result['content'][0]['text']);
+        $this->assertSame('text', $result->jsonSerialize()['content'][0]->jsonSerialize()['type']);
+        $this->assertSame('text part', $result->jsonSerialize()['content'][0]->jsonSerialize()['text']);
 
-        $this->assertSame('audio', $result['content'][1]['type']);
+        $this->assertSame('audio', $result->jsonSerialize()['content'][1]->jsonSerialize()['type']);
 
-        $this->assertSame('resource', $result['content'][2]['type']);
-        $this->assertArrayHasKey('text', $result['content'][2]['resource']);
+        $this->assertSame('resource', $result->jsonSerialize()['content'][2]->jsonSerialize()['type']);
+        $this->assertArrayHasKey('text', $result->jsonSerialize()['content'][2]->jsonSerialize()['resource']->jsonSerialize());
 
-        $this->assertSame('resource', $result['content'][3]['type']);
-        $this->assertArrayHasKey('blob', $result['content'][3]['resource']);
+        $this->assertSame('resource', $result->jsonSerialize()['content'][3]->jsonSerialize()['type']);
+        $this->assertArrayHasKey('blob', $result->jsonSerialize()['content'][3]->jsonSerialize()['resource']->jsonSerialize());
     }
 
-    public function testCallToolThrowsForUnsupportedContentType(): void
+    public function testCallToolPreservesSdkContentType(): void
     {
         // Create an anonymous subclass of Content with an unsupported type
         $unknownContent = new class extends Content {
@@ -315,9 +315,6 @@ class McpSdkClientAdapterTest extends TestCase
 
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Unsupported MCP content type: "custom-unknown-type"');
-
-        $adapter->callTool('bad');
+        $this->assertSame($unknownContent, $adapter->callTool('bad')->content[0]);
     }
 }

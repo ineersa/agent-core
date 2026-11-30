@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Mcp\Client;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Mcp\Schema\Result\CallToolResult;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -210,7 +211,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
      * leaves the SDK disconnected, the client is evicted like other failures
      * so the next call reconnects. Other failures still disconnect.
      */
-    public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+    public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
     {
         $client = $this->getClient($runId, $serverName);
 

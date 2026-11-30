@@ -13,8 +13,11 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\NativeClock;
 
 final class RunStateReducerTest extends TestCase
 {
@@ -125,6 +128,25 @@ final class RunStateReducerTest extends TestCase
         $this->assertSame(['value' => null], $message->structuredContent);
         $this->assertSame([], $message->content);
         $this->assertArrayNotHasKey('structuredContent', $message->details);
+    }
+
+    public function testSerializedToolFailureReachesModelIntactAfterReplay(): void
+    {
+        $json = '{"content":[{"type":"text","text":"Original diagnostic","annotations":{"priority":0.5}}],"isError":true,"structuredContent":null,"_meta":{"example/trace":"xyz"}}';
+        $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
+            'tool_name' => 'fixture',
+            'content' => [['type' => 'text', 'text' => $json, 'serialized_tool_response' => true]],
+        ], isError: true);
+        $payload = json_decode(json_encode($codec->toEventPayload($result), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR);
+        $state = $this->reducer()->replay(RunState::queued('run'), [
+            new RunEvent('run', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, $payload),
+            new RunEvent('run', 2, 1, RunEventTypeEnum::ToolBatchCommitted->value, []),
+        ]);
+
+        $this->assertTrue($state->messages[0]->isError);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $this->assertSame($json, $converter->toMessageBag($state->messages)->getMessages()[0]->asText());
     }
 
     private function reducer(): RunStateReducer

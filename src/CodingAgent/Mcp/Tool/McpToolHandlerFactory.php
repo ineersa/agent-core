@@ -21,16 +21,12 @@ final class McpToolHandlerFactory
     ) {
     }
 
-    /**
-     * @param array<string, mixed>|null $outputSchema
-     */
-    public function create(string $serverName, string $mcpName, ?array $outputSchema = null): McpToolHandler
+    public function create(string $serverName, string $mcpName): McpToolHandler
     {
         return new McpToolHandler(
             serverName: $serverName,
             mcpName: $mcpName,
             invoker: $this->invoker,
-            outputSchema: $outputSchema,
         );
     }
 }

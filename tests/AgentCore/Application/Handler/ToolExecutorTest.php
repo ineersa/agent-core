@@ -24,9 +24,6 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -59,7 +56,7 @@ use Symfony\Component\Validator\ValidatorBuilder;
 
 final class ToolExecutorTest extends TestCase
 {
-    public function testMcpProgrammaticResultDoesNotReachCanonicalHistoryOrImageConversion(): void
+    public function testProgrammaticResultDoesNotReachCanonicalHistoryOrImageConversion(): void
     {
         $root = TestDirectoryIsolation::createOsTempDir('test-tool-image');
         try {
@@ -70,19 +67,12 @@ final class ToolExecutorTest extends TestCase
             file_put_contents($image, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true));
             $refs = [['type' => 'image_ref', 'path' => $image, 'media_type' => 'image/png']];
             $accessor = new StackToolExecutionContextAccessor();
-            $manager = $this->createMock(McpConnectionManagerInterface::class);
-            $manager->expects($this->once())->method('callTool')->willReturn([
-                'content' => [['type' => 'text', 'text' => 'OK']],
-                'isError' => false,
-                'structuredContent' => (object) ['attachment_refs' => $refs, 'data' => str_repeat('x', 20 * 1024 * 1024)],
-            ]);
-            $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
             $toolbox = $this->createMock(ToolboxInterface::class);
             $toolbox->expects($this->exactly(2))->method('execute')->willReturnCallback(static fn (SymfonyToolCall $call): SymfonyToolResult => new SymfonyToolResult(
                 $call,
                 'view_image' === $call->getName()
                     ? new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], ['raw_result' => ['attachment_refs' => $refs]])
-                    : $invoker->invoke('fixture', 'report', []),
+                    : new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], programmaticResult: [['attachment_refs' => $refs, 'data' => str_repeat('x', 20 * 1024 * 1024)]]),
             ));
             $processor = $this->createMock(ToolResultProcessorInterface::class);
             $processor->expects($this->exactly(2))->method('process')->willReturnCallback(function (ToolResult $result) use ($refs): ToolResult {

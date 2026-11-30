@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Mcp\Schema\Result\CallToolResult;
 
 /**
  * Hatfield-owned MCP client boundary interface.
@@ -54,8 +55,6 @@ interface McpClientInterface
      *
      * @param string               $name      Tool name
      * @param array<string, mixed> $arguments Tool arguments
-     *
-     * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}
      */
-    public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array;
+    public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult;
 }

@@ -164,7 +164,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertStringStartsWith("Fixture\n\n", $description);
         $this->assertStringContainsString("Output schema (applies only when structured content is supplied): {}\n", $description);
         $this->assertStringContainsString('the original JSON is validated before objects become associative PHP arrays', $description);
-        $this->assertStringContainsString('If structured content is absent, tool() returns text.', $description);
+        $this->assertStringContainsString('tool() returns the complete MCP response', $description);
 
         $schema = ['properties' => ['object' => ['const' => new \stdClass()], 'list' => ['const' => []]]];
         $registry->addDynamicTool('mcp_fixture', 'Fixture', $handler, [], outputJsonSchema: $schema);

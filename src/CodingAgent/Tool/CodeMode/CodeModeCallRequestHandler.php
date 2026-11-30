@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
@@ -18,10 +19,12 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Mcp\Schema\Result\CallToolResult;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 #[AsMessageHandler(fromTransport: 'code_mode_requests')]
@@ -137,9 +140,17 @@ final readonly class CodeModeCallRequestHandler
                     return ['ok' => false, 'error' => 'Deferred or interactive results are not supported in nested calls.'];
                 }
 
+                if ($value instanceof CallToolResult) {
+                    return ['ok' => true, 'resultJson' => (new JsonEncoder())->encode($value, JsonEncoder::FORMAT, ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION])];
+                }
+
                 return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'Nested tool result')];
             } catch (\Throwable $error) {
                 $message = $error->getMessage();
+
+                if ('tool' === $request->operation && $error instanceof ToolCallException && isset($token) && !$token->isCancellationRequested()) {
+                    return ['ok' => true, 'result' => ['content' => [['type' => 'text', 'text' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE]], 'isError' => true, 'details' => array_filter(['hint' => $error->hint(), 'retryable' => $error->retryable()], static fn (mixed $value): bool => null !== $value)]];
+                }
 
                 return ['ok' => false, 'error' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE];
             }

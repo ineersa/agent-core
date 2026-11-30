@@ -11,23 +11,13 @@ use Mcp\Client\Exception\ConnectionException as SdkConnectionException;
 use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledException;
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
-use Mcp\Schema\Content\AudioContent;
-use Mcp\Schema\Content\BlobResourceContents;
-use Mcp\Schema\Content\Content;
-use Mcp\Schema\Content\EmbeddedResource;
-use Mcp\Schema\Content\ImageContent;
-use Mcp\Schema\Content\TextContent;
-use Mcp\Schema\Content\TextResourceContents;
+use Mcp\Schema\Result\CallToolResult;
 
 /**
  * Hatfield adapter wrapping the official PHP MCP SDK client.
  *
  * Translates the vendor client API to the Hatfield {@see McpClientInterface}
- * contract. Output-schema validation separately reuses the SDK validator
- * in Hatfield's MCP result mapper.
- *
- * All return types are Hatfield-owned or PHP-native arrays,
- * ensuring no vendor types leak to callers.
+ * contract, preserving native tool results.
  */
 final class McpSdkClientAdapter implements McpClientInterface
 {
@@ -99,10 +89,7 @@ final class McpSdkClientAdapter implements McpClientInterface
         return $tools;
     }
 
-    /**
-     * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}
-     */
-    public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+    public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
     {
         $sdkToken = null === $cancellationToken ? null : new class($cancellationToken) implements SdkCancellationTokenInterface {
             public function __construct(private readonly CancellationTokenInterface $token)
@@ -129,94 +116,6 @@ final class McpSdkClientAdapter implements McpClientInterface
             throw new McpClientInvocationException($e->getMessage(), (int) $e->getCode(), $e);
         }
 
-        $content = [];
-        foreach ($result->content as $item) {
-            $content[] = $this->mapContent($item);
-        }
-
-        return [
-            'content' => $content,
-            'isError' => $result->isError,
-            ...($result->hasStructuredContent() ? ['structuredContent' => $result->structuredContent] : []),
-        ];
-    }
-
-    /**
-     * Map a single SDK Content object to a PHP-native array.
-     *
-     * Handles all currently known MCP content types.
-     * Throws for unsupported types to avoid silent data loss.
-     *
-     * @return array<string, mixed>
-     */
-    private function mapContent(Content $item): array
-    {
-        if ($item instanceof TextContent) {
-            return [
-                'type' => 'text',
-                'text' => $item->text,
-            ];
-        }
-
-        if ($item instanceof ImageContent) {
-            return [
-                'type' => 'image',
-                'data' => $item->data,
-                'mimeType' => $item->mimeType,
-            ];
-        }
-
-        if ($item instanceof AudioContent) {
-            return [
-                'type' => 'audio',
-                'data' => $item->data,
-                'mimeType' => $item->mimeType,
-            ];
-        }
-
-        if ($item instanceof EmbeddedResource) {
-            return $this->mapEmbeddedResource($item);
-        }
-
-        throw new \RuntimeException(\sprintf('Unsupported MCP content type: "%s". Cannot safely map to native array.', $item->type));
-    }
-
-    /**
-     * Map an EmbeddedResource to a PHP-native array, resolving the nested
-     * TextResourceContents or BlobResourceContents.
-     *
-     * TODO Phase 3: preserve EmbeddedResource annotations and nested resource
-     * _meta fields in the native return shape. These metadata fields are
-     * intentionally not mapped in Phase 0 to keep the boundary minimal.
-     *
-     * @return array<string, mixed>
-     */
-    private function mapEmbeddedResource(EmbeddedResource $item): array
-    {
-        $entry = ['type' => 'resource'];
-
-        $resource = $item->resource;
-
-        if ($resource instanceof TextResourceContents) {
-            $entry['resource'] = [
-                'uri' => $resource->uri,
-                'text' => $resource->text,
-            ];
-            if (null !== $resource->mimeType) {
-                $entry['resource']['mimeType'] = $resource->mimeType;
-            }
-        } elseif ($resource instanceof BlobResourceContents) {
-            $entry['resource'] = [
-                'uri' => $resource->uri,
-                'blob' => $resource->blob,
-            ];
-            if (null !== $resource->mimeType) {
-                $entry['resource']['mimeType'] = $resource->mimeType;
-            }
-        } else {
-            throw new \RuntimeException(\sprintf('Unsupported embedded resource type: "%s".', $resource::class));
-        }
-
-        return $entry;
+        return $result;
     }
 }

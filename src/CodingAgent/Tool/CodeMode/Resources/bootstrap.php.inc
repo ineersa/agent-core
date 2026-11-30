@@ -49,6 +49,10 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
                 }
                 $reply = $result->result;
                 if (true === ($reply['ok'] ?? false)) {
+                    if (isset($reply['resultJson'])) {
+                        return (array) json_decode($reply['resultJson'], flags: JSON_THROW_ON_ERROR);
+                    }
+
                     return $reply['result'] ?? null;
                 }
                 throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');

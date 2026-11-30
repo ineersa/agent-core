@@ -8,9 +8,11 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
-use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
+use Mcp\Schema\Result\CallToolResult;
 use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
@@ -69,8 +71,15 @@ final readonly class CodeModeNestedToolExecutor
             }
 
             $result = $toolboxResult->getResult();
-            if (!$result instanceof ToolResult) {
+            if ($result instanceof CallToolResult || $result instanceof DeferredToolCompletionOutcome || $result instanceof ToolExecutionHumanInputSuspension) {
                 return $result;
+            }
+            if (!$result instanceof ToolResult) {
+                return [
+                    ...(\is_string($result) ? ['content' => [['type' => 'text', 'text' => $result]]] : ['content' => [], 'structuredContent' => $result]),
+                    'isError' => false,
+                    'details' => [],
+                ];
             }
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
@@ -80,26 +89,21 @@ final readonly class CodeModeNestedToolExecutor
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
+            $payload = [];
             if (null !== $result->structuredContent) {
-                return $result->structuredContent;
-            }
-            if ($result->isError) {
-                $text = MessageContentText::join($result->content, textPartsOnly: true);
-                throw new ToolCallException('' !== trim($text) ? $text : 'Nested tool returned an error.', retryable: false);
-            }
-            if (null === $result->programmaticResult) {
-                throw new ToolCallException('Typed tool result has no programmatic value.', retryable: false);
-            }
-            if ([0] !== array_keys($result->programmaticResult)) {
-                throw new ToolCallException('Typed tool result has an invalid programmatic value slot.', retryable: false);
-            }
-            $value = $result->programmaticResult[0];
-            $failure = ToolResultText::failureMessage($value);
-            if (null !== $failure) {
-                throw new ToolCallException($failure, retryable: false);
+                $payload['structuredContent'] = $result->structuredContent;
+            } elseif (null !== $result->programmaticResult) {
+                if ([0] !== array_keys($result->programmaticResult)) {
+                    throw new ToolCallException('Typed tool result has an invalid programmatic value slot.', retryable: false);
+                }
+                $value = $result->programmaticResult[0];
+                if (null !== $failure = ToolResultText::failureMessage($value)) {
+                    throw new ToolCallException($failure, retryable: false);
+                }
+                $payload['structuredContent'] = $value;
             }
 
-            return $value;
+            return ['content' => $result->content, ...$payload, 'isError' => $result->isError, 'details' => array_intersect_key(\is_array($result->details) ? $result->details : [], ['hint' => true, 'retryable' => true])];
         });
     }
 

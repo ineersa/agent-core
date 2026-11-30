@@ -147,6 +147,11 @@ final readonly class AgentMessageNormalizer
             }
         }
 
+        $recovery = $result->result['details'] ?? [];
+        if ($result->isError && \is_string($hint = $recovery['hint'] ?? $result->error['hint'] ?? null) && '' !== trim($hint) && !str_contains($text, $hint)) {
+            $text .= ('' !== $text ? "\n" : '').'Hint: '.$hint;
+        }
+
         // Build content parts: start with the standard text part
         $content = '' === $text ? [] : [['type' => 'text', 'text' => $text]];
 

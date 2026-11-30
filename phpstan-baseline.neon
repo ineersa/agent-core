@@ -472,12 +472,6 @@ parameters:
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
 			identifier: hatfield.silentCatch
 			count: 1
-			path: src/CodingAgent/Tool/CodeMode/CodeModeCallRequestHandler.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
 			path: src/CodingAgent/Tool/CodeMode/CodeModeReplyTransportFactory.php
 
 		-

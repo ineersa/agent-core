@@ -41,10 +41,9 @@ handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its optional
 map. Keep independent presentation text in `content`, not a serialized copy.
 Legacy return forms (including strings and arrays) remain supported. Output capping
 happens after execution. Registered calls expose the map separately on
-`ToolInvocationResultDTO::structuredContent`. Code-mode `tool()` returns the map
-as-is, including when `isError` is true. Without a map, a successful typed result
-returns newline-joined text, the intact block list if any block is non-text, or
-`''` for empty content. Content-only errors and execution exceptions still throw.
+`ToolInvocationResultDTO::structuredContent`. Code-mode `tool()` returns the complete response:
+`content`, `isError`, and `structuredContent` when present. The map stays data
+when `isError` is true.
 
 ## Hook interfaces
 

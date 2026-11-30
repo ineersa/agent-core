@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Mcp\Schema\Result\CallToolResult;
 
 /**
  * Hatfield-owned contract for the broker-owned MCP connection manager.
@@ -61,12 +62,10 @@ interface McpConnectionManagerInterface
      * @param string               $toolName   Raw MCP tool name
      * @param array<string, mixed> $arguments  Tool arguments
      *
-     * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}
-     *
      * @throws McpClientInvocationException  on missing client after reconnect or SDK connection failure during invocation
      * @throws McpClientConnectionException  on SDK failure while connecting
      * @throws McpClientInterruptedException on call interruption
      * @throws \Throwable                    on other connect or call failures
      */
-    public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array;
+    public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult;
 }

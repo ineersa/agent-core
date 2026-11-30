@@ -13,10 +13,10 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -51,7 +51,7 @@ final class McpToolHandlerTest extends TestCase
             static fn () => $handler(['text' => 'hello']),
         );
 
-        $this->assertSame('hello from mcp', $result);
+        $this->assertSame('hello from mcp', $result->content[0]->text);
     }
 
     // ── Test thesis 2: Handler re-wraps invoker exceptions ──
@@ -131,19 +131,15 @@ final class McpToolHandlerTest extends TestCase
             {
             }
 
-            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
             {
-                return [
-                    'content' => [['type' => 'text', 'text' => $this->fakeResult]],
-                    'isError' => false,
-                ];
+                return CallToolResult::fromArray(['content' => [['type' => 'text', 'text' => $this->fakeResult]]]);
             }
         };
 
         return new McpToolInvoker(
             $connectionManager,
             $this->contextAccessor,
-            new McpResultMapper(),
             $this->logger,
         );
     }
@@ -164,7 +160,7 @@ final class McpToolHandlerTest extends TestCase
             {
             }
 
-            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
+            public function callTool(string $runId, string $serverName, string $toolName, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): CallToolResult
             {
                 throw $this->exception;
             }
@@ -173,7 +169,6 @@ final class McpToolHandlerTest extends TestCase
         return new McpToolInvoker(
             $connectionManager,
             $this->contextAccessor,
-            new McpResultMapper(),
             $this->logger,
         );
     }

@@ -69,9 +69,9 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
     {
         $part = str_repeat($structured ? "\0" : 'x', ($structured ? 3 : 6) * 1024 * 1024);
         $message = $structured
-            ? new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', details: ['payload' => $part])
+            ? new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', structuredContent: ['payload' => $part])
             : new AgentMessage('user', [['type' => 'text', 'text' => $part], ['type' => 'text', 'text' => $part]]);
-        $expected = $structured ? json_encode(['payload' => $part], \JSON_THROW_ON_ERROR) : $part."\n".$part;
+        $expected = $structured ? json_encode(['structuredContent' => ['payload' => $part], 'isError' => false, 'details' => (object) []], \JSON_THROW_ON_ERROR) : $part."\n".$part;
         $sourceReference = \WeakReference::create($message);
         $bag = $this->converter->toMessageBagForTarget([$message], 'target');
         $bagReference = \WeakReference::create($bag);
@@ -96,7 +96,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
             $roundTrip = AgentMessage::fromPayload($message->toArray());
             $this->assertSame($value, $roundTrip->structuredContent);
             $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];
-            $this->assertSame("summary\n".$json, $converted->asText());
+            $this->assertSame('{"structuredContent":'.$json.',"isError":false,"details":{}}', $converted->asText());
         }
     }
 
@@ -629,7 +629,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $bag = $this->converter->toMessageBagForTarget($messages, 'openai/b');
         $requestIds = [];
         foreach ($bag->getMessages()[0]->getToolCalls() as $index => $call) {
-            $this->assertSame(json_encode(['value' => $ids[$index]], \JSON_UNESCAPED_SLASHES), $bag->getMessages()[$index + 1]->asText());
+            $this->assertSame(json_encode(['structuredContent' => ['value' => $ids[$index]], 'isError' => false, 'details' => (object) []], \JSON_UNESCAPED_SLASHES), $bag->getMessages()[$index + 1]->asText());
             $requestIds[] = $call->getId();
             $this->assertMatchesRegularExpression('/^[a-zA-Z0-9_-]{1,40}$/', $call->getId());
             $this->assertSame($call->getId(), $bag->getMessages()[$index + 1]->getToolCall()->getId());

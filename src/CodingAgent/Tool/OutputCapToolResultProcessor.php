@@ -38,6 +38,10 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
 
     public function process(ToolResult $result, ToolCall $toolCall): ToolResult
     {
+        if (true === ($result->content[0]['serialized_tool_response'] ?? false)) {
+            return $result;
+        }
+
         $runId = $toolCall->runId ?? ($toolCall->context['run_id'] ?? null);
         $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
         $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));

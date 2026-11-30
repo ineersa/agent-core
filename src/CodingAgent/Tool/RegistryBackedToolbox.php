@@ -7,10 +7,12 @@ namespace Ineersa\CodingAgent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
+use Mcp\Schema\Result\CallToolResult;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
@@ -126,7 +128,22 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
         }
 
         try {
-            return $this->toolboxFor($definition)->execute($rewrittenCall);
+            $toolResult = $this->toolboxFor($definition)->execute($rewrittenCall);
+            $result = $toolResult->getResult();
+            if (!$result instanceof CallToolResult || $this->contextAccessor?->current()?->programmaticOutput()) {
+                return $toolResult;
+            }
+
+            // The SDK owns the result shape. Keep its JSON intact at the data-only
+            // boundary instead of normalizing structured payloads into native maps.
+            $json = (new JsonEncoder())->encode($result, JsonEncoder::FORMAT, ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION]);
+
+            return new ToolResult($rewrittenCall, new DomainToolResult(
+                toolCallId: $rewrittenCall->getId(),
+                toolName: $rewrittenCall->getName(),
+                content: [['type' => 'text', 'text' => $json, 'serialized_tool_response' => true]],
+                isError: $result->isError,
+            ), $toolResult->getSources());
         } catch (ToolExecutionExceptionInterface $e) {
             // The native ToolCallFailed event does not carry the original
             // provider ToolCall; publish the exact rewritten call while it
@@ -255,7 +272,7 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
         if (null !== $definition->outputJsonSchema) {
             $schema = (new JsonEncode())->encode((object) $definition->outputJsonSchema, JsonEncoder::FORMAT);
             $description .= "\n\nOutput schema (applies only when structured content is supplied): ".$schema
-                ."\nIn code mode, the original JSON is validated before objects become associative PHP arrays. If structured content is absent, tool() returns text.";
+                ."\nIn code mode, tool() returns the complete MCP response, including structuredContent when present.";
         }
 
         if (null !== $definition->parametersJsonSchema) {

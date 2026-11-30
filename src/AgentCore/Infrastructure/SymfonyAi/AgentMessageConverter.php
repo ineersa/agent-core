@@ -549,13 +549,17 @@ final class AgentMessageConverter
                 ? $message->details['arguments']
                 : [];
 
-            if (null !== $message->structuredContent) {
-                $structuredText = $this->stringify((object) $message->structuredContent);
-                $textContent = '' === $textContent ? $structuredText : $textContent."\n".$structuredText;
+            if (true === ($message->details['content'][0]['serialized_tool_response'] ?? false) && null === $message->structuredContent) {
+                $content = $textContent;
+            } else {
+                $details = $message->details['details'] ?? [];
+                $public = \is_array($details) ? array_intersect_key($details, ['hint' => true, 'retryable' => true]) : [];
+                $content = $this->stringify([
+                    ...(null !== $message->structuredContent ? ['structuredContent' => (object) $message->structuredContent] : ['content' => $textContent]),
+                    'isError' => $message->isError,
+                    'details' => (object) $public,
+                ]);
             }
-            $content = '' !== $textContent
-                ? $textContent
-                : $this->stringify($message->details ?? ['is_error' => $message->isError]);
 
             $messages[] = Message::ofToolCall(new ToolCall($toolCallId, $toolName, $arguments), $content);
         }

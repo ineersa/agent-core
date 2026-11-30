@@ -194,7 +194,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
             $script = 'try { $mcp = tool("fixture_echo", ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
                 .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
-                .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
+                .' $structuredList = tool("fixture_echo", ["text" => "structured-list"]);'
                 .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
                 .' try { tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
                 .' $first = \Amp\async(static fn () => tool("read", ["path" => '.var_export($fixture, true).']));'
@@ -203,7 +203,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
+                .' return [$refusal ?? null, $first->await()["content"][0]["text"], $recursion ?? null, hash("sha256", $second->await()["content"][0]["text"]), str_repeat("x", 1100000), $mcp["content"][0]->text, strlen($structured["structuredContent"]->data), array_is_list($structuredList["structuredContent"])];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -361,7 +361,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame(str_repeat('x', 1100000), $terminal['result'][4]);
             $this->assertStringContainsString('echo: cold worker fixture', json_encode($terminal['result'][5], \JSON_THROW_ON_ERROR));
             $this->assertSame(1_100_000, $terminal['result'][6]);
-            $this->assertStringContainsString('does not match the declared output schema', $terminal['result'][7]);
+            $this->assertTrue($terminal['result'][7]);
             $this->assertSame([$outcome->deferredId], $owner->controllerInvocationIds($runId));
 
             $invoker = new ExtensionToolInvoker(
@@ -373,43 +373,43 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture', AgentArtifactKindEnum::Subagent);
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).'])["content"][0]["text"], "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"])["structuredContent"]; if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"])["structuredContent"]; $matches = tool("memory_search", ["query" => "retained"])["structuredContent"]; $memory = tool("recall", ["id" => $matches["matches"][0]["id"]])["structuredContent"]; if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
             $standaloneScript .= <<<'PHP'
                 $errors = [];
                 $expect = static function ($name, $args, $expected) use (&$errors): void {
                     try {
-                        if (tool($name, $args) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
+                        if ((($reply = tool($name, $args))['structuredContent'] ?? $reply['content']) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
                     } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
                 };
                 $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
-                $expect('native_response', ['kind' => 'text'], "one\ntwo");
+                $expect('native_response', ['kind' => 'text'], [['type' => 'text', 'text' => 'one'], ['type' => 'text', 'text' => 'two']]);
                 $expect('native_response', ['kind' => 'mixed'], [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]);
-                $expect('native_response', ['kind' => 'empty'], '');
+                $expect('native_response', ['kind' => 'empty'], []);
                 $expect('native_response', ['kind' => 'map'], []);
                 foreach (['error' => 'actual content diagnostic', 'exception' => 'actual execution diagnostic'] as $kind => $diagnostic) {
                     try {
-                        tool('native_response', ['kind' => $kind]);
-                        $errors[] = 'Expected ' . $kind;
+                        $response = tool('native_response', ['kind' => $kind]);
+                        if (!$response['isError'] || !str_contains($response['content'][0]['text'], $diagnostic)) { $errors[] = 'Expected ' . $kind; }
                     } catch (RuntimeException $e) {
                         if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
                     }
                 }
                 foreach ([['printf hello', 'hello', 0], [':', '', 0], ['printf failing >&2; exit 7', 'failing', 7]] as [$command, $output, $exit]) {
-                    $bash = tool('bash', ['command' => $command]);
+                    $bash = tool('bash', ['command' => $command])['structuredContent'];
                     if (!is_int($bash['pid']) || $bash !== [
                         'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
                         'pid' => $bash['pid'], 'output_truncated' => false, 'output_path' => null,
                     ]) { $errors[] = 'Unexpected Bash outcome'; }
                 }
-                $large = tool('bash', ['command' => "printf '%08400000d' 0; printf end-of-output"]);
+                $large = tool('bash', ['command' => "printf '%08400000d' 0; printf end-of-output"])['structuredContent'];
                 if ($large['output_truncated'] !== true || $large['exit_code'] !== 0 ||
                     !str_ends_with($large['output'], 'end-of-output') || filesize($large['output_path']) !== 8400013 ||
                     file_get_contents($large['output_path'], false, null, -13) !== 'end-of-output') {
                     $errors[] = 'Missing retained Bash output';
                 }
                 try {
-                    tool('bash', ['command' => ':', 'backgrounded' => true]);
-                    $errors[] = 'Nested background launch was not refused';
+                    $response = tool('bash', ['command' => ':', 'backgrounded' => true]);
+                    if (!$response['isError'] || !str_contains($response['content'][0]['text'], 'requires a top-level Bash')) { $errors[] = 'Nested background launch was not refused'; }
                 } catch (RuntimeException $e) {
                     if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
                 }
@@ -455,8 +455,8 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('', $direct->text);
             $this->assertSame('Specification', $direct->structuredContent['task']['body']);
 
-            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])) { throw new LogicException("Missing prior working value"); }'
-                .' try { tool("session_store", ["action" => "load", "key" => "missing"]); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
+            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])["structuredContent"]) { throw new LogicException("Missing prior working value"); }'
+                .' $missing = tool("session_store", ["action" => "load", "key" => "missing"]); if (!$missing["isError"] || !str_contains($missing["content"][0]["text"], "not found")) { throw new LogicException("Missing key did not fail"); }'
                 .' tool("session_store", ["action" => "save", "key" => "prior", "value" => 43]); throw new RuntimeException("after committed save");';
             $previousSlot = getenv('HATFIELD_CODE_MODE_REPLY_SLOT');
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=extension_agent');

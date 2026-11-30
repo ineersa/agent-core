@@ -210,7 +210,7 @@ class McpConnectionManagerTest extends TestCase
             $this->assertSame('The client cancelled the request.', $e->getMessage());
         }
 
-        $this->assertSame('quick', $this->manager->callTool('test-run', 'fixture', 'fast')['content'][0]['text']);
+        $this->assertSame('quick', $this->manager->callTool('test-run', 'fixture', 'fast')->content[0]->text);
         $this->assertMatchesRegularExpression('/^cancelled:\\d+$/', file_get_contents($marker));
     }
 
@@ -238,7 +238,7 @@ class McpConnectionManagerTest extends TestCase
             $this->assertSame('The request deadline expired.', $e->getMessage());
         }
 
-        $this->assertSame('quick', $this->manager->callTool('test-run', 'fixture', 'fast')['content'][0]['text']);
+        $this->assertSame('quick', $this->manager->callTool('test-run', 'fixture', 'fast')->content[0]->text);
         $this->assertMatchesRegularExpression('/^cancelled:\\d+$/', file_get_contents($marker));
     }
 
@@ -421,7 +421,7 @@ class McpConnectionManagerTest extends TestCase
 
             // Exercise the SDK's PSR-18 HTTP transport beyond the discovery handshake.
             $result = $this->manager->callTool('test-run-http', 'http-fixture', 'hello', ['name' => 'Ada'], new NullCancellationToken(), 2);
-            $this->assertSame('Hello, Ada', $result['content'][0]['text']);
+            $this->assertSame('Hello, Ada', $result->content[0]->text);
 
             // Verify structured logs — transport should be http
             $infoLogs = array_values(array_filter(
@@ -546,7 +546,7 @@ class McpConnectionManagerTest extends TestCase
                 new NullCancellationToken(),
                 1,
             );
-            $this->assertSame('Hello, Ada', $hello['content'][0]['text']);
+            $this->assertSame('Hello, Ada', $hello->content[0]->text);
 
             file_put_contents($invalidateFile, '1');
 
@@ -575,7 +575,7 @@ class McpConnectionManagerTest extends TestCase
                 new NullCancellationToken(),
                 1,
             );
-            $this->assertSame('Hello, Bob', $recovered['content'][0]['text']);
+            $this->assertSame('Hello, Bob', $recovered->content[0]->text);
 
             $secondSession = trim((string) file_get_contents($stateFile));
             $this->assertNotSame('', $secondSession);
@@ -772,7 +772,7 @@ class McpConnectionManagerTest extends TestCase
                 new NullCancellationToken(),
                 1,
             );
-            $this->assertSame('Hello, Bob', $recovered['content'][0]['text']);
+            $this->assertSame('Hello, Bob', $recovered->content[0]->text);
 
             $secondSession = trim((string) file_get_contents($stateFile));
             $this->assertNotSame('', $secondSession);

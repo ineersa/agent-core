@@ -55,6 +55,10 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
 
     private function transformMessage(AgentMessage $message, ?string $runId): AgentMessage
     {
+        if (true === ($message->details['content'][0]['serialized_tool_response'] ?? false)) {
+            return $message;
+        }
+
         if ('tool' !== $message->role) {
             return $message;
         }

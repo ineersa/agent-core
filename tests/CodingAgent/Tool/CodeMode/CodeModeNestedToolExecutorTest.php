@@ -25,7 +25,7 @@ final class CodeModeNestedToolExecutorTest extends TestCase
     public function testProgrammaticValuePreservesNullAndAttachmentShapedData(): void
     {
         foreach ([null, ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]] as $value) {
-            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$value])));
+            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$value]))['structuredContent']);
         }
     }
 
@@ -33,7 +33,8 @@ final class CodeModeNestedToolExecutorTest extends TestCase
     {
         foreach ([[], ['value' => [null, false, 42]]] as $map) {
             foreach ([false, true] as $isError) {
-                $this->assertSame($map, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: $isError, structuredContent: $map)));
+                $result = $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, ['hint' => 'Try again', 'retryable' => true, 'raw_result' => 'private'], isError: $isError, structuredContent: $map));
+                $this->assertSame(['content' => self::CONTENT, 'structuredContent' => $map, 'isError' => $isError, 'details' => ['hint' => 'Try again', 'retryable' => true]], $result);
             }
         }
     }
@@ -42,7 +43,7 @@ final class CodeModeNestedToolExecutorTest extends TestCase
     {
         $value = ['raw_result' => null, 'isError' => true, 'items' => [1, false]];
 
-        $this->assertSame($value, $this->execute($value));
+        $this->assertSame(['content' => [], 'structuredContent' => $value, 'isError' => false, 'details' => []], $this->execute($value));
     }
 
     #[DataProvider('rejectedTypedResults')]
@@ -60,13 +61,9 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         $identityError = 'Typed tool result identity does not match its invocation.';
         yield 'wrong call id' => [new ToolResult('different-call', 'fixture', self::CONTENT), $identityError];
         yield 'wrong tool name' => [new ToolResult('nested-call', 'different-tool', self::CONTENT), $identityError];
-        yield 'missing programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT), 'Typed tool result has no programmatic value.'];
-        yield 'raw metadata is not a programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['raw_result' => null]), 'Typed tool result has no programmatic value.'];
         yield 'empty programmatic slot' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: []), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'wrong programmatic slot key' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [1 => null]), 'Typed tool result has an invalid programmatic value slot.'];
         yield 'extra programmatic slot value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [null, 42]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'presentation'];
-        yield 'no diagnostic' => [new ToolResult('nested-call', 'fixture', [], isError: true), 'Nested tool returned an error.'];
         yield 'malformed content despite safe programmatic value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], programmaticResult: [42]), ToolResultText::FAILURE_MESSAGE];
 
         $opaque = new class implements \JsonSerializable, \Stringable {
