@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Symfony\AI\Agent\Input;
 use Symfony\AI\Agent\InputProcessorInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Tool\Tool;
 
 final readonly class DynamicToolDescriptionProcessor implements InputProcessorInterface
@@ -25,7 +26,7 @@ final readonly class DynamicToolDescriptionProcessor implements InputProcessorIn
 
         // Resolver correlation stays in typed Hatfield input and never enters
         // the provider options array.
-        if (null !== $invocationInput?->toolsRef) {
+        if ([] !== ($options['tools'] ?? null) && null !== $invocationInput?->toolsRef) {
             if ($this->resolveToolset($options, $input, $invocationInput)) {
                 return;
             }
@@ -123,6 +124,13 @@ final readonly class DynamicToolDescriptionProcessor implements InputProcessorIn
             $input->setOptions($options);
 
             return true;
+        }
+
+        if (null !== $activeSet->modelContext) {
+            $bag = $input->getMessageBag();
+            $system = $bag->getSystemMessage();
+            $context = null === $system ? $activeSet->modelContext : (string) $system->getContent()."\n\n".$activeSet->modelContext;
+            $input->setMessageBag($bag->withSystemMessage(new SystemMessage($context)));
         }
 
         // Inject resolved tool names as a flat string array so existing

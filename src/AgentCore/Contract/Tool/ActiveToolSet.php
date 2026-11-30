@@ -33,6 +33,7 @@ final readonly class ActiveToolSet
         public array $allowListNames = [],
         public array $executionModes = [],
         public array $timeoutSeconds = [],
+        public ?string $modelContext = null,
     ) {
     }
 }

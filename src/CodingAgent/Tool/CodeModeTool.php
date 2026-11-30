@@ -53,6 +53,7 @@ final class CodeModeTool implements HatfieldToolProviderInterface
             promptGuidelines: [
                 'Prefer code_mode for multi-step tool work when intermediate results do not need model interpretation. Batch related reads and lookups, filter or compare inside the script, and return the evidence needed for the next decision. Use direct tools for single calls, images, human input, and child-agent operations. Do not wrap a single call or dump entire intermediate results merely to use code_mode.',
                 'Provide one PHP script source string. It is executed as a function body.',
+                'For permitted MCP tools, use searchTools(query, server, limit), describeTool(name), or describeServer(server, limit). If an MCP tool is discoverable only here, use code_mode even for a single call.',
                 'Call tool(string $name, array $arguments = []) to invoke existing tools by their registered runtime names, including MCP tools. Use return for the final value.',
                 'tool() returns values as-is. Strings stay strings. Use json_decode(), toon_decode(), and toon_encode() for explicit format conversion. Nested tool failures throw RuntimeException and can be caught.',
                 'Raw PHP filesystem and process functions are available. They bypass toolbox hooks and approvals; use tool() when you need audited tool behavior.',

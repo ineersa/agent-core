@@ -41,7 +41,8 @@ final class DynamicToolDescriptionProcessorTest extends TestCase
             ->with('toolset:run:abc:turn:1')
             ->willReturn(new ActiveToolSet(
                 toolNames: ['read'],
-                allowListNames: ['read'],
+                allowListNames: ['read', 'bash'],
+                modelContext: 'Scoped discovery context',
             ));
 
         $processor = new DynamicToolDescriptionProcessor($this->toolbox, $resolver);
@@ -58,6 +59,7 @@ final class DynamicToolDescriptionProcessorTest extends TestCase
         $tools = $options['tools'];
         $this->assertCount(1, $tools);
         $this->assertSame('read', $tools[0]->getName());
+        $this->assertSame('Scoped discovery context', $input->getMessageBag()->getSystemMessage()?->getContent());
         $this->assertArrayNotHasKey('tools_ref', $options);
         $this->assertArrayNotHasKey('turn_no', $options);
         $this->assertArrayNotHasKey('run_id', $options);

@@ -56,6 +56,11 @@ final class McpSdkClientAdapter implements McpClientInterface
         $this->client->disconnect();
     }
 
+    public function serverDescription(): ?string
+    {
+        return $this->client->getServerInfo()?->description;
+    }
+
     public function isConnected(): bool
     {
         return $this->client->isConnected();

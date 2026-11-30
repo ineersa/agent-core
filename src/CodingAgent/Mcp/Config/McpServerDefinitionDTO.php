@@ -81,6 +81,8 @@ final readonly class McpServerDefinitionDTO
         public int $startupTimeoutMs = 30000,
 
         public McpServerAvailabilityEnum $availability = McpServerAvailabilityEnum::All,
+        #[Assert\Choice(choices: ['direct', 'codemode'])]
+        public string $discovery = 'direct',
 
         #[SerializedName('excludeTools')]
         #[Assert\All([

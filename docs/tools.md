@@ -113,6 +113,14 @@ Tool invocation failures, including MCP-reported errors, transport failures,
 cancellation, and schema mismatches, are catchable as `RuntimeException` inside
 the script. An invalid structured result never falls back to text.
 
+For MCP discovery inside scripts:
+
+- `searchTools(string $query, ?string $server = null, int $limit = 20)` returns `matches` (name, server, description) and `truncated`. It searches all MCP tools permitted in the current run, including directly declared tools.
+- `describeTool(string $name)` takes the exact runtime name from a match and returns its name, server, description, `inputSchema`, and `outputSchema` (or `null` if absent).
+- `describeServer(string $server, int $limit = 20)` takes the configured server alias and returns its description, permitted `toolCount`, bounded `tools` summaries, and `truncated`.
+
+Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. To invoke a discovered tool, pass the returned runtime name to `tool()`.
+
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
 Even `return tool('view_image', ...)` returns metadata without attaching the image;

@@ -8,6 +8,8 @@ use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
 use Ineersa\AgentCore\Contract\Hook\LlmStreamObserverInterface;
+use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
@@ -36,6 +38,7 @@ use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\ProviderErrorMapper;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\ResultConverter;
 use Symfony\AI\Platform\Exception\ServerException;
+use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\PlatformInterface as SymfonyPlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
@@ -47,6 +50,8 @@ use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\ResultConverterInterface;
 use Symfony\AI\Platform\TokenUsage\TokenUsageExtractorInterface;
+use Symfony\AI\Platform\Tool\ExecutionReference;
+use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -59,6 +64,33 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  */
 final class LlmPlatformAdapterTest extends TestCase
 {
+    public function testProviderReceivesContextAndOnlyVisibleDeclarations(): void
+    {
+        $resolver = $this->createStub(ToolSetResolverInterface::class);
+        $resolver->method('resolve')->willReturn(new ActiveToolSet(
+            toolNames: ['code_mode'],
+            allowListNames: ['code_mode', 'hidden_mcp_tool'],
+            modelContext: "## MCP tool discovery\nFixture server summary",
+        ));
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('getTools')->willReturn([
+            new Tool(new ExecutionReference('code_mode_handler'), 'code_mode', 'Execute PHP', ['type' => 'object']),
+            new Tool(new ExecutionReference('hidden_handler'), 'hidden_mcp_tool', 'Hidden schema', ['type' => 'object']),
+        ]);
+        $platform = $this->createMock(SymfonyPlatformInterface::class);
+        $platform->expects($this->once())->method('invoke')->willReturnCallback(static function (string|Model $model, MessageBag $input, array $options): DeferredResult {
+            self::assertStringContainsString('Fixture server summary', (string) $input->getSystemMessage()?->getContent());
+            self::assertStringNotContainsString('hidden_mcp_tool', (string) $input->getSystemMessage()?->getContent());
+            self::assertSame(['code_mode'], array_map(static fn (Tool $tool): string => $tool->getName(), $options['tools']));
+
+            return self::deferredStream(static function (): \Generator {
+                yield new TextDelta('Done');
+            });
+        });
+        $adapter = $this->createAdapter($platform, processor: new DynamicToolDescriptionProcessor($toolbox, $resolver));
+        $adapter->invoke(new ModelInvocationRequest(model: 'gpt-test', input: new ModelInvocationInput(toolsRef: 'registered')));
+    }
+
     #[DataProvider('providerErrorPaths')]
     public function testUnmappedProviderMetadataReachesLogsRetriesAndWorkerFailure(bool $stream): void
     {
@@ -542,11 +574,11 @@ final class LlmPlatformAdapterTest extends TestCase
         $this->assertStringNotContainsString($secret, $encoded, 'Sensitive exception/header/body text must never reach diagnostic logs.');
     }
 
-    private function createAdapter(SymfonyPlatformInterface $platform, int $maxRetries = 0, ?LoggerInterface $logger = null): LlmPlatformAdapter
+    private function createAdapter(SymfonyPlatformInterface $platform, int $maxRetries = 0, ?LoggerInterface $logger = null, ?DynamicToolDescriptionProcessor $processor = null): LlmPlatformAdapter
     {
         return new LlmPlatformAdapter(
             statusReader: new NullRunOperationalStatusReader(),
-            toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
+            toolDescriptionProcessor: $processor ?? new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
             platform: $platform,
             transformContextHooks: [],
             convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),

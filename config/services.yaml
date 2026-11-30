@@ -977,8 +977,12 @@ services:
   Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface:
     alias: Ineersa\CodingAgent\Repository\RunRelationshipReader
 
+  Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver:
+    arguments:
+      $inner: '@Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver'
+
   Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface:
-    alias: Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver
+    alias: Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver
 
   # RegistryBackedToolbox — reads ToolRegistry definitions and exposes them through
   # the Symfony AI ToolboxInterface so the existing Execution pipeline can invoke

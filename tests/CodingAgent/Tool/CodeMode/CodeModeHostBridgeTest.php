@@ -192,7 +192,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $shutdownReady = $this->tmpDir.'/shutdown-ready';
             $shutdownRelease = $this->tmpDir.'/shutdown-release';
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
-            $script = 'try { $mcp = tool("fixture_echo", ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
+            $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
+                .' if ($definition["inputSchema"]["required"] !== ["text"] || $definition["outputSchema"] !== ["type" => "object"] || $server["toolCount"] !== 1) { throw new LogicException("Incorrect MCP metadata"); }'
+                .' try { $mcp = tool($definition["name"], ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
                 .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
                 .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
                 .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
@@ -247,7 +249,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [, $mcpRequest, $invalidRequest, , , $outerRequest] = $consume(6);
+            [, $search, $describe, $server, $mcpRequest, $invalidRequest, , , $outerRequest] = $consume(9);
+            $this->assertSame('search_tools', $search->operation);
+            $this->assertSame('describe_tool', $describe->operation);
+            $this->assertSame('describe_server', $server->operation);
             $this->assertSame('fixture_echo', $mcpRequest->name);
             $this->assertSame(['text' => 'cold worker fixture'], $mcpRequest->arguments);
             $this->assertSame('read', $invalidRequest->name);

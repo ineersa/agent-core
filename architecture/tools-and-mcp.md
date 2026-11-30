@@ -148,3 +148,10 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [MCP manager](../src/CodingAgent/Mcp/Client/McpConnectionManager.php),
 [MCP shutdown](../src/CodingAgent/Mcp/Messenger/McpWorkerShutdownSubscriber.php),
 [Messenger routes](../config/packages/messenger.yaml).
+
+Code-mode discovery projects provider-visible names only after main/child permission
+resolution. The resolver carries a scoped context section to provider request preparation;
+it does not modify persisted conversation history. Broker discovery requests use the
+invocation's own final allowlist and the same catalog snapshot used for registration,
+intersected with successfully registered MCP names. Catalog refresh never activates
+model declarations or changes the nested tool execution path.

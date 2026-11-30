@@ -16,12 +16,15 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 #[AsMessageHandler(fromTransport: 'code_mode_requests')]
@@ -38,6 +41,7 @@ final readonly class CodeModeCallRequestHandler
         private ToolSetResolverInterface $toolSets,
         #[Autowire(service: 'agent.command.bus')] private MessageBusInterface $commands,
         private CodeModeReplyTransportFactory $replies,
+        private McpDiscoveryService $discovery,
     ) {
     }
 
@@ -123,6 +127,13 @@ final readonly class CodeModeCallRequestHandler
 
                     return ['ok' => true, 'result' => ['status' => 'submitted', 'notice_id' => $identity]];
                 }
+                if ('tool' !== $request->operation) {
+                    $arguments = $this->discoveryArguments($request);
+                    $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
+                    $value = $this->discovery->inspect($active, $runId, $request->operation, $arguments);
+
+                    return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'MCP discovery result')];
+                }
                 if (CodeModeTool::NAME === $request->name || CodeModeUnsupportedTools::contains($request->name)) {
                     return ['ok' => false, 'error' => CodeModeUnsupportedTools::rejectionMessage($request->name)];
                 }
@@ -145,5 +156,27 @@ final readonly class CodeModeCallRequestHandler
             }
         };
         $respond($execute());
+    }
+
+    /** @return array{query?: string, name?: string, server?: ?string, limit?: int} */
+    private function discoveryArguments(CodeModeCallRequestDTO $request): array
+    {
+        $selector = [new Assert\Sequentially([new Assert\Type('string'), new Assert\NotBlank(normalizer: 'trim')])];
+        $limit = new Assert\Optional([new Assert\NotNull(), new Assert\Type('integer'), new Assert\Range(min: 1, max: 100)]);
+        $fields = match ($request->operation) {
+            'search_tools' => ['query' => $selector, 'server' => new Assert\Optional(new Assert\Type('string')), 'limit' => $limit],
+            'describe_tool' => ['name' => $selector],
+            'describe_server' => ['server' => $selector, 'limit' => $limit],
+            default => throw new \LogicException('Expected a validated MCP discovery operation.'),
+        };
+        $errors = $this->validator->validate($request->arguments, new Assert\Collection(fields: $fields));
+        if (0 !== $errors->count()) {
+            throw new ValidationFailedException($request->arguments, $errors);
+        }
+
+        /** @var array{query?: string, name?: string, server?: ?string, limit?: int} $arguments */
+        $arguments = $request->arguments;
+
+        return $arguments;
     }
 }

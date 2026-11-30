@@ -132,6 +132,7 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
 
         $input = new Input($resolvedModel->model, $messageBag, $providerOptions);
         $this->toolDescriptionProcessor->processInput($input, $request->input);
+        $messageBag = $input->getMessageBag();
 
         // Build a privacy-safe request summary for error diagnostics.
         // This is included in the error array when the request fails.
@@ -162,7 +163,7 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
             try {
                 $deferredResult = $platform->invoke(
                     $input->getModel(),
-                    $input->getMessageBag(),
+                    $messageBag,
                     array_replace($inputOptions, ['stream' => true]),
                 );
             } catch (\Throwable $exception) {

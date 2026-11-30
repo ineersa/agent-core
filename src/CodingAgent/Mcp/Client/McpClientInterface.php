@@ -37,6 +37,8 @@ interface McpClientInterface
     /**
      * Whether the client still has a usable initialized connection.
      */
+    public function serverDescription(): ?string;
+
     public function isConnected(): bool;
 
     /**

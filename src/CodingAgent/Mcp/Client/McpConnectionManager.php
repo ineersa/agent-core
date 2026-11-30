@@ -93,6 +93,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                     'status' => 'connected',
                     'transport' => $transport,
                     'tools' => $tools,
+                    'description' => $client->serverDescription(),
                 ];
 
                 $this->logger->info('MCP server connected and tools discovered', [

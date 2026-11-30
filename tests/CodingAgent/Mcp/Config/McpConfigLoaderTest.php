@@ -63,7 +63,8 @@ class McpConfigLoaderTest extends TestCase
   "mcpServers": {
     "global": {
       "url": "https://example.test/mcp",
-      "availability": "specific"
+      "availability": "specific",
+      "discovery": "codemode"
     },
     "plain": {
       "url": "https://example.test/other"
@@ -78,6 +79,8 @@ JSON;
 
         $this->assertSame(McpServerAvailabilityEnum::Specific, $config->servers['global']->availability);
         $this->assertSame(McpServerAvailabilityEnum::All, $config->servers['plain']->availability);
+        $this->assertSame('codemode', $config->servers['global']->discovery);
+        $this->assertSame('direct', $config->servers['plain']->discovery);
     }
 
     // ─── Empty / missing config ───
@@ -602,6 +605,7 @@ JSON;
         yield 'timeoutMs non-int' => [['command' => 'cmd', 'timeoutMs' => '30'], 'timeoutMs'];
         yield 'startupTimeoutMs zero' => [['command' => 'cmd', 'startupTimeoutMs' => 0], 'startupTimeoutMs'];
         yield 'startupTimeoutMs negative' => [['command' => 'cmd', 'startupTimeoutMs' => -1], 'startupTimeoutMs'];
+        yield 'discovery invalid' => [['command' => 'cmd', 'discovery' => 'sometimes'], 'discovery'];
         yield 'availability invalid' => [['command' => 'cmd', 'availability' => 'sometimes'], 'availability'];
         yield 'availability non-string' => [['command' => 'cmd', 'availability' => 1], 'availability'];
 

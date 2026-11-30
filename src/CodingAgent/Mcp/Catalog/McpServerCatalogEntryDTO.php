@@ -25,13 +25,14 @@ final readonly class McpServerCatalogEntryDTO
         public McpServerCatalogStatusEnum $status,
         public ?string $errorMessage = null,
         public array $tools = [],
+        public ?string $description = null,
     ) {
     }
 
     /**
      * Serialize to the catalog JSON shape.
      *
-     * @return array{serverName: string, transport: string, status: string, errorMessage: string|null, tools: list<array>}
+     * @return array{serverName: string, transport: string, status: string, errorMessage: string|null, tools: list<array>, description: string|null}
      */
     public function toArray(): array
     {
@@ -40,6 +41,7 @@ final readonly class McpServerCatalogEntryDTO
             'transport' => $this->transport,
             'status' => $this->status->value,
             'errorMessage' => $this->errorMessage,
+            'description' => $this->description,
             'tools' => array_map(static fn (McpToolDefinitionDTO $t) => $t->toArray(), $this->tools),
         ];
     }
@@ -71,6 +73,7 @@ final readonly class McpServerCatalogEntryDTO
                 ? $data['errorMessage']
                 : null,
             tools: $tools,
+            description: \is_string($data['description'] ?? null) ? $data['description'] : null,
         );
     }
 }

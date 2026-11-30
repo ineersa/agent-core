@@ -28,8 +28,8 @@ final class McpToolCatalogBuilder
      * Applies tool name mapping (server_tool), include/exclude filters,
      * and cross-catalog duplicate detection.
      *
-     * @param array<string, array{status: 'connected'|'failed', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
-     * @param int                                                                                                              $generation       Monotonic catalog generation (defaults to 1 for initialize)
+     * @param array<string, array{status: 'connected'|'failed', transport: string, tools: list<array>, errorMessage?: string, description?: string|null}> $discoveryResults
+     * @param int                                                                                                                                         $generation       Monotonic catalog generation (defaults to 1 for initialize)
      */
     public function build(
         McpConfigDTO $config,
@@ -55,6 +55,7 @@ final class McpToolCatalogBuilder
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::CONNECTED,
                     tools: $tools,
+                    description: $result['description'] ?? null,
                 );
             } else {
                 // Failed server — record with no tools and diagnostic-safe error

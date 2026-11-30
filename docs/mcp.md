@@ -148,3 +148,11 @@ Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerSh
 
 Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards their arguments without the built-in DTO validation path.
 
+
+### Discover MCP tools in code mode
+
+In a server entry in `.hatfield/mcp.json`, set `"discovery": "codemode"` to omit that server's individual tool declarations when the invoking agent can use `code_mode`. The default is `"direct"`. If code mode is disabled or outside the agent's tool scope, the server's permitted tools are declared directly. This setting does not grant or revoke tool permissions.
+
+The model receives a server summary, not the tool schemas. For fully permitted servers the summary uses the server's MCP description when present. Otherwise it lists up to ten permitted tool names. Partially permitted servers always use the scoped list.
+
+Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code_mode).
