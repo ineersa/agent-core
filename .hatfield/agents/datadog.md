@@ -1,15 +1,15 @@
 ---
 name: datadog
-description: Investigate Datadog logs and observability evidence with read-only-first safety
-model: openai-codex/gpt-5.6-luna
+description: 'Investigate Datadog logs and observability evidence with read-only-first safety'
+model: openai-codex/gpt-6-luna
 thinking: high
 tools:
-  - read
-  - bash
-  - view_image
-  - mcp:datadog_*
+    - read
+    - bash
+    - view_image
+    - 'mcp:datadog_*'
 skills:
-  - datadog
+    - datadog
 inheritProjectContext: true
 systemPromptMode: append
 ---
