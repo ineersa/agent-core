@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSummaryDTO;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 
 final readonly class McpDiscoveryService
 {
@@ -15,117 +19,70 @@ final readonly class McpDiscoveryService
     {
     }
 
-    public function project(ActiveToolSet $active, string $runId): ActiveToolSet
+    public function searchTools(ActiveToolSet $active, string $runId, string $query, ?string $server = null, int $limit = 20): McpToolSearchResultDTO
     {
-        if (!\in_array(CodeModeTool::NAME, $active->toolNames, true) || !\in_array(CodeModeTool::NAME, $active->allowListNames, true)) {
-            return $active;
+        $servers = $this->availableServers($active, $runId);
+        if (null !== $server) {
+            $servers = [$server => $this->requireServer($servers, $server)];
+        }
+        $query = mb_strtolower(trim($query));
+        $tools = [];
+        foreach ($servers as $entry) {
+            array_push($tools, ...$entry->tools);
+        }
+        foreach ($tools as $tool) {
+            if ($query === mb_strtolower($tool->hatfieldName) || $query === mb_strtolower($tool->mcpName)) {
+                return new McpToolSearchResultDTO([self::summarize($tool)], false);
+            }
         }
 
-        $servers = $this->servers($active, $runId);
-        $hidden = [];
-        $descriptions = [];
-        foreach ($servers as $server => $entry) {
-            if ('codemode' !== $entry['discovery']) {
-                continue;
+        $terms = preg_split('/\s+/u', $query, -1, \PREG_SPLIT_NO_EMPTY);
+        $terms = false === $terms ? [] : $terms;
+        $scores = [];
+        foreach ($tools as $index => $tool) {
+            $score = $this->score($tool, $terms);
+            if ($score > 0) {
+                $scores[$index] = $score;
             }
-            foreach ($entry['tools'] as $tool) {
-                $hidden[$tool->hatfieldName] = true;
-            }
-            $descriptions[] = $server.': '.$entry['description'];
         }
-        if ([] === $hidden) {
-            return $active;
+        // Stable sorting retains catalog order for equal scores.
+        arsort($scores, \SORT_NUMERIC);
+        $matches = [];
+        foreach (\array_slice(array_keys($scores), 0, $limit) as $index) {
+            $matches[] = self::summarize($tools[$index]);
         }
 
-        return new ActiveToolSet(
-            toolNames: array_values(array_diff($active->toolNames, array_keys($hidden))),
-            allowListNames: $active->allowListNames,
-            executionModes: $active->executionModes,
-            timeoutSeconds: $active->timeoutSeconds,
-            modelContext: "## MCP tool discovery\nSome MCP tools are not declared directly. In code_mode, call the PHP functions searchTools(query, server, 3), describeTool(name), and describeServer(server, limit) directly, not through tool(). Return short candidate excerpts, then inspect the selected exact tool schema before invoking it with tool(name, arguments).\n\n".implode("\n", $descriptions),
+        return new McpToolSearchResultDTO($matches, \count($scores) > $limit);
+    }
+
+    public function describeTool(ActiveToolSet $active, string $runId, string $name): McpToolDescriptionDTO
+    {
+        foreach ($this->availableServers($active, $runId) as $server) {
+            foreach ($server->tools as $tool) {
+                if ($tool->hatfieldName === $name) {
+                    return new McpToolDescriptionDTO($tool->hatfieldName, $tool->serverName, $tool->description, $tool->inputSchema, $tool->outputSchema);
+                }
+            }
+        }
+
+        throw new McpDiscoveryNotAvailableException('MCP tool not available.');
+    }
+
+    public function describeServer(ActiveToolSet $active, string $runId, string $server, int $limit = 20): McpServerDescriptionDTO
+    {
+        $entry = $this->requireServer($this->availableServers($active, $runId), $server);
+
+        return new McpServerDescriptionDTO(
+            $server,
+            $entry->description ?? '',
+            \count($entry->tools),
+            array_map(self::summarize(...), \array_slice($entry->tools, 0, $limit)),
+            \count($entry->tools) > $limit,
         );
     }
 
-    /**
-     * @param array{query?: string, name?: string, server?: ?string, limit?: int} $arguments
-     *
-     * @return array<string, mixed>
-     */
-    public function inspect(ActiveToolSet $active, string $runId, string $operation, array $arguments): array
-    {
-        $value = $arguments['query'] ?? $arguments['name'] ?? $arguments['server'] ?? '';
-        $limit = $arguments['limit'] ?? 20;
-        $server = $arguments['server'] ?? null;
-
-        $servers = $this->servers($active, $runId);
-        $server = 'describe_server' === $operation ? $value : $server;
-        if (null !== $server && !isset($servers[$server])) {
-            throw new McpDiscoveryNotAvailableException('MCP server not available.');
-        }
-        if ('describe_server' === $operation) {
-            $entry = $servers[$value];
-
-            return [
-                'server' => $value,
-                'description' => $entry['description'],
-                'toolCount' => \count($entry['tools']),
-                'tools' => array_map(self::summarize(...), \array_slice($entry['tools'], 0, $limit)),
-                'truncated' => \count($entry['tools']) > $limit,
-            ];
-        }
-        $tools = [];
-        foreach ($servers as $name => $entry) {
-            if (null === $server || $server === (string) $name) {
-                array_push($tools, ...$entry['tools']);
-            }
-        }
-        if ('describe_tool' === $operation) {
-            foreach ($tools as $tool) {
-                if ($tool->hatfieldName === $value) {
-                    return self::summarize($tool) + ['inputSchema' => $tool->inputSchema, 'outputSchema' => $tool->outputSchema];
-                }
-            }
-
-            throw new McpDiscoveryNotAvailableException('MCP tool not available.');
-        }
-
-        $query = mb_strtolower(trim($value));
-        foreach ($tools as $tool) {
-            if ($query === mb_strtolower($tool->hatfieldName) || $query === mb_strtolower($tool->mcpName)) {
-                return ['matches' => [self::summarize($tool)], 'truncated' => false];
-            }
-        }
-        $terms = preg_split('/\\s+/u', $query, -1, \PREG_SPLIT_NO_EMPTY);
-        $terms = false === $terms ? [] : $terms;
-        $scored = [];
-        foreach ($tools as $tool) {
-            $parts = array_filter(explode('_', mb_strtolower($tool->mcpName)), static fn (string $part): bool => '' !== $part);
-            $runtimeName = mb_strtolower($tool->hatfieldName);
-            $score = 0;
-            foreach ($terms as $term) {
-                $score += match (true) {
-                    \in_array($term, $parts, true) => 10,
-                    array_any($parts, static fn (string $part): bool => str_contains($part, $term)) => 5,
-                    str_contains($runtimeName, $term) => 3,
-                    1 === preg_match('/\\b'.preg_quote($term, '/').'\\b/iu', $tool->description) => 4,
-                    default => 0,
-                };
-            }
-            if ($score > 0) {
-                $scored[] = ['score' => $score, 'tool' => $tool];
-            }
-        }
-        // PHP's stable sort preserves catalog order for ties.
-        usort($scored, static fn (array $a, array $b): int => $b['score'] <=> $a['score']);
-
-        return [
-            'matches' => array_map(static fn (array $match): array => self::summarize($match['tool']), \array_slice($scored, 0, $limit)),
-            'truncated' => \count($scored) > $limit,
-        ];
-    }
-
-    /** @return array<string, array{description: string, discovery: string, tools: list<McpToolDefinitionDTO>}> */
-    private function servers(ActiveToolSet $active, string $runId): array
+    /** @return array<string, McpServerCatalogEntryDTO> */
+    public function availableServers(ActiveToolSet $active, string $runId): array
     {
         [$catalog, $owned] = $this->registrar->registeredCatalog($runId);
         $permitted = array_intersect_key($owned, array_fill_keys($active->allowListNames, true));
@@ -140,15 +97,46 @@ final readonly class McpDiscoveryService
                 $names = array_map(static fn (McpToolDefinitionDTO $tool): string => $tool->hatfieldName, \array_slice($tools, 0, 10));
                 $description = 'Server '.$entry->serverName.' provides tools like: '.implode(', ', $names);
             }
-            $servers[$entry->serverName] = ['description' => $description, 'discovery' => $entry->discovery, 'tools' => $tools];
+            $servers[$entry->serverName] = new McpServerCatalogEntryDTO(
+                serverName: $entry->serverName,
+                transport: $entry->transport,
+                status: $entry->status,
+                tools: $tools,
+                description: $description,
+                discovery: $entry->discovery,
+            );
         }
 
         return $servers;
     }
 
-    /** @return array{name: string, server: string, description: string} */
-    private static function summarize(McpToolDefinitionDTO $tool): array
+    /** @param array<string, McpServerCatalogEntryDTO> $servers */
+    private function requireServer(array $servers, string $name): McpServerCatalogEntryDTO
     {
-        return ['name' => $tool->hatfieldName, 'server' => $tool->serverName, 'description' => $tool->description];
+        return $servers[$name] ?? throw new McpDiscoveryNotAvailableException('MCP server not available.');
+    }
+
+    /** @param list<string> $terms */
+    private function score(McpToolDefinitionDTO $tool, array $terms): int
+    {
+        $parts = array_filter(explode('_', mb_strtolower($tool->mcpName)), static fn (string $part): bool => '' !== $part);
+        $runtimeName = mb_strtolower($tool->hatfieldName);
+        $score = 0;
+        foreach ($terms as $term) {
+            $score += match (true) {
+                \in_array($term, $parts, true) => 10,
+                array_any($parts, static fn (string $part): bool => str_contains($part, $term)) => 5,
+                str_contains($runtimeName, $term) => 3,
+                1 === preg_match('/\b'.preg_quote($term, '/').'\b/iu', $tool->description) => 4,
+                default => 0,
+            };
+        }
+
+        return $score;
+    }
+
+    private static function summarize(McpToolDefinitionDTO $tool): McpToolSummaryDTO
+    {
+        return new McpToolSummaryDTO($tool->hatfieldName, $tool->serverName, $tool->description);
     }
 }

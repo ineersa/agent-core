@@ -150,9 +150,27 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [Messenger routes](../config/packages/messenger.yaml).
 
 Code-mode discovery projects provider-visible names only after main/child permission
-resolution. The resolver carries a scoped context section to provider request preparation;
-it does not modify persisted conversation history. Broker discovery requests use the
-invocation's own final allowlist and the same catalog snapshot used for registration,
+resolution. `McpDiscoveryToolSetResolver` only selects declarations; `ActiveToolSet`
+carries no prompt text. `McpDiscoveryService` exposes typed search, tool-description
+and server-description methods over one permission-scoped catalog view. The existing
+code-mode broker validates wire arguments, dispatches those methods and normalizes
+their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
+store and restored by the PHP bootstrap, preserving nested object/list distinctions.
+
+`McpRunContextContributor` supplies scoped server summaries at the owner's safe
+pre-LLM boundary. `RunContextAppender` appends them using the existing canonical
+append-message event contract in the same transition as the next step. These are
+generated context, not mailbox submissions; they have no command receipt. They
+cannot trigger a turn independently. Initial summaries arrive when an opted-in
+catalog is available; subsequent changes or withdrawal append a replacement summary
+at the next boundary. The contributor compares the latest retained summary, so an
+unchanged catalog adds no message and recovery requires no separate cache. After
+compaction drops that context, the current summary is supplied again.
+
+The stable system message and earlier conversation messages are never rewritten by
+discovery. Appending changed context preserves their prefix; this is not a guarantee
+of provider cache hits (tool declarations and provider shaping also affect caching).
+Broker discovery requests use the invocation's final allowlist and catalog snapshot,
 intersected with successfully registered MCP names. Catalog refresh never activates
 model declarations or changes the nested tool execution path.
 

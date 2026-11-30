@@ -48,7 +48,7 @@ final class McpDiscoveryToolSetResolverTest extends IsolatedKernelTestCase
         $this->assertSame($allowed->allowListNames, $projected->allowListNames);
         $this->assertSame($allowed->executionModes, $projected->executionModes);
         $this->assertSame($allowed->timeoutSeconds, $projected->timeoutSeconds);
-        $this->assertStringNotContainsString('fixture_denied', $projected->modelContext ?? '');
+        $this->assertNotContains('fixture_denied', $projected->allowListNames);
         $this->assertSame($denied, $resolver->resolve('denied', 3, 'scoped'));
     }
 }

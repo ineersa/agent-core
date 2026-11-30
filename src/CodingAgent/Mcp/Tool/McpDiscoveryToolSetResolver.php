@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 
 final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInterface
 {
@@ -19,6 +20,29 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
         // Discovery is a presentation decision and must run after that authorization step.
         $active = $this->inner->resolve($toolsRef, $turnNo, $runId);
 
-        return null === $runId || '' === $runId ? $active : $this->discovery->project($active, $runId);
+        if (null === $runId || '' === $runId
+            || !\in_array(CodeModeTool::NAME, $active->toolNames, true)
+            || !\in_array(CodeModeTool::NAME, $active->allowListNames, true)) {
+            return $active;
+        }
+
+        $hidden = [];
+        foreach ($this->discovery->availableServers($active, $runId) as $server) {
+            if ('codemode' === $server->discovery) {
+                foreach ($server->tools as $tool) {
+                    $hidden[] = $tool->hatfieldName;
+                }
+            }
+        }
+        if ([] === $hidden) {
+            return $active;
+        }
+
+        return new ActiveToolSet(
+            toolNames: array_values(array_diff($active->toolNames, $hidden)),
+            allowListNames: $active->allowListNames,
+            executionModes: $active->executionModes,
+            timeoutSeconds: $active->timeoutSeconds,
+        );
     }
 }

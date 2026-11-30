@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
 use Ineersa\AgentCore\Contract\Hook\LlmStreamObserverInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
@@ -64,13 +65,12 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  */
 final class LlmPlatformAdapterTest extends TestCase
 {
-    public function testProviderReceivesContextAndOnlyVisibleDeclarations(): void
+    public function testToolProjectionPreservesSystemPrefixAndContextHistory(): void
     {
         $resolver = $this->createStub(ToolSetResolverInterface::class);
         $resolver->method('resolve')->willReturn(new ActiveToolSet(
             toolNames: ['code_mode'],
             allowListNames: ['code_mode', 'hidden_mcp_tool'],
-            modelContext: "## MCP tool discovery\nFixture server summary",
         ));
         $toolbox = $this->createStub(ToolboxInterface::class);
         $toolbox->method('getTools')->willReturn([
@@ -79,8 +79,8 @@ final class LlmPlatformAdapterTest extends TestCase
         ]);
         $platform = $this->createMock(SymfonyPlatformInterface::class);
         $platform->expects($this->once())->method('invoke')->willReturnCallback(static function (string|Model $model, MessageBag $input, array $options): DeferredResult {
-            self::assertStringContainsString('Fixture server summary', (string) $input->getSystemMessage()?->getContent());
-            self::assertStringNotContainsString('hidden_mcp_tool', (string) $input->getSystemMessage()?->getContent());
+            self::assertSame('Stable system prefix', $input->getSystemMessage()?->getContent());
+            self::assertCount(3, $input->getMessages());
             self::assertSame(['code_mode'], array_map(static fn (Tool $tool): string => $tool->getName(), $options['tools']));
 
             return self::deferredStream(static function (): \Generator {
@@ -88,7 +88,11 @@ final class LlmPlatformAdapterTest extends TestCase
             });
         });
         $adapter = $this->createAdapter($platform, processor: new DynamicToolDescriptionProcessor($toolbox, $resolver));
-        $adapter->invoke(new ModelInvocationRequest(model: 'gpt-test', input: new ModelInvocationInput(toolsRef: 'registered')));
+        $adapter->invoke(new ModelInvocationRequest(model: 'gpt-test', input: new ModelInvocationInput(toolsRef: 'registered', messages: [
+            new AgentMessage('system', [['type' => 'text', 'text' => 'Stable system prefix']]),
+            new AgentMessage('user', [['type' => 'text', 'text' => 'Find something']]),
+            new AgentMessage('user-context', [['type' => 'text', 'text' => 'Fixture server summary']]),
+        ])));
     }
 
     #[DataProvider('providerErrorPaths')]

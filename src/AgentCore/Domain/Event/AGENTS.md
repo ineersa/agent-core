@@ -20,6 +20,8 @@ Ordering constraints are enforced at each event write/commit call site. Example:
 
 `ToolCallAcknowledged` resolves a caller wait without claiming physical execution ended. Its payload uses the existing tool-result codec.
 
+Generated context at an `AdvanceRun` boundary reuses `AgentCommandApplied` with `kind: append_message` and a `user-context` message. Unlike consumed mailbox commands it carries no `idempotency_key`: the surrounding advance/transition owns idempotency, and no mailbox receipt is finalized. Replay uses the same append-message reduction.
+
 ## Maintenance
 
 `ContextRefreshed` records generated instruction messages on session attach. Replay

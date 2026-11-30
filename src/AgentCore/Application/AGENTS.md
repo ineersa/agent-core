@@ -26,6 +26,8 @@ CodingAgent's `agent_steer` and `notify_parent` tools enter this communication p
 
 Code-mode caller acknowledgements use `tool_call_acknowledged`; ordinary terminal results still use `tool_execution_end`. Replay shares their caller-result reduction, not their physical execution meaning.
 
+At the safe pre-LLM boundary, `AdvanceRunHandler` uses `RunContextAppender` to collect tagged `RunContextContributorInterface` contributions. Contributors may supply only `user-context` messages and own unchanged-context suppression from retained history. Generated append-message events commit with the step, without a mailbox command key/receipt or external-input provenance. Advance redelivery cannot repeat them. They neither rewrite the system prefix nor independently authorize continuation; compaction sees the appended context before deciding its budget.
+
 ## Async workers (`agent.execution.bus`)
 
 | Message | Transport | Worker |

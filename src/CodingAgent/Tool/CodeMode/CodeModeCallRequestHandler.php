@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
@@ -23,6 +24,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -42,6 +45,7 @@ final readonly class CodeModeCallRequestHandler
         #[Autowire(service: 'agent.command.bus')] private MessageBusInterface $commands,
         private CodeModeReplyTransportFactory $replies,
         private McpDiscoveryService $discovery,
+        private NormalizerInterface $normalizer,
     ) {
     }
 
@@ -130,14 +134,20 @@ final readonly class CodeModeCallRequestHandler
                 if ('tool' !== $request->operation) {
                     $arguments = $this->discoveryArguments($request);
                     $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
-                    $value = $this->discovery->inspect($active, $runId, $request->operation, $arguments);
+                    $result = match ($request->operation) {
+                        'search_tools' => $this->discovery->searchTools($active, $runId, $arguments['query'], $arguments['server'] ?? null, $arguments['limit'] ?? 20),
+                        'describe_tool' => $this->discovery->describeTool($active, $runId, $arguments['name']),
+                        'describe_server' => $this->discovery->describeServer($active, $runId, $arguments['server'], $arguments['limit'] ?? 20),
+                        default => throw new \LogicException('Expected a validated MCP discovery operation.'),
+                    };
+                    // Schema objects must not be normalized to associative arrays by Serializer.
+                    $value = $this->normalizer->normalize($result, context: [AbstractNormalizer::IGNORED_ATTRIBUTES => ['outputSchema']]);
 
-                    if ('describe_tool' === $request->operation && \is_array($value['outputSchema'] ?? null)) {
+                    if ($result instanceof McpToolDescriptionDTO) {
                         // The generic payload store decodes JSON maps as arrays. Carry the schema
                         // as JSON inside this reply so even empty and numeric-key maps survive.
-                        $hasObjects = false;
-                        $schema = CodeModeValueCodec::inspectJsonData((object) $value['outputSchema'], 'MCP discovery result', $hasObjects);
-                        $value['outputSchema'] = json_encode($schema, \JSON_THROW_ON_ERROR);
+                        $value['outputSchema'] = null === $result->outputSchema ? null
+                            : CodeModeValueCodec::encodeJson((object) $result->outputSchema, 'MCP discovery result');
                     }
 
                     return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'MCP discovery result')];

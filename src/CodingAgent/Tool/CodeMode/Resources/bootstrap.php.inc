@@ -255,13 +255,7 @@ try {
         return include $scriptPath;
     })();
 
-    $hasObjects = false;
-    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::inspectJsonData($result, 'Code-mode script return value', $hasObjects);
-    if ($hasObjects) {
-        // The model sees JSON for complex returns; render before the terminal
-        // payload store can collapse object/list distinctions.
-        $result = json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-    }
+    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::scriptResult($result);
     $frame = ['ok' => true, 'result' => $result];
 } catch (Throwable $exception) {
     $message = $exception->getMessage();

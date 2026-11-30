@@ -24,11 +24,11 @@ final class CodeModeValueCodecTest extends TestCase
     public function testOptInPreservesJsonObjectsAndKeepsDefaultClosed(): void
     {
         $value = [(object) ['0' => [new \stdClass(), []]]];
-        $hasObjects = false;
-        $this->assertSame('[{"0":[{},[]]}]', json_encode(CodeModeValueCodec::inspectJsonData($value, 'value', $hasObjects), \JSON_THROW_ON_ERROR));
-        $this->assertTrue($hasObjects);
-        $this->assertSame(['plain' => 42], CodeModeValueCodec::inspectJsonData(['plain' => 42], 'value', $hasObjects));
-        $this->assertFalse($hasObjects);
+        $this->assertSame('[{"0":[{},[]]}]', CodeModeValueCodec::encodeJson($value, 'value'));
+        $this->assertSame('[{"0":[{},[]]}]', CodeModeValueCodec::scriptResult($value));
+        foreach ([['plain' => 42], 'plain', 42, null, true, []] as $plain) {
+            $this->assertSame($plain, CodeModeValueCodec::scriptResult($plain));
+        }
         $this->expectExceptionMessage('value contains an unsupported IPC value.');
         CodeModeValueCodec::assertEncodable($value, 'value');
     }
@@ -49,9 +49,8 @@ final class CodeModeValueCodecTest extends TestCase
             [(object) ['good' => "bad\x80"], CodeModeValueCodec::MALFORMED_MESSAGE],
             [$hook, 'value contains an unsupported IPC value.'],
         ] as [$value, $expected]) {
-            $hasObjects = false;
             try {
-                CodeModeValueCodec::inspectJsonData($value, 'value', $hasObjects);
+                CodeModeValueCodec::encodeJson($value, 'value');
                 $this->fail('Unsafe value was accepted.');
             } catch (\RuntimeException $error) {
                 $this->assertSame($expected, $error->getMessage());

@@ -57,11 +57,15 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         $this->assertSame([], $active->allowListNames);
         $this->assertSame([], $active->toolNames);
         $discovery = new McpDiscoveryService($registrar);
-        $this->assertSame(['matches' => [], 'truncated' => false], $discovery->inspect($active, $run, 'search_tools', ['query' => 'search']));
+        $this->assertSame([], $discovery->searchTools($active, $run, 'search')->matches);
+        $this->assertFalse($discovery->searchTools($active, $run, 'search')->truncated);
         // The tool is registered in A, but neither lookup may reveal it to main.
-        foreach (['describe_tool' => ['name' => 'websearch_search'], 'describe_server' => ['server' => 'websearch']] as $operation => $arguments) {
+        foreach ([
+            static fn () => $discovery->describeTool($active, $run, 'websearch_search'),
+            static fn () => $discovery->describeServer($active, $run, 'websearch'),
+        ] as $describe) {
             try {
-                $discovery->inspect($active, $run, $operation, $arguments);
+                $describe();
                 $this->fail('Specific-only metadata must remain unavailable before refresh.');
             } catch (McpDiscoveryNotAvailableException $error) {
                 $this->assertStringContainsString('not available', $error->getMessage());
@@ -70,7 +74,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         $this->assertSame([], $resolver->resolve('registered', runId: $run)->allowListNames);
         $this->assertSame([], $registry->activeToolNames());
         $this->expectException(McpDiscoveryNotAvailableException::class);
-        $discovery->inspect($active, $run, 'describe_tool', ['name' => 'websearch_search']);
+        $discovery->describeTool($active, $run, 'websearch_search');
     }
 
     public function testRegistersMcpToolsBeforeDelegateResolve(): void
