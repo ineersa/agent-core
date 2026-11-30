@@ -6,13 +6,12 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 
 final readonly class McpDiscoveryService
 {
-    public function __construct(private McpToolRegistrar $registrar, private McpConfigLoader $configLoader)
+    public function __construct(private McpToolRegistrar $registrar)
     {
     }
 
@@ -25,17 +24,14 @@ final readonly class McpDiscoveryService
         $servers = $this->servers($active, $runId);
         $hidden = [];
         $descriptions = [];
-        if ([] !== $servers) {
-            $config = $this->configLoader->load();
-            foreach ($servers as $server => $entry) {
-                if ('codemode' !== ($config->servers[$server]->discovery ?? 'direct')) {
-                    continue;
-                }
-                foreach ($entry['tools'] as $tool) {
-                    $hidden[$tool->hatfieldName] = true;
-                }
-                $descriptions[] = $server.': '.$entry['description'];
+        foreach ($servers as $server => $entry) {
+            if ('codemode' !== $entry['discovery']) {
+                continue;
             }
+            foreach ($entry['tools'] as $tool) {
+                $hidden[$tool->hatfieldName] = true;
+            }
+            $descriptions[] = $server.': '.$entry['description'];
         }
         if ([] === $hidden) {
             return $active;
@@ -128,7 +124,7 @@ final readonly class McpDiscoveryService
         ];
     }
 
-    /** @return array<string, array{description: string, tools: list<McpToolDefinitionDTO>}> */
+    /** @return array<string, array{description: string, discovery: string, tools: list<McpToolDefinitionDTO>}> */
     private function servers(ActiveToolSet $active, string $runId): array
     {
         [$catalog, $owned] = $this->registrar->registeredCatalog($runId);
@@ -144,7 +140,7 @@ final readonly class McpDiscoveryService
                 $names = array_map(static fn (McpToolDefinitionDTO $tool): string => $tool->hatfieldName, \array_slice($tools, 0, 10));
                 $description = 'Server '.$entry->serverName.' provides tools like: '.implode(', ', $names);
             }
-            $servers[$entry->serverName] = ['description' => $description, 'tools' => $tools];
+            $servers[$entry->serverName] = ['description' => $description, 'discovery' => $entry->discovery, 'tools' => $tools];
         }
 
         return $servers;

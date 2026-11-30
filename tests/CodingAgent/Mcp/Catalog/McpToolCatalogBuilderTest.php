@@ -31,7 +31,7 @@ final class McpToolCatalogBuilderTest extends TestCase
     {
         $config = new McpConfigDTO([
             'first' => new McpServerDefinitionDTO(name: 'first'),
-            'my server!' => new McpServerDefinitionDTO(name: 'my server!'),
+            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: 'codemode'),
             'broken' => new McpServerDefinitionDTO(name: 'broken'),
         ]);
 
@@ -44,7 +44,7 @@ final class McpToolCatalogBuilderTest extends TestCase
             ]),
             'my server!' => self::connected('http', [
                 ['name' => 'read', 'description' => 'B', 'inputSchema' => []],
-            ]),
+            ]) + ['description' => 'Reads fixture data'],
             'broken' => [
                 'status' => 'failed',
                 'transport' => 'http',
@@ -73,12 +73,17 @@ final class McpToolCatalogBuilderTest extends TestCase
         ], $array['servers']['first']['tools']);
         $this->assertSame('my_server_read', $array['servers']['my server!']['tools'][0]['hatfieldName']);
 
+        $this->assertSame('Reads fixture data', $array['servers']['my server!']['description']);
+        $this->assertSame('codemode', $array['servers']['my server!']['discovery']);
+
         // Failed server entry with diagnostic-safe error.
         $this->assertSame([
             'serverName' => 'broken',
             'transport' => 'http',
             'status' => 'failed',
             'errorMessage' => 'Connection refused',
+            'description' => null,
+            'discovery' => 'direct',
             'tools' => [],
         ], $array['servers']['broken']);
     }
@@ -94,17 +99,19 @@ final class McpToolCatalogBuilderTest extends TestCase
             'a.b' => self::connected('stdio', [
                 ['name' => 'secret', 'description' => '', 'inputSchema' => []],
                 ['name' => 'tool', 'description' => 'From a.b', 'inputSchema' => []],
-            ]),
+            ]) + ['description' => 'Advertises secret'],
             // "a.b" and "a_b" both sanitize to "a_b" — second tool collides.
             'a_b' => self::connected('stdio', [
                 ['name' => 'tool', 'description' => 'From a_b', 'inputSchema' => []],
-            ]),
+            ]) + ['description' => 'Advertises colliding tool'],
         ]);
 
         $this->assertSame(
             ['a_b_tool'],
             array_map(static fn ($t): string => $t->hatfieldName, $catalog->servers['a.b']->tools),
         );
+        $this->assertNull($catalog->servers['a.b']->description);
+        $this->assertNull($catalog->servers['a_b']->description);
         $this->assertCount(0, $catalog->servers['a_b']->tools, 'Duplicate mapped name must be skipped');
 
         $this->assertSame('tool.excluded', $this->logger->records[0]['context']['mcp_event']);

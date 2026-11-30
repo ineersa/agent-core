@@ -175,6 +175,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                         'type' => 'object', 'properties' => ['text' => ['type' => 'string']], 'required' => ['text'],
                     ], outputSchema: ['type' => 'object']),
                 ]),
+                'denied' => new McpServerCatalogEntryDTO('denied', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
+                    new McpToolDefinitionDTO('denied_echo', 'denied', 'echo', 'Private fixture', []),
+                ]),
             ]));
             $registry = $container->get(ToolRegistry::class);
             $this->assertNotContains('fixture_echo', $registry->activeToolNames());
@@ -194,6 +197,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
             $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
                 .' if ($definition["inputSchema"]["required"] !== ["text"] || $definition["outputSchema"] !== ["type" => "object"] || $server["toolCount"] !== 1) { throw new LogicException("Incorrect MCP metadata"); }'
+                .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
+                .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
+                .' if ($refuse("unknown_operation", []) !== "Invalid code-mode call request.") { throw new LogicException("Unknown discovery operation was not rejected"); }'
+                .' foreach ([["describe_tool","name","denied_echo","MCP tool not available."],["describe_server","server","denied","MCP server not available."]] as [$op,$key,$denied,$expected]) { if ($refuse($op,[$key=>$denied]) !== $expected || $refuse($op,[$key=>"missing"]) !== $expected) { throw new LogicException("Discovery disclosed permission state"); } }'
                 .' try { $mcp = tool($definition["name"], ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
                 .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
                 .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
@@ -249,7 +256,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [, $search, $describe, $server, $mcpRequest, $invalidRequest, , , $outerRequest] = $consume(9);
+            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest, 17 => $outerRequest] = $consume(18);
             $this->assertSame('search_tools', $search->operation);
             $this->assertSame('describe_tool', $describe->operation);
             $this->assertSame('describe_server', $server->operation);
@@ -627,6 +634,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             throw new \LogicException('Expected a disposable, empty MCP fixture destination.');
         }
         (new Filesystem())->dumpFile($directory.'/mcp.json', json_encode(['mcpServers' => [
+            'denied' => ['command' => \PHP_BINARY, 'availability' => 'specific'],
             'fixture' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../../Mcp/Fixtures/stdio-echo-server.php']],
         ]], \JSON_THROW_ON_ERROR));
     }

@@ -38,6 +38,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
       "timeoutMs": 30000,
       "startupTimeoutMs": 30000,
       "availability": "all",
+      "discovery": "direct",
       "excludeTools": []
     },
     "remote-http": {
@@ -64,6 +65,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
+| `discovery` | `direct` or `codemode` when code mode is permitted | `direct` |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the

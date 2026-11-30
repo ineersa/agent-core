@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E;
 
 use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
 
 final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
@@ -35,6 +36,15 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
             'env' => ['MCP_FIXTURE_REVERSE_AUDIT' => $audit],
             'discovery' => $mode,
         ]]], \JSON_THROW_ON_ERROR));
+        // Seed and initialize the same isolated session through the actual SDK
+        // discovery handler; process completion proves the catalog is published.
+        $seed = new Process([\PHP_BINARY, __DIR__.'/Support/BootstrapSessionSeed.php', $this->projectDir, 'mcp'], $this->tempDir,
+            array_merge($this->controllerSubprocessEnv(), ['APP_ENV' => 'test', 'APP_DEBUG' => '1', 'HATFIELD_CWD' => $this->tempDir, 'HOME' => $this->tempDir,
+                'HATFIELD_SESSION_ID' => false, 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite',
+            ]));
+        $seed->setTimeout(5);
+        $seed->mustRun();
+        $this->runId = json_decode(trim($seed->getOutput()), true, flags: \JSON_THROW_ON_ERROR)['run_id'];
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
         $this->writeCommand(['v' => 1, 'id' => 'mcp-start', 'type' => 'start_run', 'runId' => $this->runId,
@@ -81,8 +91,9 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
         $exactFixtureCall = \in_array('{"input":"paperclip","result":"pilcrepap"}', $fixtureCalls, true);
         $assistant = $this->indexByType($events)['assistant.message_completed'] ?? [];
         $final = trim((string) ($assistant[array_key_last($assistant)]['payload']['text'] ?? ''));
-        $success = $exactFixtureCall && [] !== $matchingPaths && str_contains($final, 'pilcrepap');
-        $report = ['mode' => $mode, 'size' => $size, 'success' => $success, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'provider_visible_tool_result_messages' => $toolMessages, 'metadata_helpers_in_submitted_scripts' => array_keys($helpers), 'requests' => $proof];
+        $completed = array_any($events, fn (array $event): bool => 'run.completed' === $event['type'] && $this->runId === $event['runId']);
+        $success = $completed && $exactFixtureCall && [] !== $matchingPaths && str_contains($final, 'pilcrepap');
+        $report = ['mode' => $mode, 'size' => $size, 'success' => $success, 'run_completed' => $completed, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'provider_visible_tool_result_messages' => $toolMessages, 'metadata_helpers_in_submitted_scripts' => array_keys($helpers), 'requests' => $proof];
         $capture = (string) getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
         file_put_contents($capture.'/mcp-'.$size.'-'.$mode.'.json', json_encode($report, \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
         $this->assertTrue($success, 'Expected the fixture to execute reverse(paperclip), return pilcrepap in a correlated tool result, and the final answer to report it.');
@@ -105,6 +116,11 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
     protected function tempDirPrefix(): string
     {
         return 'test-mcp-live';
+    }
+
+    protected function tempDirPermissions(): int
+    {
+        return 0o700;
     }
 
     protected function extraSettingsYaml(): string

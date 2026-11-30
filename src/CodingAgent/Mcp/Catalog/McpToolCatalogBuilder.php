@@ -55,7 +55,9 @@ final class McpToolCatalogBuilder
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::CONNECTED,
                     tools: $tools,
-                    description: $result['description'] ?? null,
+                    // An advertised description can mention tools omitted by catalog policy.
+                    description: \count($tools) === \count($result['tools']) ? ($result['description'] ?? null) : null,
+                    discovery: $config->servers[$serverName]->discovery ?? 'direct',
                 );
             } else {
                 // Failed server — record with no tools and diagnostic-safe error
@@ -64,6 +66,7 @@ final class McpToolCatalogBuilder
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::FAILED,
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
+                    discovery: $config->servers[$serverName]->discovery ?? 'direct',
                     tools: [],
                 );
             }

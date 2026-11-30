@@ -7,14 +7,16 @@ namespace Ineersa\CodingAgent\Tests\Mcp\Tool;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Symfony\Component\Filesystem\Filesystem;
 
 final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
 {
@@ -36,7 +38,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $store = $container->get(McpToolCatalogStoreInterface::class);
         $catalog = new McpToolCatalogDTO(runId: 'scope', servers: [
-            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools, description: 'Unscoped private metadata'),
+            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools, description: 'Unscoped private metadata', discovery: 'codemode'),
             'b' => new McpServerCatalogEntryDTO('b', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$direct]),
         ]);
         $store->write('scope', $catalog);
@@ -80,7 +82,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         }
         // A refresh must replace metadata even when registration identities match.
         $store->write('scope', new McpToolCatalogDTO(runId: 'scope', servers: [
-            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tools[0]], description: 'Refreshed protocol description'),
+            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tools[0]], description: 'Refreshed protocol description', discovery: 'codemode'),
         ]));
         $registrar->registerUsingCatalogFrom('scope', 'scope');
         $this->assertStringContainsString('Refreshed protocol description', $service->project($active, 'scope')->modelContext ?? '');
@@ -93,12 +95,22 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $this->assertSame($active, $service->project($active, 'other-run'));
     }
 
-    protected static function configureIsolatedProjectBeforeKernelBoot(string $projectDir): void
+    public function testCatalogExclusionsSuppressBroadDescriptionEvenWithFullRunScope(): void
     {
-        $directory = realpath($projectDir.'/.hatfield');
-        if ($directory !== $projectDir.'/.hatfield' || file_exists($directory.'/mcp.json') || is_link($directory.'/mcp.json')) {
-            throw new \LogicException('Expected a disposable, empty MCP fixture destination.');
-        }
-        (new Filesystem())->dumpFile($directory.'/mcp.json', '{"mcpServers":{"a":{"command":"unused","discovery":"codemode"},"b":{"command":"unused"}}}');
+        $container = self::getContainer();
+        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', excludeTools: ['secret'], discovery: 'codemode')]);
+        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'filtered', 'hash', ['fixture' => [
+            'status' => 'connected', 'transport' => 'stdio', 'description' => 'Provides secret capability',
+            'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'secret', 'inputSchema' => []]],
+        ]]);
+        $container->get(McpToolCatalogStoreInterface::class)->write('filtered', $catalog);
+        $container->get(McpToolRegistrar::class)->registerUsingCatalogFrom('filtered', 'filtered');
+        $active = new ActiveToolSet(['code_mode', 'fixture_public'], ['code_mode', 'fixture_public']);
+        $service = $container->get(McpDiscoveryService::class);
+        $projected = $service->project($active, 'filtered');
+        $this->assertStringContainsString('Server fixture provides tools like: fixture_public', $projected->modelContext ?? '');
+        $this->assertStringNotContainsString('secret', $projected->modelContext ?? '');
+        $description = $service->inspect($active, 'filtered', 'describe_server', ['server' => 'fixture']);
+        $this->assertStringNotContainsString('secret', json_encode($description, \JSON_THROW_ON_ERROR));
     }
 }
