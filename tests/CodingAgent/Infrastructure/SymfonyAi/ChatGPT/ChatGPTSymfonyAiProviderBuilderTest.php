@@ -182,7 +182,7 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
         $this->assertSame('fc_one', $items['function_call']['id']);
         $this->assertSame('call_one', $items['function_call']['call_id']);
         $this->assertSame('call_one', $items['function_call_output']['call_id']);
-        $this->assertSame('fixture contents', $items['function_call_output']['output']);
+        $this->assertSame('{"content":"fixture contents","isError":false,"details":{}}', $items['function_call_output']['output']);
     }
 
     public function testInterruptedUnfinishedToolStreamCannotDispatchOrPersistCompleteTool(): void
