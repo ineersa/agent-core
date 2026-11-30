@@ -22,6 +22,7 @@ enum MailErrorCodeEnum: string
     case UnknownWorker = 'unknown-worker';
     case NotYourWorker = 'not-your-worker';
     case NotWorking = 'not-working';
+    case Pinned = 'pinned';
     case LaunchFailed = 'launch-failed';
 
     public function description(): string
@@ -42,6 +43,7 @@ enum MailErrorCodeEnum: string
             self::UnknownWorker => 'You have no worker by that name. Run list_peers with show "all" to see your open and closed workers.',
             self::NotYourWorker => 'That peer is not one of your workers.',
             self::NotWorking => 'That worker is not working, so there is no turn to stop.',
+            self::Pinned => 'The user pinned that worker, so it stays open.',
             self::LaunchFailed => 'Hatfield 360 could not open the worker pane.',
         };
     }

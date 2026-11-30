@@ -63,6 +63,11 @@ never initiates manual Linux bootstrap.
 
 ## Agent mailbox
 
+The mailbox requires a Hatfield 360 build with the worker mail protocol from
+[PR #132](https://github.com/ineersa/hatfield-360/pull/132) at `de14356` or a
+later build containing those changes. The released pre-worker app is
+incompatible. Release the updated app before deploying this extension.
+
 When Hatfield 360 supplies `H360_MAIL_ENDPOINT` and the status launch
 credentials, the extension receives the launch's mail in the interactive
 process once a session is selected. A blank draft is not yet a session and
@@ -79,8 +84,9 @@ only run `!` shell commands. Pending mail lives in the process and is lost if
 Hatfield exits first.
 
 `list_peers` returns `peers` (open by default), with optional `show: closed`
-or `show: all` to see closed workers. Leads also get eligible workspace folders
-when the app supplies them. `message_peer` takes `to` (a peer name, or `lead`
+or `show: all` to see closed workers. An open worker's `lead` is the lead's
+peer name, or `null` if the lead is not open. Leads also get eligible workspace
+folders when the app supplies them. `message_peer` takes `to` (a peer name, or `lead`
 from a worker), `text`, and an optional `reply_to` message ID. It returns `to`,
 `message_id`, and `delivered` (false if the app queued the mail).
 
@@ -88,7 +94,8 @@ Hatfield 360 leads can `start_worker` with `provider` (`claude` or `hatfield`),
 `folder`, `prompt`, and optional `model` and `reasoning`. Use `resume_worker`
 with `name` and optional `prompt`, `model`, and `reasoning` to reopen a closed
 worker. `stop_worker` interrupts a turn without closing its pane; `close_worker`
-closes the pane and frees the slot. Both take `name`. Hatfield 360 enforces
+waits for confirmation that the pane closed and frees the slot. A worker the
+user pinned stays open. Both tools take `name`. Hatfield 360 enforces
 worker permissions and limits. Worker launches do not expose these four tools.
 The role check and tool calls use send-only connections and never replace the
 receiver. Without Hatfield 360 mail credentials, no mail tools are registered.

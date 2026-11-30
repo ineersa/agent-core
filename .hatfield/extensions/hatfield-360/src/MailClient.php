@@ -28,8 +28,8 @@ final class MailClient
 {
     private const int MAX_FRAME_BYTES = 65536;
     private const int TIMEOUT_SECONDS = 5;
-    // The app gives a worker pane up to 30 seconds to take its launch ticket.
-    private const int LAUNCH_TIMEOUT_SECONDS = 35;
+    // The app gives the window up to 30 seconds to open or confirm closing a worker pane.
+    private const int PANE_OPERATION_TIMEOUT_SECONDS = 35;
     private readonly MailFrameValidator $frames;
     private bool $receiving = false;
 
@@ -106,7 +106,7 @@ final class MailClient
      */
     public function request(array $body, ?ToolCancellationTokenInterface $cancellation = null): MailFrameDTO
     {
-        $deadline = new TimeoutCancellation(\in_array($body['type'] ?? null, ['start', 'resume'], true) ? self::LAUNCH_TIMEOUT_SECONDS : self::TIMEOUT_SECONDS);
+        $deadline = new TimeoutCancellation(\in_array($body['type'] ?? null, ['start', 'resume', 'close'], true) ? self::PANE_OPERATION_TIMEOUT_SECONDS : self::TIMEOUT_SECONDS);
         $socket = null;
         $buffer = '';
         $dispatchStarted = false;

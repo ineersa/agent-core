@@ -191,7 +191,7 @@ final class MailTools
                 'name' => $agent['name'],
                 ...(true === ($agent['you'] ?? null) ? ['you' => true] : []),
                 ...(true === $agent['yours'] ? ['yours' => true] : []),
-                ...(true === $agent['worker'] ? ['worker' => true, 'lead' => $agent['lead'] ?? 'closed'] : []),
+                ...(true === $agent['worker'] ? ['worker' => true, 'lead' => $agent['lead']] : []),
                 'provider' => $agent['provider'],
                 'project' => $agent['project'],
                 'cwd' => $agent['cwd'],

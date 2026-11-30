@@ -109,10 +109,12 @@ final class MailToolsTest extends TestCase
                 self::assertEquals(['type' => $type, ...$args, 'id' => 1], $this->nextRequest($socket, $deadline));
                 $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"worker\":\"heron\"}\n");
             }
-            $socket = $this->accept($deadline, receive: false);
-            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
-            self::assertSame(['type' => 'stop', 'name' => 'heron', 'id' => 1], $this->nextRequest($socket, $deadline));
-            $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":false,\"error\":\"not-working\"}\n");
+            foreach (['stop' => 'not-working', 'close' => 'pinned'] as $type => $error) {
+                $socket = $this->accept($deadline, receive: false);
+                $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+                self::assertSame(['type' => $type, 'name' => 'heron', 'id' => 1], $this->nextRequest($socket, $deadline));
+                $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => false, 'error' => $error], \JSON_THROW_ON_ERROR)."\n");
+            }
         });
         $api = new InMemoryExtensionApiBridge();
         (new MailTools($api, new NullLogger()))->register();
@@ -133,6 +135,9 @@ final class MailToolsTest extends TestCase
         $this->assertTrue($denial->isError);
         $this->assertStringContainsString('That worker is not working', $denial->content[0]['text']);
         $this->assertStringContainsString('not-working', $denial->content[0]['text']);
+        $denial = $tools['close_worker'](['name' => 'heron'], $context);
+        $this->assertTrue($denial->isError);
+        $this->assertSame('The user pinned that worker, so it stays open. Hatfield 360 error: pinned', $denial->content[0]['text']);
         $peer->await($deadline);
     }
 
@@ -277,7 +282,7 @@ final class MailToolsTest extends TestCase
         });
         $this->assertEquals(new ToolResponseDTO(structuredContent: ['peers' => [['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working'],
             ['name' => 'heron', 'yours' => true, 'worker' => true, 'lead' => 'wren', 'provider' => 'claude', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'idle'],
-            ['name' => 'lark', 'worker' => true, 'lead' => 'closed', 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'starting', 'receiving' => false],
+            ['name' => 'lark', 'worker' => true, 'lead' => null, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'starting', 'receiving' => false],
         ], 'closed' => [['name' => 'otter', 'provider' => 'claude', 'folder' => 'work', 'closed' => true]], 'folders' => ['work']]), ($roster->handler)(['show' => 'all']));
         $this->assertEquals(new ToolResponseDTO(
             [['type' => 'text', 'text' => "Delivered to heron (message_id m2). Its answer, if any, arrives as an automatic message in this conversation; you don't need to wait for it."]],
