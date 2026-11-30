@@ -401,7 +401,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                         if (!$response['isError'] || !str_contains($response['content'][0]['text'], $diagnostic)) { $errors[] = 'Expected ' . $kind; }
                         if ($kind === 'exception' && (!( $response['details']['retryable'] ?? false) || !isset($response['details']['hint']) || str_contains($response['details']['hint'], 'example-credential'))) { $errors[] = 'Missing sanitized recovery metadata'; }
                     } catch (RuntimeException $e) {
-                        if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
+                        $errors[] = $kind . ' threw instead of returning an error response: ' . $e->getMessage();
                     }
                 }
                 foreach ([['printf hello', 'hello', 0], [':', '', 0], ['printf failing >&2; exit 7', 'failing', 7]] as [$command, $output, $exit]) {
@@ -421,7 +421,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     $response = tool('bash', ['command' => ':', 'backgrounded' => true]);
                     if (!$response['isError'] || !str_contains($response['content'][0]['text'], 'requires a top-level Bash')) { $errors[] = 'Nested background launch was not refused'; }
                 } catch (RuntimeException $e) {
-                    if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
+                    $errors[] = 'Nested Bash refusal threw instead of returning an error response: ' . $e->getMessage();
                 }
                 if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
                 return 42;

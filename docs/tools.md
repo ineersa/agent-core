@@ -105,6 +105,18 @@ PHP the top-level result is an associative array; nested MCP JSON objects are
 server-reported error is data, not a transport exception. Owner cancellation and
 broker failures can still throw `RuntimeException`.
 
+Receiving MCP objects does not make them valid final script returns or
+`toon_encode()` inputs: both reject objects, including objects nested in arrays.
+Select scalar fields into arrays, or explicitly convert collected MCP values:
+
+```php
+$plain = json_decode(json_encode($collected, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+return $plain; // Also suitable for toon_encode($plain).
+```
+
+This conversion intentionally loses JSON object-versus-array distinctions
+(for example, both `{}` and `[]` become an empty PHP array).
+
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
 Even `return tool('view_image', ...)` returns the complete result without attaching the image;
