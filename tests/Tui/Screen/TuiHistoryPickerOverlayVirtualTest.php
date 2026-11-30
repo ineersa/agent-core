@@ -244,7 +244,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
             $parts[] = ['type' => 'text', 'text' => $text, 'text_signature' => $signed->getSignature()];
         }
         PreparedEventStoreSeeder::appendMany($store, [
-            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model'], 'messages' => [$message('user', 'U1_FIRST_PROMPT')]]]),
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model', 'session' => []], 'messages' => [$message('user', 'U1_FIRST_PROMPT')]]]),
             RunEvent::forAppend($run, 100, 'turn_advanced', ['turn_no' => 100, 'step_id' => 'one']),
             RunEvent::forAppend($run, 100, 'llm_step_completed', ['step_id' => 'one', 'assistant_message' => ['role' => 'assistant', 'content' => $parts]]),
             RunEvent::forAppend($run, 100, 'agent_end', ['reason' => 'completed']),
