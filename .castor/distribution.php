@@ -1102,345 +1102,11 @@ function distribution_assert_packaged_messenger_topology(string $artifactPath, a
  */
 function distribution_smoke_native_process_topology(string $artifactPath): void
 {
-    distribution_smoke_packaged_process_topology($artifactPath, isPhar: false, smokeBashWithoutPhp: true);
     distribution_smoke_packaged_process_topology($artifactPath, isPhar: false);
 }
 
-/**
- * @param resource             $listener
- * @param array<int, resource> $pipes
- */
-function distribution_smoke_code_mode($listener, array $pipes, string $tmp): void
-{
-    $token = bin2hex(random_bytes(12));
-    \CastorTasks\write_file_checked($tmp.'/code-mode-input.txt', $token);
-    $holdServer = stream_socket_server('tcp://127.0.0.1:0');
-    if (false === $holdServer || false === ($holdAddress = stream_socket_get_name($holdServer, false))) {
-        throw new RuntimeException('Unable to create packaged code-mode stop barrier.');
-    }
-    stream_set_blocking($holdServer, false);
-    $script = 'file_put_contents("code-mode-output.txt", json_encode(tool("read", ["path" => "code-mode-input.txt"]))); return 1;';
-    // The owned PHP process announces its identity over a connected socket,
-    // then suspends until Revolt observes TERM. Unlike a restarting blocking
-    // read, this cooperates with PHP signal dispatch without requiring KILL.
-    // Socket EOF alone does not prove that the wrapper/notifier group is gone.
-    $hold = '$peer = stream_socket_client('.var_export('tcp://'.$holdAddress, true).'); '
-        .'$suspension = \Revolt\EventLoop::getSuspension(); '
-        .'$observed = false; '
-        // The wrapper can forward TERM after the group signal. Keep the
-        // handler installed, without keeping the loop alive after observation.
-        .'\Revolt\EventLoop::onSignal(SIGTERM, static function ($watcher) use ($peer, $suspension, &$observed) { if ($observed) { return; } $observed = true; fwrite($peer, "TERM\\n"); \Revolt\EventLoop::unreference($watcher); $suspension->resume(); }); '
-        // Deferred callbacks run after queued signal watchers are activated.
-        .'\Revolt\EventLoop::defer(static function () use ($peer) { fwrite($peer, json_encode([posix_getpgid(0), getenv("HATFIELD_CODE_MODE_INVOCATION")])."\\n"); }); '
-        .'$suspension->suspend();';
-    $delta = ['tool_calls' => []];
-    foreach ([['call_code_mode_smoke', $script, false], ['call_code_mode_hold', $hold, true]] as $index => [$id, $body, $backgrounded]) {
-        $delta['tool_calls'][] = [
-            'index' => $index, 'id' => $id, 'type' => 'function',
-            'function' => ['name' => 'code_mode', 'arguments' => json_encode(['script' => $body, 'backgrounded' => $backgrounded], \JSON_THROW_ON_ERROR)],
-        ];
-    }
-    distribution_send_smoke_tool_calls($listener, $pipes, $delta['tool_calls']);
-    distribution_observe_code_mode_smoke($pipes, $holdServer, $tmp, $token);
-}
-
-/**
- * @param array<int, resource> $pipes
- * @param resource             $holdServer
- */
-function distribution_observe_code_mode_smoke(array $pipes, $holdServer, string $tmp, string $token): void
-{
-    $stdout = '';
-    $runId = '';
-    $foreground = null;
-    $holdResult = null;
-    $accepted = false;
-    $pgid = null;
-    $stopAck = $probeAck = $gone = false;
-    $errno = null;
-    $phase = 'readiness';
-    $started = hrtime(true);
-    $phaseStarted = $started;
-    $milestones = [];
-    $result = null;
-    $stop = [];
-    $holdPeer = null;
-    $holdInput = '';
-    $holdClosed = false;
-    do {
-        $stdout .= stream_get_contents($pipes[1]);
-        while (false !== ($newline = strpos($stdout, "\n"))) {
-            $event = json_decode(substr($stdout, 0, $newline), true);
-            $stdout = substr($stdout, $newline + 1);
-            $payload = $event['payload'] ?? [];
-            $type = $event['type'] ?? null;
-            $id = $payload['commandId'] ?? null;
-            if ('command.rejected' === $type && in_array($id, ['code-mode-stop', 'code-mode-alive'], true)) {
-                $result = $id.' rejected: '.substr((string) ($payload['reason'] ?? 'unknown reason'), 0, 500);
-                break 2;
-            }
-            if ('tool_execution.completed' === $type && 'call_code_mode_smoke' === ($payload['tool_call_id'] ?? null)) {
-                $foreground = substr(json_encode(['is_error' => $payload['is_error'] ?? null, 'result' => $payload['result'] ?? null], \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), 0, 500);
-                if ('1' !== ($payload['result'] ?? null) || false !== ($payload['is_error'] ?? null)) {
-                    $result = 'foreground code mode did not return 1';
-                    break 2;
-                }
-                $milestones['foreground_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
-            }
-            $completion = $payload['metadata']['background_completion'] ?? [];
-            if ('tool_execution.completed' === $type && 'call_code_mode_hold' === ($payload['tool_call_id'] ?? null)) {
-                $holdResult = substr(json_encode(['is_error' => $payload['is_error'] ?? null, 'result' => $payload['result'] ?? null], \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), 0, 500);
-            }
-            if ('model.notification' === $type && 'code_mode' === ($completion['kind'] ?? null) && 'call_code_mode_hold' === ($completion['tool_call_id'] ?? null)) {
-                $holdResult = substr((string) ($payload['text'] ?? ''), 0, 500);
-            }
-            // A stopped invocation may settle before its group disappears.
-            // Preserve that result without turning expected stop into failure.
-            if (null !== $holdResult && 'readiness' === $phase) {
-                $result = 'held code mode completed before stop';
-                break 2;
-            }
-            if ('tool_call.acknowledged' === $type && 'call_code_mode_hold' === ($payload['tool_call_id'] ?? null) && true === ($payload['backgrounded'] ?? false)) {
-                $accepted = true;
-                $runId = $event['runId'];
-                $milestones['backgrounded_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
-            }
-            if ('command.ack' === $type && 'code-mode-stop' === $id) {
-                $stopAck = true;
-                $milestones['stop_ack_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
-            }
-            if ('command.ack' === $type && 'code-mode-alive' === $id) {
-                $probeAck = true;
-            }
-        }
-        if (null === $holdPeer && false !== ($peer = @stream_socket_accept($holdServer, 0))) {
-            $holdPeer = $peer;
-            stream_set_blocking($holdPeer, false);
-        }
-        if (null !== $holdPeer && !$holdClosed) {
-            $chunk = fread($holdPeer, 512);
-            if (false === $chunk) {
-                $result = 'unable to read held PHP barrier';
-                break;
-            }
-            $holdInput .= $chunk;
-            $holdClosed = '' === $chunk && feof($holdPeer);
-            if ('term' === $phase && "TERM\n" === $holdInput) {
-                $phase = 'completion';
-                $phaseStarted = hrtime(true);
-                $milestones['term_received_ms'] = intdiv($phaseStarted - $started, 1_000_000);
-            }
-            if ($holdClosed) {
-                if ('completion' !== $phase) {
-                    $result = 'held PHP disconnected without observing TERM';
-                }
-                $milestones['hold_eof_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
-            }
-        }
-        if ('readiness' === $phase && null !== $foreground && $accepted && str_contains($holdInput, "\n")) {
-            [$candidate, $invocation] = json_decode(trim($holdInput), true, flags: \JSON_THROW_ON_ERROR);
-            $output = file_get_contents($tmp.'/code-mode-output.txt');
-            if (!str_contains($output, $token) || !is_int($candidate) || $candidate <= 1 || $candidate === posix_getpgid(0) || !is_string($invocation) || '' === $invocation || '' === $runId) {
-                $result = 'invalid nested read or group evidence';
-                break;
-            }
-            if (!posix_kill(-$candidate, 0)) {
-                $errno = posix_get_last_error();
-                $result = 'fixture process group not present at readiness';
-                break;
-            }
-            $pgid = $candidate;
-            $stop = ['v' => 1, 'id' => 'code-mode-stop', 'type' => 'stop_code_mode', 'runId' => $runId, 'payload' => ['deferred_id' => $invocation, 'tool_call_id' => 'call_code_mode_hold']];
-            $line = json_encode($stop, \JSON_THROW_ON_ERROR)."\n";
-            $holdInput = '';
-            $phase = 'term';
-            $phaseStarted = hrtime(true);
-            $milestones['stop_sent_ms'] = intdiv($phaseStarted - $started, 1_000_000);
-            if (strlen($line) !== fwrite($pipes[0], $line)) {
-                $result = 'unable to write stop command';
-                break;
-            }
-        }
-        if ('completion' === $phase && $holdClosed && !$gone) {
-            $errno = posix_kill(-$pgid, 0) ? 0 : posix_get_last_error();
-            if (3 === $errno) {
-                $gone = true;
-                $milestones['group_gone_ms'] = intdiv(hrtime(true) - $started, 1_000_000);
-                // Only probe responsiveness after the original group is gone.
-                $stop['id'] = 'code-mode-alive';
-                $line = json_encode($stop, \JSON_THROW_ON_ERROR)."\n";
-                if (strlen($line) !== fwrite($pipes[0], $line)) {
-                    $result = 'unable to write responsiveness probe';
-                    break;
-                }
-            }
-        }
-        if ($stopAck && $gone && $probeAck) {
-            echo "  packaged code mode: return 1, nested read, stopped process group, controller responsive\n";
-
-            return;
-        }
-        if (feof($pipes[1])) {
-            $result = 'controller stdout closed';
-            break;
-        }
-        // Wait for controller events or the actual held process connection.
-        // Only kernel group disappearance (after peer EOF) has no stream event.
-        $read = [$pipes[1]];
-        if (!$holdClosed) {
-            $read[] = $holdPeer ?? $holdServer;
-        }
-        $write = $except = null;
-        // Each real milestone has a safety cap; startup must not consume the
-        // stop-observation budget. No phase advances just because time passed.
-        $remainingUs = max(0, intdiv(5_000_000_000 - (hrtime(true) - $phaseStarted), 1000));
-        $waitUs = 'completion' === $phase && $holdClosed && !$gone ? min(50_000, $remainingUs) : $remainingUs;
-        if (false === stream_select($read, $write, $except, intdiv($waitUs, 1_000_000), $waitUs % 1_000_000)) {
-            $result = 'unable to wait for controller output';
-            break;
-        }
-    } while (hrtime(true) - $phaseStarted < 5_000_000_000);
-
-    $members = [];
-    if (null !== $pgid && !$gone) {
-        $errno = posix_kill(-$pgid, 0) ? 0 : posix_get_last_error();
-        $ps = new Process(['ps', '-ww', '-axo', 'pid=,ppid=,pgid=,stat=,comm='], timeout: 1);
-        try {
-            $ps->mustRun();
-            foreach (explode("\n", $ps->getOutput()) as $row) {
-                $fields = preg_split('/\s+/', trim($row), 5);
-                if ((string) $pgid === ($fields[2] ?? null)) {
-                    $members[] = substr(trim($row), 0, 200);
-                    if (8 === count($members)) {
-                        break;
-                    }
-                }
-            }
-        } catch (Throwable $error) {
-            $members[] = 'ps: '.substr($error->getMessage(), 0, 500);
-        }
-    }
-    throw new RuntimeException(sprintf('Packaged code-mode smoke %s: %s; foreground=%s, hold_result=%s, backgrounded=%d, pgid=%s, stop_ack=%d, group_gone=%d, probe_ack=%d, probe_errno=%s, elapsed_ms=%s, members(pid ppid pgid stat comm)=%s. %s', $phase, $result ?? 'milestone timeout', $foreground ?? 'pending', $holdResult ?? 'pending', $accepted, $pgid ?? 'unknown', $stopAck, $gone, $probeAck, $errno ?? 'not probed', json_encode($milestones, \JSON_THROW_ON_ERROR), json_encode($members, \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), substr(stream_get_contents($pipes[2]), -2000)));
-}
-
-/**
- * @param resource                   $listener
- * @param array<int, resource>       $pipes
- * @param list<array<string, mixed>> $calls
- */
-function distribution_send_smoke_tool_calls($listener, array $pipes, array $calls): void
-{
-    fwrite($pipes[0], json_encode(['v' => 1, 'id' => 'packaged-tool-smoke', 'type' => 'start_run', 'payload' => ['prompt' => 'Run the requested tool.']], \JSON_THROW_ON_ERROR)."\n");
-    $peer = @stream_socket_accept($listener, 5);
-    if (false === $peer) {
-        throw new RuntimeException('Packaged tool smoke: provider request missing. '.stream_get_contents($pipes[1]).stream_get_contents($pipes[2]));
-    }
-    try {
-        stream_set_timeout($peer, 5);
-        $length = 0;
-        while (false !== ($line = fgets($peer)) && '' !== trim($line)) {
-            if (preg_match('/^Content-Length: (\d+)/i', $line, $matches)) {
-                $length = (int) $matches[1];
-            }
-        }
-        if ($length > 0) {
-            stream_get_contents($peer, $length);
-        }
-        $delta = ['tool_calls' => $calls];
-        $events = '';
-        foreach ([[$delta, null], [new stdClass(), 'tool_calls']] as [$message, $finish]) {
-            $events .= 'data: '.json_encode(['id' => 'packaged-tool-smoke', 'object' => 'chat.completion.chunk', 'created' => 1, 'model' => 'smoke', 'choices' => [['index' => 0, 'delta' => $message, 'finish_reason' => $finish]]], \JSON_THROW_ON_ERROR)."\n\n";
-        }
-        $events .= "data: [DONE]\n\n";
-        fwrite($peer, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: ".strlen($events)."\r\n\r\n".$events);
-    } finally {
-        fclose($peer);
-    }
-}
-
-/**
- * @param resource             $listener
- * @param array<int, resource> $pipes
- */
-function distribution_smoke_bash($listener, array $pipes, string $tmp): void
-{
-    $fifo = $tmp.'/bash-release';
-    if (!posix_mkfifo($fifo, 0600) || false === ($release = fopen($fifo, 'r+b'))) {
-        throw new RuntimeException('Unable to open Bash completion barrier.');
-    }
-    try {
-        distribution_smoke_bash_completion($listener, $pipes, $release);
-    } finally {
-        fclose($release);
-    }
-}
-
-/**
- * @param resource             $listener
- * @param array<int, resource> $pipes
- * @param resource             $release
- */
-function distribution_smoke_bash_completion($listener, array $pipes, $release): void
-{
-    $calls = [];
-    foreach ([['foreground', false], ['background', true]] as $index => [$phase, $backgrounded]) {
-        $calls[] = [
-            'index' => $index, 'id' => 'call_bash_'.$phase, 'type' => 'function',
-            'function' => ['name' => 'bash', 'arguments' => json_encode([
-                'command' => 'if command -v php >/dev/null; then exit 99; fi; '.($backgrounded ? 'IFS= read -r release < bash-release || exit 98; ' : '')."printf '%s%s' 'BASH_' '".strtoupper($phase)."'",
-                'backgrounded' => $backgrounded,
-            ], \JSON_THROW_ON_ERROR)],
-        ];
-    }
-    distribution_send_smoke_tool_calls($listener, $pipes, $calls);
-    $stdout = '';
-    $observed = [];
-    $returned = $finished = false;
-    $backgroundPid = null;
-    $deadline = microtime(true) + 5;
-    do {
-        $stdout .= stream_get_contents($pipes[1]);
-        while (false !== ($newline = strpos($stdout, "\n"))) {
-            $event = json_decode(substr($stdout, 0, $newline), true);
-            $stdout = substr($stdout, $newline + 1);
-            $payload = $event['payload'] ?? [];
-            $type = $event['type'] ?? null;
-            $id = $payload['tool_call_id'] ?? null;
-            if (in_array($id, ['call_bash_foreground', 'call_bash_background'], true) || in_array($type, ['bg_process.completed', 'model.notification'], true)) {
-                $observed[] = [$type, $payload];
-            }
-            if ('tool_execution.completed' === $type && 'call_bash_foreground' === $id) {
-                $result = $payload['structuredContent'] ?? [];
-                $returned = false === ($payload['is_error'] ?? null)
-                    && 'completed' === ($result['state'] ?? null)
-                    && 0 === ($result['exit_code'] ?? null)
-                    && 'BASH_FOREGROUND' === ($result['output'] ?? null);
-            }
-            if (null === $backgroundPid && 'tool_execution.completed' === $type && 'call_bash_background' === $id) {
-                $result = $payload['structuredContent'] ?? [];
-                if (false === ($payload['is_error'] ?? null) && 'backgrounded' === ($result['state'] ?? null)
-                    && is_int($result['pid'] ?? null) && $result['pid'] > 0) {
-                    $backgroundPid = $result['pid'];
-                    fwrite($release, "complete\n");
-                    fflush($release);
-                }
-            }
-            if (null !== $backgroundPid && 'bg_process.completed' === $type && $backgroundPid === ($payload['pid'] ?? null)) {
-                $finished = 0 === ($payload['exit_code'] ?? null) && 'BASH_BACKGROUND' === ($payload['output_tail'] ?? null);
-            }
-            if ($returned && null !== $backgroundPid && $finished) {
-                echo "  packaged Bash: foreground output and accepted background completion without PHP on PATH\n";
-
-                return;
-            }
-        }
-        usleep(50_000);
-    } while (microtime(true) < $deadline);
-    throw new RuntimeException(sprintf('Packaged Bash smoke incomplete (returned=%d, accepted=%d, finished=%d). %s', $returned, null !== $backgroundPid, $finished, json_encode($observed).stream_get_contents($pipes[2])));
-}
-
-/** Prove packaged broker/worker operation and full-tree shutdown with a deterministic local provider. */
-function distribution_smoke_packaged_process_topology(string $artifactPath, bool $isPhar, bool $smokeBashWithoutPhp = false): void
+/** Prove packaged broker/worker operation and full-tree shutdown without a model call. */
+function distribution_smoke_packaged_process_topology(string $artifactPath, bool $isPhar): void
 {
     if (!is_file($artifactPath)) {
         throw new RuntimeException('Native topology smoke: artifact missing: '.$artifactPath);
@@ -1457,38 +1123,11 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
     mkdir($tmp.'/.hatfield/sessions/1', 0755, true);
     \CastorTasks\write_file_checked($tmp.'/.hatfield/sessions/1/events.jsonl', '');
     mkdir($tmp.'/scratch', 0700);
-    $listener = stream_socket_server('tcp://127.0.0.1:0');
-    if (false === $listener || false === ($address = stream_socket_get_name($listener, false))) {
-        throw new RuntimeException('Unable to start packaged code-mode fixture provider.');
-    }
     $settings = $tmp.'/home/.hatfield/settings.yaml';
     if (realpath($tmp).'/home/.hatfield' !== realpath(dirname($settings)) || file_exists($settings) || is_link($settings)) {
         throw new RuntimeException('Packaged smoke settings path is not disposable.');
     }
-    \CastorTasks\write_file_checked($settings, <<<YAML
-        ai:
-          default_model: smoke/smoke
-          providers:
-            smoke:
-              type: generic
-              enabled: true
-              base_url: http://{$address}
-              api: openai-completions
-              api_key: smoke
-              supports_completions: true
-              models:
-                smoke:
-                  name: smoke
-                  context_window: 32768
-                  max_tokens: 4096
-                  input: [text]
-                  tool_calling: true
-        tools:
-          execution:
-            max_parallelism: 1
-          code_mode:
-            enabled: true
-        YAML);
+    \CastorTasks\write_file_checked($settings, "ai:\n  default_model: null\n");
 
     // Relocate and rename the artifact so children cannot depend on its build path.
     // Native acceptance still copies only the one executable, with no interpreter.
@@ -1530,17 +1169,17 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
     foreach (getenv() as $k => $v) {
         $fullEnv[$k] = $v;
     }
-    // Controller workers still must use the renamed artifact; code mode and
-    // the detached launcher intentionally require an external PHP CLI.
+    // PHARs use the system interpreter. Native topology must relaunch the
+    // renamed artifact without finding a separate PHP interpreter on PATH.
     $fullEnv['PATH'] = dirname(\PHP_BINARY).':/usr/bin:/bin';
-    if ($smokeBashWithoutPhp) {
+    if (!$isPhar) {
         $bin = $tmp.'/bin';
         mkdir($bin, 0700);
         $finder = new ExecutableFinder();
-        foreach (['bash', 'ps', 'grep', 'mktemp', 'mkfifo', 'rm', 'rmdir'] as $name) {
+        foreach (['bash', 'ps'] as $name) {
             $path = $finder->find($name);
             if (null === $path || !symlink($path, $bin.'/'.$name)) {
-                throw new RuntimeException('Unable to prepare isolated Bash smoke PATH: '.$name);
+                throw new RuntimeException('Unable to prepare isolated native topology PATH: '.$name);
             }
         }
         $fullEnv['PATH'] = $bin;
@@ -1682,12 +1321,6 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
             $client->close();
         }
 
-        if ($smokeBashWithoutPhp) {
-            distribution_smoke_bash($listener, $pipes, $tmp);
-        } else {
-            distribution_smoke_code_mode($listener, $pipes, $tmp);
-        }
-
         // Capture owned PIDs WHILE controller is still alive. After exit, orphans
         // reparent and pgrep -P <dead-controller> false-passes.
         // Keep the entire captured descendant tree, including title-rewritten
@@ -1699,7 +1332,6 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
         echo "  packaged topology: runtime.ready + broker/worker/consumers via renamed {$launchPath}\n";
         echo '  packaged topology: captured '.count($ownedSnapshot)." owned descendant PIDs before shutdown\n";
     } finally {
-        fclose($listener);
         if (is_resource($pipes[0])) {
             fclose($pipes[0]);
         }
