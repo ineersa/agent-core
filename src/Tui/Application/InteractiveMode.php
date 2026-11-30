@@ -98,6 +98,11 @@ final readonly class InteractiveMode
         ?StartRunRequest $request = null,
         string $sessionId = '',
     ): int {
+        $state = null;
+        $deleteDraft = function () use (&$state): void {
+            $this->deleteDraft($state);
+        };
+
         // ── Install signal handlers for graceful process cleanup ──
         // On SIGTERM/SIGINT: log a structured diagnostic event before
         // terminating so the crash trail is visible. bare exit(0) still
@@ -109,20 +114,22 @@ final readonly class InteractiveMode
             pcntl_async_signals(true);
 
             $logger = $this->logger;
-            pcntl_signal(\SIGTERM, static function () use ($logger): void {
+            pcntl_signal(\SIGTERM, static function () use ($logger, $deleteDraft): void {
                 $logger->info('TUI received SIGTERM — terminating', [
                     'component' => 'InteractiveMode',
                     'event_type' => 'signal_exit',
                     'signal' => 'SIGTERM',
                 ]);
+                $deleteDraft();
                 exit(0);
             });
-            pcntl_signal(\SIGINT, static function () use ($logger): void {
+            pcntl_signal(\SIGINT, static function () use ($logger, $deleteDraft): void {
                 $logger->info('TUI received SIGINT — terminating', [
                     'component' => 'InteractiveMode',
                     'event_type' => 'signal_exit',
                     'signal' => 'SIGINT',
                 ]);
+                $deleteDraft();
                 exit(0);
             });
         }
@@ -140,7 +147,7 @@ final readonly class InteractiveMode
         // therefore iterates once per session, not infinitely.
         $targetSessionId = $sessionId;
         $targetRequest = $request;
-        $isDraft = ('' === $sessionId && null === $request);
+        $isDraft = '' === $sessionId && '' === ($request->prompt ?? '');
 
         // Set true once per session switch and intentionally never reset
         // to false — every later switch iteration also needs a fresh
@@ -287,6 +294,8 @@ final readonly class InteractiveMode
             $reloadIntent = $services->switch->consumePendingReload();
             $switchTarget = $services->switch->consumePendingSwitch();
             $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
+            $deleteDraft();
+            $state->draft = false;
 
             // ── Full-process settings reload (/reload) ──
             //
@@ -323,7 +332,7 @@ final readonly class InteractiveMode
                 // Hard session boundary: stop the previous controller/consumers
                 // and clear client-local buffers/child observation before the
                 // next draft or resume attaches. /new must not keep the old
-                // runtime alive under a sessionless draft; /resume then
+                // runtime alive under the next draft; /resume then
                 // attach() starts a fresh session-scoped controller.
                 $client->shutdown();
 
@@ -353,6 +362,13 @@ final readonly class InteractiveMode
         }
 
         return Command::SUCCESS;
+    }
+
+    private function deleteDraft(?TuiSessionState $state): void
+    {
+        if (null !== $state && $state->draft) {
+            $this->sessionStore->deleteDraft($state->sessionId);
+        }
     }
 
     /**
@@ -442,9 +458,9 @@ final readonly class InteractiveMode
         TuiSessionState $state,
         ChatScreen $screen,
     ): void {
-        // Draft sessions (empty sessionId) never start a run here —
+        // Draft sessions never start a run here —
         // the first message submitted later promotes them to a real session.
-        if ('' === $state->sessionId) {
+        if ($state->draft) {
             return;
         }
 

@@ -52,7 +52,7 @@ final class ResumeSessionCommandHandler implements SlashCommandHandler
             );
         }
 
-        if (!$this->sessionStore->exists($sessionId)) {
+        if (!$this->sessionStore->exists($sessionId) || true === $this->sessionStore->findSession($sessionId)?->draft) {
             return new TranscriptMessage(
                 \sprintf('Session not found: %s', $sessionId),
                 'error',

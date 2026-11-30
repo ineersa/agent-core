@@ -25,7 +25,8 @@ final class GoalCommandHandlerTest extends IsolatedKernelTestCase
 
     public function testDraftGoalUsesNormalPromotionAndPersistsBeforeInitialDispatch(): void
     {
-        $state = new TuiSessionState('');
+        $id = self::getContainer()->get(HatfieldSessionStore::class)->createSession(draft: true);
+        $state = new TuiSessionState($id, draft: true);
         $client = $this->createMock(AgentSessionClient::class);
         $client->expects($this->once())->method('start')->willReturnCallback(function (StartRunRequest $request) use ($state): RunHandle {
             $this->assertNotSame('', $state->sessionId);

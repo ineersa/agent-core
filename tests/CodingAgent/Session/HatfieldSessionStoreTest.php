@@ -166,6 +166,26 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testDraftsStayHiddenUntilPromotedAndOnlyDraftsCanBeDiscarded(): void
+    {
+        $discard = $this->store->createSession(draft: true);
+        $promote = $this->store->createSession(draft: true);
+        $this->assertTrue($this->store->findSession($discard)?->draft);
+        $this->assertNotContains($discard, array_column($this->store->listSessions(), 'sessionId'));
+        $this->assertNotContains($promote, array_column($this->store->listCompletionSessions($promote, 10), 'sessionId'));
+
+        $this->store->deleteDraft($discard);
+        $this->store->deleteDraft($discard);
+        $this->assertNull($this->store->findSession($discard));
+        $this->assertDirectoryDoesNotExist($this->store->resolveSessionsBasePath().'/'.$discard);
+
+        $this->store->promoteDraft($promote, 'First prompt', null);
+        $this->store->deleteDraft($promote);
+        $this->assertFalse($this->store->findSession($promote)?->draft);
+        $this->assertContains($promote, array_column($this->store->listSessions(), 'sessionId'));
+        $this->assertContains($promote, array_column($this->store->listCompletionSessions($promote, 10), 'sessionId'));
+    }
+
     public function testCreateSessionCreatesDirectoryAndMetadata(): void
     {
         $sessionId = $this->store->createSession('Hello');

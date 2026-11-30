@@ -160,8 +160,7 @@ final class ModelControlListenerTest extends TestCase
         $harness->sendInput("\x10");
 
         $this->assertSame('flash', $state->footerModel);
-        $this->assertNotNull($state->request);
-        $this->assertSame('llama_cpp/flash', $state->request->model);
+        $this->assertNull($state->request);
         $harness->stopInputLoop();
     }
 

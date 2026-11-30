@@ -6,8 +6,15 @@ description: Resume and name sessions, navigate history, repair interrupted work
 # Sessions and history
 
 Each session has one identity: `session_id === run_id`. Child agents have their
-own sessions. A new empty interactive draft may not create storage until its first
-message.
+own sessions. A new interactive draft immediately has a session row and stores its
+selected model and reasoning there, without starting a model run. Its first
+submission promotes that same session and sets its name from the input.
+
+Unpromoted drafts are hidden from session lists and cannot be resumed. Closing
+Hatfield normally or with SIGINT/SIGTERM removes the current unpromoted draft,
+as does leaving it with `/new` or `/resume`. `/reload` discards an unpromoted draft
+and opens a fresh one. SIGKILL or a crash can leave hidden drafts behind; there is
+no automatic cleanup of those leftovers. Promoted sessions are retained.
 
 ## Daily commands
 

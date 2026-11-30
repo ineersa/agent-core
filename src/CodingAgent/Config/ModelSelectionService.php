@@ -271,7 +271,7 @@ final class ModelSelectionService
     /**
      * Compute the next favorite model without persisting.
      *
-     * Callers persist via {@see changeModel()} / PendingModelSelection.
+     * Callers persist via {@see changeModel()}.
      */
     public function nextFavoriteModel(string $sessionId): ?AiModelReference
     {
@@ -298,7 +298,7 @@ final class ModelSelectionService
     /**
      * Compute the next reasoning level for the current model without persisting.
      *
-     * Callers persist via {@see changeReasoning()} / PendingModelSelection.
+     * Callers persist via {@see changeReasoning()}.
      */
     public function nextReasoningLevel(string $sessionId): ?string
     {

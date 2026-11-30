@@ -71,7 +71,7 @@ final class McpCommandHandler implements SlashCommandHandler
         }
 
         $sessionId = $this->state->sessionId;
-        if ('' === $sessionId) {
+        if ($this->state->draft || '' === $sessionId) {
             return new TranscriptMessage(
                 'Cannot reconnect MCP on a draft session — send a message first so a session exists.',
                 'system',

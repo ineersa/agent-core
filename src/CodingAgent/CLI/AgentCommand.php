@@ -208,7 +208,7 @@ final class AgentCommand
         $sessionId = '';
         if ('' !== $resume) {
             $sessionId = $resume;
-            if (!$this->sessionStore->exists($sessionId)) {
+            if (!$this->sessionStore->exists($sessionId) || true === $this->sessionStore->findSession($sessionId)?->draft) {
                 throw new \RuntimeException(\sprintf('Session not found: "%s". Use --prompt to start a new session.', $sessionId));
             }
 
@@ -220,7 +220,9 @@ final class AgentCommand
 
         $exitCode = $this->interactiveMode->run(
             client: $client,
-            request: self::buildInitialRequest($prompt, $model, $reasoning),
+            request: '' === $sessionId && '' === $prompt && ('' !== $model || '' !== $reasoning)
+                ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
+                : self::buildInitialRequest($prompt, $model, $reasoning),
             sessionId: $sessionId,
         );
         // Reload and session switches shut the client down, which clears the

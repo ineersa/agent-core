@@ -30,12 +30,15 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Application\TuiSessionCompositionFactory;
+use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\QuitListener;
+use Ineersa\Tui\Listener\ReloadCommandHandler;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Listener\TickPollListener;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
@@ -45,11 +48,11 @@ use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Tests\Support\SessionEventsExportServiceFactory;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
+use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\TestWith;
-use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 use Symfony\Component\DependencyInjection\ServiceLocator;
@@ -71,7 +74,7 @@ use Symfony\Component\Tui\Event\QuitEvent;
 #[CoversClass(ProcessMemorySnapshotLogger::class)]
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
-final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
+final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTestCase
 {
     /** @var list<string> */
     private array $tempDirs = [];
@@ -113,6 +116,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
                     });
                     $context->ticks->add(function () use ($tui, $context): ?bool {
                         if ($this->selected) {
+                            $context->state->draft = false;
                             $context->state->sessionId = 'selected';
                         }
                         $tui->stop();
@@ -149,9 +153,10 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
         $errorLog = $this->redirectErrorLog();
         $iterations = 0;
         $initialPreviewStates = [];
+        $draftIds = [];
         $mode = $this->createInteractiveMode($snapshot, [
-            new class($iterations, $initialPreviewStates) implements TuiListenerRegistrar {
-                public function __construct(private int &$iterations, private array &$initialPreviewStates)
+            new class($iterations, $initialPreviewStates, $draftIds) implements TuiListenerRegistrar {
+                public function __construct(private int &$iterations, private array &$initialPreviewStates, private array &$draftIds)
                 {
                 }
 
@@ -159,13 +164,16 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
                 {
                     $tui = $context->tui;
                     $switch = $context->sessionServices->switch;
+                    $this->draftIds[] = $context->state->sessionId;
+                    if (2 === \count($this->draftIds)) {
+                        Assert::assertNull($context->sessionStore->findSession($this->draftIds[0]));
+                    }
                     $displayState = $context->state->transcriptDisplayState;
                     $this->initialPreviewStates[] = $displayState->previewableBlocksExpanded;
                     $displayState->previewableBlocksExpanded = false;
-                    $context->ticks->add(function () use ($tui, $switch, $context): ?bool {
+                    $context->ticks->add(function () use ($tui, $switch): ?bool {
                         ++$this->iterations;
                         if (1 === $this->iterations) {
-                            $context->state->sessionId = 'switching';
                             $switch->requestNewDraft();
 
                             return null;
@@ -190,6 +198,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
             $this->assertSame(0, $exit);
             $this->assertGreaterThanOrEqual(2, $iterations);
             $this->assertSame([true, true], $initialPreviewStates);
+            $this->assertCount(2, array_unique($draftIds));
+            $this->assertNull(self::getContainer()->get(HatfieldSessionStore::class)->findSession($draftIds[1]));
             $this->assertGreaterThanOrEqual(3, $calls, 'Mount+shutdown on first session and mount on second must attempt checkpoints');
         } finally {
             $this->restoreErrorLog($errorLog);
@@ -200,16 +210,19 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
     {
         $calls = 0;
         $snapshot = $this->throwingSnapshot($calls);
+        $draftId = '';
         $mode = $this->createInteractiveMode($snapshot, [
-            new class implements TuiListenerRegistrar {
+            new class($draftId) implements TuiListenerRegistrar {
+                public function __construct(private string &$draftId)
+                {
+                }
+
                 public function register(TuiRuntimeContext $context): void
                 {
-                    $tui = $context->tui;
-                    $switch = $context->sessionServices->switch;
-                    $sessionId = $context->state->sessionId = 'reloading';
-                    $context->ticks->add(static function () use ($tui, $switch, $sessionId): ?bool {
-                        $switch->requestReload('' !== $sessionId ? $sessionId : 'draft-reload');
-                        $tui->stop();
+                    $this->draftId = $context->state->sessionId;
+                    $handler = new ReloadCommandHandler($context->sessionServices->switch, $context->state, $context->screen, $context->sessionServices->questionCoordinator);
+                    $context->ticks->add(static function () use ($handler): ?bool {
+                        $handler->handle(new SlashCommand('reload', '', '/reload'));
 
                         return null;
                     });
@@ -227,7 +240,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
                 client: $client,
             );
             $this->assertSame(ProcessReloadState::EXIT_CODE, $exit);
-            $this->assertNotNull(ProcessReloadState::consume());
+            $this->assertSame('', ProcessReloadState::consume()?->sessionId);
+            $this->assertNull(self::getContainer()->get(HatfieldSessionStore::class)->findSession($draftId));
             $this->assertGreaterThanOrEqual(2, $calls);
         } finally {
             if (isset($errorLog)) {
@@ -256,13 +270,9 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
         );
         $sessionStore = new HatfieldSessionStore(
             $appConfig,
-            $this->createStub(EntityManagerInterface::class),
+            self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $historyProvider = $this->createStub(HistoryProviderInterface::class);
-        $sessionInit = new SessionInitializer(
-            sessionStore: $sessionStore,
-            blockFactory: new TranscriptBlockFactory(),
-        );
         $modelService = new ModelSelectionService(
             $appConfig,
             new ModelResolver($appConfig, $sessionStore, new NullLogger()),
@@ -273,6 +283,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends TestCase
             ),
             $sessionStore,
         );
+        $sessionInit = new SessionInitializer($sessionStore, new TranscriptBlockFactory(), $modelService);
         $composition = new TuiSessionCompositionFactory(
             projectors: new ServiceLocator([
                 'parent' => static fn (): TranscriptProjector => new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),

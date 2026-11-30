@@ -20,7 +20,8 @@ use Ineersa\Tui\Screen\ChatScreen;
  * Triggers a full-process settings reload: the TUI stops, the session
  * client/controller tree is shut down synchronously, and bin/console's
  * outer bootstrap loop rebuilds the kernel/container from scratch and
- * resumes the same session under the freshly-read settings.
+ * resumes the same promoted session under the freshly-read settings,
+ * or starts a fresh draft.
  *
  * Rejects the reload while any run is active or any transient input
  * state (queued/paste/editor/question) would be lost by the rebuild.
@@ -113,7 +114,7 @@ final class ReloadCommandHandler implements SlashCommandHandler
             );
         }
 
-        $this->switch->requestReload($this->state->sessionId);
+        $this->switch->requestReload($this->state->draft ? '' : $this->state->sessionId);
 
         return new NoOp();
     }
