@@ -213,7 +213,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $response = self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
             static fn () => $executor->execute('nested', 'session_store', ['action' => $action] + $args, $context, $token));
         $this->assertIsArray($response);
-        $this->assertSame(false, $response['isError']);
+        $this->assertFalse($response['isError']);
         $this->assertArrayHasKey('structuredContent', $response);
 
         return $response['structuredContent'];
