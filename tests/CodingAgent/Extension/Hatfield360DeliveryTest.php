@@ -60,12 +60,13 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             'H360_STATUS_ENDPOINT' => $endpoint,
             'H360_STATUS_LAUNCH_ID' => $launchId,
             'H360_STATUS_TOKEN' => $token,
+            'H360_MAIL_ENDPOINT' => false,
         ];
         $previous = [];
         try {
             foreach ($environment as $key => $value) {
                 $previous[$key] = getenv($key);
-                putenv($key.'='.$value);
+                putenv(false === $value ? $key : $key.'='.$value);
             }
             $server = listen('unix://'.$endpoint);
             $logger = $this->createMock(LoggerInterface::class);
@@ -202,7 +203,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
         $launch = '44444444-4444-4444-8444-444444444444';
         $token = str_repeat('a', 64);
         $environment = ['H360_STATUS_ENDPOINT' => $socket, 'H360_STATUS_LAUNCH_ID' => $manual ? false : $launch,
-            'H360_STATUS_TOKEN' => $manual ? false : $token, 'H360_STATUS_BOOTSTRAP_TOKEN' => str_repeat('b', 64)];
+            'H360_STATUS_TOKEN' => $manual ? false : $token, 'H360_STATUS_BOOTSTRAP_TOKEN' => str_repeat('b', 64), 'H360_MAIL_ENDPOINT' => false];
         $previous = [];
         try {
             foreach ($environment as $key => $value) {

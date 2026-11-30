@@ -157,4 +157,4 @@ In a server entry in `.hatfield/mcp.json`, set `"discovery": "codemode"` to omit
 
 The model receives a server summary, not the tool schemas. For fully permitted servers the summary uses the server's MCP description when present. Otherwise it lists up to ten permitted tool names. Partially permitted servers always use the scoped list.
 
-Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code_mode).
+Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).
