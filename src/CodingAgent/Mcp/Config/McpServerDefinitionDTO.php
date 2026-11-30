@@ -91,6 +91,7 @@ final readonly class McpServerDefinitionDTO
         public array $excludeTools = [],
 
         ?McpTransportTypeEnum $transportType = null,
+        public ?string $description = null,
     ) {
         $hasCommand = null !== $this->command && '' !== $this->command;
         $hasUrl = null !== $this->url && '' !== $this->url;

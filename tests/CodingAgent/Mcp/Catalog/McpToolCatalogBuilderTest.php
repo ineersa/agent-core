@@ -91,8 +91,8 @@ final class McpToolCatalogBuilderTest extends TestCase
     public function testBuildAppliesExcludesAndSkipsCrossServerCollisions(): void
     {
         $config = new McpConfigDTO([
-            'a.b' => new McpServerDefinitionDTO(name: 'a.b', excludeTools: ['secret']),
-            'a_b' => new McpServerDefinitionDTO(name: 'a_b'),
+            'a.b' => new McpServerDefinitionDTO(name: 'a.b', excludeTools: ['secret'], description: 'Configured secret'),
+            'a_b' => new McpServerDefinitionDTO(name: 'a_b', description: 'Configured collision'),
         ]);
 
         $catalog = $this->builder->build($config, 'run-1', 'hash', [
@@ -118,6 +118,21 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame('secret', $this->logger->records[0]['context']['mcp_tool_name']);
         $this->assertSame('tool.duplicate', $this->logger->records[1]['context']['mcp_event']);
         $this->assertSame('a_b_tool', $this->logger->records[1]['context']['hatfield_name']);
+    }
+
+    public function testDescriptionPrecedenceAndHash(): void
+    {
+        $results = ['fixture' => self::connected('stdio', [['name' => 'read']]) + ['description' => ' Protocol summary ']];
+        $hashes = [];
+        foreach ([[null, 'Protocol summary'], [" \t", 'Protocol summary'], [' Configured summary ', 'Configured summary']] as [$description, $expected]) {
+            $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', description: $description)]);
+            $hash = $this->builder->computeConfigHash($config);
+            $hashes[] = $hash;
+            $catalog = $this->builder->build($config, 'test', $hash, $results);
+            $this->assertSame($expected, $catalog->servers['fixture']->description);
+        }
+        $this->assertSame($hashes[0], $hashes[1]);
+        $this->assertNotSame($hashes[0], $hashes[2]);
     }
 
     public function testComputeConfigHashIsDeterministicOrderIndependentAndChangeSensitive(): void

@@ -121,6 +121,8 @@ For MCP discovery inside scripts:
 
 Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. To invoke a discovered tool, pass the returned runtime name to `tool()`.
 
+Call discovery helpers directly as PHP functions, not through `tool()`. Start with a small candidate limit, return only names and short description excerpts from `searchTools()["matches"]`, and use `describeTool()` for the selected tool's full schema before invoking it.
+
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
 Even `return tool('view_image', ...)` returns metadata without attaching the image;

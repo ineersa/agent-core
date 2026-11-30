@@ -50,13 +50,18 @@ final class McpToolCatalogBuilder
             if ('connected' === $result['status']) {
                 $tools = $this->mapTools($serverName, $result['tools'], $excludeTools, $globalSeenNames, $runId);
 
+                $description = trim($config->servers[$serverName]->description ?? '');
+                if ('' === $description) {
+                    $description = trim($result['description'] ?? '');
+                }
+
                 $servers[$serverName] = new McpServerCatalogEntryDTO(
                     serverName: $serverName,
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::CONNECTED,
                     tools: $tools,
-                    // An advertised description can mention tools omitted by catalog policy.
-                    description: \count($tools) === \count($result['tools']) ? ($result['description'] ?? null) : null,
+                    // Configured and advertised descriptions can mention tools omitted by catalog policy.
+                    description: '' !== $description && \count($tools) === \count($result['tools']) ? $description : null,
                     discovery: $config->servers[$serverName]->discovery ?? 'direct',
                 );
             } else {
@@ -109,6 +114,7 @@ final class McpToolCatalogBuilder
                 'timeoutMs' => $server->timeoutMs,
                 'startupTimeoutMs' => $server->startupTimeoutMs,
                 'excludeTools' => $server->excludeTools,
+                'description' => trim($server->description ?? ''),
                 // Include keys only (not values) for change detection
                 // on env/headers — values are hashed separately.
                 'envKeys' => array_keys($server->env),

@@ -83,6 +83,18 @@ JSON;
         $this->assertSame('direct', $config->servers['plain']->discovery);
     }
 
+    public function testReloadReadsUpdatedDescription(): void
+    {
+        $path = $this->projectDir.'/.hatfield/mcp.json';
+        $loader = $this->createLoader();
+        foreach ([null, 'First description', 'Updated description'] as $description) {
+            file_put_contents($path, json_encode(['mcpServers' => ['fixture' => [
+                'command' => 'cmd', 'description' => $description,
+            ]]], \JSON_THROW_ON_ERROR));
+            $this->assertSame($description, $loader->load()->servers['fixture']->description);
+        }
+    }
+
     // ─── Empty / missing config ───
 
     public function testEmptyConfigWhenNoFilesExist(): void
@@ -605,6 +617,7 @@ JSON;
         yield 'timeoutMs non-int' => [['command' => 'cmd', 'timeoutMs' => '30'], 'timeoutMs'];
         yield 'startupTimeoutMs zero' => [['command' => 'cmd', 'startupTimeoutMs' => 0], 'startupTimeoutMs'];
         yield 'startupTimeoutMs negative' => [['command' => 'cmd', 'startupTimeoutMs' => -1], 'startupTimeoutMs'];
+        yield 'description invalid' => [['command' => 'cmd', 'description' => 42], 'description'];
         yield 'discovery invalid' => [['command' => 'cmd', 'discovery' => 'sometimes'], 'discovery'];
         yield 'availability invalid' => [['command' => 'cmd', 'availability' => 'sometimes'], 'availability'];
         yield 'availability non-string' => [['command' => 'cmd', 'availability' => 1], 'availability'];

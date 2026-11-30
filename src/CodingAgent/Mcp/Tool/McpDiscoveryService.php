@@ -42,7 +42,7 @@ final readonly class McpDiscoveryService
             allowListNames: $active->allowListNames,
             executionModes: $active->executionModes,
             timeoutSeconds: $active->timeoutSeconds,
-            modelContext: "## MCP tool discovery\nSome MCP tools are not declared directly. In code_mode, use searchTools(query, server, limit) to find tools, describeTool(name) for the exact input schema, or describeServer(server, limit) to inspect a server. Invoke tools with tool(name, arguments).\n\n".implode("\n", $descriptions),
+            modelContext: "## MCP tool discovery\nSome MCP tools are not declared directly. In code_mode, call the PHP functions searchTools(query, server, 3), describeTool(name), and describeServer(server, limit) directly, not through tool(). Return short candidate excerpts, then inspect the selected exact tool schema before invoking it with tool(name, arguments).\n\n".implode("\n", $descriptions),
         );
     }
 

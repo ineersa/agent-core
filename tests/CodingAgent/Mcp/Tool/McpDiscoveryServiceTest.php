@@ -95,6 +95,28 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $this->assertSame($active, $service->project($active, 'other-run'));
     }
 
+    public function testConfiguredDescriptionRequiresFullRunScope(): void
+    {
+        $container = self::getContainer();
+        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', discovery: 'codemode', description: 'Configured summary')]);
+        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'scope', 'hash', ['fixture' => [
+            'status' => 'connected', 'transport' => 'stdio', 'description' => 'Protocol summary',
+            'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'private', 'inputSchema' => []]],
+        ]]);
+        $container->get(McpToolCatalogStoreInterface::class)->write('scope', $catalog);
+        $container->get(McpToolRegistrar::class)->registerUsingCatalogFrom('scope', 'scope');
+        $service = $container->get(McpDiscoveryService::class);
+        $full = ['code_mode', 'fixture_public', 'fixture_private'];
+        $partial = ['code_mode', 'fixture_public'];
+        $fullContext = $service->project(new ActiveToolSet($full, $full), 'scope')->modelContext ?? '';
+        $this->assertStringContainsString('fixture: Configured summary', $fullContext);
+        $this->assertStringContainsString('PHP functions', $fullContext);
+        $partialContext = $service->project(new ActiveToolSet($partial, $partial), 'scope')->modelContext ?? '';
+        $this->assertStringContainsString('Server fixture provides tools like: fixture_public', $partialContext);
+        $this->assertStringNotContainsString('summary', $partialContext);
+        $this->assertStringNotContainsString('fixture_private', $partialContext);
+    }
+
     public function testCatalogExclusionsSuppressBroadDescriptionEvenWithFullRunScope(): void
     {
         $container = self::getContainer();

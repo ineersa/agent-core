@@ -39,6 +39,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
       "startupTimeoutMs": 30000,
       "availability": "all",
       "discovery": "direct",
+      "description": "Search project reference material",
       "excludeTools": []
     },
     "remote-http": {
@@ -66,6 +67,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
 | `discovery` | `direct` or `codemode` when code mode is permitted | `direct` |
+| `description` | Optional server summary (string or null) | Server-advertised summary or permitted tool names |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the
@@ -155,6 +157,8 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 
 In a server entry in `.hatfield/mcp.json`, set `"discovery": "codemode"` to omit that server's individual tool declarations when the invoking agent can use `code_mode`. The default is `"direct"`. If code mode is disabled or outside the agent's tool scope, the server's permitted tools are declared directly. This setting does not grant or revoke tool permissions.
 
-The model receives a server summary, not the tool schemas. For fully permitted servers the summary uses the server's MCP description when present. Otherwise it lists up to ten permitted tool names. Partially permitted servers always use the scoped list.
+The summary prefers a nonblank configured `description`, then a nonblank MCP `serverInfo.description`, then up to ten permitted tool names. Omitted, null, or blank values fall through. If catalog filtering drops tools or the agent has only partial access, neither broad description is shown; the fallback lists only permitted names.
+
+The model receives this server summary, not the tool schemas. The fallback names are examples, not an exhaustive catalog.
 
 Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).
