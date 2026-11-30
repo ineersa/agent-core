@@ -23,6 +23,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
@@ -525,7 +526,9 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $seen = [];
         $registry = new ExtensionHookRegistry();
         $registry->addToolResultHook(new class($seen) implements ToolResultHookInterface {
-            public function __construct(private array &$seen) {}
+            public function __construct(private array &$seen)
+            {
+            }
 
             public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
             {
@@ -535,7 +538,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             }
         });
         $content = [['type' => 'text', 'text' => 'diagnostic']];
-        $value = \Mcp\Schema\Result\CallToolResult::fromArray(['content' => $content, 'isError' => true, 'structuredContent' => null]);
+        $value = CallToolResult::fromArray(['content' => $content, 'isError' => true, 'structuredContent' => null]);
         $result = new ToolResult(new ToolCall('call', 'fixture', []), $value);
         (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
             tool: new \stdClass(),

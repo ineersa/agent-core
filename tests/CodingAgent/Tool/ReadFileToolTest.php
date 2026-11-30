@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tests\Tool\Support\ToolValidationHarness;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\ReadFileTool;
@@ -313,7 +314,7 @@ final class ReadFileToolTest extends TestCase
         $path = $this->tmpDir.'/long-line.txt';
         $this->assertSame($this->tmpDir, realpath(\dirname($path)));
         $this->assertFileDoesNotExist($path);
-        $factory = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory::class;
+        $factory = CodeModeReplyTransportFactory::class;
         $overhead = \strlen($factory::encode(['ok' => true, 'result' => $factory::textResult('')]));
         $available = $factory::MAX_REPLY_BYTES - $overhead - 2;
         $fits = str_repeat('"', intdiv($available, 2)).str_repeat('a', $available % 2);
