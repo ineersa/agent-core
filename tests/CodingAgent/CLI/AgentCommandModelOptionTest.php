@@ -143,6 +143,15 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     }
 
     #[Test]
+    public function publicResumeRejectsPersistedDraft(): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+        $id = $this->sessionStore->createSession(draft: true);
+        $this->expectExceptionMessage('Session not found: "'.$id.'"');
+        $this->invokePublicAgentCommand(['command' => 'agent', '--resume' => $id]);
+    }
+
+    #[Test]
     public function publicStartupCreatesProjectGitignoreWhenMissing(): void
     {
         $path = $this->isolatedCwd().'/.hatfield/.gitignore';

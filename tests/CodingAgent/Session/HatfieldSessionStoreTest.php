@@ -49,6 +49,25 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->store = $store;
     }
 
+    public function testDraftDiscardDoesNotNotifyPublicDeletionSubscribers(): void
+    {
+        $draft = $this->store->createSession(draft: true);
+        $ordinary = $this->store->createSession('ordinary');
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        $seen = [];
+        $listener = static function (SessionDeletedEvent $event) use (&$seen): void { $seen[] = $event->runId; };
+        $dispatcher->addListener(SessionDeletedEvent::class, $listener);
+        try {
+            $this->store->deleteDraft($draft);
+            $this->assertNull($this->store->findSession($draft));
+            $this->assertSame([], $seen);
+            $this->store->deleteSession($ordinary);
+            $this->assertSame([$ordinary], $seen);
+        } finally {
+            $dispatcher->removeListener(SessionDeletedEvent::class, $listener);
+        }
+    }
+
     public function testDeletionPublishesFreshIdentityOnlyAfterLocalRemoval(): void
     {
         $id = $this->store->createSession('Delete hook');

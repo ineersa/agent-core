@@ -29,8 +29,7 @@ final readonly class FooterStateInitializer
     public function initialize(TuiSessionState $state): void
     {
         // Resolve through the same tiers as runtime startup, including the
-        // unavailable-default fallback. Draft sessions still honour an explicit
-        // pending StartRunRequest model/reasoning when no row exists yet.
+        // unavailable-default fallback. Interactive drafts read their row selection.
         $explicitModel = null !== $state->request ? $state->request->model : null;
         $explicitReasoning = null !== $state->request ? $state->request->reasoning : null;
 
@@ -46,13 +45,10 @@ final readonly class FooterStateInitializer
                 $state->sessionId,
             );
             $state->footerModel = self::shortModelName($fullModel);
-            $state->footerReasoning = $this->modelSelectionService->clampReasoningLevel(
+            $state->footerReasoning = $this->modelSelectionService->effectiveDisplayReasoning(
                 $rawReasoning,
                 $resolvedModel,
             );
-            if (!$this->appConfig->catalog?->supportsThinkingLevels($resolvedModel)) {
-                $state->footerReasoning = 'off';
-            }
             $state->contextWindow = self::resolveContextWindowForRef($this->appConfig, $resolvedModel);
         } else {
             $state->footerModel = '';

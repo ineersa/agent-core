@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Tests\Application;
 
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -52,6 +53,21 @@ final class SessionInitializerTest extends IsolatedKernelTestCase
         $this->assertFalse($state->resuming);
         $this->assertNull($state->request);
         $this->assertNull($state->handle);
+    }
+
+    public function testVanishedResumeTargetDoesNotAllocateAnotherSession(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession('to delete');
+        $store->deleteSession($id);
+        $before = $store->listSessions();
+        try {
+            $this->sessionInit->initialize($id);
+            $this->fail('Vanished session was accepted');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Session not found: '.$id, $e->getMessage());
+        }
+        $this->assertSame($before, $store->listSessions());
     }
 
     public function testDraftRetainsNonSelectionStartOptions(): void

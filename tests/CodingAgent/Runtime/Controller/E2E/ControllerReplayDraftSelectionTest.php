@@ -17,6 +17,8 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
         $draft = json_decode(trim($seed->getOutput()), true, 32, \JSON_THROW_ON_ERROR);
         $this->runId = $draft['id'];
         $this->assertSame('selected_provider/chosen', $draft['model']);
+        $this->assertSame('off', $draft['reasoning']);
+        $this->assertSame($draft['reasoning'], $draft['footerReasoning']);
         $this->assertMatchesRegularExpression('/❯.*selected_provider\/chosen/', implode("\n", $draft['items']));
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
@@ -30,6 +32,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
         $this->assertSame('https://selected.invalid/v1/chat/completions', $request['url']);
         $body = \is_string($request['body']) ? json_decode($request['body'], true, 64, \JSON_THROW_ON_ERROR) : $request['body'];
         $this->assertSame('chosen', $body['model']);
+        $this->assertArrayNotHasKey('reasoning_effort', $body);
     }
 
     #[TestWith(['SIGTERM'])]
@@ -63,12 +66,15 @@ ai:
             api_key: dummy
             completions_path: /chat/completions
             supports_completions: true
+            supports_thinking_levels: false
             models:
                 chosen:
                     context_window: 32768
                     max_tokens: 256
                     input: [text]
                     tool_calling: false
+                    reasoning: true
+                    thinking_level_map: {high: high}
 YAML;
     }
 

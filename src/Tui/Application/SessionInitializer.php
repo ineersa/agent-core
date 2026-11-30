@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Application;
 
-use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Symfony\Component\Finder\Finder;
@@ -39,23 +37,12 @@ final readonly class SessionInitializer
 
     public function initializeDraft(?StartRunRequest $request = null): TuiSessionState
     {
-        $explicitModel = $request?->model;
-        $explicitReasoning = $request?->reasoning;
-        if (null !== $explicitReasoning && null === ThinkingLevelEnum::tryFrom($explicitReasoning)) {
-            throw new \InvalidArgumentException(\sprintf('Invalid reasoning level "%s". Valid levels: %s.', $explicitReasoning, implode(', ', ThinkingLevelEnum::values())));
-        }
-        $ref = null !== $explicitModel ? AiModelReference::tryParse($explicitModel) : null;
-        if (null !== $explicitModel && null === $ref) {
-            throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $explicitModel));
-        }
-        $model = $this->modelSelection->resolveInitialModel($explicitModel);
-        if (null !== $ref && $ref->toString() !== $model?->toString()) {
-            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $explicitModel));
-        }
-        $reasoning = $this->modelSelection->resolveInitialReasoning($explicitReasoning);
-        if (null !== $model) {
-            $reasoning = $this->modelSelection->clampReasoningLevel($reasoning, $model);
-        }
+        $model = $this->modelSelection->validateExplicitSelection($request?->model, $request?->reasoning)
+            ?? $this->modelSelection->resolveInitialModel();
+        $reasoning = $this->modelSelection->effectiveDisplayReasoning(
+            $this->modelSelection->resolveInitialReasoning($request?->reasoning),
+            $model,
+        );
 
         $state = new TuiSessionState($this->sessionStore->createSession(draft: true, model: $model, reasoning: $reasoning), draft: true);
         if (null !== $request && ('' !== $request->cwd || [] !== $request->options)) {
@@ -75,7 +62,10 @@ final readonly class SessionInitializer
         string $sessionId = '',
         ?StartRunRequest $request = null,
     ): TuiSessionState {
-        $resuming = '' !== $sessionId && $this->sessionStore->exists($sessionId);
+        $resuming = '' !== $sessionId;
+        if ($resuming && !$this->sessionStore->isResumable($sessionId)) {
+            throw new \RuntimeException(\sprintf('Session not found: %s', $sessionId));
+        }
 
         if (!$resuming) {
             $promptText = null !== $request ? $request->prompt : '';

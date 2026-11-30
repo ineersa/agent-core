@@ -665,15 +665,6 @@ final class ChatScreen
     }
 
     /**
-     * Update the session ID displayed in the default footer segment.
-     */
-    public function updateSessionId(string $sessionId): void
-    {
-        $this->sessionId = $sessionId;
-        $this->footerDataProvider->setProvider('_default', $this->createDefaultFooterProvider());
-    }
-
-    /**
      * Current session ID shown in the footer.
      */
     public function sessionId(): string

@@ -53,6 +53,17 @@ final class ResumeSessionCommandHandlerTest extends IsolatedKernelTestCase
     }
 
     #[Test]
+    public function testDraftCannotBeResumed(): void
+    {
+        $id = $this->sessionStore->createSession(draft: true);
+        $switch = $this->createSwitchSpy();
+        $result = $this->createHandler($switch)->handle(new SlashCommand('resume', $id, '/resume '.$id));
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertSame('Session not found: '.$id, $result->text);
+        $this->assertNull($switch->resumedSessionId);
+    }
+
+    #[Test]
     public function testHandleWithInvalidSessionIdReturnsError(): void
     {
         $switch = $this->createSwitchSpy();

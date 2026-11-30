@@ -7,7 +7,6 @@ namespace Ineersa\Tui\Tests\Screen;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterDataProvider;
-use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -318,40 +317,6 @@ class ChatScreenTest extends TestCase
         $this->assertCount($initialCount - 1, $childrenAfter, 'Root should have one fewer child after overlay removal');
     }
 
-    // ── Session ID update ──
-
-    #[Test]
-    public function testUpdateSessionIdUpdatesFooterSegmentText(): void
-    {
-        // Call updateSessionId to change the session displayed in the footer.
-        $this->screen->updateSessionId('new-session-id');
-
-        // Assert the default footer segment text now reflects the new session ID.
-        $segments = $this->getFooterSegments();
-        $sessionSegment = array_values(array_filter(
-            $segments,
-            static fn (FooterSegment $s) => str_contains($s->text, 'session'),
-        ));
-        $this->assertCount(1, $sessionSegment);
-        $this->assertStringContainsString('new-session-id', $sessionSegment[0]->text);
-    }
-
-    #[Test]
-    public function testUpdateSessionIdAfterMountUpdatesFooter(): void
-    {
-        $this->screen->mount($this->tui);
-
-        $this->screen->updateSessionId('new-session-id');
-
-        $segments = $this->getFooterSegments();
-        $sessionSegment = array_values(array_filter(
-            $segments,
-            static fn (FooterSegment $s) => str_contains($s->text, 'session'),
-        ));
-        $this->assertCount(1, $sessionSegment);
-        $this->assertStringContainsString('new-session-id', $sessionSegment[0]->text);
-    }
-
     #[Test]
     public function testMissingThinkingTokenRendersEditorBorderUnstyled(): void
     {
@@ -413,21 +378,6 @@ class ChatScreenTest extends TestCase
         $root = $rootProp->getValue($this->tui);
 
         return array_values($root->all());
-    }
-
-    /**
-     * Reflect into ChatScreen to read footer segments.
-     *
-     * @return list<FooterSegment>
-     */
-    private function getFooterSegments(): array
-    {
-        $screenRef = new \ReflectionClass($this->screen);
-        $fdProp = $screenRef->getProperty('footerDataProvider');
-        /** @var FooterDataProvider $fd */
-        $fd = $fdProp->getValue($this->screen);
-
-        return $fd->getSegments();
     }
 
     /**

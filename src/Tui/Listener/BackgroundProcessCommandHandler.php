@@ -171,7 +171,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
     private function pollOperationalStatus(): void
     {
         $context = $this->context;
-        if (!$context->state->sessionReady || microtime(true) - $this->lastStatusPoll < 0.5) {
+        if ($context->state->draft || !$context->state->sessionReady || microtime(true) - $this->lastStatusPoll < 0.5) {
             return;
         }
         $runId = $context->state->handle->runId ?? $context->state->sessionId;

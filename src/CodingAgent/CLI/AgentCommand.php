@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\CLI;
 
-use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
@@ -23,7 +22,6 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
-use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Ineersa\Tui\Application\InteractiveMode;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -208,7 +206,7 @@ final class AgentCommand
         $sessionId = '';
         if ('' !== $resume) {
             $sessionId = $resume;
-            if (!$this->sessionStore->exists($sessionId) || true === $this->sessionStore->findSession($sessionId)?->draft) {
+            if (!$this->sessionStore->isResumable($sessionId)) {
                 throw new \RuntimeException(\sprintf('Session not found: "%s". Use --prompt to start a new session.', $sessionId));
             }
 
@@ -233,7 +231,7 @@ final class AgentCommand
     }
 
     /**
-     * Build the initial StartRunRequest from CLI options.
+     * Build the prompt-backed initial request; draft initialization is handled by runTui().
      *
      * Model/reasoning ride the initial request, so a request exists only
      * when --prompt starts a session eagerly.
@@ -262,15 +260,8 @@ final class AgentCommand
     {
         // Validate explicit reasoning before any write so a later reasoning
         // failure cannot leave a partially applied model override.
-        if ('' !== $reasoning && null === ThinkingLevelEnum::tryFrom($reasoning)) {
-            throw new \InvalidArgumentException(\sprintf('Invalid reasoning level "%s". Valid levels: %s.', $reasoning, implode(', ', ThinkingLevelEnum::values())));
-        }
-
-        if ('' !== $model) {
-            $ref = AiModelReference::tryParse($model);
-            if (null === $ref) {
-                throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $model));
-            }
+        $ref = $this->modelSelectionService->validateExplicitSelection('' !== $model ? $model : null, '' !== $reasoning ? $reasoning : null);
+        if (null !== $ref) {
             $this->modelSelectionService->changeModel($ref, $sessionId);
         }
 

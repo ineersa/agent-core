@@ -7,6 +7,7 @@ namespace Ineersa\Tui\Tests\Listener;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Config\Ai\AiCatalog;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -18,6 +19,7 @@ use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Listener\ModelControlListener;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -26,7 +28,6 @@ use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
@@ -39,7 +40,7 @@ use Symfony\Component\PropertyAccess\PropertyAccess;
  * through the mounted editor keybindings and invoke model-control actions.
  */
 #[CoversClass(ModelControlListener::class)]
-final class ModelControlListenerTest extends TestCase
+final class ModelControlListenerTest extends IsolatedKernelTestCase
 {
     use TuiRuntimeContextBuilderTrait;
 
@@ -62,7 +63,7 @@ final class ModelControlListenerTest extends TestCase
                 logging: new LoggingConfig(),
                 cwd: $this->projectDir,
             ),
-            entityManager: $this->createStub(EntityManagerInterface::class),
+            entityManager: self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
     }
 
@@ -128,17 +129,17 @@ final class ModelControlListenerTest extends TestCase
     }
 
     #[Test]
-    public function ctrlPOnDraftUpdatesPendingRequestModel(): void
+    public function ctrlPUpdatesPersistedDraftModel(): void
     {
         $aiData = $this->standardAiData();
         $aiData['favorite_models'] = ['deepseek/deepseek-v4-pro', 'llama_cpp/flash'];
         $appConfig = $this->makeAppConfig($aiData);
         $modelService = $this->buildService($aiData);
 
-        $harness = new VirtualTuiHarness(sessionId: '1');
-        $state = new TuiSessionState('');
+        $id = $this->sessionStore->createSession(draft: true, model: AiModelReference::tryParse('deepseek/deepseek-v4-pro'), reasoning: 'high');
+        $harness = new VirtualTuiHarness(sessionId: $id);
+        $state = new TuiSessionState($id, draft: true);
         $state->footerModel = 'deepseek-v4-pro';
-        $state->request = null;
 
         $catalog = new SlashCommandCatalog();
         $context = $this->buildTuiContext()
@@ -160,7 +161,10 @@ final class ModelControlListenerTest extends TestCase
         $harness->sendInput("\x10");
 
         $this->assertSame('flash', $state->footerModel);
-        $this->assertNull($state->request);
+        $this->assertSame('llama_cpp/flash', $this->sessionStore->findSession($id)?->model);
+        $this->assertTrue($this->sessionStore->findSession($id)?->draft);
+        $this->assertSame('off', $this->sessionStore->findSession($id)?->reasoning);
+        $this->assertSame('off', $state->footerReasoning);
         $harness->stopInputLoop();
     }
 

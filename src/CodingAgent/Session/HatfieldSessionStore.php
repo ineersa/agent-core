@@ -231,6 +231,17 @@ final class HatfieldSessionStore
         }
     }
 
+    /** Check existence and promotion in one database read for explicit resume. */
+    public function isResumable(string $sessionId): bool
+    {
+        $id = $this->parsePositiveSessionId($sessionId);
+
+        return null !== $id && false !== $this->entityManager->getConnection()->fetchOne(
+            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0',
+            [$id],
+        );
+    }
+
     /**
      * Check whether a session exists by looking up its database row.
      *
@@ -491,7 +502,9 @@ final class HatfieldSessionStore
         (new Filesystem())->remove(array_unique([$sessionDir, ...$shutdown->payloadDirectories]));
         // Unlike shutdown listeners, extension notifications run only after both
         // local persistence and filesystem deletion have succeeded.
-        $this->dispatcher->dispatch($deleted);
+        if (!$draftOnly) {
+            $this->dispatcher->dispatch($deleted);
+        }
     }
 
     /**

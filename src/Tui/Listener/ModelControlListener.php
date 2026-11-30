@@ -23,7 +23,7 @@ use Symfony\Component\Tui\Event\InputEvent;
  *  - Shift+Tab listener cycles reasoning levels
  *
  * Persists changes through ModelSelectionService so settings, session
- * metadata, and draft pending request stay aligned. Updates TuiSessionState
+ * metadata stay aligned. Updates TuiSessionState
  * for immediate footer refresh.
  *
  * Command metadata is static data in {@see BuiltInSlashCommands}; each

@@ -295,6 +295,21 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('FAILED_CODE', $picker);
     }
 
+    public function testStatusPollStartsOnlyAfterDraftPromotion(): void
+    {
+        $this->mount(JsonlProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO(work: [], children: []));
+        $state = $this->context->state;
+        $state->sessionId = '42';
+        $state->sessionReady = true;
+        $state->draft = true;
+        $reads = $this->reads;
+        $this->context->ticks->dispatch(new TickEvent());
+        $this->assertSame($reads, $this->reads);
+        $state->draft = false;
+        $this->context->ticks->dispatch(new TickEvent());
+        $this->assertSame($reads + 1, $this->reads);
+    }
+
     private function start(string $runId = 'visible', bool $accepted = true): BashProcessRecordDTO
     {
         $command = 'read -r release < '.escapeshellarg($this->directory.'/release');
