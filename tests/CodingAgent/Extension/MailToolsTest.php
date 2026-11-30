@@ -13,6 +13,10 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
+use Ineersa\HatfieldExt\Hatfield360\Exception\MailRefusedException;
+use Ineersa\HatfieldExt\Hatfield360\Exception\MailUnavailableException;
 use Ineersa\HatfieldExt\Hatfield360\MailTools;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -115,13 +119,67 @@ final class MailToolsTest extends TestCase
         $registrations = $api->getRegistrations();
         $this->assertSame(['list_peers', 'message_peer', 'start_worker', 'resume_worker', 'stop_worker', 'close_worker'], array_column($registrations, 'name'));
         $tools = array_column($registrations, 'handler', 'name');
-        foreach ($cases as [$name, $args]) {
-            $this->assertSame(['worker' => 'heron'], $tools[$name]($args)->structuredContent);
+        $context = new ToolInvocationContextDTO('1');
+        try {
+            $tools['resume_worker'](['name' => 'heron', 'promt' => 'Continue'], $context);
+            $this->fail('Unknown options must be rejected before sending.');
+        } catch (MailRefusedException $exception) {
+            $this->assertStringContainsString('[promt]', $exception->getMessage());
         }
-        $denial = $tools['stop_worker'](['name' => 'heron']);
+        foreach ($cases as [$name, $args]) {
+            $this->assertSame(['worker' => 'heron'], $tools[$name]($args, $context)->structuredContent);
+        }
+        $denial = $tools['stop_worker'](['name' => 'heron'], $context);
         $this->assertTrue($denial->isError);
         $this->assertStringContainsString('That worker is not working', $denial->content[0]['text']);
         $this->assertStringContainsString('not-working', $denial->content[0]['text']);
+        $peer->await($deadline);
+    }
+
+    public function testCancellationDistinguishesUnsentWorkerRequestFromUnknownOutcome(): void
+    {
+        $this->listen();
+        $deadline = new TimeoutCancellation(5);
+        $token = new class implements ToolCancellationTokenInterface {
+            public bool $cancelled = false;
+
+            public function isCancellationRequested(): bool
+            {
+                return $this->cancelled;
+            }
+        };
+        $peer = async(function () use ($deadline, $token): void {
+            $this->replyToRoleProbe($deadline);
+            $socket = $this->accept($deadline, receive: false);
+            // The worker is waiting for our hello; request cancellation before releasing it.
+            $token->cancelled = true;
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+            $this->assertNull($socket->read($deadline));
+
+            $socket = $this->accept($deadline, receive: false);
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+            $this->assertSame(['type' => 'resume', 'name' => 'heron', 'id' => 1], $this->nextRequest($socket, $deadline));
+            $token->cancelled = true;
+            $socket->close();
+        });
+        $api = new InMemoryExtensionApiBridge();
+        (new MailTools($api, new NullLogger()))->register();
+        $tools = array_column($api->getRegistrations(), 'handler', 'name');
+        $context = new ToolInvocationContextDTO('1', $token);
+        try {
+            $tools['resume_worker'](['name' => 'heron'], $context);
+            $this->fail('Cancellation must prevent dispatch.');
+        } catch (MailRefusedException $exception) {
+            $this->assertStringContainsString('cancelled before it was sent', $exception->getMessage());
+        }
+        $token->cancelled = false;
+        try {
+            $tools['resume_worker'](['name' => 'heron'], $context);
+            $this->fail('The app did not confirm the outcome.');
+        } catch (MailUnavailableException $exception) {
+            $this->assertStringContainsString('its outcome could not be confirmed', $exception->getMessage());
+            $this->assertStringContainsString('closed the mail connection before replying', $exception->getMessage());
+        }
         $peer->await($deadline);
     }
 
@@ -203,7 +261,7 @@ final class MailToolsTest extends TestCase
             $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
             $request = $this->nextRequest($socket, $deadline);
             self::assertSame(['type' => 'agents', 'show' => 'all', 'id' => 1], $request);
-            $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"agents\":[{\"name\":\"wren\",\"provider\":\"hatfield\",\"project\":null,\"cwd\":\"/work\",\"title\":null,\"state\":\"working\",\"receiving\":true,\"you\":true,\"worker\":false,\"lead\":null,\"yours\":false}],\"closed\":[{\"name\":\"otter\",\"provider\":\"claude\",\"folder\":\"work\"}],\"folders\":[\"work\"]}\n");
+            $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"agents\":[{\"name\":\"wren\",\"provider\":\"hatfield\",\"project\":null,\"cwd\":\"/work\",\"title\":null,\"state\":\"working\",\"receiving\":true,\"you\":true,\"worker\":false,\"lead\":null,\"yours\":false},{\"name\":\"heron\",\"provider\":\"claude\",\"project\":null,\"cwd\":\"/work\",\"title\":null,\"state\":\"idle\",\"receiving\":true,\"you\":false,\"worker\":true,\"lead\":\"wren\",\"yours\":true},{\"name\":\"lark\",\"provider\":\"hatfield\",\"project\":null,\"cwd\":\"/work\",\"title\":null,\"state\":\"starting\",\"receiving\":false,\"you\":false,\"worker\":true,\"lead\":null,\"yours\":false}],\"closed\":[{\"name\":\"otter\",\"provider\":\"claude\",\"folder\":\"work\"}],\"folders\":[\"work\"]}\n");
 
             $socket = $this->accept($deadline, receive: false);
             $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
@@ -217,7 +275,10 @@ final class MailToolsTest extends TestCase
             self::assertSame(['type' => 'send', 'to' => 'otter', 'text' => 'Answer', 'id' => 1], $request);
             $socket->write("{\"type\":\"result\",\"id\":1,\"ok\":false,\"error\":\"unknown-recipient\"}\n");
         });
-        $this->assertEquals(new ToolResponseDTO(structuredContent: ['peers' => [['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working']], 'closed' => [['name' => 'otter', 'provider' => 'claude', 'folder' => 'work', 'closed' => true]], 'folders' => ['work']]), ($roster->handler)(['show' => 'all']));
+        $this->assertEquals(new ToolResponseDTO(structuredContent: ['peers' => [['name' => 'wren', 'you' => true, 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'working'],
+            ['name' => 'heron', 'yours' => true, 'worker' => true, 'lead' => 'wren', 'provider' => 'claude', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'idle'],
+            ['name' => 'lark', 'worker' => true, 'lead' => 'closed', 'provider' => 'hatfield', 'project' => null, 'cwd' => '/work', 'title' => null, 'state' => 'starting', 'receiving' => false],
+        ], 'closed' => [['name' => 'otter', 'provider' => 'claude', 'folder' => 'work', 'closed' => true]], 'folders' => ['work']]), ($roster->handler)(['show' => 'all']));
         $this->assertEquals(new ToolResponseDTO(
             [['type' => 'text', 'text' => "Delivered to heron (message_id m2). Its answer, if any, arrives as an automatic message in this conversation; you don't need to wait for it."]],
             ['to' => 'heron', 'message_id' => 'm2', 'delivered' => true],

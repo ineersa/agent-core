@@ -10,13 +10,18 @@ use Amp\Socket\ConnectException;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
+use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailRefusedException;
 use Ineersa\HatfieldExt\Hatfield360\Exception\MailUnavailableException;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validation;
 
 use function Amp\async;
 
@@ -76,16 +81,16 @@ final class MailTools
             'folder' => ['type' => 'string', 'description' => 'A workspace folder name, as list_peers lists it under folders.'],
             'prompt' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'The task: everything the worker needs, since it starts without your context.'],
             ...$launch,
-        ], ['provider', 'folder', 'prompt'], fn (array $args): ToolResponseDTO => $this->worker('start', $args, ['provider', 'folder', 'prompt'], ['model', 'reasoning']), [
+        ], ['provider', 'folder', 'prompt'], $this->workerHandler('start', ['provider', 'folder', 'prompt'], ['model', 'reasoning']), [
             'When a worker finishes or fails a turn, or closes on its own, you get a notice from "hatfield-360", including the reply when a turn finished. You do not need to poll. Message a worker for more detail. Close workers you no longer need with close_worker to free a slot; resume_worker reopens a closed one with its conversation.',
         ]);
         $this->registerTool('resume_worker', 'Reopen one of your closed workers with its conversation, in the same folder and under the same name. Without a prompt it opens idle.', [
             ...$name,
             'prompt' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'A new turn for it, if any.'],
             ...$launch,
-        ], ['name'], fn (array $args): ToolResponseDTO => $this->worker('resume', $args, ['name'], ['prompt', 'model', 'reasoning']));
-        $this->registerTool('stop_worker', "Interrupt one of your workers' current turn. It stays open and idle with its conversation. Only while it is working.", $name, ['name'], fn (array $args): ToolResponseDTO => $this->worker('stop', $args, ['name']));
-        $this->registerTool('close_worker', 'Close one of your workers and its pane, which frees a slot. resume_worker can reopen it later.', $name, ['name'], fn (array $args): ToolResponseDTO => $this->worker('close', $args, ['name']));
+        ], ['name'], $this->workerHandler('resume', ['name'], ['prompt', 'model', 'reasoning']));
+        $this->registerTool('stop_worker', "Interrupt one of your workers' current turn. It stays open and idle with its conversation. Only while it is working.", $name, ['name'], $this->workerHandler('stop', ['name']));
+        $this->registerTool('close_worker', 'Close one of your workers and its pane, which frees a slot. resume_worker can reopen it later.', $name, ['name'], $this->workerHandler('close', ['name']));
     }
 
     /**
@@ -230,12 +235,39 @@ final class MailTools
 
     /**
      * @param 'start'|'resume'|'stop'|'close' $type
+     * @param list<string>                    $required
+     * @param list<string>                    $optional
+     */
+    private function workerHandler(string $type, array $required, array $optional = []): ContextualExtensionToolHandlerInterface
+    {
+        $invoke = fn (array $arguments, ToolInvocationContextDTO $context): ToolResponseDTO => $this->worker($type, $arguments, $required, $optional, $context->cancellationToken);
+
+        return new class($invoke) implements ContextualExtensionToolHandlerInterface {
+            public function __construct(private readonly \Closure $invoke)
+            {
+            }
+
+            public function __invoke(array $arguments, ToolInvocationContextDTO $context): ToolResponseDTO
+            {
+                return ($this->invoke)($arguments, $context);
+            }
+        };
+    }
+
+    /**
+     * @param 'start'|'resume'|'stop'|'close' $type
      * @param array<string, mixed>            $arguments
      * @param list<string>                    $required
      * @param list<string>                    $optional
      */
-    private function worker(string $type, array $arguments, array $required, array $optional = []): ToolResponseDTO
+    private function worker(string $type, array $arguments, array $required, array $optional, ?ToolCancellationTokenInterface $cancellation): ToolResponseDTO
     {
+        $violations = Validation::createValidator()->validate($arguments, new Assert\Collection(
+            fields: array_fill_keys([...$required, ...$optional], new Assert\Optional()),
+        ));
+        if (0 !== $violations->count()) {
+            throw new MailRefusedException($type.'_worker: '.$violations);
+        }
         $body = ['type' => $type];
         foreach ($required as $field) {
             $value = $arguments[$field] ?? null;
@@ -249,7 +281,7 @@ final class MailTools
                 $body[$field] = $arguments[$field];
             }
         }
-        $reply = $this->request($body);
+        $reply = $this->request($body, $cancellation);
         if (true !== $reply->ok || !\is_string($reply->worker)) {
             return self::refusal($reply);
         }
@@ -273,13 +305,11 @@ final class MailTools
     }
 
     /** @param array<string, mixed> $body */
-    private function request(array $body): MailFrameDTO
+    private function request(array $body, ?ToolCancellationTokenInterface $cancellation = null): MailFrameDTO
     {
-        if (null === $this->client) {
-            throw new MailUnavailableException(self::UNAVAILABLE);
-        }
+        \assert(null !== $this->client);
         try {
-            $result = $this->client->request($body);
+            $result = $this->client->request($body, $cancellation);
         } catch (ConnectException|CancelledException|StreamException $exception) {
             // A refused, hung or dropped socket all mean the app is gone or stuck.
             throw new MailUnavailableException(self::UNAVAILABLE.' '.$exception->getMessage(), previous: $exception);
@@ -302,13 +332,13 @@ final class MailTools
     }
 
     /** @param array<string, array<string, int|string|list<string>>> $properties
-     * @param list<string>                                    $required
-     * @param \Closure(array<string, mixed>): ToolResponseDTO $invoke
-     * @param list<string>                                    $instructions
+     * @param list<string>                                                                            $required
+     * @param ContextualExtensionToolHandlerInterface|\Closure(array<string, mixed>): ToolResponseDTO $invoke
+     * @param list<string>                                                                            $instructions
      */
-    private function registerTool(string $name, string $description, array $properties, array $required, \Closure $invoke, array $instructions = []): void
+    private function registerTool(string $name, string $description, array $properties, array $required, ContextualExtensionToolHandlerInterface|\Closure $invoke, array $instructions = []): void
     {
-        $handler = new class($invoke) implements ExtensionToolHandlerInterface {
+        $handler = $invoke instanceof \Closure ? new class($invoke) implements ExtensionToolHandlerInterface {
             public function __construct(private readonly \Closure $invoke)
             {
             }
@@ -317,7 +347,7 @@ final class MailTools
             {
                 return ($this->invoke)($arguments);
             }
-        };
+        } : $invoke;
         $this->api->registerTool(new ToolRegistrationDTO($name, $description, ['type' => 'object', 'properties' => $properties, 'required' => $required, 'additionalProperties' => false], $handler, promptGuidelines: $instructions, mainOnly: true));
     }
 }

@@ -8,7 +8,10 @@ use Amp\Cancellation;
 use Amp\Socket\DnsSocketConnector;
 use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use Ineersa\HatfieldExt\Hatfield360\DTO\MailFrameDTO;
+use Ineersa\HatfieldExt\Hatfield360\Exception\MailRefusedException;
+use Ineersa\HatfieldExt\Hatfield360\Exception\MailUnavailableException;
 use Ineersa\HatfieldExt\Hatfield360\Validator\MailFrameValidator;
 use Psr\Log\LoggerInterface;
 
@@ -101,18 +104,23 @@ final class MailClient
      *
      * @param array<string, mixed> $body
      */
-    public function request(array $body): MailFrameDTO
+    public function request(array $body, ?ToolCancellationTokenInterface $cancellation = null): MailFrameDTO
     {
         $deadline = new TimeoutCancellation(\in_array($body['type'] ?? null, ['start', 'resume'], true) ? self::LAUNCH_TIMEOUT_SECONDS : self::TIMEOUT_SECONDS);
         $socket = null;
         $buffer = '';
+        $dispatchStarted = false;
         try {
+            self::checkBeforeDispatch($cancellation);
             [$socket] = $this->connect(false, $buffer, $deadline);
             $frame = self::encode($body + ['id' => 1]);
             if (\strlen($frame) > self::MAX_FRAME_BYTES + 1) {
                 throw new \UnexpectedValueException('Hatfield 360 mail frame exceeds 64 KiB.');
             }
+            self::checkBeforeDispatch($cancellation);
+            $dispatchStarted = true;
             self::writeFrame($socket, $frame, $deadline);
+            // After dispatch only the app can confirm the outcome; cancellation is not a rollback.
             foreach ($this->lines($socket, $buffer, $deadline) as $line) {
                 $reply = $this->frames->decode($line);
                 if ('result' !== $reply->type || 1 !== $reply->id) {
@@ -124,9 +132,19 @@ final class MailClient
             throw new \UnexpectedValueException('Hatfield 360 closed the mail connection before replying.');
         } catch (\Throwable $exception) {
             $this->logFailure('request', $exception);
+            if ($dispatchStarted && true === $cancellation?->isCancellationRequested()) {
+                throw new MailUnavailableException('The worker request may already have reached Hatfield 360; its outcome could not be confirmed. '.$exception->getMessage(), previous: $exception);
+            }
             throw $exception;
         } finally {
             $socket?->close();
+        }
+    }
+
+    private static function checkBeforeDispatch(?ToolCancellationTokenInterface $cancellation): void
+    {
+        if (true === $cancellation?->isCancellationRequested()) {
+            throw new MailRefusedException('The worker request was cancelled before it was sent.');
         }
     }
 
