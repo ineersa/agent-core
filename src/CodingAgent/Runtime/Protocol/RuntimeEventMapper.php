@@ -8,11 +8,9 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
-use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
-use Ineersa\AgentCore\Domain\Message\MessageContentText;
-use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -51,7 +49,6 @@ final class RuntimeEventMapper
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly ToolExecutionEndPayloadCodec $toolExecutionEndPayloadCodec,
         private readonly NormalizerInterface $normalizer,
-        private readonly AgentMessageNormalizer $messageNormalizer = new AgentMessageNormalizer(),
     ) {
         $this->dispatchTable = [
             // Lifecycle
@@ -337,7 +334,6 @@ final class RuntimeEventMapper
         $p = $runEvent->payload;
         $typedResult = $this->toolExecutionEndPayloadCodec->fromEventPayload($p);
         $isError = $typedResult->isError;
-        $resultText = $this->toolResultText($typedResult);
         $toolCallId = $typedResult->toolCallId;
         $orderIndex = $typedResult->orderIndex;
 
@@ -348,16 +344,17 @@ final class RuntimeEventMapper
             'order_index' => $orderIndex,
         ];
 
-        // Pass through result text when present (e.g. shell command output
-        // injected directly via EventStore, bypassing the normal pipeline).
-        if ('' !== $resultText) {
-            $payload['result'] = $resultText;
-        }
-
-        $structuredContent = $typedResult->result['structuredContent'] ?? null;
-        if (true === ($typedResult->result['details']['backgrounded'] ?? false)
-            || (!$isError && BashTool::NAME === ($typedResult->result['tool_name'] ?? null) && 'backgrounded' === ($structuredContent['state'] ?? null))) {
-            $payload['backgrounded'] = true;
+        $response = $typedResult->result;
+        if ($response instanceof ToolResult) {
+            $payload['result'] = $response->carriesStructuredContent() ? $response->structuredContent : $response->content;
+            $payload['result_is_content'] = !$response->carriesStructuredContent();
+            $payload['recovery'] = \is_array($response->details) ? array_intersect_key($response->details, ['hint' => true, 'retryable' => true]) : [];
+            if (($response->details['backgrounded'] ?? false) === true
+                || (!$isError && BashTool::NAME === $typedResult->toolName && 'backgrounded' === ($response->structuredContent['state'] ?? null))) {
+                $payload['backgrounded'] = true;
+            }
+        } elseif (null !== $response) {
+            $payload['result'] = $p['tool_result']['result'];
         }
 
         if (isset($p['duration_ms']) && \is_int($p['duration_ms'])) {
@@ -365,10 +362,6 @@ final class RuntimeEventMapper
         }
 
         $isUserCancelled = $isError && 'cancelled' === ($typedResult->error['type'] ?? null);
-        if (!$isUserCancelled && \is_array($typedResult->result) && \array_key_exists('structuredContent', $typedResult->result)) {
-            $payload['structuredContent'] = $structuredContent;
-        }
-
         $type = match (true) {
             $runEvent->type === RunEventTypeEnum::ToolCallAcknowledged->value => RuntimeEventTypeEnum::ToolCallAcknowledged->value,
             $isUserCancelled => RuntimeEventTypeEnum::ToolExecutionCancelled->value,
@@ -382,11 +375,6 @@ final class RuntimeEventMapper
             seq: $runEvent->seq,
             payload: $payload,
         );
-    }
-
-    private function toolResultText(ToolCallResult $result): string
-    {
-        return MessageContentText::join($this->messageNormalizer->toolMessage($result)->content, textPartsOnly: true);
     }
 
     // ── Model notification ────────────────────────────────────────────────

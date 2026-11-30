@@ -56,6 +56,8 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
@@ -186,7 +188,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $tool->idempotencyKey(),
                 $tool->toolCallId,
                 $tool->orderIndex,
-                result: ['content' => [['type' => 'text', 'text' => str_repeat('Collected tool output. ', 30)]]],
+                result: new ToolResult($tool->toolCallId, 'unknown', [['type' => 'text', 'text' => str_repeat('Collected tool output. ', 30)]]),
             ));
         };
         $bus->dispatch(new AdvanceRun($run, 0, 'first-advance', 1, 'first-advance'));
@@ -390,7 +392,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $tool->idempotencyKey(),
             $tool->toolCallId,
             0,
-            result: ['content' => [['type' => 'text', 'text' => 'Tool call cancelled.']], 'details' => ['cancelled' => true]],
+            result: new ToolResult($tool->toolCallId, 'unknown', [['type' => 'text', 'text' => 'Tool call cancelled.']], details: ['cancelled' => true], isError: true),
             isError: true,
         ));
         $cancelled = $registry->requireLoaded($run);
@@ -445,7 +447,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $compactedEvent = $archiveAfter[array_key_last($archiveAfter)];
         $this->assertStringContainsString('COMPACTED_HISTORY', json_encode($compactedEvent->payload['messages'], \JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('OLD_CONTEXT', json_encode($compactedEvent->payload['messages'], \JSON_THROW_ON_ERROR));
-        $this->assertEquals(array_map(static fn ($message): array => $message->toArray(), $completed->messages), $compactedEvent->payload['messages']);
+        $messageStorage = $container->get(AgentMessageStorageNormalizer::class);
+        $this->assertEquals($completed->messages, array_map(static fn ($payload) => $messageStorage->denormalize($payload, AgentMessage::class), $compactedEvent->payload['messages']));
         $replay = $container->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState;
         $this->assertEquals($completed->messages, $replay->messages);
         $this->assertSame($completed->status, $replay->status);
@@ -672,7 +675,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $parentRequest = $this->executionMessage($next[0]);
         $this->assertInstanceOf(ExecuteLlmStep::class, $parentRequest);
         $this->assertSame($run, $parentRequest->runId(), 'The parent must continue after receiving the repaired child result.');
-        $messages = json_encode(array_map(static fn ($message): array => $message->toArray(), $parentRequest->messages), \JSON_THROW_ON_ERROR);
+        $messages = json_encode(array_map($container->get(AgentMessageStorageNormalizer::class)->normalize(...), $parentRequest->messages), \JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('Continue after abandoning the fork.', $messages);
         $this->assertStringContainsString('cancelled', $messages);
         $this->assertStringNotContainsString('Late child response.', $messages);
@@ -1114,7 +1117,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $read->idempotencyKey(),
                 $read->toolCallId,
                 $read->orderIndex,
-                result: ['content' => [['type' => 'text', 'text' => 'Notes read.']]],
+                result: new ToolResult($read->toolCallId, 'unknown', [['type' => 'text', 'text' => 'Notes read.']]),
             ));
         }
         $factory = new DeferredSubagentBatchIdentityFactory();
@@ -1181,7 +1184,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $tool->idempotencyKey(),
             $tool->toolCallId,
             $tool->orderIndex,
-            result: ['content' => [['type' => 'text', 'text' => str_repeat('Collected tool output. ', 30)]]],
+            result: new ToolResult($tool->toolCallId, 'unknown', [['type' => 'text', 'text' => str_repeat('Collected tool output. ', 30)]]),
         ));
         $toolTransport->ack($envelopes[0]);
         $receivedResult = $this->consumeNextOwnerMessage();

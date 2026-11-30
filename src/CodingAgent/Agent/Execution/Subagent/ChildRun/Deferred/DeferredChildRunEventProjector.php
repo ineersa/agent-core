@@ -170,9 +170,7 @@ final class DeferredChildRunEventProjector
                     unset($pendingById[$toolCallId]);
                 }
                 if (null === $displayLine) {
-                    $name = \is_string($typedResult->result['tool_name'] ?? null)
-                        ? $typedResult->result['tool_name']
-                        : 'tool';
+                    $name = '' !== $typedResult->toolName ? $typedResult->toolName : 'tool';
                     $displayLine = $this->presentationFormatter->formatToolDisplayLine($name, []);
                 }
                 $recentTools[] = $displayLine;

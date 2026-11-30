@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
@@ -375,7 +376,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
     {
         $active = new TestActiveRunContext();
         $active->loadRecovered(RunState::queued(self::RUN_ID));
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $request = new ExecuteToolCall(self::RUN_ID, 1, 'step', 1, 'identity', 'call', 'read', [], 0);
         TestToolBatchRegistration::register($collector, $store, self::RUN_ID, 1, 'step', [$request]);
         $this->assertNotNull($store->load(self::RUN_ID, 1, 'step'));

@@ -7,6 +7,8 @@ namespace Ineersa\AgentCore\Infrastructure\SymfonyAi;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Image;
 use Symfony\AI\Platform\Message\Content\Text;
@@ -17,6 +19,8 @@ use Symfony\AI\Platform\Message\MessageInterface;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
  * Converts AgentCore domain AgentMessages into Symfony AI MessageBag
@@ -74,6 +78,7 @@ final class AgentMessageConverter
     public function __construct(
         private readonly ConversationHistoryConversion $historyConversion,
         private readonly ClockInterface $clock,
+        private readonly DenormalizerInterface $denormalizer,
     ) {
     }
 
@@ -421,7 +426,10 @@ final class AgentMessageConverter
     private function imageReadabilityForMessage(AgentMessage $message): array
     {
         $readability = [];
-        foreach ($message->content as $part) {
+        $content = $message->toolResponse instanceof ToolResult && !$message->toolResponse->carriesStructuredContent()
+            ? $message->toolResponse->content
+            : $message->content;
+        foreach ($content as $part) {
             if (!\is_array($part) || 'image_ref' !== ($part['type'] ?? null)) {
                 continue;
             }
@@ -439,15 +447,15 @@ final class AgentMessageConverter
 
     private function messagesEqual(AgentMessage $left, AgentMessage $right): bool
     {
-        return $left->carriesStructuredContent() === $right->carriesStructuredContent()
-            && $left->structuredContent === $right->structuredContent
+        return ($left->toolResponse === $right->toolResponse
+            || ($left->toolResponse instanceof ToolResult && $right->toolResponse instanceof ToolResult
+                && get_object_vars($left->toolResponse) === get_object_vars($right->toolResponse)))
             && $left->role === $right->role
             && $left->content === $right->content
             && $left->name === $right->name
             && $left->toolCallId === $right->toolCallId
             && $left->toolName === $right->toolName
             && $left->details === $right->details
-            && $left->isError === $right->isError
             && $left->metadata === $right->metadata
             && $this->timestampsEqual($left->timestamp, $right->timestamp);
     }
@@ -483,7 +491,7 @@ final class AgentMessageConverter
     private function convertAgentMessage(AgentMessage $message): array
     {
         $textContent = MessageContentText::join($message->content, textPartsOnly: false);
-        $imageRefParts = $this->extractImageRefParts($message->content);
+        $imageRefParts = $this->extractImageRefParts($message->toolResponse instanceof ToolResult && !$message->toolResponse->carriesStructuredContent() ? $message->toolResponse->content : $message->content);
         $hasSignedText = false;
         foreach ($message->content as $part) {
             if ('text' === ($part['type'] ?? null) && \is_string($part['text_signature'] ?? null)) {
@@ -546,21 +554,24 @@ final class AgentMessageConverter
         if (null === $toolCallId || null === $toolName) {
             $messages[] = Message::ofUser($this->userText($message, $textContent));
         } else {
-            $arguments = \is_array($message->details['arguments'] ?? null)
-                ? $message->details['arguments']
-                : [];
-
-            if (true === ($message->details['details']['serialized_tool_response'] ?? false) && !$message->carriesStructuredContent()) {
-                $content = $textContent;
-            } else {
-                $details = $message->details['details'] ?? [];
-                $public = \is_array($details) ? array_intersect_key($details, ['hint' => true, 'retryable' => true]) : [];
-                $content = $this->stringify([
-                    ...($message->carriesStructuredContent() ? ['structuredContent' => $message->structuredContent] : ['content' => $textContent]),
-                    'isError' => $message->isError,
+            $arguments = \is_array($message->metadata['arguments'] ?? null) ? $message->metadata['arguments'] : [];
+            $response = $message->toolResponse ?? throw new \UnexpectedValueException('Tool message is missing its response.');
+            if ($response instanceof ToolResult) {
+                $public = \is_array($response->details) ? array_intersect_key($response->details, ['hint' => true, 'retryable' => true]) : [];
+                $replacement = ModelNotificationCodec::toolResultReplacement($this->denormalizer, $response->details);
+                $payload = null !== $replacement && !$response->isError
+                    ? ['content' => [['type' => 'text', 'text' => $replacement]]]
+                    : ($response->carriesStructuredContent() ? ['structuredContent' => $response->structuredContent] : ['content' => $response->content]);
+                if (null !== $replacement && $response->isError) {
+                    $public['notification'] = $replacement;
+                }
+                $response = [
+                    ...$payload,
+                    'isError' => $response->isError,
                     'details' => (object) $public,
-                ]);
+                ];
             }
+            $content = (new JsonEncoder())->encode($response, 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION]);
 
             $messages[] = Message::ofToolCall(new ToolCall($toolCallId, $toolName, $arguments), $content);
         }
@@ -783,16 +794,5 @@ final class AgentMessageConverter
         }
 
         return $imageRefs;
-    }
-
-    private function stringify(mixed $value): string
-    {
-        if (\is_string($value)) {
-            return $value;
-        }
-
-        $encoded = json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION);
-
-        return false === $encoded ? '{}' : $encoded;
     }
 }

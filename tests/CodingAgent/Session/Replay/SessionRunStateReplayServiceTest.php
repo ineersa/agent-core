@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -348,7 +349,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $this->assertCount(2, $rebuilt->messages);
         $toolMessages = array_values(array_filter($rebuilt->messages, static fn ($message): bool => 'tool' === $message->role));
         $this->assertSame(['llm-tool'], array_map(static fn ($message): ?string => $message->toolCallId, $toolMessages));
-        $this->assertSame('LLM result', $toolMessages[0]->content[0]['text']);
+        $this->assertSame('LLM result', $toolMessages[0]->toolResponse->content[0]['text']);
     }
 
     public function testReplayStandaloneShellCompletionPreservesAttachedShellUntilItsResultArrives(): void
@@ -1998,7 +1999,8 @@ final class SessionRunStateReplayServiceTest extends TestCase
             idempotencyKey: 'result-'.$toolCallId,
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: ['tool_name' => $toolName, 'content' => [['type' => 'text', 'text' => $text]]],
+            result: new ToolResult($toolCallId, $toolName, [['type' => 'text', 'text' => $text]]),
+            toolName: $toolName,
         ));
     }
 

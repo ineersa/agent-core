@@ -88,7 +88,8 @@ final readonly class ReplayAssistantMessageFactory
             toolCallId: $message->toolCallId,
             toolName: $message->toolName,
             details: $message->details,
-            isError: $message->isError,
+            toolResponse: $message->toolResponse,
+
             metadata: $metadata,
         );
     }

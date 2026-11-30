@@ -6,6 +6,7 @@ namespace Ineersa\AgentCore\Application\Handler;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
@@ -51,6 +52,7 @@ final class ToolExecutor implements ToolExecutorInterface
         private readonly ToolSetResolverInterface $toolSetResolver,
         ClockInterface $clock,
         private readonly RunTracer $tracer,
+        private readonly ToolResponseRegistry $toolResponses,
         iterable $toolResultProcessors = [],
     ) {
         $this->toolResultProcessors = \is_array($toolResultProcessors)
@@ -59,7 +61,7 @@ final class ToolExecutor implements ToolExecutorInterface
         $this->clock = $clock;
     }
 
-    public function execute(ToolCall $toolCall): ToolResult
+    public function execute(ToolCall $toolCall): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome|ToolExecutionHumanInputSuspension
     {
         $policy = $this->resolvePolicy($toolCall);
         $runId = $this->runId($toolCall);
@@ -191,22 +193,38 @@ final class ToolExecutor implements ToolExecutorInterface
         $durationMs = ($this->nowMicros() - $startedAt) / 1000;
 
         // Typed human-input suspension is not a completed tool result: skip
-        // cancel overwrite and result-store remember. Duration metadata is still attached.
+        // cancel overwrite and result-store remember.
         // Per-tool timeoutSeconds is cooperative ToolContext metadata only: ToolExecutor
         // never rewrites a successful handler result based on elapsed duration.
-        if ($this->isHumanInputSuspension($result)) {
-            return $this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs);
+        if ($result instanceof ToolExecutionHumanInputSuspension) {
+            return $result;
+        }
+        if ($result instanceof DeferredToolCompletionOutcome) {
+            // Register even after cancellation so the worker can correlate
+            // completion and interrupt any children already launched.
+            if (null !== $runId) {
+                $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $result);
+            }
+
+            return $result;
+        }
+
+        if ($result instanceof \JsonSerializable) {
+            // A completed external response is authoritative, even after cancel.
+            if (null !== $runId) {
+                $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $result);
+            }
+
+            return $result;
         }
 
         // Processors promote extension control flags before cancellation
         // arbitration. Execute this shared success/error path exactly once;
         // coordination markers and pre-start cancellation do not enter it.
         $processingFailed = false;
-        if (!$this->isDeferredOutcomeResult($result)) {
-            $result = $this->probe('result_processors', $toolCall, function () use ($result, $toolCall, $policy, &$processingFailed): ToolResult {
-                return $this->processTerminalResult($result, $toolCall, $policy, $processingFailed);
-            });
-        }
+        $result = $this->probe('result_processors', $toolCall, function () use ($result, $toolCall, $policy, &$processingFailed): ToolResult {
+            return $this->processTerminalResult($result, $toolCall, $policy, $processingFailed);
+        });
 
         if (!$processingFailed && $this->probe('cancel_after', $toolCall, fn () => $this->cancellationToken($toolCall)->isCancellationRequested())) {
             // Don't overwrite a structured cancelled result.
@@ -214,14 +232,10 @@ final class ToolExecutor implements ToolExecutorInterface
             $cancelled = \is_array($details) ? ($details['cancelled'] ?? false) : false;
             $alreadyCancelled = true === $cancelled;
 
-            // Deferred launch outcomes must survive parent cancel so batch
-            // interruption can register, cancel owned children, and complete.
-            // Overwriting them with a stale error leaves children running and
-            // parent deferred completion waiting forever for registration.
             // Completed successes and structured outcomes survive a later cancel signal;
             // handlers that lose to cancel before returning must throw/return
             // an explicit cancellation outcome themselves.
-            if (!$alreadyCancelled && $result->isError && !$result->carriesStructuredContent() && true !== ($details['serialized_tool_response'] ?? false) && !$this->isDeferredOutcomeResult($result)) {
+            if (!$alreadyCancelled && $result->isError && !$result->carriesStructuredContent()) {
                 $errorType = \is_array($details) ? ($details['error_type'] ?? null) : null;
                 if (ToolCallException::class === $errorType) {
                     $details['cancelled'] = true;
@@ -253,7 +267,7 @@ final class ToolExecutor implements ToolExecutorInterface
         );
     }
 
-    private function executeToolCall(ToolCall $toolCall, ToolExecutionPolicy $policy): ToolResult
+    private function executeToolCall(ToolCall $toolCall, ToolExecutionPolicy $policy): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome|ToolExecutionHumanInputSuspension
     {
         $argumentFailure = ToolResultText::failureMessage($toolCall->arguments);
         if (null !== $argumentFailure) {
@@ -396,12 +410,11 @@ final class ToolExecutor implements ToolExecutorInterface
             ];
             // The last accepted result is closed data. Preserve only known
             // artifact references, not its output body or arbitrary metadata.
-            $raw = \is_array($result->details) ? ($result->details['raw_result'] ?? null) : null;
-            $references = \is_array($raw) ? ($raw['attachment_refs'] ?? null) : null;
-            if (\is_array($references) && ToolResultText::isValid($references)) {
-                $failureDetails['raw_result'] = ['attachment_refs' => $references];
-            }
-            $result = $this->errorResult($toolCall->toolCallId, $toolCall->toolName, $message, $failureDetails);
+            $references = array_values(array_filter($result->content, static fn (array $part): bool => 'image_ref' === ($part['type'] ?? null)));
+            $result = new ToolResult($toolCall->toolCallId, $toolCall->toolName, [
+                ['type' => 'text', 'text' => $message],
+                ...$references,
+            ], $failureDetails, isError: true);
         }
 
         return $result;
@@ -415,16 +428,6 @@ final class ToolExecutor implements ToolExecutorInterface
         ?float $durationMs = null,
     ): ToolResult {
         // Processing and cancellation arbitration have already finished.
-        // Coordination markers retain their separate in-process dedupe path.
-        if ($this->isDeferredOutcomeResult($result)) {
-            $coordinationResult = $this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs);
-            $runId = $this->runId($toolCall);
-            if (null !== $runId) {
-                $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $coordinationResult);
-            }
-
-            return $coordinationResult;
-        }
         $normalized = ToolResultText::finalize($this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs));
 
         $runId = $this->runId($toolCall);
@@ -437,11 +440,15 @@ final class ToolExecutor implements ToolExecutorInterface
 
     private function reuseResult(
         ToolCall $toolCall,
-        ToolResult $existing,
+        ToolResult|\JsonSerializable|DeferredToolCompletionOutcome $existing,
         ToolExecutionPolicy $policy,
         ?string $toolIdempotencyKey,
         string $reason,
-    ): ToolResult {
+    ): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome {
+        if (!$existing instanceof ToolResult) {
+            return $existing;
+        }
+
         $reused = new ToolResult(
             toolCallId: $toolCall->toolCallId,
             toolName: $toolCall->toolName,
@@ -493,7 +500,7 @@ final class ToolExecutor implements ToolExecutorInterface
         );
     }
 
-    private function toDomainResult(ToolCall $toolCall, SymfonyToolResult $toolboxResult): ToolResult
+    private function toDomainResult(ToolCall $toolCall, SymfonyToolResult $toolboxResult): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome|ToolExecutionHumanInputSuspension
     {
         $rawResult = $toolboxResult->getResult();
 
@@ -502,18 +509,7 @@ final class ToolExecutor implements ToolExecutorInterface
                 throw new MalformedToolResultException();
             }
 
-            return new ToolResult(
-                toolCallId: $toolCall->toolCallId,
-                toolName: $toolCall->toolName,
-                content: [[
-                    'type' => 'text',
-                    'text' => 'Tool execution deferred.',
-                ]],
-                details: [
-                    'raw_result' => $rawResult,
-                ],
-                isError: false,
-            );
+            return $rawResult;
         }
 
         if ($rawResult instanceof ToolResult) {
@@ -537,22 +533,18 @@ final class ToolExecutor implements ToolExecutorInterface
                 throw new ToolCallException($failure, retryable: false);
             }
 
-            return new ToolResult(
-                toolCallId: $toolCall->toolCallId,
-                toolName: $toolCall->toolName,
-                content: [[
-                    'type' => 'text',
-                    'text' => 'Tool execution suspended for human input.',
-                ]],
-                details: [
-                    'raw_result' => $rawResult,
-                ],
-                isError: false,
-            );
+            return $rawResult;
         }
 
-        // Supported top-level values are converted once. The same concrete
-        // data feeds display and raw_result; no opaque object reaches storage.
+        if ($rawResult instanceof \JsonSerializable) {
+            if (!$this->toolResponses->supports($rawResult)) {
+                throw new ToolCallException('Unregistered tool response class: '.$rawResult::class.'.', retryable: false);
+            }
+
+            return $rawResult;
+        }
+
+        // Admit supported top-level values without serializing their payload.
         if ($rawResult instanceof \BackedEnum) {
             $rawResult = $rawResult->value;
         } elseif ($rawResult instanceof \UnitEnum) {
@@ -565,31 +557,21 @@ final class ToolExecutor implements ToolExecutorInterface
             throw new ToolCallException($representationFailure, retryable: false);
         }
 
-        $details = [
-            'raw_result' => $rawResult,
-        ];
-
+        $details = [];
         $sources = $this->normalizeSources($toolboxResult->getSources());
         if ([] !== $sources) {
             $details['sources'] = $sources;
         }
 
-        if (\is_array($rawResult) && 'interrupt' === ($rawResult['kind'] ?? null)) {
-            $details = array_replace($details, $rawResult);
-        }
-
-        $result = new ToolResult(
+        return new ToolResult(
             toolCallId: $toolCall->toolCallId,
             toolName: $toolCall->toolName,
-            content: [[
-                'type' => 'text',
-                'text' => $this->normalizeResultText($rawResult),
-            ]],
+            content: \is_string($rawResult) ? [['type' => 'text', 'text' => $rawResult]] : [],
             details: $details,
             isError: false,
+            structuredContent: \is_string($rawResult) ? null : $rawResult,
+            explicitNullStructuredContent: null === $rawResult,
         );
-
-        return $result;
     }
 
     /**
@@ -727,7 +709,11 @@ final class ToolExecutor implements ToolExecutorInterface
             if (null !== $failure) {
                 return $failure;
             }
-            $text = $this->normalizeResultText($result);
+            $text = match (true) {
+                null === $result => '',
+                \is_scalar($result) => (string) $result,
+                default => json_encode($result, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR),
+            };
 
             return ToolResultText::failureMessage($text) ?? DiagnosticMessageSanitizer::sanitize($text);
         } catch (\Throwable $exception) {
@@ -737,47 +723,6 @@ final class ToolExecutor implements ToolExecutorInterface
                 ? ToolResultText::FAILURE_MESSAGE
                 : ToolResultText::INSPECTION_FAILURE_MESSAGE;
         }
-    }
-
-    private function normalizeResultText(mixed $result): string
-    {
-        if (null === $result) {
-            return '';
-        }
-
-        if (\is_string($result)) {
-            return $result;
-        }
-
-        if (\is_scalar($result)) {
-            return (string) $result;
-        }
-
-        if ($result instanceof \Stringable) {
-            return (string) $result;
-        }
-
-        return json_encode($result, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
-    }
-
-    private function isHumanInputSuspension(ToolResult $result): bool
-    {
-        $details = $result->details;
-        if (!\is_array($details)) {
-            return false;
-        }
-
-        return ($details['raw_result'] ?? null) instanceof ToolExecutionHumanInputSuspension;
-    }
-
-    private function isDeferredOutcomeResult(ToolResult $result): bool
-    {
-        $details = $result->details;
-        if (!\is_array($details)) {
-            return false;
-        }
-
-        return ($details['raw_result'] ?? null) instanceof DeferredToolCompletionOutcome;
     }
 
     private function nowMicros(): int

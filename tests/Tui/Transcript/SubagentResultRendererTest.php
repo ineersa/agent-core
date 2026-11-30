@@ -60,7 +60,7 @@ final class SubagentResultRendererTest extends TestCase
         $handoff = implode("\n", array_map(static fn (int $i): string => 'Unique handoff line '.$i, range(1, 20)));
         $block = new TranscriptBlock(id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
             'tool_name' => 'agent_resume', 'subagent_progress' => $progress,
-            'structuredContent' => ['handoff' => $handoff, 'handoff_omitted' => false],
+            'result' => ['handoff' => $handoff, 'handoff_omitted' => false],
         ]);
         $collapsed = new VirtualTuiHarness(rows: 45);
         $collapsed->screen()->setTranscriptBlocks([$block]);
@@ -70,7 +70,7 @@ final class SubagentResultRendererTest extends TestCase
         $expanded->screen()->setTranscriptBlocks([$block]);
         $this->assertStringContainsString('Unique handoff line 20', $expanded->plainScreenText());
         $meta = $block->meta;
-        $meta['structuredContent'] = ['handoff' => null, 'handoff_omitted' => true, 'retrieval_hint' => 'Use agent_retrieve with this artifact_id.'];
+        $meta['result'] = ['handoff' => null, 'handoff_omitted' => true, 'retrieval_hint' => 'Use agent_retrieve with this artifact_id.'];
         $collapsed->screen()->setTranscriptBlocks([$block->with(meta: $meta)]);
         $this->assertStringContainsString('Use agent_retrieve with this artifact_id.', $collapsed->plainScreenText());
         $this->assertStringNotContainsString('Ctrl+O to expand handoff', $collapsed->plainScreenText());
@@ -83,7 +83,7 @@ final class SubagentResultRendererTest extends TestCase
         $harness->screen()->setTranscriptBlocks([new TranscriptBlock(
             id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
                 'tool_name' => 'agent_resume',
-                'structuredContent' => [
+                'result' => [
                     'handoff' => null, 'handoff_omitted' => true, 'artifact_id' => 'agent_frozen',
                     'mode' => 'handoff_history', 'handoff_id' => $id, 'retrieval_hint' => 'Use agent_retrieve for the saved handoff.',
                 ],

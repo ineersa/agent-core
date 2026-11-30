@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Infrastructure\SymfonyAi;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
 use PHPUnit\Framework\TestCase;
@@ -188,11 +189,6 @@ final class AgentMessageToolCallSequenceValidatorTest extends TestCase
 
     private function toolResult(string $toolCallId, bool $isError = false): AgentMessage
     {
-        return new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'Result']],
-            toolCallId: $toolCallId,
-            isError: $isError,
-        );
+        return new AgentMessage(role: 'tool', content: [], toolCallId: $toolCallId, toolResponse: new ToolResult($toolCallId, '', [['type' => 'text', 'text' => 'Result']], isError: $isError));
     }
 }

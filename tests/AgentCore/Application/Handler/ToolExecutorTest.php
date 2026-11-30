@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -21,14 +22,17 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -71,29 +75,34 @@ final class ToolExecutorTest extends TestCase
             $toolbox->expects($this->exactly(2))->method('execute')->willReturnCallback(static fn (SymfonyToolCall $call): SymfonyToolResult => new SymfonyToolResult(
                 $call,
                 'view_image' === $call->getName()
-                    ? new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], ['raw_result' => ['attachment_refs' => $refs]])
+                    ? new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK'], ...$refs])
                     : new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], structuredContent: ['attachment_refs' => $refs]),
             ));
             $processor = $this->createMock(ToolResultProcessorInterface::class);
-            $processor->expects($this->exactly(2))->method('process')->willReturnCallback(function (ToolResult $result) use ($refs): ToolResult {
-                $this->assertSame('view_image' === $result->toolName ? ['raw_result' => ['attachment_refs' => $refs]] : null, $result->details);
+            $processor->expects($this->exactly(2))->method('process')->willReturnCallback(function (ToolResult $result): ToolResult {
+                $this->assertNull($result->details);
 
                 return $result;
             });
             $store = new ToolExecutionResultStore();
-            $executor = new ToolExecutor(resultStore: $store, toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor]);
+            $executor = new ToolExecutor(resultStore: $store, toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor], toolResponses: new ToolResponseRegistry([]));
             foreach (['fixture_report' => false, 'view_image' => true] as $name => $isImage) {
                 $call = ToolCallBuilder::create($name)->withToolName($name)->withRunId('run')->build();
                 $result = $executor->execute($call);
                 $this->assertFalse($result->isError);
                 $this->assertSame($result, $store->findByRunToolCall('run', $name));
-                $this->assertSame($isImage, \array_key_exists('raw_result', $result->details));
-                $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall('run', 1, 'step', 1, $name, $name, $name, [], 0), $result);
+                $this->assertArrayNotHasKey('raw_result', $result->details);
+                $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall('run', 1, 'step', 1, $name, $name, $name, [], 0), $result, new ToolResponseRegistry([]));
                 $this->assertLessThan(1024, \strlen(json_encode($canonical->result, \JSON_THROW_ON_ERROR)));
                 $message = (new AgentMessageNormalizer())->toolMessage($canonical);
-                $this->assertSame($isImage ? ['text', 'image_ref'] : ['text'], array_column($message->content, 'type'));
-                $this->assertSame('OK', $message->content[0]['text']);
-                $messages = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock()))->toMessageBag([$message])->getMessages();
+                $this->assertSame([], $message->content);
+                $this->assertSame($result, $message->toolResponse);
+                $this->assertSame($isImage ? ['text', 'image_ref'] : ['text'], array_column($result->content, 'type'));
+                $this->assertSame('OK', $result->content[0]['text']);
+                if (!$isImage) {
+                    $this->assertSame(['attachment_refs' => $refs], $result->structuredContent);
+                }
+                $messages = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer()))->toMessageBag([$message])->getMessages();
                 $this->assertSame($isImage, array_any($messages, static fn ($message): bool => $message instanceof UserMessage && $message->hasImageContent()));
             }
         } finally {
@@ -123,6 +132,7 @@ final class ToolExecutorTest extends TestCase
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
             toolResultProcessors: [$processor],
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute($call);
@@ -141,7 +151,7 @@ final class ToolExecutorTest extends TestCase
         $this->assertSame(ToolCallException::class, $reused->details['error_type']);
     }
 
-    public function testToolboxInterruptResultIsPreservedInDetails(): void
+    public function testToolboxInterruptResultStaysStructuredWithoutTextOrDetailsCopies(): void
     {
         $toolbox = new Toolbox([new InterruptTool()]);
         $executor = new ToolExecutor(
@@ -151,6 +161,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('tool-call-1')
@@ -160,10 +171,11 @@ final class ToolExecutorTest extends TestCase
             ->build());
 
         $this->assertFalse($result->isError);
-        $this->assertIsArray($result->details);
-        $this->assertSame('interrupt', $result->details['kind']);
-        $this->assertSame('test-q-1', $result->details['question_id']);
-        $this->assertSame('Approve deployment?', $result->details['prompt']);
+        $this->assertSame([], $result->content);
+        $this->assertArrayNotHasKey('kind', $result->details);
+        $this->assertSame('interrupt', $result->structuredContent['kind']);
+        $this->assertSame('test-q-1', $result->structuredContent['question_id']);
+        $this->assertSame('Approve deployment?', $result->structuredContent['prompt']);
     }
 
     public function testRunScopedDedupeReusesTerminalToolResult(): void
@@ -176,6 +188,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $first = $executor->execute(ToolCallBuilder::create('call-1')
@@ -208,6 +221,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $executor->execute(ToolCallBuilder::create('call-1')
@@ -247,6 +261,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-3')
@@ -256,7 +271,7 @@ final class ToolExecutorTest extends TestCase
             ->build());
 
         $this->assertFalse($result->isError);
-        $this->assertSame('Blocked by policy listener.', $result->details['raw_result']);
+        $this->assertArrayNotHasKey('raw_result', $result->details);
         $this->assertSame('Blocked by policy listener.', $result->content[0]['text']);
     }
 
@@ -271,6 +286,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $executor->execute(ToolCallBuilder::create('call-1')
@@ -312,6 +328,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: $denyResolver,
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-deny')
@@ -351,6 +368,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: $allowResolver,
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-allow')
@@ -388,6 +406,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: $spyResolver,
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-no-ref')
@@ -416,6 +435,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-tce-1')
@@ -442,6 +462,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-tce-2')
@@ -466,6 +487,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-re-1')
@@ -492,6 +514,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
         $call = ToolCallBuilder::create('missing-call')
             ->withToolName('missing')
@@ -535,6 +558,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-survival')
@@ -567,7 +591,7 @@ final class ToolExecutorTest extends TestCase
 
             return new SymfonyToolResult($call, $result);
         });
-        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, new StackToolExecutionContextAccessor(), PlatformCollaborators::toolSetResolver(), new MonotonicClock(), new RunTracer(new NullLogger()));
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, new StackToolExecutionContextAccessor(), PlatformCollaborators::toolSetResolver(), new MonotonicClock(), new RunTracer(new NullLogger()), new ToolResponseRegistry([]));
         $result = $executor->execute(ToolCallBuilder::create('structured-error')->withToolName('fixture')->withContext(['cancel_token' => $token])->build());
         $this->assertTrue($result->isError);
         $this->assertSame($map, $result->structuredContent);
@@ -604,6 +628,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $token = new class implements CancellationTokenInterface {
@@ -625,10 +650,8 @@ final class ToolExecutorTest extends TestCase
             ->withContext(['cancel_token' => $token])
             ->build());
 
-        $this->assertFalse($result->isError);
-        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $result->details['raw_result'] ?? null);
-        $this->assertSame('deferred-survive-1', $result->details['raw_result']->deferredId);
-        $this->assertArrayNotHasKey('stale_due_to_cancel', $result->details ?? []);
+        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $result);
+        $this->assertSame('deferred-survive-1', $result->deferredId);
     }
 
     public function testFlatDtoArgumentsResolveThroughExecutor(): void
@@ -666,6 +689,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         // Flat provider arguments (DTO fields at the top level).
@@ -698,7 +722,7 @@ final class ToolExecutorTest extends TestCase
             schemaFactory: new Factory(new MapToolArgumentsDescriber()),
             logger: $logger,
         );
-        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResponses: new ToolResponseRegistry([]));
         $result = $executor->execute(ToolCallBuilder::create('call-diagnostic')->withToolName('fixture')->withArguments([])->build());
 
         $this->assertTrue($result->isError);
@@ -745,6 +769,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-denorm')
@@ -784,7 +809,7 @@ final class ToolExecutorTest extends TestCase
             schemaFactory: new Factory(new MapToolArgumentsDescriber()),
             eventDispatcher: $dispatcher,
         );
-        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResponses: new ToolResponseRegistry([]));
 
         $result = $executor->execute(ToolCallBuilder::create('call-invalid-label')
             ->withToolName('label')
@@ -796,6 +821,73 @@ final class ToolExecutorTest extends TestCase
         $this->assertFalse($result->details['retryable']);
         $this->assertStringContainsString('label', $result->content[0]['text']);
         $this->assertStringContainsString('too short', $result->content[0]['text']);
+    }
+
+    public function testRegistrySdkErrorSurvivesLateCancellationAndDedupeByIdentity(): void
+    {
+        $token = new class implements CancellationTokenInterface {
+            public bool $cancelled = false;
+
+            public function isCancellationRequested(): bool
+            {
+                return $this->cancelled;
+            }
+        };
+        $response = CallToolResult::fromArray([
+            'content' => [['type' => 'text', 'text' => 'Original diagnostic', 'annotations' => ['audience' => ['user'], 'priority' => 0.5]]],
+            'isError' => true,
+            'structuredContent' => null,
+            '_meta' => ['example/trace' => (object) ['object' => new \stdClass(), 'list' => [], 'null' => null]],
+        ]);
+        $registry = new ToolRegistry();
+        $handler = new class($token, $response) {
+            public function __construct(private object $token, private CallToolResult $response)
+            {
+            }
+
+            public function __invoke(array $arguments): CallToolResult
+            {
+                $this->token->cancelled = true;
+
+                return $this->response;
+            }
+        };
+        $registry->registerTool(name: 'registry_tool', description: 'Registry tool', parametersJsonSchema: [], handler: $handler, promptLine: 'registry_tool');
+        $toolbox = new RegistryBackedToolbox($registry, new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()), new Factory(new MapToolArgumentsDescriber()));
+        $this->assertSame($response, $toolbox->execute(new SymfonyToolCall('direct', 'registry_tool', []))->getResult());
+        $token->cancelled = false;
+        $processor = $this->createMock(ToolResultProcessorInterface::class);
+        $processor->expects($this->never())->method('process');
+        $responses = new ToolResponseRegistry([new McpToolResponseAdapter()]);
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, new StackToolExecutionContextAccessor(), PlatformCollaborators::toolSetResolver(), new MonotonicClock(), new RunTracer(new NullLogger()), $responses, [$processor]);
+        $call = static fn (string $id) => ToolCallBuilder::create($id)->withToolName('registry_tool')->withRunId('run-sdk')->withToolIdempotencyKey('sdk')->withContext(['cancel_token' => $token])->build();
+        $this->assertSame($response, $executor->execute($call('first')));
+        $this->assertTrue($token->cancelled);
+        $this->assertTrue($responses->isError($response));
+        $this->assertSame($response, $executor->execute($call('first')));
+        $this->assertSame($response, $executor->execute($call('second')));
+    }
+
+    public function testUnregisteredSerializableCannotBeAdmittedEvenIfStringable(): void
+    {
+        $unknown = new class implements \JsonSerializable, \Stringable {
+            public function __toString(): string
+            {
+                return 'not an admitted response';
+            }
+
+            public function jsonSerialize(): mixed
+            {
+                throw new \LogicException('Must not serialize unregistered responses.');
+            }
+        };
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('execute')->willReturn(new SymfonyToolResult(new SymfonyToolCall('call', 'fixture', []), $unknown));
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, new StackToolExecutionContextAccessor(), PlatformCollaborators::toolSetResolver(), new MonotonicClock(), new RunTracer(new NullLogger()), new ToolResponseRegistry([]));
+        $result = $executor->execute(ToolCallBuilder::create('call')->withToolName('fixture')->build());
+        $this->assertInstanceOf(ToolResult::class, $result);
+        $this->assertTrue($result->isError);
+        $this->assertFalse($result->details['retryable']);
     }
 
     public function testRegistryHandlerRuntimeExceptionSurfacesSanitizedCauseInErrorResult(): void
@@ -821,6 +913,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-runtime-cause')
@@ -851,6 +944,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-42')
@@ -882,6 +976,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: $clock,
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-slow')
@@ -909,6 +1004,7 @@ final class ToolExecutorTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: $clock,
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('call-read')

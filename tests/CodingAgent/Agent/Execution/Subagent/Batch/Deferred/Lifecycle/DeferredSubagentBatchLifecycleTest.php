@@ -19,6 +19,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
@@ -44,6 +45,8 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
@@ -963,7 +966,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $reference = $inputStore->publish('fork', $parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', '', [new AgentMessage('user', [['type' => 'text', 'text' => 'Fork task']])]);
         $original = new ExecuteToolCall($parent, 2, 'turn-2-tools-1', 1, 'idem-fork-once', $tool, 'fork', ['task' => 'Fork task'], 0, parentModel: 'deepseek/deepseek-v4-flash', launchContext: $reference);
         $batchStore = self::getContainer()->get(ToolBatchStoreInterface::class);
-        TestToolBatchRegistration::register(new ToolBatchCollector($batchStore), $batchStore, $parent, 2, 'turn-2-tools-1', [$original]);
+        TestToolBatchRegistration::register(new ToolBatchCollector($batchStore, new ToolResponseRegistry([])), $batchStore, $parent, 2, 'turn-2-tools-1', [$original]);
         $original = $batchStore->load($parent, 2, 'turn-2-tools-1')->calls[$tool];
         $paths = self::getContainer()->get(ToolBatchRunStoragePathsInterface::class);
         $inputPath = \dirname($paths->resolveToolBatchesDirectory($parent)).'/tool-launch-inputs/'.hash('sha256', $tool).'.jsonl';
@@ -1026,6 +1029,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             tracer: new RunTracer(new NullLogger()),
             eventDispatcher: $events,
             launchInputStore: $launchInputs,
+            responses: new ToolResponseRegistry([]),
         );
         $worker($original);
         $this->assertCount(0, $workerBus->messages, json_encode($workerBus->messages, \JSON_THROW_ON_ERROR));
@@ -1134,8 +1138,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertCount(1, $resultBus->messages);
         $toolCallResult = $resultBus->messages[0];
         $this->assertInstanceOf(ToolCallResult::class, $toolCallResult);
-        $this->assertIsArray($toolCallResult->result);
-        $this->assertSame('agent_resume', $toolCallResult->result['tool_name']);
+        $this->assertInstanceOf(ToolResult::class, $toolCallResult->result);
+        $this->assertSame('agent_resume', $toolCallResult->toolName);
 
         $commandBus->messages = [];
         $delivery->deliver($lifecycle);
@@ -1189,7 +1193,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         );
         $events = $this->createMock(EventStoreInterface::class);
         $events->expects($this->once())->method('latestSequenceFor')->willThrowException(new \RuntimeException('SECRET canonical read failed'));
-        $reader = new RunPresentationReader($events, self::getContainer()->get(RunLockManager::class), self::getContainer()->get(ReplayAssistantMessageFactory::class), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class));
+        $reader = new RunPresentationReader($events, self::getContainer()->get(RunLockManager::class), self::getContainer()->get(ReplayAssistantMessageFactory::class), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class), messageStorage: self::getContainer()->get(AgentMessageStorageNormalizer::class));
         $logger = new TestLogger();
 
         $outcome = $this->createOutcomeFactory($reader, $logger)->buildNaturalArtifactOutcome(
@@ -1336,14 +1340,14 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertNotNull($end);
         $result = $container->get(ToolExecutionEndPayloadCodec::class)->fromEventPayload($end->payload)->result;
         if ('fork' === $toolName) {
-            $this->assertArrayNotHasKey('structuredContent', $result);
-            $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
+            $this->assertFalse($result->carriesStructuredContent());
+            $this->assertStringContainsString('Child invocation moved to background', $result->content[0]['text']);
         } else {
-            $this->assertSame([], $result['content']);
-            $this->assertSame(['artifact_id', 'agent_run_id', 'status', 'message'], array_keys($result['structuredContent']));
-            $this->assertSame('backgrounded', $result['structuredContent']['status']);
-            $this->assertSame($child['artifactId'], $result['structuredContent']['artifact_id']);
-            $this->assertSame($child['childRunId'], $result['structuredContent']['agent_run_id']);
+            $this->assertSame([], $result->content);
+            $this->assertSame(['artifact_id', 'agent_run_id', 'status', 'message'], array_keys($result->structuredContent));
+            $this->assertSame('backgrounded', $result->structuredContent['status']);
+            $this->assertSame($child['artifactId'], $result->structuredContent['artifact_id']);
+            $this->assertSame($child['childRunId'], $result->structuredContent['agent_run_id']);
         }
         $this->assertStringContainsString($child['artifactId'], json_encode($ack->events, \JSON_THROW_ON_ERROR));
         $this->assertStringContainsString('Child invocation moved to background', json_encode($ack->events, \JSON_THROW_ON_ERROR));
@@ -1467,9 +1471,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $completion->content, $completion->details, $completion->isError, $completion->error, $completion->structuredContent);
         $codec = new ToolExecutionEndPayloadCodec($serializer);
         $recovered = $codec->fromEventPayload($codec->toEventPayload($result));
-        $map = $recovered->result['structuredContent'];
-        $this->assertSame([], $recovered->result['content']);
-        $this->assertNull($recovered->result['details']);
+        $map = $recovered->result->structuredContent;
+        $this->assertSame([], $recovered->result->content);
+        $this->assertNull($recovered->result->details);
         $this->assertSame($completion->structuredContent, $map);
         $this->assertTrue($map['handoff_omitted']);
         $this->assertNull($map['handoff']);
@@ -1481,9 +1485,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             new RunEvent($correlation->runId, 2, $correlation->turnNo, RunEventTypeEnum::ToolBatchCommitted->value, []),
         ]);
         $this->assertCount(1, $state->messages);
-        $this->assertSame($map, $state->messages[0]->structuredContent);
+        $this->assertSame($map, $state->messages[0]->toolResponse->structuredContent);
         $this->assertSame([], $state->messages[0]->content);
-        $this->assertArrayNotHasKey('structuredContent', $state->messages[0]->details);
+        $this->assertNull($state->messages[0]->details);
         $cap = new OutputCap(new OutputCapConfig(docCap: 160), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $this->assertSame($state->messages, $hook->transformContext($state->messages, null, $correlation->runId));

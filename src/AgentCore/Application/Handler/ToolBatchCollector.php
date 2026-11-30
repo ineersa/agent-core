@@ -6,6 +6,7 @@ namespace Ineersa\AgentCore\Application\Handler;
 
 use Ineersa\AgentCore\Application\Handler\DTO\PreparedToolBatchDTO;
 use Ineersa\AgentCore\Application\Handler\Exception\HumanInputRedriveException;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\FinalizeToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
@@ -34,6 +35,7 @@ final class ToolBatchCollector
 {
     public function __construct(
         private readonly ToolBatchStoreInterface $store,
+        private readonly ToolResponseRegistry $responses,
     ) {
     }
 
@@ -495,7 +497,12 @@ final class ToolBatchCollector
         return $left->toolCallId === $right->toolCallId
             && $left->orderIndex === $right->orderIndex
             && $left->isError === $right->isError
-            && $left->result === $right->result
+            && $left->toolName === $right->toolName
+            && $left->arguments === $right->arguments
+            && $left->mode === $right->mode
+            && $left->toolIdempotencyKey === $right->toolIdempotencyKey
+            && $left->standalone === $right->standalone
+            && $this->responses->equivalent($left->result, $right->result)
             && $left->error === $right->error;
     }
 

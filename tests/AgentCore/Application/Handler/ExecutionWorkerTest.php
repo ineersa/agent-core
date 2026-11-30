@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\ExecuteToolCallWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Model\PlatformInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
@@ -25,6 +26,8 @@ use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\NullRunOperationalStatusReader;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -153,7 +156,7 @@ final class ExecutionWorkerTest extends TestCase
         };
 
         $traceLogger = new TestLogger();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, new InMemoryDeferredToolCompletionRepository(), new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer($traceLogger), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, new InMemoryDeferredToolCompletionRepository(), new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer($traceLogger), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
 
         $result = $worker(new ExecuteToolCall(
             runId: 'run-worker-2',
@@ -170,7 +173,7 @@ final class ExecutionWorkerTest extends TestCase
 
         $this->assertSame('call-1', $result->toolCallId);
         $this->assertFalse($result->isError);
-        $this->assertSame('web_search', $result->result['tool_name']);
+        $this->assertSame('web_search', $result->toolName);
 
         $toolFinishSpans = array_values(array_filter(
             $traceLogger->records,
@@ -187,6 +190,22 @@ final class ExecutionWorkerTest extends TestCase
         ));
         $this->assertCount(1, $workerFinishSpans);
         $this->assertSame('debug', $workerFinishSpans[0]['level']);
+    }
+
+    public function testWorkerKeepsSdkResponseIdentityAndStatus(): void
+    {
+        $executor = $this->createStub(ToolExecutorInterface::class);
+        $success = new CallToolResult([], structuredContent: null);
+        $error = new CallToolResult([], isError: true);
+        $executor->method('execute')->willReturnOnConsecutiveCalls($success, $error);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, new InMemoryDeferredToolCompletionRepository(), new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new TestLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([new McpToolResponseAdapter()]));
+        foreach ([$success, $error] as $index => $response) {
+            $result = $worker(new ExecuteToolCall('run-sdk', 1, 'step', 1, 'key-'.$index, 'call-'.$index, 'sdk_tool', ['value' => $index], $index));
+            $this->assertNotNull($result);
+            $this->assertSame($response, $result->result);
+            $this->assertSame($response->isError, $result->isError);
+            $this->assertSame(['value' => $index], $result->arguments);
+        }
     }
 
     public function testToolWorkerReleasesCompletedResultAfterSuccessfulReturn(): void
@@ -206,6 +225,7 @@ final class ExecutionWorkerTest extends TestCase
             new InMemoryDeferredToolCompletionRepository(),
             $store,
             new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class),
+            responses: new ToolResponseRegistry([]),
         );
 
         $result = $worker(new ExecuteToolCall(
@@ -228,20 +248,14 @@ final class ExecutionWorkerTest extends TestCase
     public function testToolWorkerReleasesDeferredMarkerAfterDurableRegistration(): void
     {
         $store = new ToolExecutionResultStore();
-        $marker = new ToolResult(
-            toolCallId: 'call-deferred-1',
-            toolName: 'fork',
-            content: [],
-            details: ['raw_result' => new DeferredToolCompletionOutcome('deferred-1')],
-            isError: false,
-        );
+        $marker = new DeferredToolCompletionOutcome('deferred-1');
         $store->remember('run-deferred-1', 'call-deferred-1', 'fork', 'tool-deferred-1', $marker);
         $executor = new class($marker) implements ToolExecutorInterface {
-            public function __construct(private ToolResult $result)
+            public function __construct(private DeferredToolCompletionOutcome $result)
             {
             }
 
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): DeferredToolCompletionOutcome
             {
                 return $this->result;
             }
@@ -252,6 +266,7 @@ final class ExecutionWorkerTest extends TestCase
             new InMemoryDeferredToolCompletionRepository(),
             $store,
             new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class),
+            responses: new ToolResponseRegistry([]),
         );
         $worker(new ExecuteToolCall(
             runId: 'run-deferred-1', turnNo: 1, stepId: 'step-1', attempt: 1,

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Tests\Support;
 
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolCallResultNormalizer;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
@@ -41,6 +45,13 @@ final class AttributeSerializerValidatorTestFactory
         return self::create($withBackedEnumNormalizer)[0];
     }
 
+    public static function messageStorage(): AgentMessageStorageNormalizer
+    {
+        $registry = new ToolResponseRegistry([]);
+
+        return new AgentMessageStorageNormalizer($registry, new ToolResponseNormalizer($registry));
+    }
+
     /**
      * @return array{0: SerializerInterface&NormalizerInterface&DenormalizerInterface, 1: ValidatorInterface}
      */
@@ -51,7 +62,12 @@ final class AttributeSerializerValidatorTestFactory
             typeExtractors: [new PhpDocExtractor(), new ReflectionExtractor()],
         );
 
+        $registry = new ToolResponseRegistry([]);
+        $responses = new ToolResponseNormalizer($registry);
         $normalizers = [
+            new AgentMessageStorageNormalizer($registry, $responses),
+            new ToolCallResultNormalizer($registry, $responses),
+            $responses,
             new ArrayDenormalizer(),
             new DateTimeNormalizer(),
         ];

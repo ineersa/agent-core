@@ -38,10 +38,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
 
     public function process(ToolResult $result, ToolCall $toolCall): ToolResult
     {
-        if (true === ($result->details['serialized_tool_response'] ?? false)) {
-            return $result;
-        }
-
         $runId = $toolCall->runId ?? ($toolCall->context['run_id'] ?? null);
         $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
         $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));
@@ -63,7 +59,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             $result->isError,
         );
 
-        $raw = \is_array($result->details) ? ($result->details['raw_result'] ?? null) : null;
+        $raw = $result->structuredContent;
         $captured = 'read' === $toolCall->toolName && \is_array($raw) ? ($raw['output_cap'] ?? null) : null;
         if (\is_array($captured) && \is_string($captured['saved_path'] ?? null) && \is_int($captured['byte_count'] ?? null)) {
             $savedPath = $captured['saved_path'];
@@ -122,11 +118,13 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             'type' => 'text',
             'text' => $compactLabel,
         ]];
+        foreach ($result->content as $part) {
+            if ('image_ref' === ($part['type'] ?? null)) {
+                $compactContent[] = $part;
+            }
+        }
 
-        // Sanitize details: strip raw_result (full output) to prevent leakage
-        // through canonical ToolResult details, AgentMessage history, and TUI.
-        // Preserve attachment_refs if the original result carried any, and keep
-        // only safe structured metadata (mode, timeout_seconds, etc.).
+        // Keep only safe operational metadata, not the capped output.
         $originalDetails = \is_array($result->details) ? $result->details : [];
         $safeDetails = $this->safeDetailsFromOriginal($originalDetails);
 
@@ -162,11 +160,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
     /**
      * Build safe details from original result details when output was capped.
      *
-     * Strips raw_result (full output) to prevent leakage through canonical
-     * ToolResult details, AgentMessage history, and TUI projection.  Preserves
-     * only attachment_refs (e.g. for image tools, though those don't typically
-     * hit the cap) and explicitly whitelisted non-sensitive operational metadata.
-     *
      * Execution-level metadata added later by {@see ToolExecutor::withExecutionMetadata()}
      * (beyond processor output) is not affected by this stripping.
      *
@@ -177,16 +170,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
     private function safeDetailsFromOriginal(array $original): array
     {
         $safe = [];
-
-        // Preserve attachment references if the tool produced them
-        // (e.g. image tools — but those don't typically hit the cap).
-        $rawResult = $original['raw_result'] ?? null;
-        if (\is_array($rawResult)) {
-            $attachmentRefs = $rawResult['attachment_refs'] ?? null;
-            if (\is_array($attachmentRefs)) {
-                $safe['raw_result'] = ['attachment_refs' => $attachmentRefs];
-            }
-        }
 
         // Forward only explicitly whitelisted non-sensitive operational metadata.
         // New keys must be reviewed before addition — raw output, error bodies,

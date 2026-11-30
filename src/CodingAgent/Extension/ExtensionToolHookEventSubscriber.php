@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerHookInterface;
@@ -19,14 +20,12 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionKindEnum;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionKindEnum;
-use Mcp\Schema\Result\CallToolResult;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallSucceeded;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 /**
  * Adapts Hatfield ExtensionApi tool hooks to Symfony AI toolbox lifecycle events.
@@ -56,6 +55,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     public function __construct(
         private ExtensionHookRegistry $hookRegistry,
         private string $cwd,
+        private ToolResponseNormalizer $responses,
         private ?StackToolExecutionContextAccessor $contextAccessor = null,
         private ?LoggerInterface $logger = null,
         private ?NoninteractiveChildRunProbe $noninteractiveChildProbe = null,
@@ -224,26 +224,20 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     public function onToolCallSucceeded(ToolCallSucceeded $event): void
     {
         $result = $event->getResult()->getResult();
-        if ($result instanceof CallToolResult) {
-            $encoder = new JsonEncoder();
-            $data = $encoder->decode($encoder->encode($result, JsonEncoder::FORMAT), JsonEncoder::FORMAT, ['json_decode_associative' => true]);
-            $this->runResultHooks(
-                toolCall: $event->getResult()->getToolCall(),
-                isError: $result->isError,
-                content: $data['content'],
-                details: ['raw_result' => $data],
-            );
-
-            return;
+        $call = $event->getResult()->getToolCall();
+        if ($result instanceof DomainToolResult) {
+            $this->runResultHooks($call, $result->isError, $result->carriesStructuredContent() ? [] : $result->content,
+                \is_array($result->details) ? $result->details : [], $result->structuredContent, $result->explicitNullStructuredContent);
+        } elseif ($result instanceof \JsonSerializable) {
+            if ($this->responses->supportsNormalization($result)) {
+                $data = $this->responses->normalize($result);
+                $this->runResultHooks($call, true === ($data['isError'] ?? false), [], [], $data);
+            }
+        } elseif (\is_string($result)) {
+            $this->runResultHooks($call, false, $this->contentBlocks($result), []);
+        } elseif (\is_array($result) || \is_scalar($result) || null === $result) {
+            $this->runResultHooks($call, false, [], [], $result, null === $result);
         }
-        $this->runResultHooks(
-            toolCall: $event->getResult()->getToolCall(),
-            isError: $result instanceof DomainToolResult && $result->isError,
-            content: $result instanceof DomainToolResult ? $result->content : $this->contentBlocks($result),
-            details: $result instanceof DomainToolResult ? [] : ['raw_result' => $result],
-            structuredContent: $result instanceof DomainToolResult ? $result->structuredContent : null,
-            explicitNullStructuredContent: $result instanceof DomainToolResult && $result->explicitNullStructuredContent,
-        );
     }
 
     public function onToolCallFailed(ToolCallFailedEvent $event): void

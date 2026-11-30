@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Agent\Fork;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Fork\ForkSnapshotSanitizer;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -200,10 +201,6 @@ final class ForkSnapshotSanitizerTest extends TestCase
 
     private function toolMessage(string $toolCallId, string $content): AgentMessage
     {
-        return new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $content]],
-            toolCallId: $toolCallId,
-        );
+        return new AgentMessage(role: 'tool', content: [], toolCallId: $toolCallId, toolResponse: new ToolResult($toolCallId, '', [['type' => 'text', 'text' => $content]]));
     }
 }

@@ -9,7 +9,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
-use Ineersa\AgentCore\Domain\Tool\ToolResultText;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
@@ -68,14 +68,14 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $run = $container->get(HatfieldSessionStore::class)->createSession('shared call data');
         $store = $container->get(SessionToolPayloadStore::class)->forRun($run);
         $call = new ExecuteToolCall($run, 1, 'tools', 1, 'key', 'same-call', 'echo', ['value' => 42], 0);
-        $result = new ToolCallResult($run, 1, 'tools', 1, 'key', 'same-call', 0, ['tool_name' => 'echo', 'content' => [['type' => 'text', 'text' => 'done']]]);
+        $result = new ToolCallResult($run, 1, 'tools', 1, 'key', 'same-call', 0, new ToolResult('same-call', 'echo', [['type' => 'text', 'text' => 'done']]), toolName: 'echo');
         $correlation = new DeferredToolCompletionCorrelation('deferred', $run, 1, 'tools', 1, 'key', 'same-call', 'echo', ['value' => 42], 0, argSchema: ['type' => 'object', 'properties' => ['value' => ['type' => 'integer']]], toolsRef: 'tools-ref');
         $callRef = $store->publish($call);
         $resultRef = $store->publish($result);
         $correlationRef = $store->publishCorrelation($correlation);
         $this->assertCount(3, array_unique([$callRef->sha256, $resultRef->sha256, $correlationRef->sha256]));
         $this->assertEquals($call, $store->read($callRef));
-        $this->assertSame('done', $store->read($resultRef)->result['content'][0]['text']);
+        $this->assertSame('done', $store->read($resultRef)->result->content[0]['text']);
         $this->assertEquals($correlation, $store->readCorrelation($correlationRef));
         $root = $container->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/'.$run.'/runtime/tool-payloads/'.hash('sha256', 'same-call');
         $path = $root.'/'.$callRef->sha256.'.json';
@@ -96,7 +96,8 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $run = $container->get(HatfieldSessionStore::class)->createSession('identity policies');
         $store = $container->get(SessionToolPayloadStore::class);
         $call = $store->publish(new ExecuteToolCall($run, 1, 'tools', 1, 'key', 'call', 'echo', [], 0));
-        $result = $store->publish(new ToolCallResult($run, 1, 'tools', 1, 'key', 'call', 0, 'done'));
+        $response = new ToolResult('call', 'unknown', [['type' => 'text', 'text' => 'done']]);
+        $result = $store->publish(new ToolCallResult($run, 1, 'tools', 1, 'key', 'call', 0, $response));
         $correlation = $store->publishCorrelation(new DeferredToolCompletionCorrelation('deferred', $run, 1, 'tools', 1, 'key', 'call', 'echo', [], 0));
         foreach ([$call, $result, $correlation] as $reference) {
             $bad = new ToolPayloadReferenceDTO(...[...get_object_vars($reference), 'orderIndex' => 7]);
@@ -116,7 +117,7 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
                 $this->assertStringContainsString('identity', $exception->getMessage());
             }
         }
-        $this->assertSame('done', $store->read(new ToolPayloadReferenceDTO(...[...get_object_vars($result), 'toolName' => 'different']))->result);
+        $this->assertEquals($response, $store->read(new ToolPayloadReferenceDTO(...[...get_object_vars($result), 'toolName' => 'different']))->result);
         $shell = new ExecuteShellToolCall($run, 1, 'shell', 1, 'shell-call', 'printf hello', true);
         $reference = $store->publish($shell);
         $this->assertEquals($shell, $store->read(new ToolPayloadReferenceDTO(...[...get_object_vars($reference), 'orderIndex' => 7, 'toolName' => 'different'])));
@@ -141,7 +142,7 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
     }
 
     #[DataProvider('normalizationProvider')]
-    public function testPublicationReusesTheCheckedNormalizerRepresentation(string $mode, ?string $failure): void
+    public function testPublicationUsesOneNormalizerRepresentationAndPropagatesFailures(string $mode, ?string $exceptionType = null, ?string $failure = null): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('normalization reuse');
@@ -195,13 +196,25 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         };
         $serializer = new Serializer([$normalizer], [new JsonEncoder()]);
         $store = new SessionToolPayloadStore($container->get(ToolBatchRunStoragePathsInterface::class), $serializer, $container->get(ValidatorInterface::class), new Filesystem());
-        $result = new ToolCallResult($run, 3, 'tools', 2, 'private-key', 'call', 4, ['tool_name' => 'echo', 'content' => [['type' => 'text', 'text' => 'complete']]]);
-        $reference = $store->publish($result);
-        $this->assertSame(null === $failure ? 1 : 2, $normalizer->resultCalls);
+        $result = new ToolCallResult($run, 3, 'tools', 2, 'private-key', 'call', 4, new ToolResult('call', 'echo', [['type' => 'text', 'text' => 'complete']]), toolName: 'echo');
+        try {
+            $reference = $store->publish($result);
+        } catch (\Throwable $exception) {
+            if (null === $exceptionType || null === $failure) {
+                throw $exception;
+            }
+            $this->assertInstanceOf($exceptionType, $exception);
+            $this->assertStringContainsString($failure, $exception->getMessage());
+            $this->assertSame(1, $normalizer->resultCalls);
+            $this->assertDirectoryDoesNotExist($container->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/'.$run.'/runtime/tool-payloads');
+
+            return;
+        }
+        $this->assertNull($exceptionType, 'A malformed result must not be published.');
+        $this->assertSame(1, $normalizer->resultCalls);
         $this->assertSame([$run, 3, 'tools', 2, 'private-key', 4, 'echo'], [$reference->runId, $reference->turnNo, $reference->stepId, $reference->attempt, $reference->idempotencyKey, $reference->orderIndex, $reference->toolName]);
         $actual = $store->read($reference);
-        $expected = null === $failure ? $result : $result->withRepresentationFailure($failure);
-        $this->assertEquals($expected, $actual);
+        $this->assertEquals($result, $actual);
         $path = $container->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/'.$run.'/runtime/tool-payloads/'.hash('sha256', 'call').'/'.$reference->sha256.'.json';
         $data = json_decode(file_get_contents($path), true, flags: \JSON_THROW_ON_ERROR)['data'];
         $this->assertSame('private-key', $data['idempotency_key']);
@@ -211,11 +224,11 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
 
     public static function normalizationProvider(): iterable
     {
-        yield 'valid' => ['valid', null];
-        yield 'malformed representation' => ['utf8', ToolResultText::FAILURE_MESSAGE];
-        yield 'normalizer exception' => ['throw', ToolResultText::INSPECTION_FAILURE_MESSAGE];
-        yield 'UTF-8 exception' => ['throw-utf8', ToolResultText::FAILURE_MESSAGE];
-        yield 'non-array representation' => ['non-array', ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'valid' => ['valid'];
+        yield 'malformed representation' => ['utf8', NotEncodableValueException::class, 'Malformed UTF-8'];
+        yield 'normalizer exception' => ['throw', \RuntimeException::class, 'Injected normalizer failure.'];
+        yield 'UTF-8 exception' => ['throw-utf8', \JsonException::class, 'Injected UTF-8 failure.'];
+        yield 'non-array representation' => ['non-array', \UnexpectedValueException::class, 'normalization must produce an array'];
     }
 
     public function testDocumentSerializationFailuresPropagateWithoutPublishingAFile(): void
@@ -225,7 +238,7 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $run = $sessions->createSession('strict document serialization');
         $store = $container->get(SessionToolPayloadStore::class);
         try {
-            $store->publish(new ToolCallResult($run, 1, 'tools', 1, "key-\xff", 'call', 0, 'valid body'));
+            $store->publish(new ToolCallResult($run, 1, 'tools', 1, "key-\xff", 'call', 0, new ToolResult('call', 'unknown', [['type' => 'text', 'text' => 'valid body']])));
             $this->fail('Explicit private identities still require strict serialization.');
         } catch (NotEncodableValueException $exception) {
             $this->assertStringContainsString('UTF-8', $exception->getMessage());

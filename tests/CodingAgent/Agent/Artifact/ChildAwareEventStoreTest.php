@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
@@ -69,7 +70,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
             $this->assertInstanceOf(ExecuteToolCall::class, $call);
             $results[] = $bus->dispatch(new ToolCallResult(
                 $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->orderIndex,
-                result: ['content' => [['type' => 'text', 'text' => 'synthetic result']]],
+                result: new ToolResult($call->toolCallId, 'unknown', [['type' => 'text', 'text' => 'synthetic result']]),
             ));
         }
         // All results are ready before consumption; no execution workers are involved.

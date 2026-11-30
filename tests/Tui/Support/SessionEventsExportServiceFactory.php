@@ -40,6 +40,7 @@ final class SessionEventsExportServiceFactory
                     messageNormalizer: new AgentMessageNormalizer(),
                     assistantMessageFactory: new ReplayAssistantMessageFactory(),
                 ),
+                messageStorage: AttributeSerializerValidatorTestFactory::messageStorage(),
             ),
             toolbox: $toolbox ?? new Toolbox([]),
             filesystem: new Filesystem(),

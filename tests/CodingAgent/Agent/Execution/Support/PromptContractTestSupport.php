@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use PHPUnit\Framework\AssertionFailedError;
 use Symfony\Component\Clock\NativeClock;
 
@@ -57,7 +58,7 @@ final class PromptContractTestSupport
      */
     public static function providerVisibleSummaries(array $messages): array
     {
-        $bag = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock()))->toMessageBag($messages);
+        $bag = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer()))->toMessageBag($messages);
         $out = [];
         foreach ($bag->getMessages() as $message) {
             $text = method_exists($message, 'asText') ? $message->asText() : '';

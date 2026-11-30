@@ -28,7 +28,7 @@ final class PresentationMessageAccumulatorTest extends TestCase
     public function testHistoryMetadataAndExcerptSemanticsDoNotRetainMessageGraph(): void
     {
         $messages = new PresentationMessageAccumulator(1, 240);
-        $message = new AgentMessage('assistant', [['type' => 'text', 'text' => '  Completed response  ']], toolCallId: 'call', toolName: 'read', isError: true, details: ['thinking' => 'REASONING_SECRET']);
+        $message = new AgentMessage('assistant', [['type' => 'text', 'text' => '  Completed response  ']], toolCallId: 'call', toolName: 'read', details: ['thinking' => 'REASONING_SECRET']);
         $reference = \WeakReference::create($message);
         $messages->add($message);
         unset($message);

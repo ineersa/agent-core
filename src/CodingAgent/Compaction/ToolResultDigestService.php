@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Compaction;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\String\UnicodeString;
 
 /**
@@ -53,7 +54,7 @@ final class ToolResultDigestService
         $result = [];
 
         foreach ($messages as $message) {
-            if ('tool' !== $message->role) {
+            if (!$message->toolResponse instanceof ToolResult) {
                 $result[] = $message;
 
                 continue;
@@ -70,16 +71,20 @@ final class ToolResultDigestService
      */
     private function buildToolDigest(AgentMessage $toolMessage): AgentMessage
     {
+        $response = $toolMessage->toolResponse;
+        if (!$response instanceof ToolResult) {
+            return $toolMessage;
+        }
         $originalText = $this->tokenEstimator->messageToText($toolMessage);
         $text = new UnicodeString($originalText);
         $charCount = $text->length();
 
         // ── Status and exit code ──
-        $status = $toolMessage->isError ? 'ERROR' : 'ok';
+        $status = $response->isError ? 'ERROR' : 'ok';
         $exitCode = null;
 
-        if (\is_array($toolMessage->details) && isset($toolMessage->details['exit_code'])) {
-            $raw = $toolMessage->details['exit_code'];
+        if (\is_array($response->details) && isset($response->details['exit_code'])) {
+            $raw = $response->details['exit_code'];
             // Normalize numeric strings to int so string '0' is not
             // misreported as a non-zero exit code.
             $exitCode = is_numeric($raw) ? (int) $raw : $raw;
@@ -90,8 +95,8 @@ final class ToolResultDigestService
 
         // ── Command detection ──
         $command = null;
-        if (\is_array($toolMessage->details)) {
-            $command = $toolMessage->details['command'] ?? null;
+        if (\is_array($response->details)) {
+            $command = $response->details['command'] ?? null;
             if (!\is_string($command)) {
                 $command = null;
             }
@@ -99,10 +104,10 @@ final class ToolResultDigestService
 
         // ── Full output blob path ──
         $fullOutput = null;
-        if (\is_array($toolMessage->details)) {
-            $fullOutput = $toolMessage->details['blob_path']
-                ?? $toolMessage->details['output_path']
-                ?? $toolMessage->details['full_output']
+        if (\is_array($response->details)) {
+            $fullOutput = $response->details['blob_path']
+                ?? $response->details['output_path']
+                ?? $response->details['full_output']
                 ?? null;
             if (!\is_string($fullOutput)) {
                 $fullOutput = null;
@@ -164,7 +169,8 @@ final class ToolResultDigestService
 
         return new AgentMessage(
             role: 'tool',
-            content: [['type' => 'text', 'text' => implode("\n", $lines)]],
+            content: [],
+            toolResponse: new ToolResult($response->toolCallId, $response->toolName, [['type' => 'text', 'text' => implode("\n", $lines)]], $response->details, $response->isError),
             toolCallId: $toolMessage->toolCallId,
             toolName: $toolMessage->toolName,
         );

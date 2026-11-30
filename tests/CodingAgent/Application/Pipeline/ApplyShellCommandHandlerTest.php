@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -22,6 +23,7 @@ use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallResultBuilder;
@@ -278,9 +280,9 @@ final class ApplyShellCommandHandlerTest extends TestCase
         $shellId = 'sh_'.hash('sha256', 'shell-parity');
         $completion = ToolCallResultBuilder::success($runId)
             ->withTurnNo($start->nextState->turnNo)->withStepId('shell-step')->withToolCallId($shellId)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'shell']]])->build();
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'shell']]))->build();
         $resultHandler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(), toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),

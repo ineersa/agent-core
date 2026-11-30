@@ -40,6 +40,17 @@ final class ModelNotificationCodec
         return $notifications;
     }
 
+    public static function toolResultReplacement(DenormalizerInterface $denormalizer, mixed $details): ?string
+    {
+        foreach (self::denormalizeFromDetails($denormalizer, $details) as $notification) {
+            if ('tool_result_replace' === $notification->delivery) {
+                return $notification->text;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Collect model_notification RunEvent specs from typed notifications.
      *

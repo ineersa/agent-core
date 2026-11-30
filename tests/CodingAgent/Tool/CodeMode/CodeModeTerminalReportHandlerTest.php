@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
@@ -21,7 +22,6 @@ use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnosticsToolResultProcessor;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeProcessOwner;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeTerminalIdentity;
@@ -71,12 +71,11 @@ final class CodeModeTerminalReportHandlerTest extends IsolatedKernelTestCase
             $raw = CodeModeTerminalIdentity::forInvocation($runId, $call->deferredId);
             $payloads->publishFirstResult(new ToolCallResult(
                 $runId, $raw->turnNo, $raw->stepId, $raw->attempt, $raw->idempotencyKey, $raw->toolCallId, $raw->orderIndex,
-                ['ok' => true, 'result' => ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]],
+                new ToolResult($raw->toolCallId, 'code_mode', [], structuredContent: ['ok' => true, 'result' => ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]]),
             ), $raw);
             $bus = new TestMessageBus();
             $handler = new CodeModeTerminalReportHandler(
                 $owner, $deferred, $bus, $container->get(OutputCap::class), $payloads,
-                $container->get(CodeModeDiagnosticsToolResultProcessor::class),
                 $container->get(OutputCapToolResultProcessor::class),
                 $container->get(CodeModeReplyTransportFactory::class),
                 $container->get(RunOperationalStatusReaderInterface::class),
@@ -98,14 +97,13 @@ final class CodeModeTerminalReportHandlerTest extends IsolatedKernelTestCase
                 $message->idempotencyKey(), $message->toolCallId, $message->orderIndex,
             ]);
             $this->assertFalse($message->isError);
-            $this->assertSame([
-                'tool_name' => 'code_mode',
-                'content' => [['type' => 'text', 'text' => '{"attachment_refs":[{"type":"image_ref","path":"opaque-data"}]}'."\n\ncode_mode diagnostics\nstdout:\nshutdown output\n\nstderr:\nshutdown warning"]],
-                'details' => [],
-                'tool_idempotency_key' => null,
-                'mode' => null,
-                'arguments' => ['script' => 'return 42;'],
-            ], $message->result);
+            $this->assertEquals(new ToolResult('agent-call', 'code_mode', [], structuredContent: [
+                'code_mode_value' => ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]],
+                'code_mode_diagnostics' => ['stdout' => 'shutdown output', 'stderr' => 'shutdown warning'],
+            ]), $message->result);
+            $this->assertNull($message->toolIdempotencyKey);
+            $this->assertNull($message->mode);
+            $this->assertSame(['script' => 'return 42;'], $message->arguments);
         } finally {
             if (\is_resource($peer ?? null)) {
                 fclose($peer);

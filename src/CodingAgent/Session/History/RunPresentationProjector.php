@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 
 /** Reduces presentation without retaining historical event or message bodies. */
 final class RunPresentationProjector
@@ -32,7 +33,7 @@ final class RunPresentationProjector
     private int $eventCount = 0;
     private int $lastObservedSequence = 0;
 
-    public function __construct(private readonly ReplayAssistantMessageFactory $assistantFactory, private readonly ToolExecutionEndPayloadCodec $toolCodec, private readonly int $limit, private readonly int $summaryChars)
+    public function __construct(private readonly ReplayAssistantMessageFactory $assistantFactory, private readonly ToolExecutionEndPayloadCodec $toolCodec, private readonly int $limit, private readonly int $summaryChars, private readonly AgentMessageStorageNormalizer $messageStorage)
     {
         $this->messages = new PresentationMessageAccumulator($this->limit, $this->summaryChars);
     }
@@ -212,7 +213,7 @@ final class RunPresentationProjector
         }
         foreach ($rawMessages as $raw) {
             if (\is_array($raw)) {
-                $message = AgentMessage::fromPayload($raw);
+                $message = $this->messageStorage->denormalize($raw, AgentMessage::class);
                 if (null !== $message) {
                     $messages->add($message);
                 }

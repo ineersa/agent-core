@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Session;
 
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseJsonDocument;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Schema\SchemaVersion;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
@@ -16,6 +17,7 @@ use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 /**
  * Shared JSONL run-event log engine for session and child-run event stores.
@@ -515,7 +517,7 @@ final class JsonlRunEventLog
             return null;
         }
         foreach ($this->indexedLines($path, $runId, $sequence, $sequence) as $line) {
-            $record = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+            $record = $this->decodeLine($line);
             $receipt = $record['payload']['submission_receipt'] ?? null;
             if (\is_array($receipt) && ($receipt['identity'] ?? null) === $identity) {
                 return $receipt;
@@ -582,7 +584,7 @@ final class JsonlRunEventLog
      */
     public function decodeLine(string $line): mixed
     {
-        return json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
+        return ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($line, 'json', ['json_decode_associative' => false]));
     }
 
     /**

@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Kernel;
@@ -206,7 +207,7 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertSame(19, $recovered->state->lastSeq);
         $late = new ToolCallResult(
             runId: 'coordinated', turnNo: 1, stepId: 'old-step', attempt: 1, idempotencyKey: 'old-result',
-            toolCallId: 'old-tool', orderIndex: 0, result: ['content' => [['type' => 'text', 'text' => 'late archived result']]],
+            toolCallId: 'old-tool', orderIndex: 0, result: new ToolResult('old-tool', 'unknown', [['type' => 'text', 'text' => 'late archived result']]),
         );
         $ignored = static::getContainer()->get(ToolCallResultHandler::class)->handle($late, $recovered->state);
         $this->assertSame([], $ignored->events);
@@ -225,7 +226,8 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
             $result = new ToolCallResult(
                 runId: 'coordinated', turnNo: 0, stepId: 'step', attempt: 1, idempotencyKey: $call,
                 toolCallId: $call, orderIndex: 0,
-                result: ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => str_repeat('x', 1024 * 1024)]]],
+                result: new ToolResult($call, 'read', [['type' => 'text', 'text' => str_repeat('x', 1024 * 1024)]]),
+                toolName: 'read',
             );
             $this->write(9 + $i * 6, 0, 'tool_execution_end', $codec->toEventPayload($result));
             $this->write(11 + $i * 6, 0, 'tool_batch_committed', []);
@@ -285,7 +287,8 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
             $result = new ToolCallResult(
                 runId: $this->runId, turnNo: 0, stepId: 'step', attempt: 1, idempotencyKey: $call,
                 toolCallId: $call, orderIndex: 0,
-                result: ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => str_repeat('x', 1024 * 1024)]]],
+                result: new ToolResult($call, 'read', [['type' => 'text', 'text' => str_repeat('x', 1024 * 1024)]]),
+                toolName: 'read',
             );
             $this->write(9 + $i * 6, 0, 'tool_execution_end', $codec->toEventPayload($result));
             $this->write(11 + $i * 6, 0, 'tool_batch_committed', []);

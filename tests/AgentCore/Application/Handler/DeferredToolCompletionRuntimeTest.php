@@ -7,6 +7,7 @@ namespace Ineersa\AgentCore\Tests\Application\Handler;
 use Ineersa\AgentCore\Application\Handler\ExecuteToolCallWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
@@ -61,7 +62,7 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         };
 
         $repo = new InMemoryDeferredToolCompletionRepository();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
 
         $message = $this->executeMessage(toolCallId: 'call-immediate');
 
@@ -78,8 +79,8 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $this->assertNotSame('', $result->idempotencyKey());
         $this->assertSame('call-immediate', $result->toolCallId);
         $this->assertSame(1, $result->orderIndex);
-        $this->assertSame('parallel', $result->result['mode']);
-        $this->assertSame(['query' => 'x'], $result->result['arguments']);
+        $this->assertSame('parallel', $result->mode);
+        $this->assertSame(['query' => 'x'], $result->arguments);
     }
 
     public function testDeferredToolPersistsCorrelationAndDispatchesNoImmediateResult(): void
@@ -87,22 +88,16 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $toolExecutor = new class implements ToolExecutorInterface {
             public int $calls = 0;
 
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): DeferredToolCompletionOutcome
             {
                 ++$this->calls;
 
-                return new ToolResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    content: [['type' => 'text', 'text' => 'deferred']],
-                    details: ['raw_result' => new DeferredToolCompletionOutcome('def-outcome-1')],
-                    isError: false,
-                );
+                return new DeferredToolCompletionOutcome('def-outcome-1');
             }
         };
 
         $repo = new InMemoryDeferredToolCompletionRepository();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
 
         $message = $this->executeMessage(toolCallId: 'call-deferred');
         $repo->preparePending($this->sampleCorrelation(deferredId: 'def-outcome-1', toolCallId: 'call-deferred'));
@@ -130,22 +125,16 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $toolExecutor = new class implements ToolExecutorInterface {
             public int $calls = 0;
 
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): DeferredToolCompletionOutcome
             {
                 ++$this->calls;
 
-                return new ToolResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    content: [['type' => 'text', 'text' => 'deferred']],
-                    details: ['raw_result' => new DeferredToolCompletionOutcome('def-outcome-1')],
-                    isError: false,
-                );
+                return new DeferredToolCompletionOutcome('def-outcome-1');
             }
         };
 
         $repo = new InMemoryDeferredToolCompletionRepository();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $message = $this->executeMessage(toolCallId: 'call-retry');
         $repo->preparePending($this->sampleCorrelation(deferredId: 'def-outcome-1', toolCallId: 'call-retry'));
 
@@ -261,21 +250,15 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         );
 
         $toolExecutor = new class implements ToolExecutorInterface {
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): DeferredToolCompletionOutcome
             {
-                return new ToolResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    content: [['type' => 'text', 'text' => 'deferred']],
-                    details: ['raw_result' => new DeferredToolCompletionOutcome('lifecycle-exact-1')],
-                    isError: false,
-                );
+                return new DeferredToolCompletionOutcome('lifecycle-exact-1');
             }
         };
 
         $commandBus = new TestMessageBus();
         $repo = new InMemoryDeferredToolCompletionRepository();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: $dispatcher, launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: $dispatcher, launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $repo->preparePending($this->sampleCorrelation(deferredId: 'lifecycle-exact-1', toolCallId: 'call-exact-id'));
 
         $worker($this->executeMessage(toolCallId: 'call-exact-id'));
@@ -301,22 +284,16 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $toolExecutor = new class implements ToolExecutorInterface {
             public int $calls = 0;
 
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): DeferredToolCompletionOutcome
             {
                 ++$this->calls;
 
-                return new ToolResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    content: [['type' => 'text', 'text' => 'deferred']],
-                    details: ['raw_result' => new DeferredToolCompletionOutcome('lifecycle-redelivery-1')],
-                    isError: false,
-                );
+                return new DeferredToolCompletionOutcome('lifecycle-redelivery-1');
             }
         };
 
         $repo = new InMemoryDeferredToolCompletionRepository();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: $dispatcher, launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: $dispatcher, launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $message = $this->executeMessage(toolCallId: 'call-redelivery-event');
         $repo->preparePending($this->sampleCorrelation(deferredId: 'lifecycle-redelivery-1', toolCallId: 'call-redelivery-event'));
         $worker($message);
@@ -351,12 +328,12 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $this->assertNull($repo->findMetadataByDeferredId($prepared->deferredId)?->readyAt);
 
         $commandBus = new TestMessageBus();
-        $worker = new ExecuteToolCallWorker($commandBus, new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker($commandBus, new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $result = $worker($this->executeMessage(toolCallId: 'call-prepared'));
 
         $this->assertSame(1, $toolExecutor->calls);
         $this->assertInstanceOf(ToolCallResult::class, $result);
-        $this->assertSame('prepared-host-ran', $result->result['content'][0]['text'] ?? null);
+        $this->assertSame('prepared-host-ran', $result->result->content[0]['text'] ?? null);
         $this->assertCount(1, $commandBus->messages);
         $this->assertSame($result, $commandBus->messages[0]);
     }
@@ -384,7 +361,7 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $ready = $repo->registerPending($this->sampleCorrelation(deferredId: 'ready-1', toolCallId: 'call-ready'));
         $this->assertNotNull($repo->findMetadataByDeferredId($ready->deferredId)?->readyAt);
 
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $this->assertNull($worker($this->executeMessage(toolCallId: 'call-ready')));
         $this->assertSame(0, $toolExecutor->calls);
 
@@ -406,12 +383,12 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
         $repo = new InMemoryDeferredToolCompletionRepository();
         $repo->preparePending($this->sampleCorrelation(deferredId: 'fail-1', toolCallId: 'call-fail'));
         $commandBus = new TestMessageBus();
-        $worker = new ExecuteToolCallWorker($commandBus, new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class));
+        $worker = new ExecuteToolCallWorker($commandBus, new TestLogger(), $toolExecutor, $repo, new ToolExecutionResultStore(), new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class), responses: new ToolResponseRegistry([]));
         $result = $worker($this->executeMessage(toolCallId: 'call-fail'));
 
         $this->assertInstanceOf(ToolCallResult::class, $result);
         $this->assertTrue($result->isError);
-        $this->assertStringContainsString('host failed before ready', (string) ($result->result['content'][0]['text'] ?? ''));
+        $this->assertStringContainsString('host failed before ready', (string) ($result->result->content[0]['text'] ?? ''));
         $this->assertCount(1, $commandBus->messages);
         $this->assertNull($repo->findMetadataByDeferredId('fail-1')?->readyAt);
     }

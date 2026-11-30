@@ -60,6 +60,12 @@ final readonly class NoNullableCollaboratorRule implements Rule
 
         $errors = [];
         foreach ($node->params as $param) {
+            // Only the immutable native/registered tool-response field is data.
+            if ($class->getNativeReflection()->isReadOnly() && 0 !== ($param->flags & Node\Stmt\Class_::MODIFIER_PUBLIC)
+                && $param->type instanceof UnionType
+                && $this->isToolResponseData($param->type)) {
+                continue;
+            }
             if (!$this->isOptionalCollaborator($param) || !$param->var instanceof Variable || !\is_string($param->var->name)) {
                 continue;
             }
@@ -74,6 +80,14 @@ final readonly class NoNullableCollaboratorRule implements Rule
         }
 
         return $errors;
+    }
+
+    private function isToolResponseData(UnionType $type): bool
+    {
+        $members = array_map(static fn (Node $member): string => $member instanceof Name || $member instanceof Identifier ? $member->toString() : '', $type->types);
+        sort($members);
+
+        return ['Ineersa\\AgentCore\\Domain\\Tool\\ToolResult', \JsonSerializable::class, 'null'] === $members;
     }
 
     private function isOptionalCollaborator(Param $param): bool

@@ -13,6 +13,8 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
@@ -87,7 +89,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $assistant['tool_calls'] = [['id' => 'pending_call', 'function' => ['name' => 'read', 'arguments' => '{}']]];
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'llm_step_completed', ['assistant_message' => $assistant]));
         $codec = self::getContainer()->get(ToolExecutionEndPayloadCodec::class);
-        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult($run, 0, 'old-step', 1, 'old-result', 'pending_call', 0, ['tool_name' => 'read', 'output' => 'old uncommitted result']))));
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult($run, 0, 'old-step', 1, 'old-result', 'pending_call', 0, new ToolResult('pending_call', 'read', [['type' => 'text', 'text' => 'old uncommitted result']]), toolName: 'read'))));
         $reader = self::getContainer()->get(RunPresentationReader::class);
         $before = $reader->read($run, 0, 800);
         $this->assertNotNull($before);
@@ -114,7 +116,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $next = $this->message('assistant', 'New work');
         $next['tool_calls'] = [['id' => 'new_call', 'function' => ['name' => 'read', 'arguments' => '{}']]];
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'llm_step_completed', ['assistant_message' => $next]));
-        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult($run, 1, 'new-step', 1, 'new-result', 'new_call', 0, ['tool_name' => 'read', 'output' => 'new result']))));
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult($run, 1, 'new-step', 1, 'new-result', 'new_call', 0, new ToolResult('new_call', 'read', [['type' => 'text', 'text' => 'new result']]), toolName: 'read'))));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'tool_batch_committed'));
         $resumedExecution = self::getContainer()->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState;
         $this->assertNotNull($resumedExecution);
@@ -158,7 +160,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
                 yield $event;
             }
         });
-        $reader = new RunPresentationReader($observed, self::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class));
+        $reader = new RunPresentationReader($observed, self::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class), messageStorage: self::getContainer()->get(AgentMessageStorageNormalizer::class));
         $product = $reader->read($run, 2, 240);
         $this->assertSame(12, $product->messageCount);
         $this->assertSame(12, $product->eligibleMessageCount);
@@ -175,7 +177,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['messages' => [$this->message('system', 'secret'), $this->message('user', 'prompt')]]]));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'call']]]]));
         $codec = self::getContainer()->get(ToolExecutionEndPayloadCodec::class);
-        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult(runId: $run, turnNo: 0, stepId: 'step', attempt: 1, idempotencyKey: 'result', toolCallId: 'call', orderIndex: 0, result: ['tool_name' => 'read', 'output' => 'TOOL_SECRET']))));
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult(runId: $run, turnNo: 0, stepId: 'step', attempt: 1, idempotencyKey: 'result', toolCallId: 'call', orderIndex: 0, result: new ToolResult('call', 'read', [['type' => 'text', 'text' => 'TOOL_SECRET']]), toolName: 'read'))));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'tool_batch_committed'));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'content' => null, 'details' => ['thinking' => 'REASONING_SECRET']]]));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'agent_end', ['reason' => 'completed']));

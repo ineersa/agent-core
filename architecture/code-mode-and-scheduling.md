@@ -11,6 +11,13 @@ invocations in the session runtime, the shared tool consumer launches PHP and
 returns a deferred outcome. `run_control` manages state transitions; it does not
 execute scripts or nested tools.
 
+Execution retains the native `ToolResult` or the registered SDK response object.
+The invocation envelope carries correlation separately. Native responses select
+`structuredContent` when present, including explicit null, otherwise `content`.
+The sandbox receives data at its IPC boundary; provider and terminal views render
+the selected data at their own boundaries. A code-mode terminal report carries
+one structured payload with `code_mode_value` and `code_mode_diagnostics`.
+
 The shared tool consumer reads the `tool`, `agent` and `code_mode_requests`
 transports. Script requests, the post-exit wakeup and controller recovery reports
 all arrive on `code_mode_requests`; replies go to a per-invocation broker queue

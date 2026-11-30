@@ -61,6 +61,9 @@ services:
     Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface:
       tags: ['agent_core.tool_result_processor']
 
+    Ineersa\AgentCore\Contract\Tool\ToolResponseAdapterInterface:
+      tags: ['agent_core.tool_response_adapter']
+
     Ineersa\AgentCore\Application\Pipeline\RunMessageHandler:
       tags: ['agent_core.run_message_handler']
 
@@ -115,6 +118,25 @@ services:
 
   Ineersa\AgentCore\:
     resource: '%kernel.project_dir%/src/AgentCore/**/*.php'
+
+  Ineersa\AgentCore\Application\Tool\ToolResponseRegistry:
+    arguments:
+      $adapters: !tagged_iterator agent_core.tool_response_adapter
+
+  Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer:
+    autoconfigure: false
+    tags:
+      - { name: serializer.normalizer, priority: 100 }
+
+  Ineersa\AgentCore\Infrastructure\Serialization\ToolCallResultNormalizer:
+    autoconfigure: false
+    tags:
+      - { name: serializer.normalizer, priority: 100 }
+
+  Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer:
+    autoconfigure: false
+    tags:
+      - { name: serializer.normalizer, priority: 100 }
 
   Ineersa\Tui\:
     resource: '%kernel.project_dir%/src/Tui/**/*.php'
@@ -1074,10 +1096,6 @@ services:
   # ─── TOOLS-00 Tool cancellation context bridge ───
 
   # Tool execution mode is registered by the tool author/provider.
-  Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnosticsToolResultProcessor:
-    tags:
-      - { name: agent_core.tool_result_processor, priority: 100 }
-
   Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor:
     tags:
       - { name: agent_core.tool_result_processor, priority: 0 }

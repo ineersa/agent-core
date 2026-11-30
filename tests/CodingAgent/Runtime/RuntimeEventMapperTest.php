@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -422,7 +423,7 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertTrue($result->payload['is_error']);
     }
 
-    public function testNormalizesToolExecutionEndPassesThroughResultText(): void
+    public function testNormalizesToolExecutionEndPassesThroughContentBlocks(): void
     {
         $event = $this->runEvent('tool_execution_end', $this->toolEndPayload('call-read', false, 'actual tool output content'));
 
@@ -431,11 +432,11 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(RuntimeEventTypeEnum::ToolExecutionCompleted->value, $result->type);
         $this->assertArrayHasKey('result', $result->payload);
-        $this->assertSame('actual tool output content', $result->payload['result'],
-            'Translator must pass through result text to the protocol event');
+        $this->assertSame([['type' => 'text', 'text' => 'actual tool output content']], $result->payload['result']);
+        $this->assertTrue($result->payload['result_is_content']);
     }
 
-    public function testNormalizesToolExecutionEndOmitsResultWhenNotString(): void
+    public function testNormalizesToolExecutionEndKeepsEmptyContent(): void
     {
         $event = $this->runEvent('tool_execution_end', $this->toolEndPayload('call-read'));
 
@@ -443,7 +444,8 @@ final class RuntimeEventMapperTest extends TestCase
 
         $this->assertNotNull($result);
         $this->assertSame(RuntimeEventTypeEnum::ToolExecutionCompleted->value, $result->type);
-        $this->assertSame('read completed', $result->payload['result']);
+        $this->assertSame([], $result->payload['result']);
+        $this->assertTrue($result->payload['result_is_content']);
     }
 
     // ── HITL normalization ───────────────────────────────────────────────────
@@ -842,9 +844,10 @@ final class RuntimeEventMapperTest extends TestCase
             idempotencyKey: 'result-'.$toolCallId,
             toolCallId: $toolCallId,
             orderIndex: 0,
-            result: ['tool_name' => 'read', 'content' => '' === $text ? [] : [['type' => 'text', 'text' => $text]]],
+            result: new ToolResult($toolCallId, 'read', '' === $text ? [] : [['type' => 'text', 'text' => $text]], isError: $isError),
             isError: $isError,
             error: $error,
+            toolName: 'read',
         ));
     }
 

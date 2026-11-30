@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 final readonly class ToolMessageProjector
@@ -54,7 +55,7 @@ final readonly class ToolMessageProjector
     /** @param list<AgentMessage> $messages */
     public function appendToolMessage(array &$messages, ToolCallResult $result): void
     {
-        $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $result->result['details'] ?? null);
+        $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $result->result instanceof ToolResult ? $result->result->details : null);
         $messages[] = $this->messageNormalizer->toolMessage($result, $notifications);
     }
 }

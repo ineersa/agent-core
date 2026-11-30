@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -49,19 +50,14 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 500);
         $cap = $this->outputCap($cfg);
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
 
         $prefix = str_repeat('A', 250);
         $suffix = str_repeat('B', 250);
         $sentinel = 'SENTINEL_SHOULD_BE_HIDDEN_'.bin2hex(random_bytes(8));
         $largeText = $prefix."\n".$sentinel."\n".$suffix;
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $largeText]],
-            toolCallId: 'call-1',
-            toolName: 'some_tool',
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-1', toolName: 'some_tool', toolResponse: new ToolResult('call-1', 'some_tool', [['type' => 'text', 'text' => $largeText]]));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
         $messageBag = $converter->toMessageBag($transformed);
@@ -101,12 +97,12 @@ final class OutputCapLlmTransformHookTest extends TestCase
     {
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
-        $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', structuredContent: ['value' => str_repeat('x', 100)]);
+        $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: new ToolResult('call', 'fixture', [], structuredContent: ['value' => str_repeat('x', 100)]));
 
         [$transformed] = $hook->transformContext([$message], null, 'test-run');
 
-        $this->assertNull($transformed->structuredContent);
-        $this->assertStringContainsString('Output capped', $transformed->content[0]['text']);
+        $this->assertNull($transformed->toolResponse->structuredContent);
+        $this->assertStringContainsString('Output capped', $transformed->toolResponse->content[0]['text']);
     }
 
     public function testOnlyBoundedChildOmissionIsExemptFromLateCap(): void
@@ -117,7 +113,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
             'artifact_id' => 'agent_saved', 'agent_run_id' => 'child', 'status' => 'completed',
             'handoff' => null, 'handoff_omitted' => true, 'mode' => 'handoff',
         ];
-        $valid = new AgentMessage('tool', [], toolCallId: 'valid', toolName: 'subagent', structuredContent: $map);
+        $valid = new AgentMessage('tool', [], toolCallId: 'valid', toolName: 'subagent', toolResponse: new ToolResult('valid', 'subagent', [], structuredContent: $map));
         $this->assertSame([$valid], $hook->transformContext([$valid], null, 'test-run'));
 
         foreach ([
@@ -126,10 +122,10 @@ final class OutputCapLlmTransformHookTest extends TestCase
             ['subagent', $map + ['extra' => 'Unexpected field']],
             ['subagent', $map + ['message' => str_repeat('x', 2048), 'retrieval_hint' => str_repeat('y', 2048)]],
         ] as $index => [$tool, $invalid]) {
-            $message = new AgentMessage('tool', [], toolCallId: 'invalid-'.$index, toolName: $tool, structuredContent: $invalid);
+            $message = new AgentMessage('tool', [], toolCallId: 'invalid-'.$index, toolName: $tool, toolResponse: new ToolResult('invalid-'.$index, $tool, [], structuredContent: $invalid));
             [$transformed] = $hook->transformContext([$message], null, 'test-run');
-            $this->assertNull($transformed->structuredContent);
-            $this->assertStringContainsString('Output capped', $transformed->content[0]['text']);
+            $this->assertNull($transformed->toolResponse->structuredContent);
+            $this->assertStringContainsString('Output capped', $transformed->toolResponse->content[0]['text']);
         }
     }
 
@@ -140,7 +136,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 500);
         $cap = $this->outputCap($cfg);
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
 
         $sentinel = 'DETAILS_SENTINEL_'.bin2hex(random_bytes(8));
         $largeResult = str_repeat('X', 600).$sentinel;
@@ -151,13 +147,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
         // AgentMessageNormalizer to embed raw_result in the JSON
         // text part, or when the text part is somehow empty and
         // AgentMessageConverter falls back to stringifying details.
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [],
-            toolCallId: 'call-2',
-            toolName: 'extension_tool',
-            details: ['raw_result' => $largeResult],
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-2', toolName: 'extension_tool', toolResponse: new ToolResult('call-2', 'extension_tool', [], details: ['raw_result' => $largeResult]));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
         $messageBag = $converter->toMessageBag($transformed);
@@ -187,18 +177,13 @@ final class OutputCapLlmTransformHookTest extends TestCase
 
         $smallText = 'Hello, tool!';
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $smallText]],
-            toolCallId: 'call-3',
-            toolName: 'safe_tool',
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-3', toolName: 'safe_tool', toolResponse: new ToolResult('call-3', 'safe_tool', [['type' => 'text', 'text' => $smallText]]));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
 
         $this->assertCount(1, $transformed);
         $this->assertSame('tool', $transformed[0]->role);
-        $this->assertSame($smallText, $transformed[0]->content[0]['text'] ?? '');
+        $this->assertSame($smallText, $transformed[0]->toolResponse->content[0]['text'] ?? '');
     }
 
     /* ── Non-tool messages are untouched ── */
@@ -245,17 +230,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
 
         $timestamp = new \DateTimeImmutable('2025-01-01 12:00:00');
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'small']],
-            timestamp: $timestamp,
-            name: 'tool-executor',
-            toolCallId: 'call-meta',
-            toolName: 'meta_tool',
-            details: ['raw_result' => 'meta content'],
-            isError: true,
-            metadata: ['order_index' => 7],
-        );
+        $message = new AgentMessage(role: 'tool', content: [], timestamp: $timestamp, name: 'tool-executor', toolCallId: 'call-meta', toolName: 'meta_tool', metadata: ['order_index' => 7], toolResponse: new ToolResult('call-meta', 'meta_tool', [['type' => 'text', 'text' => 'small']], details: ['raw_result' => 'meta content'], isError: true));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
 
@@ -268,8 +243,8 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertSame('tool-executor', $t->name);
         $this->assertSame('call-meta', $t->toolCallId);
         $this->assertSame('meta_tool', $t->toolName);
-        $this->assertSame(['raw_result' => 'meta content'], $t->details);
-        $this->assertTrue($t->isError);
+        $this->assertSame(['raw_result' => 'meta content'], $t->toolResponse->details);
+        $this->assertTrue($t->toolResponse->isError);
         $this->assertSame(['order_index' => 7], $t->metadata);
     }
 
@@ -281,27 +256,22 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cap = $this->outputCap($cfg);
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => 'tool result text'],
-                [
-                    'type' => 'image_ref',
-                    'path' => '/tmp/test-image.jpg',
-                    'media_type' => 'image/jpeg',
-                    'width' => 800,
-                    'height' => 600,
-                    'bytes' => 12345,
-                ],
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-img', toolName: 'view_image', toolResponse: new ToolResult('call-img', 'view_image', [
+            ['type' => 'text', 'text' => 'tool result text'],
+            [
+                'type' => 'image_ref',
+                'path' => '/tmp/test-image.jpg',
+                'media_type' => 'image/jpeg',
+                'width' => 800,
+                'height' => 600,
+                'bytes' => 12345,
             ],
-            toolCallId: 'call-img',
-            toolName: 'view_image',
-        );
+        ]));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
 
         $this->assertCount(1, $transformed);
-        $content = $transformed[0]->content;
+        $content = $transformed[0]->toolResponse->content;
         $this->assertCount(2, $content, 'Expected text + image_ref content parts');
 
         $types = array_column($content, 'type');
@@ -329,23 +299,18 @@ final class OutputCapLlmTransformHookTest extends TestCase
         // Each part individually small, but combined exceeds cap
         $sentinel = 'MULTI_PART_SENTINEL_'.bin2hex(random_bytes(8));
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => str_repeat('P', 200)],
-                ['type' => 'text', 'text' => str_repeat('Q', 200)],
-                ['type' => 'text', 'text' => $sentinel],
-                ['type' => 'text', 'text' => str_repeat('R', 150)],
-            ],
-            toolCallId: 'call-multi',
-            toolName: 'multi_part_tool',
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-multi', toolName: 'multi_part_tool', toolResponse: new ToolResult('call-multi', 'multi_part_tool', [
+            ['type' => 'text', 'text' => str_repeat('P', 200)],
+            ['type' => 'text', 'text' => str_repeat('Q', 200)],
+            ['type' => 'text', 'text' => $sentinel],
+            ['type' => 'text', 'text' => str_repeat('R', 150)],
+        ]));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
 
         $this->assertCount(1, $transformed);
         // Content should be a single text part (combined and capped)
-        $content = $transformed[0]->content;
+        $content = $transformed[0]->toolResponse->content;
         $this->assertCount(1, $content);
         $this->assertStringContainsString('Output capped', $content[0]['text'] ?? '');
         $this->assertStringNotContainsString($sentinel, $content[0]['text'] ?? '');
@@ -359,17 +324,12 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cap = $this->outputCap($cfg);
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [],
-            toolCallId: 'call-empty',
-            toolName: 'empty_tool',
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-empty', toolName: 'empty_tool', toolResponse: new ToolResult('call-empty', 'empty_tool', []));
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
 
         $this->assertCount(1, $transformed);
-        $this->assertSame([], $transformed[0]->content);
+        $this->assertSame($message, $transformed[0]);
     }
 
     /* ── Stable late-hook notification ID ── */
@@ -389,12 +349,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
 
         $largeText = str_repeat('X', 500);
 
-        $message = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $largeText]],
-            toolCallId: 'call-stable',
-            toolName: 'some_tool',
-        );
+        $message = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-stable', toolName: 'some_tool', toolResponse: new ToolResult('call-stable', 'some_tool', [['type' => 'text', 'text' => $largeText]]));
 
         $first = $hook->transformContext([$message], null, 'test-run');
         $second = $hook->transformContext([$message], null, 'test-run');
@@ -437,21 +392,15 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50);
         $outputCap = $this->outputCap($cfg);
         $hook = new OutputCapLlmTransformHook($outputCap, AttributeSerializerValidatorTestFactory::denormalizer());
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
 
         $sentinel = 'READ_SENTINEL_'.bin2hex(random_bytes(8));
         $largeText = str_repeat('R', 200)."\n".$sentinel;
 
         $message = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $largeText]],
-            toolCallId: 'call-read-late',
-            toolName: 'read',
-            details: [
-                // Tool-call arguments are the flat provider map.
-                'arguments' => ['path' => './src/file.php', 'offset' => 42],
-                'raw_result' => $largeText,
-            ],
+            role: 'tool', content: [], toolCallId: 'call-read-late', toolName: 'read',
+            metadata: ['arguments' => ['path' => './src/file.php', 'offset' => 42]],
+            toolResponse: new ToolResult('call-read-late', 'read', [['type' => 'text', 'text' => $largeText]], details: ['arguments' => ['path' => './untrusted', 'offset' => 99]]),
         );
 
         $transformed = $hook->transformContext([$message], null, 'test-run');
@@ -470,8 +419,10 @@ final class OutputCapLlmTransformHookTest extends TestCase
         // Must cap.
         $this->assertStringContainsString('Output capped', $providerContent);
         $this->assertStringNotContainsString($sentinel, $providerContent);
+        $providerContent = json_decode($providerContent, true, flags: \JSON_THROW_ON_ERROR)['content'][0]['text'];
 
         // Must reference original file, NOT saved artifact via read.
+        $this->assertStringNotContainsString('./untrusted', $providerContent);
         $this->assertStringContainsString('./src/file.php', $providerContent,
             'Late-hook read notice must reference original file path');
         $this->assertStringContainsString('read(path:', $providerContent);
@@ -489,59 +440,19 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertStringContainsString('./src/file.php', $notifications[0]['text']);
         $this->assertStringContainsString('offset: 42', $notifications[0]['text']);
     }
-    /* ── Normalizer: empty content does not leak raw_result ── */
 
-    /**
-     * Test thesis: when a ToolCallResult has empty content but large
-     * details.raw_result, the AgentMessageNormalizer must NOT JSON-encode
-     * the full ToolCallResult envelope as model-facing text.  Doing so
-     * duplicates raw_output into the model context, inflates the message
-     * far beyond the tool's actual output, and triggers false late-hook
-     * output capping (the root cause of the double-cap smoke bug).
-     */
-    public function testEmptyContentDoesNotExposeRawResultToModelText(): void
+    public function testEmptyContentDoesNotCopyResponseDataIntoMessageText(): void
     {
         $normalizer = new AgentMessageNormalizer();
-
-        $sentinel = 'RAW_SENTINEL_'.bin2hex(random_bytes(8));
-        $largeRaw = str_repeat('Z', 1000).$sentinel;
-
-        $result = new ToolCallResult(
-            runId: 'r1',
-            turnNo: 1,
-            stepId: 's1',
-            attempt: 1,
-            idempotencyKey: 'ik1',
-            toolCallId: 'call-empty-content',
-            orderIndex: 0,
-            result: [
-                'tool_name' => 'read',
-                'content' => [],
-                'details' => ['raw_result' => $largeRaw],
-            ],
-            isError: false,
-        );
+        $response = new ToolResult('call-empty-content', 'read', [], details: ['diagnostic' => str_repeat('Z', 1000)]);
+        $result = new ToolCallResult('r1', 1, 's1', 1, 'ik1', 'call-empty-content', 0, $response);
 
         $message = $normalizer->toolMessage($result);
 
-        // The model-facing text must NOT contain the raw sentinel.
-        $contentText = '';
-        foreach ($message->content as $part) {
-            if (\is_array($part) && ($part['type'] ?? null) === 'text') {
-                $contentText .= $part['text'];
-            }
-        }
-
-        $this->assertStringNotContainsString($sentinel, $contentText,
-            'Sentinel from details.raw_result must not leak into model-facing content text');
-
-        // The model-facing text should be a compact label like 'read completed'.
-        $this->assertStringContainsString('read', $contentText);
-        $this->assertStringNotContainsString('RAW_SENTINEL_', $contentText);
-
-        // details are preserved on the AgentMessage for persistence
-        $this->assertSame($largeRaw, $message->details['details']['raw_result'] ?? null,
-            'Raw result must be preserved in AgentMessage details for persistence');
+        // Embedding the response in message text duplicates its payload and triggers false late capping.
+        $this->assertSame([], $message->content);
+        $this->assertNull($message->details);
+        $this->assertSame($response, $message->toolResponse);
     }
 
     /* ── Helpers ── */

@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\ConvertToLlmHookInterface;
 use Ineersa\AgentCore\Contract\Model\ImageCapabilityCheckerInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Symfony\AI\Platform\Message\MessageBag;
 
@@ -79,7 +80,12 @@ final readonly class ImageGatingConvertHook implements ConvertToLlmHookInterface
             $hasImageRef = false;
             $newContent = [];
 
-            foreach ($message->content as $contentPart) {
+            $response = $message->toolResponse;
+            if (!$response instanceof ToolResult || $response->carriesStructuredContent()) {
+                $stripped[] = $message;
+                continue;
+            }
+            foreach ($response->content as $contentPart) {
                 if (!\is_array($contentPart)) {
                     $newContent[] = $contentPart;
                     continue;
@@ -116,16 +122,14 @@ final readonly class ImageGatingConvertHook implements ConvertToLlmHookInterface
             if ($hasImageRef) {
                 $stripped[] = new AgentMessage(
                     role: $message->role,
-                    content: $newContent,
+                    content: [],
+                    toolResponse: new ToolResult($response->toolCallId, $response->toolName, $newContent, $response->details, $response->isError),
                     timestamp: $message->timestamp,
                     name: $message->name,
                     toolCallId: $message->toolCallId,
                     toolName: $message->toolName,
                     details: $message->details,
-                    isError: $message->isError,
                     metadata: $message->metadata,
-                    structuredContent: $message->structuredContent,
-                    explicitNullStructuredContent: $message->explicitNullStructuredContent,
                 );
             } else {
                 $stripped[] = $message;

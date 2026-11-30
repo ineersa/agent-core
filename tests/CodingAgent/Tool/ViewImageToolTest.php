@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Model\ImageCapabilityCheckerInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -16,8 +17,12 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -120,18 +125,18 @@ final class ViewImageToolTest extends TestCase
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
 
         // Must be a compact metadata array — no base64, no data_url
-        $this->assertIsArray($result);
-        $this->assertSame('view_image', $result['type']);
-        $this->assertSame('image/png', $result['media_type']);
-        $this->assertSame($imagePath, $result['path']);
-        $this->assertGreaterThan(0, $result['bytes']);
-        $this->assertSame(1, $result['width']);
-        $this->assertSame(1, $result['height']);
+        $this->assertIsArray($result->content[0]);
+        $this->assertSame('image_ref', $result->content[0]['type']);
+        $this->assertSame('image/png', $result->content[0]['media_type']);
+        $this->assertSame($imagePath, $result->content[0]['path']);
+        $this->assertGreaterThan(0, $result->content[0]['bytes']);
+        $this->assertSame(1, $result->content[0]['width']);
+        $this->assertSame(1, $result->content[0]['height']);
 
         // Verify NO base64 or data_url in the result
-        $this->assertArrayNotHasKey('base64', $result, 'Tool must not return base64');
-        $this->assertArrayNotHasKey('data_url', $result, 'Tool must not return data_url');
-        $this->assertArrayNotHasKey('output_cap_path', $result, 'Tool must not use OutputCap for images');
+        $this->assertArrayNotHasKey('base64', $result->content[0], 'Tool must not return base64');
+        $this->assertArrayNotHasKey('data_url', $result->content[0], 'Tool must not return data_url');
+        $this->assertArrayNotHasKey('output_cap_path', $result->content[0], 'Tool must not use OutputCap for images');
     }
 
     public function testViewGifImageReturnsMetadataOnly(): void
@@ -141,11 +146,11 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
 
-        $this->assertSame('image/gif', $result['media_type']);
-        $this->assertSame(1, $result['width']);
-        $this->assertSame(1, $result['height']);
-        $this->assertArrayNotHasKey('base64', $result);
-        $this->assertArrayNotHasKey('data_url', $result);
+        $this->assertSame('image/gif', $result->content[0]['media_type']);
+        $this->assertSame(1, $result->content[0]['width']);
+        $this->assertSame(1, $result->content[0]['height']);
+        $this->assertArrayNotHasKey('base64', $result->content[0]);
+        $this->assertArrayNotHasKey('data_url', $result->content[0]);
     }
 
     public function testViewJpegImageReturnsMetadataOnly(): void
@@ -155,11 +160,11 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
 
-        $this->assertSame('image/jpeg', $result['media_type']);
-        $this->assertSame(1, $result['width']);
-        $this->assertSame(1, $result['height']);
-        $this->assertArrayNotHasKey('base64', $result);
-        $this->assertArrayNotHasKey('data_url', $result);
+        $this->assertSame('image/jpeg', $result->content[0]['media_type']);
+        $this->assertSame(1, $result->content[0]['width']);
+        $this->assertSame(1, $result->content[0]['height']);
+        $this->assertArrayNotHasKey('base64', $result->content[0]);
+        $this->assertArrayNotHasKey('data_url', $result->content[0]);
     }
 
     public function testViewWebpImageReturnsMetadataOnly(): void
@@ -173,9 +178,9 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
 
-        $this->assertSame('image/webp', $result['media_type']);
-        $this->assertArrayNotHasKey('base64', $result);
-        $this->assertArrayNotHasKey('data_url', $result);
+        $this->assertSame('image/webp', $result->content[0]['media_type']);
+        $this->assertArrayNotHasKey('base64', $result->content[0]);
+        $this->assertArrayNotHasKey('data_url', $result->content[0]);
     }
 
     public function testViewImageWithRelativePathResolvesAgainstCwd(): void
@@ -189,10 +194,10 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $relative));
 
-        $this->assertSame('image/png', $result['media_type']);
-        $this->assertSame(1, $result['width']);
-        $this->assertSame(1, $result['height']);
-        $this->assertArrayNotHasKey('base64', $result);
+        $this->assertSame('image/png', $result->content[0]['media_type']);
+        $this->assertSame(1, $result->content[0]['width']);
+        $this->assertSame(1, $result->content[0]['height']);
+        $this->assertArrayNotHasKey('base64', $result->content[0]);
     }
 
     /* ── Magic-byte detection tests (not extension-only) ── */
@@ -207,7 +212,7 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed));
 
-        $this->assertSame('image/png', $result['media_type']);
+        $this->assertSame('image/png', $result->content[0]['media_type']);
     }
 
     public function testDetectsGifByMagicBytesNotExtension(): void
@@ -220,7 +225,7 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed));
 
-        $this->assertSame('image/gif', $result['media_type']);
+        $this->assertSame('image/gif', $result->content[0]['media_type']);
     }
 
     public function testRejectsTextFile(): void
@@ -293,7 +298,7 @@ final class ViewImageToolTest extends TestCase
         $this->createPng1x1($imagePath);
 
         $result = ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
-        $this->assertSame('image/png', $result['media_type']);
+        $this->assertSame('image/png', $result->content[0]['media_type']);
     }
 
     /* ── Dimension enforcement (validation-level) ── */
@@ -393,12 +398,12 @@ final class ViewImageToolTest extends TestCase
         $token->method('isCancellationRequested')->willReturn(false);
         $context = new ToolContext('run-vision', 1, 'call-vision', 'view_image', $token, 30);
 
-        $result = $this->contextAccessor->with($context, static function () use ($tool, $imagePath): array {
+        $result = $this->contextAccessor->with($context, static function () use ($tool, $imagePath): ToolResult {
             return ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
         });
 
-        $this->assertIsArray($result);
-        $this->assertSame('image/png', $result['media_type']);
+        $this->assertIsArray($result->content[0]);
+        $this->assertSame('image/png', $result->content[0]['media_type']);
     }
 
     /* ── Cancellation tests ── */
@@ -457,6 +462,7 @@ final class ViewImageToolTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $toolCall = new ToolCall(
@@ -477,15 +483,12 @@ final class ViewImageToolTest extends TestCase
 
         $toolResult = $executor->execute($toolCall);
 
-        // 1. ToolResult content should contain metadata JSON, not base64
-        $this->assertFalse($toolResult->isError, 'Tool result should not be an error: '.($toolResult->content[0]['text'] ?? 'no content'));
-
-        $contentText = $toolResult->content[0]['text'] ?? '';
-        $this->assertJson($contentText);
-
-        $parsed = json_decode($contentText, true);
+        $this->assertInstanceOf(ToolResult::class, $toolResult);
+        $this->assertFalse($toolResult->isError);
+        $this->assertFalse($toolResult->carriesStructuredContent());
+        $parsed = $toolResult->content[0];
         $this->assertIsArray($parsed);
-        $this->assertSame('view_image', $parsed['type']);
+        $this->assertSame('image_ref', $parsed['type']);
         $this->assertSame('image/png', $parsed['media_type']);
         $this->assertSame(1, $parsed['width']);
         $this->assertSame(1, $parsed['height']);
@@ -502,30 +505,25 @@ final class ViewImageToolTest extends TestCase
             idempotencyKey: 'ik_1',
             toolCallId: 'view_image_call_1',
             orderIndex: 0,
-            result: [
-                'tool_name' => $toolResult->toolName,
-                'content' => $toolResult->content,
-                'details' => $toolResult->details,
-                'tool_idempotency_key' => null,
-                'mode' => null,
-            ],
+            result: $toolResult,
             isError: $toolResult->isError,
             error: null,
+            toolName: $toolResult->toolName,
         );
 
         // 3. Run through AgentMessageNormalizer::toolMessage()
         $normalizer = new AgentMessageNormalizer();
         $agentMessage = $normalizer->toolMessage($domainResult);
 
-        // The AgentMessage content should have two parts: text + image_ref
-        $this->assertCount(2, $agentMessage->content, 'AgentMessage should have text + image_ref content parts');
-        $this->assertSame('text', $agentMessage->content[0]['type']);
-        $this->assertSame('image_ref', $agentMessage->content[1]['type'], 'Second content part must be image_ref');
-        $this->assertSame($imagePath, $agentMessage->content[1]['path']);
-        $this->assertSame('image/png', $agentMessage->content[1]['media_type']);
+        $this->assertSame([], $agentMessage->content);
+        $this->assertSame($toolResult, $agentMessage->toolResponse);
+        $this->assertCount(1, $toolResult->content);
+        $this->assertSame('image_ref', $toolResult->content[0]['type']);
+        $this->assertSame($imagePath, $toolResult->content[0]['path']);
+        $this->assertSame('image/png', $toolResult->content[0]['media_type']);
 
         // 4. Run through AgentMessageConverter::toMessageBag()
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $messageBag = $converter->toMessageBag([$agentMessage]);
 
         $messages = $messageBag->getMessages();
@@ -539,7 +537,7 @@ final class ViewImageToolTest extends TestCase
         $this->assertNotNull($toolContent);
         // Use non-slash substrings to avoid JSON encoding escaping issues
         $this->assertStringContainsString('media_type', $toolContent, 'Tool message should contain image metadata');
-        $this->assertStringContainsString('view_image', $toolContent, 'Tool message should reference view_image');
+        $this->assertStringContainsString('image_ref', $toolContent, 'Tool message should contain the selected image reference');
 
         // Second message: UserMessage with real Image content
         $imageMsg = $messages[1];
@@ -583,20 +581,8 @@ final class ViewImageToolTest extends TestCase
             idempotencyKey: 'ik_2',
             toolCallId: 'view_image_call_2',
             orderIndex: 0,
-            result: [
-                'tool_name' => 'view_image',
-                'content' => [[
-                    'type' => 'text',
-                    'text' => json_encode($regularResult),
-                ]],
-                'details' => [
-                    'raw_result' => $regularResult,
-                    'mode' => 'sequential',
-                    'timeout_seconds' => 30,
-                ],
-                'tool_idempotency_key' => null,
-                'mode' => null,
-            ],
+            result: new ToolResult('view_image_call_2', 'view_image', $regularResult->content),
+            toolName: 'view_image',
             isError: false,
             error: null,
         );
@@ -605,7 +591,8 @@ final class ViewImageToolTest extends TestCase
         $agentMessage = $normalizer->toolMessage($result);
 
         // Serialize to an array for the tool input fixture
-        $serialized = $agentMessage->toArray();
+        $responses = new ToolResponseRegistry([]);
+        $serialized = (new AgentMessageStorageNormalizer($responses, new ToolResponseNormalizer($responses)))->normalize($agentMessage);
 
         $serializedJson = json_encode($serialized);
         $this->assertIsString($serializedJson);
@@ -635,19 +622,8 @@ final class ViewImageToolTest extends TestCase
             idempotencyKey: 'ik_3',
             toolCallId: 'write_call_1',
             orderIndex: 0,
-            result: [
-                'tool_name' => 'write_file',
-                'content' => [[
-                    'type' => 'text',
-                    'text' => 'File written successfully.',
-                ]],
-                'details' => [
-                    'raw_result' => ['type' => 'write_file', 'path' => '/tmp/test.txt', 'bytes' => 10],
-                    'mode' => 'sequential',
-                ],
-                'tool_idempotency_key' => null,
-                'mode' => null,
-            ],
+            result: new ToolResult('write_call_1', 'write_file', [['type' => 'text', 'text' => 'File written successfully.']]),
+            toolName: 'write_file',
             isError: false,
             error: null,
         );
@@ -656,7 +632,7 @@ final class ViewImageToolTest extends TestCase
 
         // Should have only a text content part (no image_ref)
         $imageRefParts = array_filter(
-            $agentMessage->content,
+            $agentMessage->toolResponse->content,
             static fn (array $part): bool => 'image_ref' === ($part['type'] ?? null),
         );
         $this->assertCount(0, $imageRefParts, 'Non-image tool should not have image_ref content parts');
@@ -664,37 +640,25 @@ final class ViewImageToolTest extends TestCase
 
     public function testSyntheticImageMessagesAreDeferredUntilAfterConsecutiveToolBatch(): void
     {
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $imagePath = $this->tmpDir.'/batch.png';
         $this->createPng1x1($imagePath);
 
-        $viewImageMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"view_image"}'],
-                [
-                    'type' => 'image_ref',
-                    'path' => $imagePath,
-                    'media_type' => 'image/png',
-                    'bytes' => 100,
-                    'width' => 1,
-                    'height' => 1,
-                ],
+        $viewImageMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'view_call_1', toolName: 'view_image', toolResponse: new ToolResult('view_call_1', 'view_image', [
+            ['type' => 'text', 'text' => '{"type":"view_image"}'],
+            [
+                'type' => 'image_ref',
+                'path' => $imagePath,
+                'media_type' => 'image/png',
+                'bytes' => 100,
+                'width' => 1,
+                'height' => 1,
             ],
-            toolCallId: 'view_call_1',
-            toolName: 'view_image',
-            details: [],
-        );
+        ], details: []));
 
-        $writeMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"write_file"}'],
-            ],
-            toolCallId: 'write_call_1',
-            toolName: 'write_file',
-            details: [],
-        );
+        $writeMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'write_call_1', toolName: 'write_file', toolResponse: new ToolResult('write_call_1', 'write_file', [
+            ['type' => 'text', 'text' => '{"type":"write_file"}'],
+        ], details: []));
 
         $messages = $converter->toMessageBag([$viewImageMessage, $writeMessage])->getMessages();
 
@@ -711,29 +675,23 @@ final class ViewImageToolTest extends TestCase
         // If the image file referenced by image_ref is deleted between
         // tool execution and conversion, the converter should produce
         // a text placeholder instead of failing.
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
 
         // Create an image, get its path, then delete it
         $imagePath = $this->tmpDir.'/deleted.png';
         $this->createPng1x1($imagePath);
 
-        $agentMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"view_image","path":"'.$imagePath.'","media_type":"image/png"}'],
-                [
-                    'type' => 'image_ref',
-                    'path' => $imagePath,
-                    'media_type' => 'image/png',
-                    'bytes' => 100,
-                    'width' => 1,
-                    'height' => 1,
-                ],
+        $agentMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_deleted', toolName: 'view_image', toolResponse: new ToolResult('call_deleted', 'view_image', [
+            ['type' => 'text', 'text' => '{"type":"view_image","path":"'.$imagePath.'","media_type":"image/png"}'],
+            [
+                'type' => 'image_ref',
+                'path' => $imagePath,
+                'media_type' => 'image/png',
+                'bytes' => 100,
+                'width' => 1,
+                'height' => 1,
             ],
-            toolCallId: 'call_deleted',
-            toolName: 'view_image',
-            details: [],
-        );
+        ], details: []));
 
         // Delete the file before conversion
         unlink($imagePath);
@@ -765,29 +723,23 @@ final class ViewImageToolTest extends TestCase
         $checker = $this->createStub(ImageCapabilityCheckerInterface::class);
         $checker->method('supportsImages')->willReturn(false);
 
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $hook = new ImageGatingConvertHook($checker, $converter);
 
         $imagePath = $this->tmpDir.'/gating_nonvision.png';
         $this->createPng1x1($imagePath);
 
-        $agentMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"view_image"}'],
-                [
-                    'type' => 'image_ref',
-                    'path' => $imagePath,
-                    'media_type' => 'image/png',
-                    'bytes' => 100,
-                    'width' => 1,
-                    'height' => 1,
-                ],
+        $agentMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_nonvision', toolName: 'view_image', toolResponse: new ToolResult('call_nonvision', 'view_image', [
+            ['type' => 'text', 'text' => '{"type":"view_image"}'],
+            [
+                'type' => 'image_ref',
+                'path' => $imagePath,
+                'media_type' => 'image/png',
+                'bytes' => 100,
+                'width' => 1,
+                'height' => 1,
             ],
-            toolCallId: 'call_nonvision',
-            toolName: 'view_image',
-            details: [],
-        );
+        ], details: []));
 
         $messageBag = $hook->convertToLlm([$agentMessage], null, 'some/non-vision-model');
         $messages = $messageBag->getMessages();
@@ -809,29 +761,23 @@ final class ViewImageToolTest extends TestCase
         $checker = $this->createStub(ImageCapabilityCheckerInterface::class);
         $checker->method('supportsImages')->willReturn(true);
 
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $hook = new ImageGatingConvertHook($checker, $converter);
 
         $imagePath = $this->tmpDir.'/gating_vision.png';
         $this->createPng1x1($imagePath);
 
-        $agentMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"view_image"}'],
-                [
-                    'type' => 'image_ref',
-                    'path' => $imagePath,
-                    'media_type' => 'image/png',
-                    'bytes' => 100,
-                    'width' => 1,
-                    'height' => 1,
-                ],
+        $agentMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_vision', toolName: 'view_image', toolResponse: new ToolResult('call_vision', 'view_image', [
+            ['type' => 'text', 'text' => '{"type":"view_image"}'],
+            [
+                'type' => 'image_ref',
+                'path' => $imagePath,
+                'media_type' => 'image/png',
+                'bytes' => 100,
+                'width' => 1,
+                'height' => 1,
             ],
-            toolCallId: 'call_vision',
-            toolName: 'view_image',
-            details: [],
-        );
+        ], details: []));
 
         $messageBag = $hook->convertToLlm([$agentMessage], null, 'some/vision-model');
         $messages = $messageBag->getMessages();
@@ -849,29 +795,23 @@ final class ViewImageToolTest extends TestCase
         // Empty model name short-circuits to false before checker is called.
         $checker->method('supportsImages')->willReturn(true);
 
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $hook = new ImageGatingConvertHook($checker, $converter);
 
         $imagePath = $this->tmpDir.'/gating_empty_model.png';
         $this->createPng1x1($imagePath);
 
-        $agentMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => '{"type":"view_image"}'],
-                [
-                    'type' => 'image_ref',
-                    'path' => $imagePath,
-                    'media_type' => 'image/png',
-                    'bytes' => 100,
-                    'width' => 1,
-                    'height' => 1,
-                ],
+        $agentMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_empty_model', toolName: 'view_image', toolResponse: new ToolResult('call_empty_model', 'view_image', [
+            ['type' => 'text', 'text' => '{"type":"view_image"}'],
+            [
+                'type' => 'image_ref',
+                'path' => $imagePath,
+                'media_type' => 'image/png',
+                'bytes' => 100,
+                'width' => 1,
+                'height' => 1,
             ],
-            toolCallId: 'call_empty_model',
-            toolName: 'view_image',
-            details: [],
-        );
+        ], details: []));
 
         $messageBag = $hook->convertToLlm([$agentMessage], null, '');
         $messages = $messageBag->getMessages();
@@ -890,18 +830,12 @@ final class ViewImageToolTest extends TestCase
         $checker = $this->createStub(ImageCapabilityCheckerInterface::class);
         $checker->method('supportsImages')->willReturn(false);
 
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $hook = new ImageGatingConvertHook($checker, $converter);
 
-        $agentMessage = new AgentMessage(
-            role: 'tool',
-            content: [
-                ['type' => 'text', 'text' => 'File written successfully (42 bytes)'],
-            ],
-            toolCallId: 'call_write',
-            toolName: 'write_file',
-            details: [],
-        );
+        $agentMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_write', toolName: 'write_file', toolResponse: new ToolResult('call_write', 'write_file', [
+            ['type' => 'text', 'text' => 'File written successfully (42 bytes)'],
+        ], details: []));
 
         $messageBag = $hook->convertToLlm([$agentMessage], null, 'some/non-vision-model');
         $messages = $messageBag->getMessages();
@@ -920,7 +854,7 @@ final class ViewImageToolTest extends TestCase
 
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
 
-        $this->assertSame('image/png', $result['media_type'], 'Tool should succeed when no vision check service is configured');
+        $this->assertSame('image/png', $result->content[0]['media_type'], 'Tool should succeed when no vision check service is configured');
     }
 
     private function validateDto(object $dto): array

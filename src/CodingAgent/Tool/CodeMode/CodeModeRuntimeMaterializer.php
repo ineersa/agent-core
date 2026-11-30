@@ -38,6 +38,11 @@ final readonly class CodeModeRuntimeMaterializer
         $this->filesystem->copy($root.'/vendor/composer/ClassLoader.php', $target.'/ClassLoader.php');
         $this->filesystem->dumpFile($target.'/packages.php', '<?php return '.var_export(array_reverse($autoload, true), true).';');
         foreach ([
+            'AgentCore/Application/Tool/ToolResponseRegistry.php',
+            'AgentCore/Domain/Tool/ToolResult.php',
+            'AgentCore/Infrastructure/Serialization/ToolResponseNormalizer.php',
+            'AgentCore/Infrastructure/Serialization/ToolCallResultNormalizer.php',
+            'AgentCore/Infrastructure/Serialization/ToolResponseJsonDocument.php',
             'AgentCore/Application/Pipeline/ToolExecutionEndPayloadCodec.php',
             'AgentCore/Contract/Tool/ToolPayloadStoreInterface.php',
             'AgentCore/Domain/Message/AbstractAgentBusMessage.php',

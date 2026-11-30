@@ -11,15 +11,16 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolInterruptionReasonEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Tool\DTO\DeferredToolCompletionMetadataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
 use Ineersa\CodingAgent\Session\ToolPayloadAdmission;
@@ -122,18 +123,18 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
                     throw new ToolPayloadException('Transport reference does not identify tool invocation or result data.');
                 }
                 if (null !== $message->deferredId) {
-                    if (!$body instanceof ToolCallResult || !\is_array($body->result)) {
+                    if (!$body instanceof ToolCallResult || !$body->result instanceof ToolResult) {
                         throw new ToolPayloadException('Deferred completion data is not a tool result.');
                     }
 
                     return new CompleteDeferredToolCall(
                         $message->deferredId,
-                        $body->result['content'],
-                        $body->result['details'] ?? null,
+                        $body->result->content,
+                        $body->result->details ?? null,
                         $body->isError,
                         $body->error,
-                        $body->result['structuredContent'] ?? null,
-                        \array_key_exists('structuredContent', $body->result) && null === $body->result['structuredContent'],
+                        $body->result->structuredContent ?? null,
+                        $body->result->explicitNullStructuredContent,
                     );
                 }
 
@@ -308,11 +309,21 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
             if (!$accepted instanceof ToolCallResult) {
                 throw new ToolPayloadException('Accepted deferred body is not a tool result.');
             }
-            $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $accepted->result['details'] ?? null);
+            $response = $accepted->finalized()->result;
+            $replacement = $response instanceof ToolResult ? ModelNotificationCodec::toolResultReplacement($this->serializer, $response->details) : null;
+            $text = $response instanceof ToolResult && !$response->carriesStructuredContent()
+                ? MessageContentText::join($response->content, textPartsOnly: true)
+                : json_encode($response instanceof ToolResult ? $response->structuredContent : $response, \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION);
+            if (null !== $replacement) {
+                $text = $accepted->isError && '' !== $text ? $text."\n".$replacement : $replacement;
+            }
+            if ('' === $text) {
+                $text = $accepted->error['message'] ?? ($accepted->toolName.($accepted->isError ? ' failed' : ' completed'));
+            }
             $delivery = new DeliverBackgroundCompletionDTO(
                 $metadata->reference->runId,
                 $metadata->deferredId,
-                (new AgentMessageNormalizer())->toolMessage($accepted, $notifications)->content[0]['text'],
+                $text,
                 $metadata->reference->runId,
                 $metadata->deferredId,
                 $metadata->reference,

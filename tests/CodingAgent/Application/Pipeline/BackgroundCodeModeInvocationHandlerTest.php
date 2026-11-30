@@ -337,7 +337,7 @@ final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKer
             $this->assertSame(DeferredToolCompletionStatusEnum::Pending, $repository->status($id));
         }
         $details = $ackFirst ? ['model_notifications' => [['id' => 'cap', 'source' => 'output_cap', 'kind' => 'output_capped', 'severity' => 'warning', 'delivery' => 'tool_result_replace', 'text' => 'PREVIEW: first result; Saved full output: /owned/artifact.txt', 'tool_call_id' => 'call', 'tool_name' => 'code_mode']]] : [];
-        $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => 'FIRST']], $details, isError: !$ready);
+        $result = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => 'FIRST']], $details, isError: !$ready, explicitNullStructuredContent: true);
         $bus = $container->get('agent.command.bus');
         $middleware = $container->get(ToolPayloadMiddleware::class);
         if ($remote) {
@@ -361,7 +361,11 @@ final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKer
         }
         $this->assertEquals($reference, $repository->findMetadataByDeferredId($id)->acceptedResultReference);
         $retained = $container->get(ToolPayloadStoreInterface::class)->read($reference);
-        $this->assertSame('FIRST', $retained->result['content'][0]['text']);
+        $this->assertSame('FIRST', $retained->result->content[0]['text']);
+        $this->assertTrue($retained->result->carriesStructuredContent());
+        $this->assertNull($retained->result->structuredContent);
+        $this->assertSame(!$ready, $retained->result->isError);
+        $this->assertSame($details, $retained->result->details);
         $this->assertSame([], $handler->handle($request, $state)->events, 'No ACK after terminal acceptance or an earlier ACK.');
         if ($ackFirst) {
             $transport = $container->get('messenger.transport.run_control');

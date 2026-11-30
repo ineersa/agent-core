@@ -16,6 +16,8 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
@@ -658,7 +660,7 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
                 array_unshift($advance, RunEvent::forAppend('indexed', $turn - 1, 'agent_command_applied', ['kind' => 'shell_command', 'idempotency_key' => $key, 'text' => '!printf suffix', 'standalone' => true, 'current_operation' => ['turn_no' => $turn, 'step_id' => $key, 'attempt' => 1, 'idempotency_key' => $key]]));
                 $advance[] = RunEvent::forAppend('indexed', $turn, 'tool_execution_start', ['tool_call_id' => $id, 'tool_name' => 'bash', 'order_index' => 0, 'attempt' => 1, 'arguments' => ['command' => 'printf suffix']]);
                 $codec = static::getContainer()->get(ToolExecutionEndPayloadCodec::class);
-                $completion = [RunEvent::forAppend('indexed', $turn, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult('indexed', $turn, $key, 1, $key, $id, 0, ['tool_name' => 'bash', 'output' => 'suffix']))), RunEvent::forAppend('indexed', $turn, 'agent_end', ['reason' => 'completed'])];
+                $completion = [RunEvent::forAppend('indexed', $turn, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult('indexed', $turn, $key, 1, $key, $id, 0, new ToolResult($id, 'bash', [['type' => 'text', 'text' => 'suffix']]), toolName: 'bash'))), RunEvent::forAppend('indexed', $turn, 'agent_end', ['reason' => 'completed'])];
             }
             foreach ([$advance, $completion] as $transition) {
                 $this->publish($transition);
@@ -763,7 +765,7 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
         $assistant['tool_calls'] = [['id' => 'ordinary', 'function' => ['name' => 'read', 'arguments' => '{}']]];
         $this->publish([RunEvent::forAppend('indexed', 0, 'run_started'), RunEvent::forAppend('indexed', 1, 'turn_advanced', ['turn_no' => 1]), RunEvent::forAppend('indexed', 1, 'llm_step_completed', ['assistant_message' => $assistant]), RunEvent::forAppend('indexed', 1, 'agent_command_applied', ['kind' => 'shell_command', 'idempotency_key' => 'shell'])]);
         foreach (['ordinary', 'sh_'.hash('sha256', 'shell')] as $id) {
-            $this->publish([RunEvent::forAppend('indexed', 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult('indexed', 1, 'step', 1, 'key', $id, 0, ['tool_name' => 'read', 'output' => 'output'])))]);
+            $this->publish([RunEvent::forAppend('indexed', 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult('indexed', 1, 'step', 1, 'key', $id, 0, new ToolResult($id, 'read', [['type' => 'text', 'text' => 'output']]), toolName: 'read')))]);
             $this->assertSummaryParity($this->presentationReader());
         }
         $this->publish([RunEvent::forAppend('indexed', 1, 'waiting_human', ['question_id' => 'question'])]);
@@ -879,7 +881,7 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
         $sources = $this->createStub(RunHistorySourceProviderInterface::class);
         $sources->method('historySource')->willReturn(new RunHistorySourceDTO($this->log, $this->path));
 
-        return new RunPresentationReader($events, static::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), static::getContainer()->get(ToolExecutionEndPayloadCodec::class), $sources);
+        return new RunPresentationReader($events, static::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), static::getContainer()->get(ToolExecutionEndPayloadCodec::class), $sources, messageStorage: static::getContainer()->get(AgentMessageStorageNormalizer::class));
     }
 
     private function assertSummaryParity(RunPresentationReader $reader): void

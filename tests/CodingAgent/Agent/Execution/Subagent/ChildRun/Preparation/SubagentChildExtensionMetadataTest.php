@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
@@ -61,6 +62,7 @@ final class SubagentChildExtensionMetadataTest extends IsolatedKernelTestCase
                 new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()),
                 new Factory(new MapToolArgumentsDescriber()),
             ), contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
         $result = $executor->execute(ToolCallBuilder::create('missing-extension-call')->withToolName('subagent')->withArguments([])->build());
         $this->assertTrue($result->isError);

@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 
 /** Explicit historical presentation read, not execution-state acquisition. */
@@ -19,6 +20,7 @@ final readonly class RunPresentationReader
         private ReplayAssistantMessageFactory $assistantFactory,
         private ToolExecutionEndPayloadCodec $toolCodec,
         private RunHistorySourceProviderInterface $sources,
+        private AgentMessageStorageNormalizer $messageStorage,
     ) {
     }
 
@@ -39,7 +41,7 @@ final readonly class RunPresentationReader
                 return $source->log->presentationSummary($source->path, $runId, $cut);
             }
             $plan = HistoryReplayPlan::build($this->events->rangeFor($runId, 1, $cut));
-            $projector = new RunPresentationProjector($this->assistantFactory, $this->toolCodec, $limit, $summaryChars);
+            $projector = new RunPresentationProjector($this->assistantFactory, $this->toolCodec, $limit, $summaryChars, $this->messageStorage);
             foreach ($this->events->rangeFor($runId, 1, $cut) as $event) {
                 $projector->observe($event, $plan->includes($event));
             }

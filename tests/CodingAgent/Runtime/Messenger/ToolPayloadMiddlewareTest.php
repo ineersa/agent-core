@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Messenger;
 use Ineersa\AgentCore\Application\Handler\CompleteDeferredToolCallHandler;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
@@ -292,7 +293,7 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
         $other = new ExecuteToolCall($run, 1, 'step', 1, 'other-key', 'echo-call', 'echo', ['text' => 'hi'], 1, mode: 'parallel');
         $batches = $container->get(ToolBatchStoreInterface::class);
         $admitted = TestToolBatchRegistration::register(
-            new ToolBatchCollector($batches),
+            new ToolBatchCollector($batches, new ToolResponseRegistry([])),
             $batches,
             $run,
             1,

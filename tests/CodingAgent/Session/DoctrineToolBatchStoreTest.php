@@ -24,6 +24,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Session\DoctrineToolBatchStore;
@@ -119,12 +120,12 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('retained references');
         $this->register($store, $run, 1, 'tools', ['a', 'b', 'c']);
-        $first = new FinalizeToolBatchDTO($run, 1, 'tools', [], ['b' => true, 'c' => true], [], false, new ToolCallResult($run, 1, 'tools', 1, 'a', 'a', 0, 'first'));
+        $first = new FinalizeToolBatchDTO($run, 1, 'tools', [], ['b' => true, 'c' => true], [], false, new ToolCallResult($run, 1, 'tools', 1, 'a', 'a', 0, new ToolResult('a', 'unknown', [['type' => 'text', 'text' => 'first']])));
         $this->apply($store, $run, 'first', [$first]);
         $before = $connection->fetchOne('SELECT body_reference_json FROM tool_batch_result WHERE run_id = ? AND tool_call_id = ?', [$run, 'a']);
         $actions = [
-            new FinalizeToolBatchDTO($run, 1, 'tools', [], ['c' => true], [], false, new ToolCallResult($run, 1, 'tools', 1, 'b', 'b', 1, 'second')),
-            new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], true, new ToolCallResult($run, 1, 'tools', 1, 'c', 'c', 2, 'third')),
+            new FinalizeToolBatchDTO($run, 1, 'tools', [], ['c' => true], [], false, new ToolCallResult($run, 1, 'tools', 1, 'b', 'b', 1, new ToolResult('b', 'unknown', [['type' => 'text', 'text' => 'second']]))),
+            new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], true, new ToolCallResult($run, 1, 'tools', 1, 'c', 'c', 2, new ToolResult('c', 'unknown', [['type' => 'text', 'text' => 'third']]))),
         ];
         $this->apply($store, $run, 'finish', $actions);
         $this->assertSame($before, $connection->fetchOne('SELECT body_reference_json FROM tool_batch_result WHERE run_id = ? AND tool_call_id = ?', [$run, 'a']));
@@ -167,7 +168,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('corrupt');
         $this->register($store, $run, 1, 'tools', ['a']);
-        $first = new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], false, new ToolCallResult($run, 1, 'tools', 1, 'a', 'a', 0, 'first'));
+        $first = new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], false, new ToolCallResult($run, 1, 'tools', 1, 'a', 'a', 0, new ToolResult('a', 'unknown', [['type' => 'text', 'text' => 'first']])));
         $this->apply($store, $run, 'first', [$first]);
         $reference = json_decode($connection->fetchOne('SELECT body_reference_json FROM tool_batch_result WHERE run_id = ?', [$run]), true, 512, \JSON_THROW_ON_ERROR);
         $reference['run_id'] = 'another-run';
@@ -193,7 +194,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $this->assertSame(1, $this->parentCounts($sql));
         $actions = [];
         foreach ($ids as $i => $id) {
-            $actions[] = new FinalizeToolBatchDTO($run, 1, 'tools', [], array_fill_keys(\array_slice($ids, $i + 1), true), [], 11 === $i, new ToolCallResult($run, 1, 'tools', 1, $id, $id, $i, 'result-'.$i));
+            $actions[] = new FinalizeToolBatchDTO($run, 1, 'tools', [], array_fill_keys(\array_slice($ids, $i + 1), true), [], 11 === $i, new ToolCallResult($run, 1, 'tools', 1, $id, $id, $i, new ToolResult($id, 'unknown', [['type' => 'text', 'text' => 'result-'.$i]])));
         }
         $paths->calls = 0;
         $sql->records = [];
@@ -227,9 +228,9 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $run = $sessions->createSession('delete target');
         $foreign = $sessions->createSession('foreign');
         $this->register($store, $foreign, 1, 'foreign', array_map(static fn (int $i): string => 'foreign-'.$i, range(1, 32)));
-        $this->apply($store, $foreign, 'foreign-result', [new FinalizeToolBatchDTO($foreign, 1, 'foreign', [], ['foreign-2' => true], [], false, new ToolCallResult($foreign, 1, 'foreign', 1, 'foreign-1', 'foreign-1', 0, 'foreign result'))]);
+        $this->apply($store, $foreign, 'foreign-result', [new FinalizeToolBatchDTO($foreign, 1, 'foreign', [], ['foreign-2' => true], [], false, new ToolCallResult($foreign, 1, 'foreign', 1, 'foreign-1', 'foreign-1', 0, new ToolResult('foreign-1', 'unknown', [['type' => 'text', 'text' => 'foreign result']])))]);
         $this->register($store, $run, 1, 'settled', ['shared', 'new-reference', 'delete-a', 'delete-b']);
-        $this->apply($store, $run, 'settled', [new FinalizeToolBatchDTO($run, 1, 'settled', [], [], [], true, new ToolCallResult($run, 1, 'settled', 1, 'shared', 'shared', 0, 'target result'))]);
+        $this->apply($store, $run, 'settled', [new FinalizeToolBatchDTO($run, 1, 'settled', [], [], [], true, new ToolCallResult($run, 1, 'settled', 1, 'shared', 'shared', 0, new ToolResult('shared', 'unknown', [['type' => 'text', 'text' => 'target result']])))]);
         $this->register($store, $run, 2, 'survivor', ['shared']);
         // Another eligible batch must survive the narrow delete too.
         $this->register($store, $run, 3, 'other', ['other']);
@@ -430,7 +431,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $run = $sessions->createSession('cleanup rollback');
         $store = $container->get(ToolBatchStoreInterface::class);
         $this->register($store, $run, 1, 'tools', ['call']);
-        $this->apply($store, $run, 'settled', [new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], true, new ToolCallResult($run, 1, 'tools', 1, 'call', 'call', 0, 'retained'))]);
+        $this->apply($store, $run, 'settled', [new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], true, new ToolCallResult($run, 1, 'tools', 1, 'call', 'call', 0, new ToolResult('call', 'unknown', [['type' => 'text', 'text' => 'retained']])))]);
         $before = $store->load($run, 1, 'tools');
         $root = $sessions->resolveSessionsBasePath().'/'.$run.'/runtime/tool-payloads/'.hash('sha256', 'call');
         $connection->executeStatement("CREATE TEMP TRIGGER fail_batch_cleanup BEFORE DELETE ON tool_batch BEGIN SELECT RAISE(ABORT, 'injected cleanup failure'); END");

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Export;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Session\Export\EffectiveModelContextProjector;
 use Ineersa\CodingAgent\Session\Export\EffectiveModelContextSnapshot;
 use Ineersa\Tui\Export\DTO\SessionExportResultDTO;
@@ -387,9 +388,12 @@ HTML;
                 $contentBlocks[] = $block;
             }
         }
-        $text = $message->carriesStructuredContent()
-            ? self::encodePrettyJson($message->structuredContent)
-            : $this->extractTextFromContentBlocks($contentBlocks);
+        $response = $message->toolResponse;
+        $text = match (true) {
+            $response instanceof ToolResult => $response->carriesStructuredContent() ? self::encodePrettyJson($response->structuredContent) : $this->extractTextFromContentBlocks($response->content),
+            $response instanceof \JsonSerializable => self::encodePrettyJson($response),
+            default => $this->extractTextFromContentBlocks($contentBlocks),
+        };
         $cssRole = self::escapeHtml($role);
         if ($isCompactSummary) {
             $cssRole .= ' message-compact-summary';
@@ -452,7 +456,7 @@ HTML;
             if ('' !== $toolCallId) {
                 $meta[] = 'id: '.$toolCallId;
             }
-            if ($message->isError) {
+            if ($response instanceof ToolResult && $response->isError) {
                 $meta[] = 'error';
             }
             if ([] !== $meta) {

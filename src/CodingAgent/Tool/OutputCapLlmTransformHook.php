@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -55,42 +56,37 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
 
     private function transformMessage(AgentMessage $message, ?string $runId): AgentMessage
     {
-        if (true === ($message->details['details']['serialized_tool_response'] ?? false)) {
+        $response = $message->toolResponse;
+        if (!$response instanceof ToolResult) {
             return $message;
         }
 
-        if ('tool' !== $message->role) {
-            return $message;
-        }
-
-        if (BashTool::NAME === $message->toolName && [] === $message->content
-            && null !== $map = $this->outputCap->capBashOutcome($message->structuredContent, $message->isError, $runId)) {
-            return $map === $message->structuredContent ? $message : new AgentMessage(
+        if (BashTool::NAME === $message->toolName && [] === $response->content
+            && null !== $map = $this->outputCap->capBashOutcome($response->structuredContent, $response->isError, $runId)) {
+            return $map === $response->structuredContent ? $message : new AgentMessage(
                 role: $message->role,
                 content: [],
                 timestamp: $message->timestamp,
                 name: $message->name,
                 toolCallId: $message->toolCallId,
                 toolName: $message->toolName,
-                details: $message->details,
-                isError: $message->isError,
                 metadata: $message->metadata,
-                structuredContent: $map,
+                toolResponse: new ToolResult($response->toolCallId, $response->toolName, [], $response->details, $response->isError, $map),
             );
         }
 
         // Skip messages already capped by the primary tool-result processor.
         // Detection uses structured model_notifications in details instead of text markers.
         if ($this->hasDeliveryToolResultReplace(
-            \is_array($message->details['model_notifications'] ?? null)
-                ? $message->details['model_notifications']
+            \is_array($response->details['model_notifications'] ?? null)
+                ? $response->details['model_notifications']
                 : null,
         )) {
             return $message;
         }
 
-        if ([] === $message->content && \in_array($message->toolName, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME], true)
-            && $this->outputCap->isBoundedChildOmission($message->structuredContent)) {
+        if ([] === $response->content && \in_array($message->toolName, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME], true)
+            && $this->outputCap->isBoundedChildOmission($response->structuredContent)) {
             return $message;
         }
 
@@ -98,7 +94,7 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
         $textParts = [];
         $nonTextParts = [];
 
-        foreach ($message->content as $part) {
+        foreach ($response->content as $part) {
             if (!\is_array($part)) {
                 continue;
             }
@@ -116,13 +112,13 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             }
         }
 
-        $combinedText = $this->outputCap->outputForRetention(implode("\n", $textParts), $message->structuredContent, $message->explicitNullStructuredContent);
+        $combinedText = $this->outputCap->outputForRetention(implode("\n", $textParts), $response->structuredContent, $response->explicitNullStructuredContent);
 
         // If there is no text content but details exists, the converter
         // will fall back to stringifying details (buildToolMessages).
         // Cap that fallback so no raw details reach the LLM.
-        if ('' === $combinedText && null !== $message->details) {
-            $detailsText = $this->stringify($message->details);
+        if ('' === $combinedText && null !== $response->details) {
+            $detailsText = $this->stringify($response->details);
             if ('' !== $detailsText) {
                 $combinedText = $detailsText;
             }
@@ -136,13 +132,13 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
         // Apply the same path/category decision as the primary processor so
         // document-style tools (read .md, hatfield_docs read, fork/subagent/
         // agent_retrieve) are not recapped at the lower defaultCap.
-        $arguments = \is_array($message->details['arguments'] ?? null)
-            ? $message->details['arguments']
+        $arguments = \is_array($message->metadata['arguments'] ?? null)
+            ? $message->metadata['arguments']
             : [];
         $path = $this->outputCap->resolveCapPath(
             $message->toolName,
             $arguments,
-            $message->isError,
+            $response->isError,
         );
 
         // Apply capping with a structured result.
@@ -214,7 +210,11 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
         $metadata = $message->metadata;
         $metadata['model_notifications'] = [$notificationArray];
 
-        $details = \is_array($message->details) ? $message->details : [];
+        $response = $message->toolResponse;
+        if (!$response instanceof ToolResult) {
+            return $message;
+        }
+        $details = \is_array($response->details) ? $response->details : [];
         $existing = \is_array($details['model_notifications'] ?? null)
             ? $details['model_notifications']
             : [];
@@ -223,13 +223,12 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
 
         return new AgentMessage(
             role: $message->role,
-            content: $newContent,
+            content: [],
             timestamp: $message->timestamp,
             name: $message->name,
             toolCallId: $message->toolCallId,
             toolName: $message->toolName,
-            details: $details,
-            isError: $message->isError,
+            toolResponse: new ToolResult($response->toolCallId, $response->toolName, $newContent, $details, $response->isError),
             metadata: $metadata,
         );
     }

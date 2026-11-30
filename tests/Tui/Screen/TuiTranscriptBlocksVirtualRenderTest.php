@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -444,6 +445,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
         $call = ToolCallBuilder::create('bash-call')
             ->withToolName('bash')
@@ -461,7 +463,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
                 'arguments' => $call->arguments,
             ]),
             new RunEvent(self::SESSION_ID, 2, 1, RunEventTypeEnum::ToolExecutionEnd->value,
-                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result))),
+                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result, new ToolResponseRegistry([])))),
         ];
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));

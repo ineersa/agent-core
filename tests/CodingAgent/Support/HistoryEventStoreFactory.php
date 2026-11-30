@@ -22,7 +22,7 @@ final class HistoryEventStoreFactory
 {
     public static function presentationFactory(): RunPresentationProjectorFactory
     {
-        return new RunPresentationProjectorFactory(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));
+        return new RunPresentationProjectorFactory(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), AttributeSerializerValidatorTestFactory::messageStorage());
     }
 
     /** @param list<RunEvent> $events */

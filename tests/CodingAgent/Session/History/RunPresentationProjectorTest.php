@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Session\History\HistoryReplayPlan;
 use Ineersa\CodingAgent\Session\History\RunPresentationDTO;
@@ -20,7 +21,7 @@ final class RunPresentationProjectorTest extends TestCase
     public function testIncrementalTerminalReductionRetainsOnlyOrdinaryToolCounts(): void
     {
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
-        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), $codec, 0, 800);
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), $codec, 0, 800, AttributeSerializerValidatorTestFactory::messageStorage());
         $projector->observe(RunEvent::forAppend('presentation', 0, 'run_started', ['payload' => ['messages' => [
             $this->message('system', 'SYSTEM_SECRET'),
             $this->message('user', 'Initial'),
@@ -31,7 +32,8 @@ final class RunPresentationProjectorTest extends TestCase
         $projector->observe(RunEvent::forAppend('presentation', 1, 'agent_command_applied', ['kind' => 'shell_command', 'idempotency_key' => 'shell-key']));
         foreach (['sh_'.hash('sha256', 'shell-key'), 'ordinary'] as $id) {
             $projector->observe(RunEvent::forAppend('presentation', 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult(
-                'presentation', 1, 'step', 1, 'result-'.$id, $id, 0, ['tool_name' => 'read', 'output' => 'RESULT_SECRET'],
+                'presentation', 1, 'step', 1, 'result-'.$id, $id, 0, new ToolResult($id, 'read', [['type' => 'text', 'text' => 'RESULT_SECRET']]),
+                toolName: 'read',
             ))));
         }
         $projector->observe(RunEvent::forAppend('presentation', 1, 'agent_end', ['reason' => 'failed']));
@@ -48,7 +50,7 @@ final class RunPresentationProjectorTest extends TestCase
 
     public function testExcludedRecordsCountWithoutChangingSelectedPresentation(): void
     {
-        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800);
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800, AttributeSerializerValidatorTestFactory::messageStorage());
         $projector->observe(RunEvent::forAppend('presentation', 0, 'run_started', ['payload' => ['messages' => [$this->message('user', 'Initial')]]]));
         $projector->observe(RunEvent::forAppend('presentation', 1, 'llm_step_completed', ['assistant_message' => $this->message('assistant', 'Selected')]));
         $projector->observe(RunEvent::forAppend('presentation', 2, 'llm_step_completed', ['assistant_message' => $this->message('assistant', 'DISCARDED_SECRET')]), false);
@@ -70,7 +72,7 @@ final class RunPresentationProjectorTest extends TestCase
         ];
         $plan = HistoryReplayPlan::build($events);
         $this->assertFalse($plan->includes($events[4]));
-        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800);
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800, AttributeSerializerValidatorTestFactory::messageStorage());
         foreach ($events as $event) {
             $projector->observe($event, $plan->includes($event));
         }
@@ -83,7 +85,7 @@ final class RunPresentationProjectorTest extends TestCase
         $events[] = new RunEvent('presentation', 7, 2, 'turn_advanced', ['turn_no' => 2]);
         $plan = HistoryReplayPlan::build($events);
         $this->assertTrue($plan->includes($events[4]));
-        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800);
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800, AttributeSerializerValidatorTestFactory::messageStorage());
         foreach ($events as $event) {
             $projector->observe($event, $plan->includes($event));
         }
@@ -94,7 +96,7 @@ final class RunPresentationProjectorTest extends TestCase
 
     public function testPresentationStillValidatesTheCompleteToolResult(): void
     {
-        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800);
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800, AttributeSerializerValidatorTestFactory::messageStorage());
         $this->expectException(\UnexpectedValueException::class);
         $projector->observe(new RunEvent('presentation', 1, 0, 'tool_execution_end', ['tool_result' => ['tool_call_id' => 'ordinary']]));
     }

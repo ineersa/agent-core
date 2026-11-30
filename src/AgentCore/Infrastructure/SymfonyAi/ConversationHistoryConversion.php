@@ -132,7 +132,8 @@ final class ConversationHistoryConversion
                 toolCallId: $message->toolCallId,
                 toolName: $message->toolName,
                 details: $message->details,
-                isError: $message->isError,
+                toolResponse: $message->toolResponse,
+
                 metadata: $metadata,
             );
         }
@@ -211,7 +212,7 @@ final class ConversationHistoryConversion
             toolCallId: $message->toolCallId,
             toolName: $message->toolName,
             details: $details,
-            isError: $message->isError,
+
             metadata: $metadata,
         );
     }
@@ -244,10 +245,9 @@ final class ConversationHistoryConversion
             toolCallId: $requestId,
             toolName: $message->toolName,
             details: $message->details,
-            isError: $message->isError,
+            toolResponse: $message->toolResponse,
+
             metadata: $message->metadata,
-            structuredContent: $message->structuredContent,
-            explicitNullStructuredContent: $message->explicitNullStructuredContent,
         );
     }
 

@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
@@ -687,7 +688,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $stepId = 'dup-step';
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(
-            new ToolBatchCollector($store),
+            new ToolBatchCollector($store, new ToolResponseRegistry([])),
             $store,
             $parent,
             1,
@@ -777,7 +778,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $stepId = 'queued-dup-step';
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(
-            new ToolBatchCollector($store),
+            new ToolBatchCollector($store, new ToolResponseRegistry([])),
             $store,
             $parent,
             1,
@@ -872,7 +873,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         );
         $step = 'stable-resume-step';
         $call = new ExecuteToolCall($parent, 1, $step, 1, hash('sha256', 'stable'), 'resume-stable', 'agent_resume', ['artifact_id' => $artifact, 'task' => 'continue'], 0, parentModel: 'test/model');
-        TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, $step, [$call]);
+        TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class), new ToolResponseRegistry([])), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, $step, [$call]);
         $invoke = static fn () => $context->with(new ToolContext($parent, 1, 'resume-stable', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: $step, parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue')));
         $first = $invoke();
         // Simulate process loss after dispatch, before local launch-success persistence.
@@ -918,7 +919,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->registry()->update($parent, $artifact, AgentArtifactStatusEnum::Completed);
         $later = new ExecuteToolCall($parent, 1, 'later-resume-step', 1, 'later-key', 'resume-later', 'agent_resume', ['artifact_id' => $artifact, 'task' => 'continue later'], 0, parentModel: 'test/model');
-        TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, 'later-resume-step', [$later]);
+        TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class), new ToolResponseRegistry([])), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, 'later-resume-step', [$later]);
         $laterOutcome = $context->with(new ToolContext($parent, 1, 'resume-later', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'later-resume-step', parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue later')));
         $this->assertNotSame($first->deferredId, $laterOutcome->deferredId);
         $this->assertCount(3, $commands->messages);
@@ -1041,7 +1042,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             parentModel: 'test/model',
         );
         TestToolBatchRegistration::register(
-            new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)),
+            new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class), new ToolResponseRegistry([])),
             self::getContainer()->get(ToolBatchStoreInterface::class),
             $parentRunId,
             1,

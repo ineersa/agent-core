@@ -50,7 +50,7 @@ final class ExecuteShellToolCallWorkerTest extends TestCase
         $this->assertCount(1, $bus->messages);
         $dispatched = $bus->messages[0];
         $this->assertInstanceOf(ToolCallResult::class, $dispatched);
-        $this->assertSame($map, $dispatched->result['structuredContent'] ?? null);
+        $this->assertSame($map, $dispatched->result->structuredContent ?? null);
 
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $codec = new ToolExecutionEndPayloadCodec($serializer);

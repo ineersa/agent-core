@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Application\Handler;
 
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
@@ -37,8 +38,8 @@ final class ToolCallResultFactoryDeferredTest extends TestCase
             structuredContent: ['status' => 'completed'],
         );
 
-        $this->assertSame('custom-key', $result->result['tool_idempotency_key']);
-        $this->assertSame(['status' => 'completed'], $result->result['structuredContent']);
+        $this->assertSame('custom-key', $result->toolIdempotencyKey);
+        $this->assertSame(['status' => 'completed'], $result->result->structuredContent);
         $this->assertSame($correlation->idempotencyKey, $result->idempotencyKey());
     }
 
@@ -65,11 +66,12 @@ final class ToolCallResultFactoryDeferredTest extends TestCase
             new ToolExecutionHumanInputSuspension($request),
         );
         $approved = new ExecuteToolCall(
-            'run-1', 1, 'step-1', 2, 'approved-key', 'call-1', 'write', $execute->args, 0,
+            'run-1', 1, 'step-1', 2, 'approved-key', 'call-1', 'write', $execute->args, 0, toolIdempotencyKey: 'invocation-key',
         );
         $terminal = ToolCallResultFactory::fromExecuteToolCallAndToolResult(
             $approved,
-            new ToolResult('call-1', 'write', [['type' => 'text', 'text' => 'ok']], isError: false),
+            new ToolResult('call-1', 'write', [['type' => 'text', 'text' => 'ok']], details: ['tool_idempotency_key' => 'effective-key']),
+            new ToolResponseRegistry([]),
         );
         $throwable = ToolCallResultFactory::fromExecuteToolCallAndThrowable(
             $approved,
@@ -80,6 +82,7 @@ final class ToolCallResultFactoryDeferredTest extends TestCase
         $this->assertSame($request, $suspension->pendingHumanInput);
         $this->assertNotSame($suspension->idempotencyKey(), $terminal->idempotencyKey());
         $this->assertSame($approved->idempotencyKey(), $terminal->idempotencyKey());
+        $this->assertSame('effective-key', $terminal->toolIdempotencyKey);
         $this->assertSame($approved->idempotencyKey(), $throwable->idempotencyKey());
         $this->assertSame($approved->attempt(), $terminal->attempt());
         $this->assertSame($suspension->toolCallId, $terminal->toolCallId);

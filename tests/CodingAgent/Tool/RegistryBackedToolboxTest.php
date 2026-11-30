@@ -9,10 +9,12 @@ use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -24,6 +26,7 @@ use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
@@ -155,6 +158,7 @@ final class RegistryBackedToolboxTest extends TestCase
 
             return $sdk;
         }, []);
+        $responses = new ToolResponseRegistry([new McpToolResponseAdapter()]);
         $executor = new ToolExecutor(
             new ToolExecutionResultStore(),
             $this->createToolbox($registry),
@@ -162,18 +166,22 @@ final class RegistryBackedToolboxTest extends TestCase
             PlatformCollaborators::toolSetResolver(),
             new MonotonicClock(),
             new RunTracer(new NullLogger()),
+            $responses,
         );
         $call = ToolCallBuilder::create('call')->withToolName('mcp_fixture')->withContext(['cancel_token' => $token])->build();
         $result = $executor->execute($call);
+        $this->assertSame($sdk, $result);
         $this->assertTrue($result->isError);
         $json = json_encode($sdk, \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION);
-        $this->assertSame($json, $result->content[0]['text']);
         $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(
             new ExecuteToolCall('run', 1, 'step', 1, 'key', 'call', 'mcp_fixture', [], 0),
             $result,
+            $responses,
         );
         $message = (new AgentMessageNormalizer())->toolMessage($canonical);
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $this->assertSame($sdk, $message->toolResponse);
+        $this->assertSame([], $message->content);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $this->assertSame($json, $converter->toMessageBag([$message])->getMessages()[0]->asText());
     }
 
@@ -1221,7 +1229,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $hookRegistry->addToolResultHook($resultHook);
 
         $dispatcher = new EventDispatcher();
-        $dispatcher->addSubscriber(new ExtensionToolHookEventSubscriber($hookRegistry, '/tmp'));
+        $dispatcher->addSubscriber(new ExtensionToolHookEventSubscriber($hookRegistry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()]))));
 
         $registry = new ToolRegistry();
         $registry->registerTool(

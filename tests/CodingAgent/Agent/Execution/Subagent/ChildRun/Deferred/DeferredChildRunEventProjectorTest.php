@@ -8,7 +8,9 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
@@ -257,21 +259,9 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                     'tool_calls' => [['id' => 'tc1', 'name' => 'read', 'arguments' => $secretArgs]],
                 ],
             ]),
-            new AfterTurnCommitEventSummary(3, RunEventTypeEnum::ToolExecutionEnd->value, [
-                'tool_result' => [
-                    'run_id' => 'child-run',
-                    'turn_no' => 4,
-                    'step_id' => 'step-1',
-                    'attempt' => 1,
-                    'idempotency_key' => 'result-tc1',
-                    'tool_call_id' => 'tc1',
-                    'order_index' => 0,
-                    'result' => ['tool_name' => 'read', 'content' => []],
-                    'is_error' => false,
-                    'error' => null,
-                    'pending_human_input' => null,
-                ],
-            ]),
+            new AfterTurnCommitEventSummary(3, RunEventTypeEnum::ToolExecutionEnd->value, (new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()))->toEventPayload(new ToolCallResult(
+                'child-run', 4, 'step-1', 1, 'result-tc1', 'tc1', 0, new ToolResult('tc1', 'read', []), toolName: 'read',
+            ))),
         ];
 
         $projection = $projector->apply(

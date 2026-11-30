@@ -73,7 +73,7 @@ final class ProviderBoundaryCaptureSupport
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor($toolbox, $toolSetResolver ?? self::fixedToolSetResolver(array_map(static fn ($tool) => $tool->getName(), $toolbox->getTools()))),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: new class implements LlmStreamObserverInterface {
                 public function onStreamStart(string $runId, ?string $stepId): void
                 {

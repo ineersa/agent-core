@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\AgentRunner;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\MessageSnapshotCompactionResult;
@@ -33,6 +34,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
@@ -133,7 +135,7 @@ final class ForkExecutionServiceTest extends PerMethodIsolatedKernelTestCase
         $this->assertNotNull($native->assistantMessage);
         $messages[] = (new AgentMessageNormalizer())->assistantMessage($native->assistantMessage, 'openai-codex/gpt-5.5');
         foreach (['call_one', 'call_two'] as $id) {
-            $messages[] = new AgentMessage('tool', [['type' => 'text', 'text' => 'contents']], toolCallId: $id.'|fc_'.$id, toolName: 'read_file');
+            $messages[] = new AgentMessage('tool', [], toolCallId: $id.'|fc_'.$id, toolName: 'read_file', toolResponse: new ToolResult($id.'|fc_'.$id, 'read_file', [['type' => 'text', 'text' => 'contents']]));
         }
         $messages[] = new AgentMessage('user', [['type' => 'text', 'text' => 'Upgrade parent reasoning']]);
         $container->get(HatfieldSessionStore::class)->updateMetadata($parent, ['reasoning' => 'high']);
@@ -284,7 +286,7 @@ final class ForkExecutionServiceTest extends PerMethodIsolatedKernelTestCase
             $resume = $container->get(AgentResumeExecutionService::class);
             $stepId = 'cache-resume-step';
             $batchStore = $container->get(ToolBatchStoreInterface::class);
-            TestToolBatchRegistration::register(new ToolBatchCollector($batchStore), $batchStore, $parent, 2, $stepId, [
+            TestToolBatchRegistration::register(new ToolBatchCollector($batchStore, new ToolResponseRegistry([])), $batchStore, $parent, 2, $stepId, [
                 new ExecuteToolCall(
                     runId: $parent,
                     turnNo: 2,
@@ -482,7 +484,7 @@ final class ForkExecutionServiceTest extends PerMethodIsolatedKernelTestCase
         return new LlmPlatformAdapter(
             statusReader: new NullRunOperationalStatusReader(),
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()), platform: new Platform([$provider]),
-            transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class),
+            transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(), denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(), modelResolver: $resolver,
             providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper([new ReasoningOptionsFeatureShaper()]), eventDispatcher: new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(), clock: new NativeClock(),
         );

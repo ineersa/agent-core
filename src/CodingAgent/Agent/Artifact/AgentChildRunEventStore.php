@@ -20,6 +20,7 @@ use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 
 /**
  * Parent-scoped EventStoreInterface implementation for child agent runs.
@@ -315,7 +316,7 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
 
         try {
             $payload = $this->eventLog->decodeLine($trimmedLine);
-        } catch (\JsonException $e) {
+        } catch (NotEncodableValueException $e) {
             throw new \RuntimeException(\sprintf('Corrupt event JSONL line for child run "%s": %s', $this->agentRunId, $e->getMessage()), previous: $e);
         }
 

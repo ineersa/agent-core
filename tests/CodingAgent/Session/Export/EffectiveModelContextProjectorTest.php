@@ -10,6 +10,8 @@ use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Session\Export\EffectiveModelContextProjector;
@@ -52,24 +54,10 @@ final class EffectiveModelContextProjectorTest extends TestCase
                 'tool_name' => 'bash',
                 'order_index' => 0,
             ]),
-            $this->event(4, 1, 'tool_execution_end', [
-                'tool_result' => [
-                    'run_id' => 'run-1',
-                    'turn_no' => 1,
-                    'step_id' => 'tool-end-c1',
-                    'attempt' => 1,
-                    'idempotency_key' => 'result-c1',
-                    'tool_call_id' => 'c1',
-                    'order_index' => 0,
-                    'result' => [
-                        'tool_name' => 'bash',
-                        'content' => [['type' => 'text', 'text' => 'hi']],
-                    ],
-                    'is_error' => false,
-                    'error' => null,
-                    'pending_human_input' => null,
-                ],
-            ]),
+            $this->event(4, 1, 'tool_execution_end', (new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()))->toEventPayload(new ToolCallResult(
+                'run-1', 1, 'tool-end-c1', 1, 'result-c1', 'c1', 0,
+                new ToolResult('c1', 'bash', [['type' => 'text', 'text' => 'hi']]), toolName: 'bash',
+            ))),
             $this->event(5, 1, 'tool_batch_committed', [
                 'step_id' => 's2',
                 'turn_no' => 1,
@@ -363,6 +351,7 @@ final class EffectiveModelContextProjectorTest extends TestCase
                 messageNormalizer: new AgentMessageNormalizer(),
                 assistantMessageFactory: new ReplayAssistantMessageFactory(),
             ),
+            messageStorage: AttributeSerializerValidatorTestFactory::messageStorage(),
         );
     }
 

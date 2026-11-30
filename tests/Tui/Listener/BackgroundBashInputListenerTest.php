@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Tests\Listener;
 
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
@@ -115,7 +116,7 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
     {
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         $call = new ExecuteToolCall($this->visibleRunId, 1, 'unlaunched-step', 1, 'unlaunched-key', 'unlaunched-call', 'bash', ['command' => $this->command], 0);
-        TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $this->visibleRunId, 1, 'unlaunched-step', [$call]);
+        TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $this->visibleRunId, 1, 'unlaunched-step', [$call]);
         $this->assertSame([], self::getContainer()->get(ProcessStore::class)->fetchForegroundTools($this->visibleRunId));
         $this->assertSame([], $this->manager->foregroundTools($this->visibleRunId));
     }
@@ -328,7 +329,7 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         $step = 'step-'.$toolCallId;
         $call = new ExecuteToolCall($runId, 1, $step, 1, 'key-'.$toolCallId, $toolCallId, 'bash', ['command' => $this->command], 0);
-        TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $runId, 1, $step, [$call]);
+        TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $runId, 1, $step, [$call]);
 
         $process = $this->manager->start(
             $this->command, $runId, $toolCallId, $deadline,

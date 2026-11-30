@@ -23,6 +23,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
@@ -91,10 +92,11 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         };
         $store = new ToolExecutionResultStore();
         $envelope = (new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(),
-            new ToolExecutor($store, toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger())),
+            new ToolExecutor($store, toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResponses: new ToolResponseRegistry([])),
             new InMemoryDeferredToolCompletionRepository(),
             $store,
             new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class),
+            responses: new ToolResponseRegistry([]),
         ))(new ExecuteToolCall('run-susp', 2, 'turn-2-tools-1', 1, 'idemp', 'call-susp', 'bash', ['command' => 'env'], 0));
 
         $this->assertInstanceOf(ToolCallResult::class, $envelope);
@@ -105,7 +107,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
 
     public function testBatchAdmissionIsIdempotentAndFreesDispatchCapacity(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-b', 1, 'step-b', [
             $this->call('run-b', 'step-b', 'call-1', 0),
             $this->call('run-b', 'step-b', 'call-2', 1),
@@ -118,7 +120,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
 
     public function testHandlerAdmitsWaitingHumanAndReplayReconstructsToolCallRequest(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-h', 3, 'step-h', [$this->call('run-h', 'step-h', 'call-h', 0, 3)]);
         $request = PendingHumanInputRequestDTO::toolCallFromPayload(
             ['question_id' => 'q-h', 'prompt' => 'Allow id?'],
@@ -178,7 +180,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
 
     public function testOrdinarySiblingResultWhileSuspendedPreservesWaitingHumanWithoutBatchCommit(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-par', 1, 'step-par', [
             $this->call('run-par', 'step-par', 'call-1', 0, mode: 'parallel'),
             $this->call('run-par', 'step-par', 'call-2', 1, mode: 'parallel'),
@@ -219,7 +221,8 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
                 idempotencyKey: 'res-call-2',
                 toolCallId: 'call-2',
                 orderIndex: 1,
-                result: ['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'ok-2']]],
+                result: new ToolResult('call-2', 'bash', [['type' => 'text', 'text' => 'ok-2']]),
+                toolName: 'bash',
             ),
             $suspend->nextState,
         );
@@ -237,7 +240,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
 
     public function testResumeRequeuesExactCallWithoutModelMessage(): void
     {
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $call = $this->call('run-r', 'step-r', 'call-r', 0, 1);
         TestToolBatchRegistration::register($collector, $batchStore, 'run-r', 1, 'step-r', [$call]);
         TestToolBatchCoordination::suspend($collector, $batchStore, 'run-r', 1, 'step-r', 'call-r', 'q-r');
@@ -255,7 +258,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         $this->assertNotNull($effects[0]->humanInputAnswer);
 
         $store = new InMemoryCommandStore();
-        $collector2 = new ToolBatchCollector($batchStore2 = new TestToolBatchStore());
+        $collector2 = new ToolBatchCollector($batchStore2 = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector2, $batchStore2, 'run-h2', 2, 'step-h2', [$this->call('run-h2', 'step-h2', 'call-h2', 0, 2)]);
         TestToolBatchCoordination::suspend($collector2, $batchStore2, 'run-h2', 2, 'step-h2', 'call-h2', 'q-h2');
         $handler2 = new ApplyCommandHandler(
@@ -345,7 +348,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
     public function testCrossCorrelatedToolCallAnswerIsRejected(): void
     {
         $store = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $batchStore, 'run-x', 1, 'step-x', [$this->call('run-x', 'step-x', 'call-x', 0)]);
         TestToolBatchCoordination::suspend($collector, $batchStore, 'run-x', 1, 'step-x', 'call-x', 'q-x');
         $handler = new ApplyCommandHandler(
@@ -388,7 +391,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
     {
         $activeRunContext = new TestActiveRunContext();
         $eventStore = new InMemoryEventStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $execute = $this->call('run-seq', 'step-seq', 'call-seq', 0);
         TestToolBatchRegistration::register($collector, $batchStore, 'run-seq', 1, 'step-seq', [$execute]);
 
@@ -430,6 +433,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         $terminal = ToolCallResultFactory::fromExecuteToolCallAndToolResult(
             $execute,
             new ToolResult('call-seq', 'write', [['type' => 'text', 'text' => 'ok']], isError: false),
+            new ToolResponseRegistry([]),
         );
 
         // Both outcomes retain the authorized invocation identity for this call.

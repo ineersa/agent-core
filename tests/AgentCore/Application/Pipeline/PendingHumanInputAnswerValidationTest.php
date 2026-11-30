@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
@@ -265,7 +266,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
 
     public function testCancelDeferredToolContinuationTerminalizesNotCancelling(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-tool-cancel', 1, 'step-t', [
             new ExecuteToolCall('run-tool-cancel', 1, 'step-t', 1, 'idemp-t', 'call-t', 'bash', ['command' => 'ls'], 0),
         ]);
@@ -368,7 +369,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
             commandStore: $store,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: $logger ?? new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::serializer(),
             maxPendingCommands: 10,

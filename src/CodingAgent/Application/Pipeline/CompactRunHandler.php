@@ -432,7 +432,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         );
 
         $serializedMessages = array_map(
-            static fn (AgentMessage $msg): array => $msg->toArray(),
+            fn (AgentMessage $msg): array => $this->normalizer->normalize($msg),
             $compactResult->compactedMessages,
         );
 

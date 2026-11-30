@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -115,9 +116,7 @@ final class RunStateReducerTest extends TestCase
     public function testCommittedStructuredResultReplaysWithoutCopyingItIntoDetails(): void
     {
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
-        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
-            'tool_name' => 'fixture', 'content' => [], 'structuredContent' => null,
-        ]);
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, new ToolResult('call', 'fixture', [], explicitNullStructuredContent: true), toolName: 'fixture');
         $state = $this->reducer()->replay(RunState::queued('run'), [
             new RunEvent('run', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)),
             new RunEvent('run', 2, 1, RunEventTypeEnum::ToolBatchCommitted->value, []),
@@ -125,30 +124,28 @@ final class RunStateReducerTest extends TestCase
 
         $this->assertCount(1, $state->messages);
         $message = $state->messages[0];
-        $this->assertArrayHasKey('structuredContent', $message->toArray());
-        $this->assertNull($message->structuredContent);
+        $this->assertInstanceOf(ToolResult::class, $message->toolResponse);
+        $this->assertTrue($message->toolResponse->carriesStructuredContent());
+        $this->assertNull($message->toolResponse->structuredContent);
         $this->assertSame([], $message->content);
-        $this->assertArrayNotHasKey('structuredContent', $message->details);
+        $this->assertNull($message->details);
     }
 
     public function testSerializedToolFailureReachesModelIntactAfterReplay(): void
     {
         $json = '{"content":[{"type":"text","text":"Original diagnostic","annotations":{"priority":0.5}}],"isError":true,"structuredContent":null,"_meta":{"example/trace":"xyz"}}';
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
-        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
-            'tool_name' => 'fixture',
-            'content' => [['type' => 'text', 'text' => $json]],
-            'details' => ['serialized_tool_response' => true],
-        ], isError: true);
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, new ToolResult('call', 'fixture', [['type' => 'text', 'text' => $json]], details: ['serialized_tool_response' => true], isError: true), isError: true, toolName: 'fixture');
         $payload = json_decode(json_encode($codec->toEventPayload($result), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR);
         $state = $this->reducer()->replay(RunState::queued('run'), [
             new RunEvent('run', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, $payload),
             new RunEvent('run', 2, 1, RunEventTypeEnum::ToolBatchCommitted->value, []),
         ]);
 
-        $this->assertTrue($state->messages[0]->isError);
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
-        $this->assertSame($json, $converter->toMessageBag($state->messages)->getMessages()[0]->asText());
+        $this->assertEquals($result->result, $state->messages[0]->toolResponse);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
+        $this->assertSame(['content' => [['type' => 'text', 'text' => $json]], 'isError' => true, 'details' => []],
+            json_decode($converter->toMessageBag($state->messages)->getMessages()[0]->asText(), true, flags: \JSON_THROW_ON_ERROR));
     }
 
     private function reducer(): RunStateReducer

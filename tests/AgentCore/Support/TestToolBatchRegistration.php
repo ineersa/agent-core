@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Support;
 
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
@@ -55,7 +56,7 @@ final class TestToolBatchRegistration
             argSchema: $correlation->argSchema,
             toolsRef: $correlation->toolsRef,
         ), [$correlation, ...$siblings]);
-        self::register(new ToolBatchCollector($store), $store, $correlation->runId, $correlation->turnNo, $correlation->stepId, $calls);
+        self::register(new ToolBatchCollector($store, new ToolResponseRegistry([])), $store, $correlation->runId, $correlation->turnNo, $correlation->stepId, $calls);
     }
 
     public static function apply(

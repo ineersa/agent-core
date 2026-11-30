@@ -17,6 +17,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
@@ -33,6 +34,7 @@ use Psr\Log\NullLogger;
 final class CompactionStepResultHandler implements RunMessageHandler, RunMessageHandlerLogComponentInterface
 {
     public function __construct(
+        private AgentMessageStorageNormalizer $messageStorage,
         private CompactionServiceInterface $compactionService,
         private EventFactory $eventFactory,
         private LoggerInterface $logger = new NullLogger(),
@@ -343,7 +345,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // context_compacted payload. The replay path reconstructs
         // AgentMessage instances from toArray() output via AgentMessage::fromPayload().
         $serializedMessages = array_map(
-            static fn (AgentMessage $msg): array => $msg->toArray(),
+            fn (AgentMessage $msg): array => $this->messageStorage->normalize($msg),
             $compactResult->compactedMessages,
         );
 

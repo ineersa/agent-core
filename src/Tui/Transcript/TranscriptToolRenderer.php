@@ -73,7 +73,7 @@ final readonly class TranscriptToolRenderer
 
         // These are the explicit-body cases in toolResultBodyText(); only its
         // fallback consumes block text. No serialization/preview work is needed.
-        return !(\array_key_exists('structuredContent', $block->meta) || \is_array($result) || \is_object($result) || (\is_scalar($result) && '' !== (string) $result));
+        return !(\array_key_exists('result', $block->meta) || \is_array($result) || \is_object($result) || (\is_scalar($result) && '' !== (string) $result));
     }
 
     public function buildToolCallWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget

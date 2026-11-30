@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -41,6 +42,7 @@ use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Mcp\Schema\Result\CallToolResult;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
@@ -52,37 +54,20 @@ use Symfony\Component\Uid\Uuid;
 
 final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
 {
-    public function testConfiguredSerializerUsesCanonicalStructuredContent(): void
+    public function testConfiguredSerializerPreservesTypedResponsesThroughLaunchAndStartReplay(): void
     {
         $container = self::getContainer();
         $serializer = $container->get(SerializerInterface::class);
         $normalizer = $container->get(NormalizerInterface::class);
-        $maps = [null, [], ['value' => [1, false]]];
         $messages = [];
-        foreach ($maps as $map) {
-            $message = new AgentMessage('tool', [], structuredContent: $map);
-            $messages[] = $message;
-            $normalized = $normalizer->normalize($message);
-            $this->assertIsArray($normalized);
-            $hydrated = AgentMessage::fromPayload($normalized);
-            $this->assertNotNull($hydrated);
-            $this->assertSame($map, $hydrated->structuredContent);
-            $json = $serializer->serialize($message, 'json');
-            $payload = json_decode($json, true, flags: \JSON_THROW_ON_ERROR);
-            $this->assertArrayNotHasKey('structured_content', $payload);
-            $this->assertSame($map, $payload['structuredContent'] ?? null);
-            $this->assertSame($map, $serializer->deserialize($json, AgentMessage::class, 'json')->structuredContent);
+        foreach ([new CallToolResult([]), new CallToolResult([], structuredContent: null), new CallToolResult([], structuredContent: (object) ['map' => new \stdClass(), 'list' => []]), new ToolResult('call', 'tool', [], structuredContent: [1.0, false])] as $response) {
+            $messages[] = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'tool', toolResponse: $response);
         }
-        $this->assertNull($serializer->deserialize('{"role":"tool","content":[]}', AgentMessage::class, 'json')->structuredContent);
-
-        $messages[] = new AgentMessage('tool', [], explicitNullStructuredContent: true);
-        $messages[] = new AgentMessage('tool', [], structuredContent: [1.0, false]);
-
+        $encode = static fn (AgentMessage $message): string => $serializer->serialize($message, 'json', ['json_encode_options' => \JSON_PRESERVE_ZERO_FRACTION]);
         $runId = $container->get(HatfieldSessionStore::class)->createSession('structured-input');
         $store = $container->get(ToolLaunchInputStoreInterface::class);
         $reference = $store->publish('fork', $runId, 1, 'step', 'structured-call', 'model', '', $messages);
-        $restored = $store->read($reference)->forkMessages;
-        $this->assertSame(array_map(static fn (AgentMessage $message): array => $message->toArray(), $messages), array_map(static fn (AgentMessage $message): array => $message->toArray(), $restored));
+        $this->assertSame(array_map($encode, $messages), array_map($encode, $store->read($reference)->forkMessages));
 
         $state = RunState::queued('seeded-structure');
         $handler = new StartRunHandler(new EventFactory(), $normalizer);
@@ -91,16 +76,8 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
             metadata: new RunMetadata(model: 'test/model'),
         )), $state);
         $this->assertCount(1, $result->events);
-        $seeded = $result->events[0]->payload['payload']['messages'];
-        $this->assertArrayNotHasKey('structuredContent', $seeded[0]);
-        $this->assertSame([], $seeded[1]['structuredContent']);
-        $this->assertSame($maps[2], $seeded[2]['structuredContent']);
         $replayed = $container->get(RunStateReducer::class)->replay($state, $result->events);
-        $this->assertArrayHasKey('structuredContent', $seeded[3]);
-        $this->assertNull($seeded[3]['structuredContent']);
-        $this->assertSame([...$maps, null, [1.0, false]], array_column($replayed->messages, 'structuredContent'));
-        $this->assertArrayNotHasKey('structuredContent', $replayed->messages[0]->toArray());
-        $this->assertArrayHasKey('structuredContent', $replayed->messages[3]->toArray());
+        $this->assertSame(array_map($encode, $messages), array_map($encode, $replayed->messages));
     }
 
     public function testLargeHistoryDoesNotGrowTransportOrBatchAndSiblingMutationDoesNotReadInput(): void
@@ -176,7 +153,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
                 ['type' => 'encrypted_thinking', 'data' => 'encrypted-value'],
                 ['type' => 'attachment', 'reference' => 'private-attachment-ref'],
             ], new \DateTimeImmutable('2026-10-02T10:00:00+00:00'), name: 'assistant-name', details: ['custom' => 42], metadata: ['tool_calls' => [['id' => 'read-1', 'name' => 'read', 'arguments' => ['path' => 'x']]], 'provider' => 'custom-provider']),
-            new AgentMessage('tool', [['type' => 'text', 'text' => 'read-result']], toolCallId: 'read-1', toolName: 'read', details: ['exit_code' => 0], metadata: ['nondefault' => true], structuredContent: ['answer' => 42]),
+            new AgentMessage('tool', [], toolCallId: 'read-1', toolName: 'read', metadata: ['nondefault' => true], toolResponse: new ToolResult('read-1', 'read', [['type' => 'text', 'text' => 'read-result']], details: ['exit_code' => 0], structuredContent: ['answer' => 42])),
         ];
         $reference = $store->publish('fork', $runId, 1, 'step', 'fork-call', 'model', 'AGENTS BODY', $messages);
         $serializer = new MessengerSerializer(self::getContainer()->get(SerializerInterface::class), 'json');
@@ -198,7 +175,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
             return new ToolResult('fork-call', 'fork', [['type' => 'text', 'text' => 'launch failed']], isError: true);
         });
         $bus = new TestMessageBus();
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $store);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $store, responses: new ToolResponseRegistry([]));
         $result = $worker($call);
         $this->assertInstanceOf(ToolCallResult::class, $result);
         $this->assertTrue($result->isError);
@@ -292,7 +269,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $inputStore->expects($this->never())->method('read');
         $reference = new ToolLaunchInputReferenceDTO('fork', 'owner', 2, 'step', 'call', 'model', str_repeat('a', 64), 1);
         $call = new ExecuteToolCall('owner', 1, 'step', 1, 'key', 'call', 'fork', [], 0, parentModel: 'model', launchContext: $reference);
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore, responses: new ToolResponseRegistry([]));
         $this->assertOwnerVisibleInputFailure($worker($call), 'Tool launch input reference does not match execution envelope.');
     }
 
@@ -302,7 +279,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $executor->expects($this->never())->method('execute');
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $reference = new ToolLaunchInputReferenceDTO('fork', 'missing-owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore, responses: new ToolResponseRegistry([]));
         $this->assertOwnerVisibleInputFailure($worker($this->call($reference)), 'Missing or corrupt tool launch input.');
     }
 
@@ -314,7 +291,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         file_put_contents($this->payloadPath($runId, 'call'), 'corrupt');
         $executor = $this->createMock(ToolExecutorInterface::class);
         $executor->expects($this->never())->method('execute');
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore, responses: new ToolResponseRegistry([]));
         $this->assertOwnerVisibleInputFailure($worker($this->call($reference)), 'Missing or corrupt tool launch input.');
     }
 
@@ -325,7 +302,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $executor = $this->createMock(ToolExecutorInterface::class);
         $executor->expects($this->never())->method('execute');
         $reference = new ToolLaunchInputReferenceDTO('fork', 'owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
-        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
+        $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore, responses: new ToolResponseRegistry([]));
         $this->assertOwnerVisibleInputFailure($worker($this->call($reference)), 'Cannot open tool launch input.');
     }
 

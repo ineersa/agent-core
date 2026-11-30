@@ -704,7 +704,7 @@ final class ReadFileToolTest extends TestCase
         $this->assertLessThan(1024, \strlen(json_encode($raw, \JSON_THROW_ON_ERROR)));
         $processor = new OutputCapToolResultProcessor($cap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
         $result = $processor->process(
-            new ToolResult('read_call_1', 'read', [['type' => 'text', 'text' => json_encode($raw, \JSON_THROW_ON_ERROR)]], ['raw_result' => $raw]),
+            new ToolResult('read_call_1', 'read', [], structuredContent: $raw),
             new DomainToolCall('read_call_1', 'read', ['path' => $path], 0, 'read_test_run'),
         );
         $expected = str_replace("\r\n", "\n", $content)."\n--- 1 more lines (use read with offset=".($limit + 1)." limit=200 to continue) ---\n";

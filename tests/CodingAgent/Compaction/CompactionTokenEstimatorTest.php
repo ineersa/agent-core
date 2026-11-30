@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Compaction;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Compaction\CompactionTokenEstimator;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -39,7 +40,7 @@ final class CompactionTokenEstimatorTest extends TestCase
 
     public function testStructuredOnlyToolResultContributesToTokenBudget(): void
     {
-        $message = new AgentMessage('tool', [], structuredContent: ['answer' => str_repeat('a', 100)]);
+        $message = new AgentMessage('tool', [], toolResponse: new ToolResult('', '', [], structuredContent: ['answer' => str_repeat('a', 100)]));
         $this->assertSame('{"answer":"'.str_repeat('a', 100).'"}', $this->estimator->messageToText($message));
         $this->assertGreaterThan(25, $this->estimator->estimateMessageTokens($message));
     }

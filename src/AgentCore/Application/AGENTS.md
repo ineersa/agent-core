@@ -97,10 +97,10 @@ subprocess start; duration remains on the later result metadata.
 
 ## Events and commit
 
-Tool-result text must be valid UTF-8 throughout content, metadata, structured keys, and nested return values. `ToolResultText` enforces this independently of storage format. Malformed output becomes a failed, non-retryable tool result with the fixed message `Tool call failed: its result contained malformed UTF-8.` The unchecked payload is discarded, not replaced or retained in `raw_result`.
+Native tool-result text must be valid UTF-8 throughout content, metadata, structured keys, and nested return values. `ToolResultText` enforces this independently of storage format. Malformed output becomes a failed, non-retryable tool result with the fixed message `Tool call failed: its result contained malformed UTF-8.` The unchecked payload is discarded, not retained as a secondary payload.
 An inspection-depth refusal also becomes a non-retryable failed result, with a separate safe-inspection message. It does not throw from finalization or claim that valid text is malformed.
 
-`ToolResultText::MAX_DATA_DEPTH` and the standalone `CodeModeValueCodec::MAX_DATA_DEPTH` are both 64. Each checked value starts at depth zero; array keys and values, including string leaves, increment depth. A visit beyond 64 is refused before inspecting its type. This is a representation budget, not a serializer setting. Enclosing fragments and frames are also checked, so wrapping a previously accepted value can cause an earlier refusal. It does not promise 64 levels inside `raw_result` regardless of surrounding fields.
+`ToolResultText::MAX_DATA_DEPTH` and the standalone `CodeModeValueCodec::MAX_DATA_DEPTH` are both 64. Each checked value starts at depth zero; array keys and values, including string leaves, increment depth. A visit beyond 64 is refused before inspecting its type. This is a representation budget, not a serializer setting. Enclosing fragments and frames are also checked, so wrapping a previously accepted value can cause an earlier refusal. Registered SDK responses bypass the native depth and output budgets; their closed JSON data is checked against the serializer boundary constraints instead.
 
 The conservative limit reserves headroom for tool-result data inside event and IPC envelopes. These fixed wrappers add only a few levels to a checked value, far below the existing 512-level encoding limit. Storage remains strict; its depth is not raised.
 

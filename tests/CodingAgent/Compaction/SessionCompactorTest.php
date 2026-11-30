@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Compaction;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\CodingAgent\Compaction\CompactionBoundarySelector;
 use Ineersa\CodingAgent\Compaction\CompactionPromptBuilder;
@@ -516,12 +517,7 @@ final class SessionCompactorTest extends TestCase
 
         // Add a tool call + result pair.
         $messages[] = $this->makeAssistantWithToolCalls(['digest_test']);
-        $messages[] = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'Large tool output: '.str_repeat('data ', 500)]],
-            toolCallId: 'digest_test',
-            toolName: 'bash',
-        );
+        $messages[] = new AgentMessage(role: 'tool', content: [], toolCallId: 'digest_test', toolName: 'bash', toolResponse: new ToolResult('digest_test', 'bash', [['type' => 'text', 'text' => 'Large tool output: '.str_repeat('data ', 500)]]));
 
         // Add padding to trigger compaction.
         $messages = array_merge($messages, $this->makeLongConversation(10));
@@ -543,7 +539,7 @@ final class SessionCompactorTest extends TestCase
                 continue;
             }
 
-            $text = $msg->content[0]['text'] ?? '';
+            $text = $msg->toolResponse->content[0]['text'] ?? '';
             $this->assertStringContainsString('tool output elided before summarization', $text, 'Tool message should be digested');
             $this->assertStringContainsString('tool_call_id:', $text);
             $this->assertStringContainsString('estimated_tokens:', $text);
@@ -1146,11 +1142,11 @@ final class SessionCompactorTest extends TestCase
     {
         return new AgentMessage(
             role: $role,
-            content: [['type' => 'text', 'text' => $text]],
+            content: 'tool' === $role ? [] : [['type' => 'text', 'text' => $text]],
             toolCallId: $extra['toolCallId'] ?? null,
             toolName: $extra['toolName'] ?? null,
-            details: $extra['details'] ?? null,
-            isError: $extra['isError'] ?? false,
+            details: 'tool' === $role ? null : ($extra['details'] ?? null),
+            toolResponse: 'tool' === $role ? new ToolResult($extra['toolCallId'] ?? '', $extra['toolName'] ?? '', [['type' => 'text', 'text' => $text]], $extra['details'] ?? null, $extra['isError'] ?? false) : null,
             metadata: $extra['metadata'] ?? [],
         );
     }
@@ -1176,12 +1172,7 @@ final class SessionCompactorTest extends TestCase
 
     private function makeToolResult(string $toolCallId): AgentMessage
     {
-        return new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'Result for '.$toolCallId]],
-            toolCallId: $toolCallId,
-            toolName: 'some_tool',
-        );
+        return new AgentMessage(role: 'tool', content: [], toolCallId: $toolCallId, toolName: 'some_tool', toolResponse: new ToolResult($toolCallId, 'some_tool', [['type' => 'text', 'text' => 'Result for '.$toolCallId]]));
     }
 
     private function makeLongConversation(int $pairs = 20): array

@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversionCacheIdleSubscriber;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -20,7 +21,7 @@ final class ConversionCacheIdleSubscriberTest extends TestCase
     public function testIdleEventEvictsExpiredCacheButBusyEventDoesNot(): void
     {
         $clock = new MockClock();
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: $clock);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: $clock, denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ConversionCacheIdleSubscriber($converter));
         $worker = new Worker([], $this->createStub(MessageBusInterface::class));

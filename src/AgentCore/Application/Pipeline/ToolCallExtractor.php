@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Pipeline;
 
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 
@@ -47,24 +48,20 @@ final readonly class ToolCallExtractor
      */
     public function interruptPayloadFromToolResult(ToolCallResult $result): ?array
     {
-        if ($result->isError || !\is_array($result->result)) {
+        if ($result->isError || !$result->result instanceof ToolResult) {
             return null;
         }
 
-        $details = \is_array($result->result['details'] ?? null)
-            ? $result->result['details']
+        $details = \is_array($result->result->details ?? null)
+            ? $result->result->details
             : [];
 
-        $interrupt = null;
+        $structured = $result->result->structuredContent ?? null;
+        $interrupt = \is_array($structured) && 'interrupt' === ($structured['kind'] ?? null) ? $structured : null;
 
         // Check details first (interrupt payloads nest kind=interrupt under details)
-        if ('interrupt' === ($details['kind'] ?? null)) {
+        if (null === $interrupt && 'interrupt' === ($details['kind'] ?? null)) {
             $interrupt = $details;
-        }
-
-        // Fallback: check result.kind (older interrupt path)
-        if (null === $interrupt && 'interrupt' === ($result->result['kind'] ?? null)) {
-            $interrupt = $result->result;
         }
 
         if (null === $interrupt) {
@@ -82,8 +79,8 @@ final readonly class ToolCallExtractor
         $payload['tool_call_id'] = $result->toolCallId;
 
         // tool_name from outer result (authoritative execution record)
-        if (\is_string($result->result['tool_name'] ?? null)) {
-            $payload['tool_name'] = $result->result['tool_name'];
+        if ('' !== $result->toolName) {
+            $payload['tool_name'] = $result->toolName;
         }
 
         // question_id: prefer interrupt value, fall back to toolCallId

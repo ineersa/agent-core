@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Application\Handler;
 
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -13,9 +14,12 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchScheduleDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchCoordination;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchStore;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -30,11 +34,11 @@ final class ToolBatchCollectorDurableTest extends TestCase
             $this->executeToolCall('run-register', 'step-register', 'call-1', 0, 'sequential'),
             $this->executeToolCall('run-register', 'step-register', 'call-2', 1, 'sequential'),
         ];
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $this->assertCount(1, TestToolBatchRegistration::register($collector, $store, 'run-register', 1, 'step-register', $calls));
         TestToolBatchCoordination::collect($collector, $store, $this->toolResult('run-register', 'step-register', 'call-1', 0));
         $before = $store->load('run-register', 1, 'step-register');
-        $restored = new ToolBatchCollector($store);
+        $restored = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $this->assertSame([], TestToolBatchRegistration::register($restored, $store, 'run-register', 1, 'step-register', $calls));
         $this->assertEquals($before, $store->load('run-register', 1, 'step-register'));
         TestToolBatchCoordination::collect($restored, $store, $this->toolResult('run-register', 'step-register', 'call-2', 1));
@@ -46,7 +50,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testConflictingRegistrationCannotReplaceExistingBatch(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-conflict', 1, 'step-conflict', [$this->executeToolCall('run-conflict', 'step-conflict', 'call', 0, 'sequential')]);
         $before = $store->load('run-conflict', 1, 'step-conflict');
         try {
@@ -61,7 +65,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testRegisterAndCollectWithStore(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         $initial = TestToolBatchRegistration::register($collector, $store, 'run-1', 1, 'step-1', [
             $this->executeToolCall('run-1', 'step-1', 'call-1', 0, 'sequential'),
@@ -94,7 +98,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testCrossProcessRecoveryWithStore(): void
     {
         $store = $this->createStore();
-        $registrar = new ToolBatchCollector($store);
+        $registrar = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         $initial = TestToolBatchRegistration::register($registrar, $store, 'run-2', 1, 'step-1', [
             $this->executeToolCall('run-2', 'step-1', 'call-1', 0, 'parallel'),
@@ -103,7 +107,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
         $this->assertCount(2, $initial);
         unset($registrar);
 
-        $recovering = new ToolBatchCollector($store);
+        $recovering = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $firstOutcome = TestToolBatchCoordination::collect($recovering, $store, $this->toolResult('run-2', 'step-1', 'call-1', 0));
         $this->assertTrue($firstOutcome->accepted);
         $this->assertFalse($firstOutcome->complete);
@@ -123,14 +127,14 @@ final class ToolBatchCollectorDurableTest extends TestCase
         }
         $calls[] = $this->executeToolCall('run-wide', 'step-1', 'barrier', 6, 'interrupt');
         $calls[] = $this->executeToolCall('run-wide', 'step-1', 'after', 7, 'parallel');
-        $initial = TestToolBatchRegistration::register(new ToolBatchCollector($store), $store, 'run-wide', 1, 'step-1', $calls);
+        $initial = TestToolBatchRegistration::register(new ToolBatchCollector($store, new ToolResponseRegistry([])), $store, 'run-wide', 1, 'step-1', $calls);
         $this->assertSame(\array_slice(array_map(static fn (ExecuteToolCall $call): string => $call->toolCallId, $calls), 0, 6), array_map(static fn (ExecuteToolCall $call): string => $call->toolCallId, $initial));
     }
 
     public function testCrossProcessRecoveryDispatchesPendingCalls(): void
     {
         $store = $this->createStore();
-        $registrar = new ToolBatchCollector($store);
+        $registrar = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         $initial = TestToolBatchRegistration::register($registrar, $store, 'run-3', 1, 'step-1', [
             $this->executeToolCall('run-3', 'step-1', 'call-1', 0, 'sequential'),
@@ -140,7 +144,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
         $this->assertCount(1, $initial);
         unset($registrar);
 
-        $recovering = new ToolBatchCollector($store);
+        $recovering = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $firstOutcome = TestToolBatchCoordination::collect($recovering, $store, $this->toolResult('run-3', 'step-1', 'call-1', 0));
         $this->assertTrue($firstOutcome->accepted);
         $this->assertFalse($firstOutcome->complete);
@@ -151,7 +155,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testRejectedWhenStoreIsEmpty(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $outcome = TestToolBatchCoordination::collect($collector, $store, $this->toolResult('run-nonexistent', 'step-1', 'call-1', 0));
         $this->assertFalse($outcome->accepted);
         $this->assertFalse($outcome->duplicate);
@@ -160,7 +164,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testDuplicateResultWithStore(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-4', 1, 'step-1', [
             $this->executeToolCall('run-4', 'step-1', 'call-1', 0, 'sequential'),
         ]);
@@ -174,10 +178,38 @@ final class ToolBatchCollectorDurableTest extends TestCase
         $this->assertTrue($dupOutcome->complete);
     }
 
+    public function testSdkRedeliveryComparesRehydratedPayloadAndInvocation(): void
+    {
+        $store = $this->createStore();
+        $adapter = new McpToolResponseAdapter();
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([$adapter]));
+        TestToolBatchRegistration::register($collector, $store, 'run-sdk', 1, 'step-1', [
+            $this->executeToolCall('run-sdk', 'step-1', 'call-1', 0, 'sequential'),
+        ]);
+        $make = static fn (CallToolResult $response, array $arguments = ['x' => 1], bool $isError = false) => new ToolCallResult(
+            'run-sdk', 1, 'step-1', 1, 'key', 'call-1', 0, $response,
+            isError: $isError, toolName: 'registry_tool', arguments: $arguments, mode: 'sequential',
+        );
+        $first = new CallToolResult([], structuredContent: (object) ['value' => [false, null]]);
+        $copy = $adapter->denormalize((array) json_decode(json_encode($adapter->normalize($first), \JSON_THROW_ON_ERROR), flags: \JSON_THROW_ON_ERROR));
+        $this->assertNotSame($first, $copy);
+        $this->assertTrue(TestToolBatchCoordination::collect($collector, $store, $make($first))->accepted);
+        $this->assertTrue(TestToolBatchCoordination::collect($collector, $store, $make($copy))->accepted);
+
+        foreach ([$make($copy, ['x' => 2]), $make($copy, isError: true), $make(new CallToolResult([], structuredContent: ['changed']))] as $conflict) {
+            try {
+                $collector->prepareCollect($conflict);
+                $this->fail('A changed tool result must not be admitted as a redelivery.');
+            } catch (\LogicException $error) {
+                $this->assertStringContainsString('Conflicting duplicate tool result for call "call-1"', $error->getMessage());
+            }
+        }
+    }
+
     public function testCrossProcessParallelDispatchRecovery(): void
     {
         $store = $this->createStore();
-        $registrar = new ToolBatchCollector($store);
+        $registrar = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $initial = TestToolBatchRegistration::register($registrar, $store, 'run-5', 1, 'step-1', [
             $this->executeToolCall('run-5', 'step-1', 'call-1', 0, 'sequential'),
             $this->executeToolCall('run-5', 'step-1', 'call-2', 1, 'parallel'),
@@ -186,7 +218,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
         $this->assertCount(1, $initial);
         unset($registrar);
 
-        $recovering = new ToolBatchCollector($store);
+        $recovering = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $firstOutcome = TestToolBatchCoordination::collect($recovering, $store, $this->toolResult('run-5', 'step-1', 'call-1', 0));
         $this->assertTrue($firstOutcome->accepted);
         $this->assertFalse($firstOutcome->complete);
@@ -266,7 +298,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
             }
         };
 
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-6', 1, 'step-1', [
             $this->executeToolCall('run-6', 'step-1', 'call-1', 0, 'sequential'),
         ]);
@@ -289,7 +321,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testParallelResumeWaitsBehindInFlightSequentialCall(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-barrier', 1, 'step', [
             $this->executeToolCall('run-barrier', 'step', 'waiting', 0, 'parallel'),
             $this->executeToolCall('run-barrier', 'step', 'barrier', 1, 'sequential'),
@@ -312,7 +344,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testDurableHumanInputAdmitResumeRedrivePersistsThroughMutate(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store, 'run-hi', 1, 'step-hi', [
             $this->executeToolCall('run-hi', 'step-hi', 'call-1', 0, 'sequential'),
         ]);
@@ -348,7 +380,7 @@ final class ToolBatchCollectorDurableTest extends TestCase
     public function testDurableHumanInputMissingBatchPreservesExactErrors(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         $cases = [
             [
@@ -414,7 +446,8 @@ final class ToolBatchCollectorDurableTest extends TestCase
             idempotencyKey: hash('sha256', \sprintf('%s|%s', $runId, $toolCallId)),
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: ['ok' => true],
+            result: new ToolResult($toolCallId, 'fixture', [], structuredContent: ['ok' => true]),
+            toolName: 'fixture',
             isError: false,
             error: null,
         );

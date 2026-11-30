@@ -163,7 +163,7 @@ final readonly class StartRunHandler implements RunMessageHandler
             throw new \RuntimeException('StartRun payload normalization must return an array.');
         }
 
-        $payload['messages'] = array_map(static fn (AgentMessage $message): array => $message->toArray(), $message->payload->messages);
+        $payload['messages'] = array_map(fn (AgentMessage $message): array => $this->normalizer->normalize($message), $message->payload->messages);
 
         return $payload;
     }

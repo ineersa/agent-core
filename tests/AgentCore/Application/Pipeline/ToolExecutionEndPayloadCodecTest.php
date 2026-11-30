@@ -5,73 +5,42 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Application\Pipeline;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
-use Ineersa\AgentCore\Domain\Run\HumanInputContinuationKindEnum;
-use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolCallResultNormalizer;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseJsonDocument;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Serializer;
 
 final class ToolExecutionEndPayloadCodecTest extends TestCase
 {
-    public function testRoundTripsCompleteTypedToolResultThroughCanonicalPayload(): void
+    public function testRoundTripsSdkResponseThroughJson(): void
     {
-        [$serializer] = AttributeSerializerValidatorTestFactory::create(withBackedEnumNormalizer: true);
+        $registry = new ToolResponseRegistry([new McpToolResponseAdapter()]);
+        $serializer = new Serializer([new ToolCallResultNormalizer($registry, new ToolResponseNormalizer($registry))], [new JsonEncoder()]);
         $codec = new ToolExecutionEndPayloadCodec($serializer);
-        $pendingHumanInput = new PendingHumanInputRequestDTO(
-            questionId: 'question-1',
-            continuationKind: HumanInputContinuationKindEnum::ToolCall,
-            payload: [
-                'question_id' => 'question-1',
-                'prompt' => 'Approve the attachment?',
-                'attachments' => [['id' => 'attachment-1', 'kind' => 'image']],
-            ],
-            continuationRef: [
-                'run_id' => 'run-1',
-                'turn_no' => 3,
-                'step_id' => 'step-1',
-                'tool_call_id' => 'call-1',
-            ],
-        );
-        $result = new ToolCallResult(
-            runId: 'run-1',
-            turnNo: 3,
-            stepId: 'step-1',
-            attempt: 2,
-            idempotencyKey: 'result-key-1',
-            toolCallId: 'call-1',
-            orderIndex: 4,
-            result: [
-                'tool_name' => 'inspect_attachment',
-                'content' => [
-                    ['type' => 'text', 'text' => 'Attachment requires approval.'],
-                    ['type' => 'image', 'image_url' => ['url' => 'artifact://attachment-1']],
-                ],
-                'details' => [
-                    'attachments' => [['id' => 'attachment-1', 'sha256' => 'abc123']],
-                    'provider' => ['trace_id' => 'trace-1'],
-                ],
-            ],
-            isError: true,
-            error: ['code' => 'approval_required', 'message' => 'Approval required before continuing.'],
-            pendingHumanInput: $pendingHumanInput,
-        );
-
-        $decoded = $codec->fromEventPayload($codec->toEventPayload($result));
-
-        $this->assertSame('run-1', $decoded->runId());
-        $this->assertSame(3, $decoded->turnNo());
-        $this->assertSame('step-1', $decoded->stepId());
-        $this->assertSame(2, $decoded->attempt());
-        $this->assertSame('result-key-1', $decoded->idempotencyKey());
-        $this->assertSame('call-1', $decoded->toolCallId);
-        $this->assertSame(4, $decoded->orderIndex);
-        $this->assertSame($result->result, $decoded->result);
-        $this->assertTrue($decoded->isError);
-        $this->assertSame($result->error, $decoded->error);
-        $this->assertInstanceOf(PendingHumanInputRequestDTO::class, $decoded->pendingHumanInput);
-        $this->assertSame(HumanInputContinuationKindEnum::ToolCall, $decoded->pendingHumanInput->continuationKind);
-        $this->assertSame($pendingHumanInput->payload, $decoded->pendingHumanInput->payload);
-        $this->assertSame($pendingHumanInput->continuationRef, $decoded->pendingHumanInput->continuationRef);
+        $tree = (object) ['empty' => new \stdClass(), 'list' => []];
+        for ($depth = 0; $depth < 80; ++$depth) {
+            $tree = (object) ['nested' => $tree];
+        }
+        foreach ([null, $tree] as $structured) {
+            $sdk = CallToolResult::fromArray(['content' => [['type' => 'text', 'text' => 'Original', 'annotations' => ['priority' => 0.5]]], '_meta' => ['tree' => $tree], 'isError' => true, 'structuredContent' => $structured]);
+            $result = new ToolCallResult('run', 3, 'step', 2, 'key', 'call', 4, $sdk, true, toolName: 'inspect', arguments: ['key' => 9]);
+            $json = $serializer->encode($codec->toEventPayload($result), 'json');
+            $payload = ToolResponseJsonDocument::schemaArrays($serializer->decode($json, 'json', ['json_decode_associative' => false]));
+            $decoded = $codec->fromEventPayload($payload);
+            $this->assertSame('inspect', $decoded->toolName);
+            $this->assertSame(['key' => 9], $decoded->arguments);
+            $this->assertTrue($decoded->isError);
+            $this->assertInstanceOf(CallToolResult::class, $decoded->result);
+            $this->assertTrue($decoded->result->hasStructuredContent());
+            $this->assertSame($serializer->encode($sdk, 'json'), $serializer->encode($decoded->result, 'json'));
+        }
     }
 
     public function testRejectsMissingCanonicalToolResultPayload(): void
@@ -83,5 +52,14 @@ final class ToolExecutionEndPayloadCodecTest extends TestCase
         $this->expectExceptionMessage('ToolExecutionEnd payload must contain an array tool_result.');
 
         $codec->fromEventPayload([]);
+    }
+
+    public function testRejectsPartialEnvelopeWithFieldDiagnostic(): void
+    {
+        $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Tool call result [run_id]: This field is missing.');
+        $codec->fromEventPayload(['tool_result' => ['tool_call_id' => 'call']]);
     }
 }

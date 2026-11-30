@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
@@ -25,6 +26,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolCall as DomainToolCall;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
@@ -52,7 +54,6 @@ use Ineersa\CodingAgent\Session\SessionToolPayloadStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnosticsToolResultProcessor;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeProcessOwner;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeStandaloneRepliesService;
@@ -105,7 +106,6 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\RoutableMessageBus;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Messenger\Worker;
-use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
  * @covers \Ineersa\CodingAgent\Tool\CodeMode\CodeModeHostBridge
@@ -307,15 +307,15 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $sdk = new CallToolResult([], true, $escaped, ['example/trace' => 'trace']);
             $large = $owner->withReplyWorkspace($runId, $outcome->deferredId,
                 static fn (string $workspace) => $replyFactory->publish($workspace, $root, $sdk));
-            $frame = $replyStore->read($large)->result;
+            $frame = $replyStore->readWorkspaceReply($large);
             $this->assertTrue($frame['ok']);
-            $this->assertSame($sdk->jsonSerialize(), json_decode($frame['resultJson'], true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertSame(hash('sha256', json_encode($sdk, \JSON_THROW_ON_ERROR)), hash('sha256', json_encode($frame['result'], \JSON_THROW_ON_ERROR)));
             $replyStore->deleteCall($large->runId, $large->toolCallId);
             $unread = $publish();
             $replyFactory->send($outcome->deferredId, 'unread', $unread);
             $orphan = $publish(); // A persisted body whose send did not reach the broker.
-            $this->assertSame(42, $replyStore->read($unread)->result['result']);
-            $this->assertSame(42, $replyStore->read($orphan)->result['result']);
+            $this->assertSame(42, $replyStore->readWorkspaceReply($unread)['result']);
+            $this->assertSame(42, $replyStore->readWorkspaceReply($orphan)['result']);
             $busFailure = $this->createMock(MessageBusInterface::class);
             $busFailure->expects($this->once())->method('dispatch')->willReturnCallback(static function ($message) use ($payloads, $deferred, $outcome): never {
                 $payloads->publishFirstResult($message, $deferred->findMetadataByDeferredId($outcome->deferredId)->reference);
@@ -323,7 +323,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             });
             $handler = new CodeModeTerminalReportHandler(
                 $owner, $deferred, $busFailure, $container->get(OutputCap::class), $payloads,
-                $container->get(CodeModeDiagnosticsToolResultProcessor::class),
                 $container->get(OutputCapToolResultProcessor::class),
                 $replyFactory,
                 $container->get(RunOperationalStatusReaderInterface::class),
@@ -358,7 +357,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             [$recovered] = $consume(1);
             $this->assertEquals($report, $recovered);
             $this->assertNull($client->receive('code_mode_requests'));
-            $terminal = $payloads->read($payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId)))->result;
+            $terminal = $payloads->read($payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId)))->result->structuredContent;
             $this->assertNotNull($terminal);
             $this->assertTrue($terminal['ok'], $terminal['error'] ?? 'Expected a successful nested read.');
             $this->assertSame('Invalid code-mode call request.', $terminal['result'][0] ?? null);
@@ -379,7 +378,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $accessor, $container->get(RunOperationalStatusReaderInterface::class),
                 $container->get(EventStoreInterface::class),
                 $container->get(ToolExecutionResultStore::class),
-                $payloads, $container->get(DenormalizerInterface::class),
+                $payloads, $container->get(ToolResponseNormalizer::class), $container->get(ToolResponseRegistry::class),
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture', AgentArtifactKindEnum::Subagent);
@@ -436,10 +435,16 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $scheduler(['action' => 'create', 'tool' => 'code_mode', 'arguments' => ['script' => $standaloneScript, 'timeout_seconds' => 5], 'every' => '30 seconds'],
                 new ToolInvocationContextDTO($runId));
             [$job] = iterator_to_array($scheduler->jobs($runId), false);
-            $api->expects($this->once())->method('notifyOwner')->with($this->callback(static fn ($notice) => $notice->runId === $runId
-                && 'schedule:scheduled-occurrence' === $notice->identity
-                && 'Scheduled code_mode result ['.$job->payload['id']."]:\n42" === trim($notice->text)
-                && !$notice->interrupted));
+            $api->expects($this->once())->method('notifyOwner')->with($this->callback(function ($notice) use ($runId, $job): bool {
+                $prefix = 'Scheduled code_mode result ['.$job->payload['id'].']:'."\n";
+                $this->assertSame($runId, $notice->runId);
+                $this->assertSame('schedule:scheduled-occurrence', $notice->identity);
+                $this->assertFalse($notice->interrupted);
+                $this->assertStringStartsWith($prefix, $notice->text);
+                $this->assertSame(['code_mode_value' => 42, 'code_mode_diagnostics' => []], json_decode(substr($notice->text, \strlen($prefix)), true, flags: \JSON_THROW_ON_ERROR));
+
+                return true;
+            }));
             $replies = $container->get(CodeModeStandaloneRepliesService::class);
             $receiver = $replies->open('tool-test');
             try {
@@ -478,7 +483,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $consume(5);
                 $failure = $standalone->await(new TimeoutCancellation(3));
                 $this->assertTrue($failure->isError);
-                $this->assertStringContainsString('after committed save', $failure->text);
+                $this->assertStringContainsString('after committed save', $failure->content[0]['text']);
                 $saved = self::getContainer()->get(ToolExecutorInterface::class)->execute(new DomainToolCall(
                     'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior'], 0, $runId, context: ['turn_no' => 1, 'tools_ref' => 'registered'],
                 ));
@@ -684,7 +689,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $call = new ExecuteToolCall($runId, 1, 'code-mode-bridge-test-step', 1, 'key-'.$toolCallId, $toolCallId, 'code_mode', ['timeout_seconds' => 90], 0);
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(
-            new ToolBatchCollector($batches),
+            new ToolBatchCollector($batches, new ToolResponseRegistry([])),
             $batches,
             $runId,
             1,

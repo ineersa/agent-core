@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Handler;
 
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
@@ -15,8 +16,8 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
-use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\RunLogContext;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Psr\Log\LoggerInterface;
@@ -37,6 +38,7 @@ final readonly class ExecuteToolCallWorker
         private RunTracer $tracer,
         private EventDispatcherInterface $eventDispatcher,
         private ToolLaunchInputStoreInterface $launchInputStore,
+        private ToolResponseRegistry $responses,
     ) {
     }
 
@@ -166,12 +168,12 @@ final readonly class ExecuteToolCallWorker
                 'tool_name' => $message->toolName,
             ], $executeTool, level: LogLevel::INFO);
 
-            if ($this->isDeferredOutcome($toolResult)) {
-                $raw = $toolResult->details['raw_result'] ?? null;
-                if (!$raw instanceof DeferredToolCompletionOutcome) {
-                    throw new \RuntimeException('Deferred tool outcome missing typed raw_result marker.');
-                }
-                $this->registerDeferredExecution($message, $raw);
+            if ($toolResult instanceof ToolExecutionHumanInputSuspension) {
+                return ToolCallResultFactory::fromExecuteToolCallAndHumanInputSuspension($message, $toolResult);
+            }
+
+            if ($toolResult instanceof DeferredToolCompletionOutcome) {
+                $this->registerDeferredExecution($message, $toolResult);
                 $this->resultStore->releaseCompleted(
                     $message->runId(),
                     $message->toolCallId,
@@ -182,22 +184,12 @@ final readonly class ExecuteToolCallWorker
                 return null;
             }
 
-            return ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $toolResult);
+            return ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $toolResult, $this->responses);
         } catch (\Throwable $exception) {
             return ToolCallResultFactory::fromExecuteToolCallAndThrowable($message, $exception);
         } finally {
             RunLogContext::leave();
         }
-    }
-
-    private function isDeferredOutcome(ToolResult $toolResult): bool
-    {
-        $details = $toolResult->details;
-        if (!\is_array($details)) {
-            return false;
-        }
-
-        return ($details['raw_result'] ?? null) instanceof DeferredToolCompletionOutcome;
     }
 
     private function registerDeferredExecution(ExecuteToolCall $message, DeferredToolCompletionOutcome $raw): DeferredToolCompletionCorrelation

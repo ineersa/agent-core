@@ -7,13 +7,16 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolResponseAdapter;
 use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerHookInterface;
@@ -62,7 +65,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $registry = new ExtensionHookRegistry();
         $registry->addToolCallHook($hook);
         $accessor = new StackToolExecutionContextAccessor();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), $accessor);
 
         $toolCall = new ToolCall('call-1', 'bash', ['command' => 'rm -rf /tmp/x']);
         $event = $this->requested($toolCall);
@@ -121,7 +124,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $registry = new ExtensionHookRegistry();
         $registry->addToolCallHook($hook);
         $accessor = new StackToolExecutionContextAccessor();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), $accessor);
         $hookId = hash('crc32b', $hook::class);
 
         $answer = new ToolCallHumanInputAnswerDTO(
@@ -192,7 +195,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $registry = new ExtensionHookRegistry();
         $registry->addToolCallHook($hook);
         $accessor = new StackToolExecutionContextAccessor();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), $accessor);
         $hookId = hash('crc32b', $hook::class);
 
         $answer = new ToolCallHumanInputAnswerDTO(
@@ -260,7 +263,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $registry->addToolCallHook($allowOnlyHook);
         $accessor = new StackToolExecutionContextAccessor();
         $logger = new TestLogger();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor, logger: $logger);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), $accessor, logger: $logger);
 
         $missingHookClass = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardToolCallHook';
         $answer = new ToolCallHumanInputAnswerDTO(
@@ -333,7 +336,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         });
         $accessor = new StackToolExecutionContextAccessor();
         $logger = new TestLogger();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor, logger: $logger);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), $accessor, logger: $logger);
         $event = $this->requested(new ToolCall('call-throw', 'read', []));
 
         $accessor->with(new ToolContext(
@@ -385,7 +388,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
         $registry = new ExtensionHookRegistry();
         $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])));
 
         // The app-owned failure event carries the exact rewritten flat
         // provider ToolCall and the effective original exception.
@@ -422,7 +425,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
         $registry = new ExtensionHookRegistry();
         $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])));
 
         // Raw tool with a legitimate top-level `arguments` field in its flat map.
         $toolCall = new ToolCall('call-fail-raw', 'mcp_search', ['arguments' => ['q' => 'x'], 'query' => 'x']);
@@ -457,11 +460,11 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
         $registry = new ExtensionHookRegistry();
         $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])));
 
         $toolCall = new ToolCall('call-ok', 'read', ['path' => './ok.txt']);
         $content = [['type' => 'text', 'text' => 'ok']];
-        $value = $typed ? new DomainToolResult('call-ok', 'read', $content, ['raw_result' => 'private programmatic value']) : 'ok';
+        $value = $typed ? new DomainToolResult('call-ok', 'read', $content) : 'ok';
         $result = new ToolResult($toolCall, $value);
 
         $subscriber->onToolCallSucceeded(new ToolCallSucceeded(
@@ -482,7 +485,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame('call-ok', $seen->toolCallId);
         $this->assertSame(['path' => './ok.txt'], $seen->arguments);
         $this->assertSame($content, $seen->content);
-        $this->assertSame($typed ? [] : ['raw_result' => 'ok'], $seen->details);
+        $this->assertSame([], $seen->details);
         $this->assertSame($value, $result->getResult());
     }
 
@@ -514,13 +517,13 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         }
         $content = $hasPresentation ? [['type' => 'text', 'text' => 'presentation']] : [];
         $value = new DomainToolResult('call', 'fixture', $content, isError: $error, structuredContent: $map, explicitNullStructuredContent: $explicitNull);
-        (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
+        (new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()]))))->onToolCallSucceeded(new ToolCallSucceeded(
             tool: new \stdClass(),
             definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
             arguments: [],
             result: new ToolResult(new ToolCall('call', 'fixture', []), $value),
         ));
-        $this->assertSame([[$map, $error, $content, [], $explicitNull], [$map, $error, $content, [], $explicitNull], [null, $error, [], [], false]], $seen);
+        $this->assertSame([[$map, $error, null !== $map || $explicitNull ? [] : $content, [], $explicitNull], [$map, $error, null !== $map || $explicitNull ? [] : $content, [], $explicitNull], [null, $error, [], [], false]], $seen);
         $this->assertSame($map, $value->structuredContent);
     }
 
@@ -535,21 +538,30 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
             public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
             {
-                $this->seen[] = [$context->isError, $context->content, $context->details];
+                $this->seen[] = [$context->isError, $context->content, $context->details, $context->structuredContent];
 
                 return ToolResultDecisionDTO::keep();
             }
         });
-        $content = [['type' => 'text', 'text' => 'diagnostic']];
-        $value = CallToolResult::fromArray(['content' => $content, 'isError' => true, 'structuredContent' => null]);
+        $content = [['type' => 'text', 'text' => 'diagnostic', 'annotations' => ['priority' => 0.5]]];
+        $metadata = ['trace' => (object) ['emptyObject' => new \stdClass(), 'emptyList' => [], 'null' => null]];
+        $wire = ['content' => $content, 'isError' => true, 'structuredContent' => null, '_meta' => $metadata];
+        $value = CallToolResult::fromArray($wire);
         $result = new ToolResult(new ToolCall('call', 'fixture', []), $value);
-        (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
+        (new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()]))))->onToolCallSucceeded(new ToolCallSucceeded(
             tool: new \stdClass(),
             definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
             arguments: [],
             result: $result,
         ));
-        $this->assertSame([[true, $content, ['raw_result' => ['content' => $content, 'isError' => true, 'structuredContent' => null]]]], $seen);
+        $this->assertCount(1, $seen);
+        [$isError, $contentView, $details, $response] = $seen[0];
+        $this->assertTrue($isError);
+        $this->assertSame([], $contentView);
+        $this->assertSame([], $details);
+        $this->assertJsonStringEqualsJsonString(json_encode($wire, \JSON_THROW_ON_ERROR), json_encode($response, \JSON_THROW_ON_ERROR));
+        $this->assertInstanceOf(\stdClass::class, $response['_meta']['trace']->emptyObject);
+        $this->assertSame([], $response['_meta']['trace']->emptyList);
         $this->assertSame($value, $result->getResult());
     }
 
@@ -565,7 +577,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $registry = new ExtensionHookRegistry();
         $registry->addToolResultHook($hook);
         $logger = new TestLogger();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', logger: $logger);
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', new ToolResponseNormalizer(new ToolResponseRegistry([new McpToolResponseAdapter()])), logger: $logger);
 
         $toolCall = new ToolCall('call-hook-fail', 'read', ['path' => './x.txt']);
         $result = new ToolResult($toolCall, 'ok');

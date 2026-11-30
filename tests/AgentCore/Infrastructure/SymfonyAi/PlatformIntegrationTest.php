@@ -23,6 +23,7 @@ use Ineersa\AgentCore\Domain\Model\ModelResolutionOptions;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Domain\Model\ResolvedModel;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
@@ -48,7 +49,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
-use Symfony\AI\Agent\Toolbox\ToolResult;
+use Symfony\AI\Agent\Toolbox\ToolResult as SymfonyToolResult;
 use Symfony\AI\Platform\Bridge\Generic\Completions\ResultConverter as GenericCompletionsResultConverter;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\ResultConverter as ChatGptResultConverter;
 use Symfony\AI\Platform\Bridge\OpenResponses\Contract\OpenResponsesContract;
@@ -154,7 +155,7 @@ final class PlatformIntegrationTest extends TestCase
                 )];
             }
 
-            public function execute(ToolCall $toolCall): ToolResult
+            public function execute(ToolCall $toolCall): SymfonyToolResult
             {
                 throw new \LogicException('Not used in this test.');
             }
@@ -345,7 +346,7 @@ final class PlatformIntegrationTest extends TestCase
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $costCalculator,
             logger: new NullLogger(),
@@ -403,15 +404,10 @@ final class PlatformIntegrationTest extends TestCase
                         'id' => 'call_view', 'name' => 'view_image', 'args' => ['path' => $imagePath], 'order_index' => 0,
                     ]]],
                 ),
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => '{"type":"view_image"}'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => \strlen($png), 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_view',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_view', toolName: 'view_image', toolResponse: new ToolResult('call_view', 'view_image', [
+                    ['type' => 'text', 'text' => '{"type":"view_image"}'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => \strlen($png), 'width' => 1, 'height' => 1],
+                ])),
             ];
 
             $checker = $this->createStub(ImageCapabilityCheckerInterface::class);
@@ -419,7 +415,7 @@ final class PlatformIntegrationTest extends TestCase
 
             $imageGatingHook = new ImageGatingConvertHook(
                 $checker,
-                new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock()),
+                new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer()),
             );
 
             $modelClient = new FakeSymfonyModelClient(new FakeTokenUsage(
@@ -493,7 +489,7 @@ final class PlatformIntegrationTest extends TestCase
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(),
@@ -538,7 +534,7 @@ final class PlatformIntegrationTest extends TestCase
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(),
@@ -726,8 +722,8 @@ final class PlatformIntegrationTest extends TestCase
 
         $assistant = AgentMessage::fromPayload($assistant->toArray());
         $this->assertNotNull($assistant);
-        $tool = new AgentMessage('tool', [['type' => 'text', 'text' => 'done']], toolCallId: 'call_one|fc_one', toolName: 'bash');
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $tool = new AgentMessage('tool', [], toolCallId: 'call_one|fc_one', toolName: 'bash', toolResponse: new ToolResult('call_one|fc_one', 'bash', [['type' => 'text', 'text' => 'done']]));
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $contract = OpenResponsesContract::create();
         $model = new ResponsesModel('gpt-5.6-luna');
         $initial = $contract->createRequestPayload($model, $converter->toMessageBagForTarget([$user], 'openai-codex/gpt-5.6-luna'), []);
@@ -763,8 +759,8 @@ final class PlatformIntegrationTest extends TestCase
         $this->assertNotNull($assistant);
         $this->assertSame([], $assistant->metadata['tool_calls'][0]['arguments'] ?? null);
 
-        $tool = new AgentMessage('tool', [['type' => 'text', 'text' => 'done']], toolCallId: 'call_zero|fc_zero', toolName: 'task_list');
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $tool = new AgentMessage('tool', [], toolCallId: 'call_zero|fc_zero', toolName: 'task_list', toolResponse: new ToolResult('call_zero|fc_zero', 'task_list', [['type' => 'text', 'text' => 'done']]));
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $contract = OpenResponsesContract::create();
         $model = new ResponsesModel('gpt-6-sol');
         $target = 'openai-codex/gpt-6-sol';
@@ -803,8 +799,8 @@ final class PlatformIntegrationTest extends TestCase
 
         $assistant = AgentMessage::fromPayload($assistant->toArray());
         $this->assertNotNull($assistant);
-        $tool = new AgentMessage('tool', [['type' => 'text', 'text' => 'done']], toolCallId: 'call_one|fc_one', toolName: 'bash');
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $tool = new AgentMessage('tool', [], toolCallId: 'call_one|fc_one', toolName: 'bash', toolResponse: new ToolResult('call_one|fc_one', 'bash', [['type' => 'text', 'text' => 'done']]));
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $contract = OpenResponsesContract::create();
         $model = new ResponsesModel('gpt-5.6-luna');
         $initial = $contract->createRequestPayload($model, $converter->toMessageBagForTarget([$user], 'openai-codex/gpt-5.6-luna'), []);
@@ -843,7 +839,7 @@ final class PlatformIntegrationTest extends TestCase
                         'tool_name' => $msg->toolName,
                     ];
 
-                    $details = \is_array($msg->details) ? $msg->details : [];
+                    $details = \is_array($msg->toolResponse->details) ? $msg->toolResponse->details : [];
                     $existing = \is_array($details['model_notifications'] ?? null)
                         ? $details['model_notifications']
                         : [];
@@ -855,8 +851,7 @@ final class PlatformIntegrationTest extends TestCase
                         content: $msg->content,
                         toolCallId: $msg->toolCallId,
                         toolName: $msg->toolName,
-                        details: $details,
-                        isError: $msg->isError,
+                        toolResponse: new ToolResult($msg->toolCallId, $msg->toolName, $msg->toolResponse->content, $details, $msg->toolResponse->isError),
                     );
                 }
 
@@ -886,10 +881,7 @@ final class PlatformIntegrationTest extends TestCase
                             ]],
                         ],
                     ),
-                    new AgentMessage('tool', [['type' => 'text', 'text' => 'some output']],
-                        toolCallId: 'call-def-1',
-                        toolName: 'read',
-                    ),
+                    new AgentMessage('tool', [], toolCallId: 'call-def-1', toolName: 'read', toolResponse: new ToolResult('call-def-1', 'read', [['type' => 'text', 'text' => 'some output']])),
                 ],
             ),
             options: new ModelInvocationOptions(),
@@ -975,23 +967,17 @@ final class PlatformIntegrationTest extends TestCase
         $existingNid = hash('sha256', 'existing-notif');
 
         // Pre-transform: an AgentMessage already has a model_notification.
-        $preMsg = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'capped output']],
-            toolCallId: 'call-exists',
-            toolName: 'read',
-            details: [
-                'model_notifications' => [[
-                    'id' => $existingNid,
-                    'source' => 'output_cap',
-                    'kind' => 'output_capped',
-                    'severity' => 'warning',
-                    'delivery' => 'tool_result_replace',
-                    'text' => '[Output capped to 100 chars]',
-                    'tool_call_id' => 'call-exists',
-                ]],
-            ],
-        );
+        $preMsg = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-exists', toolName: 'read', toolResponse: new ToolResult('call-exists', 'read', [['type' => 'text', 'text' => 'capped output']], details: [
+            'model_notifications' => [[
+                'id' => $existingNid,
+                'source' => 'output_cap',
+                'kind' => 'output_capped',
+                'severity' => 'warning',
+                'delivery' => 'tool_result_replace',
+                'text' => '[Output capped to 100 chars]',
+                'tool_call_id' => 'call-exists',
+            ]],
+        ]));
 
         // Transform hook that adds a NEW notification to the
         // last message (simulating defense-in-depth on a different tool).
@@ -1012,7 +998,7 @@ final class PlatformIntegrationTest extends TestCase
                         'tool_call_id' => $msg->toolCallId,
                     ];
 
-                    $details = \is_array($msg->details) ? $msg->details : [];
+                    $details = \is_array($msg->toolResponse->details) ? $msg->toolResponse->details : [];
                     $existing = \is_array($details['model_notifications'] ?? null)
                         ? $details['model_notifications']
                         : [];
@@ -1091,7 +1077,7 @@ final class PlatformIntegrationTest extends TestCase
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(),
@@ -1660,9 +1646,9 @@ final class PlatformIntegrationTest extends TestCase
             statusReader: new NullRunOperationalStatusReader(),
             toolDescriptionProcessor: new DynamicToolDescriptionProcessor(
                 new class implements ToolboxInterface {
-                    public function execute(ToolCall $toolCall): ToolResult
+                    public function execute(ToolCall $toolCall): SymfonyToolResult
                     {
-                        return new ToolResult($toolCall, new Text(''));
+                        return new SymfonyToolResult($toolCall, new Text(''));
                     }
 
                     public function getToolIterator(): \Traversable
@@ -1678,7 +1664,7 @@ final class PlatformIntegrationTest extends TestCase
             ),
             platform: $platform,
             transformContextHooks: $transformHooks,
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $streamObserver ?? $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $costCalculator ?? $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(),

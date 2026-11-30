@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationOptions;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
@@ -162,7 +163,7 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
         $this->assertSame('call_one|fc_one', $result->assistantMessage->getToolCalls()[0]->getId());
         $assistant = (new AgentMessageNormalizer())->assistantMessage($result->assistantMessage, 'openai-codex/gpt-6.1-sol');
         $assistant = AgentMessage::fromPayload($assistant->toArray());
-        $tool = new AgentMessage('tool', [['type' => 'text', 'text' => 'fixture contents']], toolCallId: 'call_one|fc_one', toolName: 'read_file');
+        $tool = new AgentMessage('tool', [], toolCallId: 'call_one|fc_one', toolName: 'read_file', toolResponse: new ToolResult('call_one|fc_one', 'read_file', [['type' => 'text', 'text' => 'fixture contents']]));
         $next = $adapter->invoke(new ModelInvocationRequest('openai-codex/gpt-6.1-sol', new ModelInvocationInput(runId: 'synthetic-run', messages: [$user, $assistant, $tool]), $options));
         $this->assertNull($next->error);
         $this->assertSame('done', $next->assistantMessage?->asText());
@@ -182,7 +183,7 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
         $this->assertSame('fc_one', $items['function_call']['id']);
         $this->assertSame('call_one', $items['function_call']['call_id']);
         $this->assertSame('call_one', $items['function_call_output']['call_id']);
-        $this->assertSame('{"content":"fixture contents","isError":false,"details":{}}', $items['function_call_output']['output']);
+        $this->assertSame('{"content":[{"type":"text","text":"fixture contents"}],"isError":false,"details":{}}', $items['function_call_output']['output']);
     }
 
     public function testInterruptedUnfinishedToolStreamCannotDispatchOrPersistCompleteTool(): void
@@ -321,13 +322,13 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
             $this->assertNotNull($assistant);
             $tools = [];
             foreach (['call_one', 'call_two'] as $id) {
-                $tools[] = new AgentMessage('tool', [['type' => 'text', 'text' => 'contents']], toolCallId: $id.'|fc_'.$id, toolName: 'read_file');
+                $tools[] = new AgentMessage('tool', [], toolCallId: $id.'|fc_'.$id, toolName: 'read_file', toolResponse: new ToolResult($id.'|fc_'.$id, 'read_file', [['type' => 'text', 'text' => 'contents']]));
             }
             $next = $this->adapter($client)->invoke(new ModelInvocationRequest('openai-codex/gpt-6.1-sol', new ModelInvocationInput(messages: [$user, $assistant, ...$tools]), new ModelInvocationOptions(extraOptions: ['prompt_cache_key' => 'stable-cache-key'])));
             $this->assertNull($next->error);
             $native = array_values(array_filter($bodies[1]['input'], static fn (array $item): bool => \in_array($item['type'] ?? null, ['reasoning', 'function_call', 'message'], true) && 'user' !== ($item['role'] ?? null)));
             $this->assertSame($expected, $native);
-            $foreign = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock()))->toMessageBagForTarget([$assistant], 'foreign/model')->getMessages()[0];
+            $foreign = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer()))->toMessageBagForTarget([$assistant], 'foreign/model')->getMessages()[0];
             $this->assertInstanceOf(AssistantMessage::class, $foreign);
             foreach ($foreign->getContent() as $part) {
                 if ($part instanceof Text) {
@@ -359,7 +360,7 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
         return new LlmPlatformAdapter(new NullRunOperationalStatusReader(), toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()), platform: new Platform((new SymfonyAiProviderFactory(
             new AppConfig(new TuiConfig('default'), new LoggingConfig(), catalog: new HatfieldModelCatalog(new AiConfig(providers: ['openai-codex' => $config ?? $this->config()]))),
             $this->createStub(EventDispatcherInterface::class), [$builder], httpClient: $client,
-        ))->createProviders()), transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class), logger: new NullLogger(), denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(), modelResolver: PlatformCollaborators::modelResolver(), providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(maxRetries: $maxRetries, baseDelayMs: 0), clock: new NativeClock());
+        ))->createProviders()), transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class), logger: new NullLogger(), denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(), modelResolver: PlatformCollaborators::modelResolver(), providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(maxRetries: $maxRetries, baseDelayMs: 0), clock: new NativeClock());
     }
 
     /** @param list<array<string, mixed>> $events */

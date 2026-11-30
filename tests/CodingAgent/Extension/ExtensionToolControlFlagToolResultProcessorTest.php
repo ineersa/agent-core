@@ -59,7 +59,7 @@ final class ExtensionToolControlFlagToolResultProcessorTest extends TestCase
         $this->assertIsArray($extDetails);
         $this->assertTrue($extDetails['cancelled'] ?? false);
         $this->assertTrue($extDetails['timed_out'] ?? false);
-        $this->assertSame($raw, $extDetails['raw_result'] ?? null);
+        $this->assertSame($raw, $extensionResult->structuredContent);
         $this->assertArrayNotHasKey('timeout_seconds', $extDetails);
         $this->assertArrayNotHasKey('message', $extDetails);
         $this->assertArrayNotHasKey('kind', $extDetails);
@@ -70,7 +70,7 @@ final class ExtensionToolControlFlagToolResultProcessorTest extends TestCase
         $this->assertIsArray($builtinDetails);
         $this->assertArrayNotHasKey('cancelled', $builtinDetails);
         $this->assertArrayNotHasKey('timed_out', $builtinDetails);
-        $this->assertSame($raw, $builtinDetails['raw_result'] ?? null);
+        $this->assertSame($raw, $builtinResult->structuredContent);
     }
 
     public function testTimedOutPlusRunCancelMarksCancelledWithoutInterruptKind(): void
@@ -107,7 +107,7 @@ final class ExtensionToolControlFlagToolResultProcessorTest extends TestCase
         $this->assertIsArray($details);
         $this->assertTrue($details['timed_out'] ?? false);
         $this->assertTrue($details['cancelled'] ?? false);
-        $this->assertSame($raw, $details['raw_result'] ?? null);
+        $this->assertSame($raw, $processed->structuredContent);
         $this->assertArrayNotHasKey('kind', $details);
         $this->assertArrayNotHasKey('stale_due_to_cancel', $details);
         $this->assertArrayNotHasKey('timeout_seconds', $details);
@@ -124,10 +124,10 @@ final class ExtensionToolControlFlagToolResultProcessorTest extends TestCase
             toolName: $toolName,
             content: [['type' => 'text', 'text' => 'handler body']],
             details: [
-                'raw_result' => $raw,
                 'mode' => 'sequential',
             ],
             isError: false,
+            structuredContent: $raw,
         );
     }
 

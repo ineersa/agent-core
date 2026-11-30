@@ -58,10 +58,10 @@ final class CodeModeStandaloneRepliesService
                 return;
             }
             $payload = $this->payloads->read($reference);
-            if (!$payload instanceof ToolCallResult || !\is_array($payload->result)) {
+            if (!$payload instanceof ToolCallResult || !$payload->result instanceof ToolResult) {
                 throw new ToolCallException('Invalid standalone code-mode reply.', retryable: false);
             }
-            $waiter->complete(new ToolResult($message->invocationId, CodeModeTool::NAME, $payload->result['content'], $payload->result['details'], $payload->isError));
+            $waiter->complete(new ToolResult($message->invocationId, CodeModeTool::NAME, $payload->result->content, $payload->result->details, $payload->isError, $payload->result->structuredContent, $payload->result->explicitNullStructuredContent));
         } catch (\Throwable $error) {
             $waiter->error($error);
         } finally {

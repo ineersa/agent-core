@@ -103,7 +103,7 @@ final class DurableFinishReasonPlatformIntegrationTest extends TestCase
             ),
             platform: $platform,
             transformContextHooks: [],
-            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
+            convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())),
             streamObserver: $this->createStub(LlmStreamObserverInterface::class),
             costCalculator: $this->createStub(CostCalculatorInterface::class),
             logger: new NullLogger(),

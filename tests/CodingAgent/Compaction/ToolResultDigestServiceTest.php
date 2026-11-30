@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Compaction;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Compaction\CompactionTokenEstimator;
 use Ineersa\CodingAgent\Compaction\ToolResultDigestService;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -47,18 +48,11 @@ final class ToolResultDigestServiceTest extends TestCase
             'Traceback (most recent call last):',
         ]);
 
-        $original = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $originalContent]],
-            toolCallId: 'call_abc123',
-            toolName: 'bash',
-            isError: true,
-            details: [
-                'command' => 'vendor/bin/phpunit --filter=FooTest',
-                'exit_code' => '2', // numeric string — must normalize to int for status
-                'blob_path' => '/tmp/blobs/abc123.output',
-            ],
-        );
+        $original = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_abc123', toolName: 'bash', toolResponse: new ToolResult('call_abc123', 'bash', [['type' => 'text', 'text' => $originalContent]], details: [
+            'command' => 'vendor/bin/phpunit --filter=FooTest',
+            'exit_code' => '2', // numeric string — must normalize to int for status
+            'blob_path' => '/tmp/blobs/abc123.output',
+        ], isError: true));
 
         // ── Digest ──
         $messages = $this->digestService->digestToolResults([$original]);
@@ -69,7 +63,7 @@ final class ToolResultDigestServiceTest extends TestCase
         $this->assertSame('tool', $original->role);
         $this->assertSame('bash', $original->toolName);
         $this->assertSame('call_abc123', $original->toolCallId);
-        $this->assertTrue($original->isError);
+        $this->assertTrue($original->toolResponse->isError);
 
         // Digest message must preserve tool identity.
         $digest = $messages[0];
@@ -106,16 +100,10 @@ final class ToolResultDigestServiceTest extends TestCase
      */
     public function testStringZeroExitCodeNormalizedToInt(): void
     {
-        $original = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => 'All tests passed.']],
-            toolCallId: 'call_zero',
-            toolName: 'phpunit',
-            details: [
-                'command' => 'vendor/bin/phpunit',
-                'exit_code' => '0', // string zero
-            ],
-        );
+        $original = new AgentMessage(role: 'tool', content: [], toolCallId: 'call_zero', toolName: 'phpunit', toolResponse: new ToolResult('call_zero', 'phpunit', [['type' => 'text', 'text' => 'All tests passed.']], details: [
+            'command' => 'vendor/bin/phpunit',
+            'exit_code' => '0', // string zero
+        ]));
 
         $messages = $this->digestService->digestToolResults([$original]);
         $digest = $messages[0];
@@ -156,7 +144,7 @@ final class ToolResultDigestServiceTest extends TestCase
      */
     private static function assertSingleTextContent(AgentMessage $message): string
     {
-        $content = $message->content;
+        $content = $message->toolResponse->content;
         self::assertIsArray($content);
         self::assertCount(1, $content);
         self::assertIsArray($content[0]);

@@ -20,9 +20,9 @@ final class ToolResultText
         return null === self::failureMessage($value);
     }
 
-    public static function failureMessage(mixed $value, int $depth = 0): ?string
+    public static function failureMessage(mixed $value, int $depth = 0, bool $allowObjects = false, int $maxDepth = self::MAX_DATA_DEPTH): ?string
     {
-        if ($depth > self::MAX_DATA_DEPTH) {
+        if ($depth > $maxDepth) {
             return self::INSPECTION_FAILURE_MESSAGE;
         }
         if (\is_string($value)) {
@@ -34,6 +34,9 @@ final class ToolResultText
         if (\is_float($value)) {
             return is_finite($value) ? null : self::INSPECTION_FAILURE_MESSAGE;
         }
+        if ($allowObjects && $value instanceof \stdClass && \stdClass::class === $value::class) {
+            $value = get_object_vars($value);
+        }
         if (!\is_array($value)) {
             // Terminal data has no opaque objects, resources, serialization
             // hooks or hidden alternate representation. Producers convert
@@ -41,8 +44,8 @@ final class ToolResultText
             return self::INSPECTION_FAILURE_MESSAGE;
         }
         foreach ($value as $key => $item) {
-            $failure = self::failureMessage($key, $depth + 1)
-                ?? self::failureMessage($item, $depth + 1);
+            $failure = self::failureMessage($key, $depth + 1, $allowObjects, $maxDepth)
+                ?? self::failureMessage($item, $depth + 1, $allowObjects, $maxDepth);
             if (null !== $failure) {
                 return $failure;
             }

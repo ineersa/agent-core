@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Domain\Message;
 
-use Ineersa\AgentCore\Domain\Tool\ToolResultText;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\Serializer\Attribute\Ignore;
-use Symfony\Component\Serializer\Attribute\SerializedName;
 
 final readonly class AgentMessage
 {
@@ -24,19 +23,9 @@ final readonly class AgentMessage
         public ?string $toolCallId = null,
         public ?string $toolName = null,
         public mixed $details = null,
-        public bool $isError = false,
         public array $metadata = [],
-        #[SerializedName('structuredContent')]
-        public mixed $structuredContent = null,
-        #[Ignore]
-        public bool $explicitNullStructuredContent = false,
+        public ToolResult|\JsonSerializable|null $toolResponse = null,
     ) {
-    }
-
-    #[Ignore]
-    public function carriesStructuredContent(): bool
-    {
-        return null !== $this->structuredContent || $this->explicitNullStructuredContent;
     }
 
     /**
@@ -49,7 +38,7 @@ final readonly class AgentMessage
         $role = $payload['role'] ?? null;
         $rawContent = $payload['content'] ?? null;
 
-        if (!\is_string($role) || !\is_array($rawContent)) {
+        if (!\is_string($role) || 'tool' === $role || !\is_array($rawContent)) {
             return null;
         }
 
@@ -71,11 +60,6 @@ final readonly class AgentMessage
             }
         }
 
-        $structuredContent = $payload['structuredContent'] ?? null;
-        if (null !== $failure = ToolResultText::failureMessage($structuredContent)) {
-            throw new \InvalidArgumentException('Invalid AgentMessage structuredContent: '.$failure);
-        }
-
         return new self(
             role: $role,
             content: $content,
@@ -84,10 +68,7 @@ final readonly class AgentMessage
             toolCallId: \is_string($payload['tool_call_id'] ?? null) ? $payload['tool_call_id'] : null,
             toolName: \is_string($payload['tool_name'] ?? null) ? $payload['tool_name'] : null,
             details: $payload['details'] ?? null,
-            isError: \is_bool($payload['is_error'] ?? null) ? $payload['is_error'] : false,
             metadata: \is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [],
-            structuredContent: $structuredContent,
-            explicitNullStructuredContent: null === $structuredContent && \array_key_exists('structuredContent', $payload),
         );
     }
 
@@ -106,8 +87,7 @@ final readonly class AgentMessage
     {
         $payload = [
             'role' => $this->role,
-            'content' => $this->content,
-            'is_error' => $this->isError,
+            ...'tool' === $this->role ? [] : ['content' => $this->content],
         ];
 
         if (null !== $this->timestamp) {
@@ -126,16 +106,12 @@ final readonly class AgentMessage
             $payload['tool_name'] = $this->toolName;
         }
 
-        if (null !== $this->details) {
+        if ('tool' !== $this->role && null !== $this->details) {
             $payload['details'] = $this->details;
         }
 
         if ([] !== $this->metadata) {
             $payload['metadata'] = $this->metadata;
-        }
-
-        if ($this->carriesStructuredContent()) {
-            $payload['structuredContent'] = $this->structuredContent;
         }
 
         return $payload;

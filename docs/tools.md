@@ -123,8 +123,9 @@ This conversion intentionally loses JSON object-versus-array distinctions
 
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
-Even `return tool('view_image', ...)` returns the complete result without attaching the image;
-call `view_image` directly when the model needs to see it.
+`view_image` returns an `image_ref` content block with file metadata, not image bytes.
+A script that returns this block returns data without attaching the image.
+Call `view_image` directly when the model needs to see it.
 
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
 accepts a PHP **function body** in `script`, not a file path. It is useful for

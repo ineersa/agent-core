@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Tool\BashTool;
-use Symfony\Component\Yaml\Yaml;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 /**
  * Result-body presentation facts for tool results.
@@ -32,27 +33,29 @@ final readonly class TranscriptToolResultFacts
 
     public function toolResultBodyText(TranscriptBlock $block): string
     {
-        if (\array_key_exists('structuredContent', $block->meta)) {
-            $map = $block->meta['structuredContent'];
-            if (\is_array($map) && BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
-                $bash = $this->bashBody($map);
-                if (null !== $bash) {
-                    return $bash;
-                }
+        if (\array_key_exists('result', $block->meta)) {
+            $payload = $block->meta['result'];
+            if (true === ($block->meta['result_is_content'] ?? false) && \is_array($payload)) {
+                $text = MessageContentText::join($payload, textPartsOnly: true);
+                $body = '' === $text && [] !== $payload
+                    ? (new JsonEncoder())->encode($payload, 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT | \JSON_PRESERVE_ZERO_FRACTION])
+                    : $this->compactSuccessfulEditWriteResultBody($block, $text);
+            } elseif (\is_array($payload) && BashTool::NAME === ($block->meta['tool_name'] ?? null) && null !== $bash = $this->bashBody($payload)) {
+                $body = $bash;
+            } else {
+                $body = \is_string($payload) ? $this->compactSuccessfulEditWriteResultBody($block, $payload) : (new JsonEncoder())->encode($payload, 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT | \JSON_PRESERVE_ZERO_FRACTION]);
+            }
+            $recovery = $block->meta['recovery'] ?? [];
+            $hint = $recovery['hint'] ?? null;
+            $retryable = $recovery['retryable'] ?? null;
+            if (\is_string($hint) && '' !== $hint) {
+                $body .= "\nHint: ".$hint;
+            }
+            if (true === $retryable) {
+                $body .= "\nRetryable: yes";
             }
 
-            return trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
-        }
-
-        $result = $block->meta['result'] ?? null;
-        if (\is_string($result) && '' !== $result) {
-            return $this->compactSuccessfulEditWriteResultBody($block, $result);
-        }
-        if (\is_scalar($result) && '' !== (string) $result) {
-            return (string) $result;
-        }
-        if (\is_array($result) || \is_object($result)) {
-            return trim(Yaml::dump($result, 4, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
+            return $body;
         }
 
         $text = $block->text;
@@ -70,7 +73,7 @@ final readonly class TranscriptToolResultFacts
     /** @return array{output: string, label: string}|null */
     public function collapsedRetainedBashOutput(TranscriptBlock $block): ?array
     {
-        $map = $block->meta['structuredContent'] ?? null;
+        $map = $block->meta['result'] ?? null;
         if (BashTool::NAME !== ($block->meta['tool_name'] ?? null) || !\is_array($map)
             || 'completed' !== ($map['state'] ?? null) || true !== ($map['output_truncated'] ?? null)
             || !\is_string($map['output_path'] ?? null) || !\is_string($map['output'] ?? null) || !\is_int($map['exit_code'] ?? null)) {

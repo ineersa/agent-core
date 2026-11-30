@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 
 /**
  * File-backed EventStoreInterface implementation.
@@ -236,7 +237,7 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
 
         try {
             $payload = $this->eventLog->decodeLine($trimmedLine);
-        } catch (\JsonException $e) {
+        } catch (NotEncodableValueException $e) {
             throw new \RuntimeException(\sprintf('Corrupt event JSONL line for run "%s" — not parseable as JSON: %s', $runId, $e->getMessage()), previous: $e);
         }
 

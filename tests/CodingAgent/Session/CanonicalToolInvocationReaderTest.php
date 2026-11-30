@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\AgentCore\Application\Handler\CompleteDeferredToolCallHandler;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
@@ -24,6 +25,7 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\DeferredToolCompletionMetadataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
@@ -101,7 +103,7 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
         $received = $bus->dispatch($sent->with(new ReceivedStamp('tool')));
         $this->assertSame($reference, $received->getMessage());
         $this->assertEquals([$call], $receivedCalls);
-        $result = new ToolCallResult('indexed', 1, 'shell-step', 1, $call->idempotencyKey(), $call->toolCallId, 0, ['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'done']], 'standalone' => true]);
+        $result = new ToolCallResult('indexed', 1, 'shell-step', 1, $call->idempotencyKey(), $call->toolCallId, 0, new ToolResult($call->toolCallId, 'bash', [['type' => 'text', 'text' => 'done']]), toolName: 'bash', standalone: true);
         $this->assertInstanceOf(ToolPayloadMessage::class, $bus->dispatch($result)->getMessage());
         $payloads->deleteCall('indexed', $call->toolCallId);
         $bus->dispatch($sent->with(new ReceivedStamp('tool')));
@@ -109,11 +111,11 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
         $failure = $commands->messages[0];
         $this->assertInstanceOf(ToolCallResult::class, $failure);
         $this->assertTrue($failure->isError);
-        $this->assertTrue($failure->result['standalone']);
-        $this->assertArrayNotHasKey('arguments', $failure->result);
+        $this->assertTrue($failure->standalone);
+        $this->assertSame([], $failure->arguments);
         $this->assertInstanceOf(ToolPayloadMessage::class, $bus->dispatch($failure)->getMessage());
         $this->assertFalse($admission->accepts($this->reference($call, 2), false));
-        $this->append('tool_execution_end', ['tool_result' => ['tool_call_id' => $call->toolCallId]]);
+        $this->append('tool_execution_end', $this->completionPayload($call));
         $this->assertFalse($admission->canPublish($call));
         $this->assertFalse($admission->accepts($reference->reference, false));
         $this->assertFalse($admission->canPublish($result));
@@ -127,7 +129,7 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
         $this->logger->records = [];
         for ($i = 0; $i < 8; ++$i) {
             $this->assertTrue($admission->accepts($this->reference($call), false));
-            $this->assertFalse($admission->failedInvocation($this->reference($call))->result['standalone']);
+            $this->assertFalse($admission->failedInvocation($this->reference($call))->standalone);
         }
         $reads = array_values(array_filter($this->logger->records, static fn (array $record): bool => 'history_index.physical_read' === $record['message']));
         $this->assertCount(16, $reads);
@@ -163,7 +165,7 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
         $this->assertTrue($admission->acceptsDeferred($current, false));
         $this->assertFalse($admission->acceptsDeferred(new ToolPayloadReferenceDTO('call', 'indexed', 1, 'model-step', 2, 'stale-key', 'call', 0, 'subagent', str_repeat('b', 64), 100), false));
         $this->assertFalse($admission->acceptsDeferred(new ToolPayloadReferenceDTO('call', 'indexed', 1, 'model-step', 2, $approved->idempotencyKey(), 'call', 1, 'subagent', str_repeat('b', 64), 100), false));
-        $this->append('tool_execution_end', ['tool_result' => ['tool_call_id' => 'call']]);
+        $this->append('tool_execution_end', $this->completionPayload($approved));
         $this->assertNotNull($this->reader->find('indexed', 'call'));
         $this->append('tool_batch_committed');
         $this->assertFalse($admission->acceptsDeferred($current, false));
@@ -246,7 +248,7 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
     {
         $call = $this->shell('journal', true);
         $this->assertNotNull($this->reader->find('indexed', $call->toolCallId));
-        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'tool_execution_end', ['tool_result' => ['tool_call_id' => $call->toolCallId]])], work: ['run_id' => 'indexed', 'predecessor_seq' => $this->seq]);
+        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'tool_execution_end', $this->completionPayload($call))], work: ['run_id' => 'indexed', 'predecessor_seq' => $this->seq]);
         $this->assertNotNull($this->reader->find('indexed', $call->toolCallId));
         $pending = $this->log->verifiedPendingTransition($this->path, 'indexed');
         $this->assertNotNull($pending);
@@ -318,6 +320,17 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
     private function reference(ExecuteShellToolCall $call, int $attempt = 1): ToolPayloadReferenceDTO
     {
         return new ToolPayloadReferenceDTO('shell', 'indexed', $call->turnNo(), 'shell-step', $attempt, $call->idempotencyKey(), $call->toolCallId, 0, 'bash', str_repeat('a', 64), 100);
+    }
+
+    /** @return array<string, mixed> */
+    private function completionPayload(ExecuteShellToolCall|ExecuteToolCall $call): array
+    {
+        $name = $call instanceof ExecuteShellToolCall ? 'bash' : $call->toolName;
+
+        return self::getContainer()->get(ToolExecutionEndPayloadCodec::class)->toEventPayload(new ToolCallResult(
+            $call->runId(), $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(),
+            $call->toolCallId, 0, new ToolResult($call->toolCallId, $name, []), toolName: $name,
+        ));
     }
 
     /** @param array<string, mixed> $payload */

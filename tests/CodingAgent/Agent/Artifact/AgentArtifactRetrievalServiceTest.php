@@ -14,6 +14,8 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
@@ -248,7 +250,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
                     idempotencyKey: 'tool-result-'.$i,
                     toolCallId: 'call-'.$i,
                     orderIndex: $i,
-                    result: ['tool_name' => 'bash', 'output' => $secret.'-'.$i],
+                    result: new ToolResult('call-'.$i, 'bash', [['type' => 'text', 'text' => $secret.'-'.$i]]),
+                    toolName: 'bash',
                 )),
             ));
         }
@@ -289,7 +292,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $messages = [
             new AgentMessage(role: 'system', content: [['type' => 'text', 'text' => $secret]]),
             new AgentMessage(role: 'user-context', content: [['type' => 'text', 'text' => 'agents md context']]),
-            new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => $toolSecret]], toolName: 'read'),
+            new AgentMessage(role: 'tool', content: [], toolName: 'read', toolResponse: new ToolResult('', 'read', [['type' => 'text', 'text' => $toolSecret]])),
         ];
         for ($i = 0; $i < 30; ++$i) {
             $messages[] = new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'short user message '.$i]]);
@@ -298,7 +301,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $entry = $this->registry->get($parent, $artifactId);
         $this->directory->register($entry);
         $eventStore = self::getContainer()->get(EventStoreInterface::class);
-        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRun, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => array_map(static fn (AgentMessage $m): array => $m->toArray(), $messages)]]));
+        $storage = self::getContainer()->get(AgentMessageStorageNormalizer::class);
+        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRun, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => array_map($storage->normalize(...), $messages)]]));
         $service = $this->makeService(eventStore: $eventStore);
         $out = $service->retrieve($parent, $this->args(['artifact_id' => $artifactId, 'mode' => 'history', 'limit' => 3]));
 
@@ -417,7 +421,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
     private function makeService(?EventStoreInterface $eventStore = null): AgentArtifactRetrievalService
     {
         $eventStore ??= $this->createStub(EventStoreInterface::class);
-        $presentation = new RunPresentationReader($eventStore, self::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class));
+        $presentation = new RunPresentationReader($eventStore, self::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class), messageStorage: self::getContainer()->get(AgentMessageStorageNormalizer::class));
 
         return new AgentArtifactRetrievalService(
             artifactRegistry: $this->registry,

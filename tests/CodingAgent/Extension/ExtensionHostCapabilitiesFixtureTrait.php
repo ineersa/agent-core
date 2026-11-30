@@ -7,13 +7,14 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
-use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /** Constructor wiring only; existing fixtures do not exercise standalone invocation. */
 trait ExtensionHostCapabilitiesFixtureTrait
@@ -25,6 +26,8 @@ trait ExtensionHostCapabilitiesFixtureTrait
 
     private function unusedToolInvoker(): ExtensionToolInvoker
     {
+        $responses = new ToolResponseRegistry([]);
+
         return new ExtensionToolInvoker(
             static fn () => throw new \LogicException('Unused fixture capability.'),
             new StackToolExecutionContextAccessor(),
@@ -32,7 +35,8 @@ trait ExtensionHostCapabilitiesFixtureTrait
             $this->createStub(EventStoreInterface::class),
             new ToolExecutionResultStore(),
             $this->createStub(ToolPayloadStoreInterface::class),
-            $this->createStub(DenormalizerInterface::class),
+            new ToolResponseNormalizer($responses),
+            $responses,
             '',
             $this->createStub(ToolSetResolverInterface::class),
         );

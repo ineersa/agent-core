@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Tests\Application\Handler;
 
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchCoordination;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchStore;
@@ -22,7 +24,7 @@ final class ToolBatchCollectorFinalizedRedeliveryTest extends TestCase
     public function testFinalizedSnapshotRedeliveryReplaysAcceptedComplete(): void
     {
         $store = $this->createStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         TestToolBatchRegistration::register($collector, $store, 'run-1', 1, 'step-1', [
             $this->executeToolCall('call-1', 0),
@@ -70,7 +72,8 @@ final class ToolBatchCollectorFinalizedRedeliveryTest extends TestCase
             idempotencyKey: hash('sha256', 'result-'.$toolCallId),
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: ['ok' => true],
+            result: new ToolResult($toolCallId, 'fixture', [], structuredContent: ['ok' => true]),
+            toolName: 'fixture',
             isError: false,
             error: null,
         );

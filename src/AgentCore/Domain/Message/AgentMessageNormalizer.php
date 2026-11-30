@@ -96,132 +96,18 @@ final readonly class AgentMessageNormalizer
      */
     public function toolMessage(ToolCallResult $result, array $modelNotifications = []): AgentMessage
     {
-        $finalized = $result->finalized();
-        if ($finalized !== $result) {
-            $modelNotifications = [];
+        $result = $result->finalized();
+        if (null === $result->result) {
+            throw new \LogicException('Non-terminal tool outcomes cannot be projected as tool messages.');
         }
-        $result = $finalized;
-        // When a typed notification with delivery=tool_result_replace is present,
-        // the model-facing tool content is that notification text — not the raw/full
-        // output and not a JSON envelope. First matching typed row wins; DTO guarantees
-        // nonblank text + toolCallId for this delivery.
-        $structuredContent = $result->result['structuredContent'] ?? null;
-        $hasStructuredContent = \is_array($result->result) && \array_key_exists('structuredContent', $result->result);
-        $notificationText = null;
-        foreach ($modelNotifications as $notif) {
-            if ('tool_result_replace' === $notif->delivery) {
-                $notificationText = $notif->text;
-                break;
-            }
-        }
-
-        if (null !== $notificationText) {
-            $text = $notificationText;
-            $structuredContent = null;
-            $hasStructuredContent = false;
-        } else {
-            // Normal tool-result path: extract text from content parts.
-            // Do NOT JSON-encode the full ToolCallResult with details.raw_result
-            // — that duplication inflates model-facing text and triggers false
-            // late-hook capping.  The raw_result lives on the AgentMessage
-            // details for persistence but is not sent as provider text.
-            $text = MessageContentText::join(
-                \is_array($result->result['content'] ?? null)
-                    ? $result->result['content']
-                    : [],
-                textPartsOnly: true,
-            );
-
-            // When content is empty but an error is present, use the error message.
-            if ('' === $text && $result->isError && null !== $result->error) {
-                $errorMessage = $result->error['message'] ?? $result->error['type'] ?? 'Tool error';
-                $text = \is_string($errorMessage) ? $errorMessage : 'Tool error';
-            }
-
-            // If still empty, produce a compact label so the model knows what happened.
-            if ('' === $text && !$hasStructuredContent) {
-                $toolLabel = \is_string($result->result['tool_name'] ?? null) && '' !== $result->result['tool_name']
-                    ? $result->result['tool_name']
-                    : null;
-                $text = null !== $toolLabel
-                    ? $toolLabel.($result->isError ? ' failed' : ' completed')
-                    : ($result->isError ? 'failed' : 'completed');
-            }
-        }
-
-        $recovery = $result->result['details'] ?? [];
-        $hint = $recovery['hint'] ?? $result->error['hint'] ?? null;
-        if ($result->isError && \is_string($hint) && '' !== trim($hint) && !str_contains($text, $hint)) {
-            $text .= ('' !== $text ? "\n" : '').'Hint: '.$hint;
-        } elseif ($result->isError && !\is_string($hint) && true === ($recovery['retryable'] ?? $result->error['retryable'] ?? false)) {
-            $text .= ('' !== $text ? "\n" : '').'Retryable: yes';
-        }
-
-        // Build content parts: start with the standard text part
-        $content = '' === $text ? [] : [['type' => 'text', 'text' => $text]];
-
-        // Copy attachment references declared by the tool into content parts.
-        $rawResult = $result->result['details']['raw_result'] ?? null;
-        $attachmentRefs = \is_array($rawResult)
-            ? (\is_array($rawResult['attachment_refs'] ?? null) ? $rawResult['attachment_refs'] : null)
-            : null;
-
-        if (null !== $attachmentRefs) {
-            foreach ($attachmentRefs as $ref) {
-                if (!\is_array($ref)) {
-                    continue;
-                }
-
-                $refType = $ref['type'] ?? null;
-                $refPath = $ref['path'] ?? null;
-
-                if (!\is_string($refType) || !\is_string($refPath) || '' === $refPath) {
-                    continue;
-                }
-
-                $contentPart = [
-                    'type' => $refType,
-                    'path' => $refPath,
-                ];
-
-                $refMediaType = $ref['media_type'] ?? null;
-                if (\is_string($refMediaType)) {
-                    $contentPart['media_type'] = $refMediaType;
-                }
-
-                $refBytes = $ref['bytes'] ?? null;
-                if (null !== $refBytes) {
-                    $contentPart['bytes'] = $refBytes;
-                }
-
-                $refWidth = $ref['width'] ?? null;
-                if (null !== $refWidth) {
-                    $contentPart['width'] = $refWidth;
-                }
-
-                $refHeight = $ref['height'] ?? null;
-                if (null !== $refHeight) {
-                    $contentPart['height'] = $refHeight;
-                }
-
-                $content[] = $contentPart;
-            }
-        }
-
-        $toolName = \is_string($result->result['tool_name'] ?? null) ? $result->result['tool_name'] : null;
 
         return new AgentMessage(
             role: 'tool',
-            content: $content,
+            content: [],
             toolCallId: $result->toolCallId,
-            toolName: $toolName,
-            details: \is_array($result->result) ? array_diff_key($result->result, ['structuredContent' => true]) : $result->result,
-            structuredContent: $structuredContent,
-            explicitNullStructuredContent: $hasStructuredContent && null === $structuredContent,
-            isError: $result->isError,
-            metadata: [
-                'order_index' => $result->orderIndex,
-            ],
+            toolName: $result->toolName,
+            metadata: ['order_index' => $result->orderIndex, 'invocation_key' => $result->idempotencyKey(), 'arguments' => $result->arguments, 'mode' => $result->mode, 'tool_idempotency_key' => $result->toolIdempotencyKey],
+            toolResponse: $result->result,
         );
     }
 

@@ -20,6 +20,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\CommandConsumptionPolicyInterface;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
@@ -448,7 +449,7 @@ final class CommandMailboxPolicyTest extends TestCase
             commandStore: $commandStore,
             consumptionPolicies: null === $consumption ? [] : [$consumption],
         );
-        $toolBatchCollector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $toolBatchCollector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $stepDispatcher = new StepDispatcher($commandBus, $executionBus, new TestLogger(), events: new EventDispatcher());
 
         $runCommit = new RunCommit(
@@ -479,7 +480,7 @@ final class CommandMailboxPolicyTest extends TestCase
                     commandStore: $commandStore,
                     eventFactory: new EventFactory(),
                     messageNormalizer: new AgentMessageNormalizer(),
-                    toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+                    toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
                     logger: new NullLogger(),
                     serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
                     maxPendingCommands: $maxPendingCommands,

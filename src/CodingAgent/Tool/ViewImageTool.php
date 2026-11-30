@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor;
@@ -52,8 +53,7 @@ final class ViewImageTool implements HatfieldToolProviderInterface
     /**
      * Execute the view_image tool.
      *
-     * @return array<string, mixed> Compact image metadata result.
-     *                              NEVER contains base64, data_url, or full image bytes.
+     * The result never contains base64, data_url, or full image bytes.
      *
      * @throws ToolCallException on policy or operational filesystem failures
      * @throws \RuntimeException on cancellation or timeout (runtime concerns)
@@ -61,8 +61,8 @@ final class ViewImageTool implements HatfieldToolProviderInterface
     public function __invoke(
         #[MapToolArguments]
         ViewImageArgumentsDTO $arguments,
-    ): array {
-        return $this->toolRuntime->run(function () use ($arguments): array {
+    ): ToolResult {
+        return $this->toolRuntime->run(function () use ($arguments): ToolResult {
             $path = $arguments->path;
             $resolvedPath = PathResolver::resolve($path);
 
@@ -133,23 +133,13 @@ final class ViewImageTool implements HatfieldToolProviderInterface
             }
 
             $result = [
-                'type' => 'view_image',
+                'type' => ToolResultType::IMAGE_REF,
                 'path' => $effectivePath,
                 'media_type' => $effectiveMediaType,
                 'bytes' => $effectiveBytes,
                 'width' => $effectiveWidth,
                 'height' => $effectiveHeight,
                 'processed_dimensions' => $effectiveWidth !== $width || $effectiveHeight !== $height,
-                'attachment_refs' => [
-                    [
-                        'type' => ToolResultType::IMAGE_REF,
-                        'path' => $effectivePath,
-                        'media_type' => $effectiveMediaType,
-                        'bytes' => $effectiveBytes,
-                        'width' => $effectiveWidth,
-                        'height' => $effectiveHeight,
-                    ],
-                ],
             ];
 
             if (null !== $processed && $fileSize !== $effectiveBytes) {
@@ -163,7 +153,7 @@ final class ViewImageTool implements HatfieldToolProviderInterface
                 }
             }
 
-            return $result;
+            return new ToolResult($context?->toolCallId() ?? '', self::NAME, [$result]);
         });
     }
 

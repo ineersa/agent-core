@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Handler;
 
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
@@ -40,10 +41,8 @@ final class ToolCallResultFactory
             idempotencyKey: hash('sha256', \sprintf('cancel-%s-%s', $runId, $toolCallId)),
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: [
-                'tool_name' => $toolName,
-                'content' => [['type' => 'text', 'text' => $cancelMessage]],
-            ],
+            result: new ToolResult($toolCallId, $toolName, [['type' => 'text', 'text' => $cancelMessage]], isError: true),
+            toolName: $toolName,
             isError: true,
             error: [
                 'type' => 'cancelled',
@@ -76,21 +75,14 @@ final class ToolCallResultFactory
         );
     }
 
-    public static function fromExecuteToolCallAndToolResult(ExecuteToolCall $message, ToolResult $toolResult): ToolCallResult
+    public static function fromExecuteToolCallAndToolResult(ExecuteToolCall $message, ToolResult|\JsonSerializable $toolResult, ToolResponseRegistry $registry): ToolCallResult
     {
-        $raw = \is_array($toolResult->details) ? ($toolResult->details['raw_result'] ?? null) : null;
-        if ($raw instanceof ToolExecutionHumanInputSuspension) {
-            return self::fromExecuteToolCallAndHumanInputSuspension($message, $raw);
-        }
-
-        $toolIdempotencyKey = \is_array($toolResult->details)
-            && \is_string($toolResult->details['tool_idempotency_key'] ?? null)
-                ? $toolResult->details['tool_idempotency_key']
-                : $message->toolIdempotencyKey;
-
+        $details = $toolResult instanceof ToolResult && \is_array($toolResult->details) ? $toolResult->details : [];
+        $toolIdempotencyKey = \is_string($details['tool_idempotency_key'] ?? null)
+            ? $details['tool_idempotency_key']
+            : $message->toolIdempotencyKey;
         $error = null;
-        if ($toolResult->isError && \is_array($toolResult->details) && true === ($toolResult->details['cancelled'] ?? false)) {
-            $details = $toolResult->details;
+        if ($toolResult instanceof ToolResult && $toolResult->isError && true === ($details['cancelled'] ?? false)) {
             $error = [
                 'type' => 'cancelled',
                 'message' => (string) ($toolResult->content[0]['text'] ?? 'Tool execution cancelled.'),
@@ -111,16 +103,12 @@ final class ToolCallResultFactory
             idempotencyKey: $message->idempotencyKey(),
             toolCallId: $message->toolCallId,
             orderIndex: $message->orderIndex,
-            result: [
-                'tool_name' => $toolResult->toolName,
-                'content' => $toolResult->content,
-                'details' => $toolResult->details,
-                ...$toolResult->carriesStructuredContent() ? ['structuredContent' => $toolResult->structuredContent] : [],
-                'tool_idempotency_key' => $toolIdempotencyKey,
-                'mode' => $message->mode,
-                'arguments' => $message->args,
-            ],
-            isError: $toolResult->isError,
+            result: $toolResult,
+            isError: $registry->isError($toolResult),
+            toolName: $message->toolName,
+            arguments: $message->args,
+            mode: $message->mode,
+            toolIdempotencyKey: $toolIdempotencyKey,
             error: $error,
         ))->finalized();
     }
@@ -183,17 +171,11 @@ final class ToolCallResultFactory
             idempotencyKey: $message->idempotencyKey(),
             toolCallId: $message->toolCallId,
             orderIndex: $message->orderIndex,
-            result: [
-                'tool_name' => $message->toolName,
-                'content' => [[
-                    'type' => 'text',
-                    'text' => $exception->getMessage(),
-                ]],
-                'details' => $details,
-                'tool_idempotency_key' => $message->toolIdempotencyKey,
-                'mode' => $message->mode,
-                'arguments' => $message->args,
-            ],
+            result: new ToolResult($message->toolCallId, $message->toolName, [['type' => 'text', 'text' => $exception->getMessage()]], $details, true),
+            toolName: $message->toolName,
+            arguments: $message->args,
+            mode: $message->mode,
+            toolIdempotencyKey: $message->toolIdempotencyKey,
             isError: true,
             error: $error,
         ))->finalized();
@@ -213,11 +195,6 @@ final class ToolCallResultFactory
         mixed $structuredContent = null,
         bool $explicitNullStructuredContent = false,
     ): ToolCallResult {
-        $toolIdempotencyKey = \is_array($details)
-            && \is_string($details['tool_idempotency_key'] ?? null)
-                ? $details['tool_idempotency_key']
-                : $correlation->toolIdempotencyKey;
-
         return (new ToolCallResult(
             runId: $correlation->runId,
             turnNo: $correlation->turnNo,
@@ -227,15 +204,11 @@ final class ToolCallResultFactory
             idempotencyKey: $correlation->idempotencyKey,
             toolCallId: $correlation->toolCallId,
             orderIndex: $correlation->orderIndex,
-            result: [
-                'tool_name' => $correlation->toolName,
-                'content' => $content,
-                'details' => $details,
-                ...(null !== $structuredContent || $explicitNullStructuredContent) ? ['structuredContent' => $structuredContent] : [],
-                'tool_idempotency_key' => $toolIdempotencyKey,
-                'mode' => $correlation->mode,
-                'arguments' => $correlation->arguments,
-            ],
+            result: new ToolResult($correlation->toolCallId, $correlation->toolName, $content, $details, $isError, $structuredContent, $explicitNullStructuredContent),
+            toolName: $correlation->toolName,
+            arguments: $correlation->arguments,
+            mode: $correlation->mode,
+            toolIdempotencyKey: \is_string($details['tool_idempotency_key'] ?? null) ? $details['tool_idempotency_key'] : $correlation->toolIdempotencyKey,
             isError: $isError,
             error: $error,
         ))->finalized();

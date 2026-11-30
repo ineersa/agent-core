@@ -22,6 +22,7 @@ use Ineersa\AgentCore\Domain\Model\ModelResolutionOptions;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\LlmStreamCancelledException;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryExecutor;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryPolicy;
@@ -330,7 +331,8 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
         $ids = [];
 
         foreach ($messages as $message) {
-            foreach (ModelNotificationCodec::denormalizeFromDetails($this->denormalizer, $message->details) as $notif) {
+            $details = $message->toolResponse instanceof ToolResult ? $message->toolResponse->details : $message->details;
+            foreach (ModelNotificationCodec::denormalizeFromDetails($this->denormalizer, $details) as $notif) {
                 // DTO construction guarantees nonblank id.
                 $ids[$notif->id] = true;
             }
@@ -357,7 +359,8 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
         $notifications = [];
 
         foreach ($messages as $message) {
-            foreach (ModelNotificationCodec::denormalizeFromDetails($this->denormalizer, $message->details) as $notif) {
+            $details = $message->toolResponse instanceof ToolResult ? $message->toolResponse->details : $message->details;
+            foreach (ModelNotificationCodec::denormalizeFromDetails($this->denormalizer, $details) as $notif) {
                 // DTO construction guarantees nonblank id.
                 if (!isset($seenIds[$notif->id])) {
                     $notifications[] = $notif;

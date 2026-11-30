@@ -7,6 +7,7 @@ namespace Ineersa\AgentCore\Tests\Application\Handler;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\Serialization\Serializer as MessengerSerializer;
@@ -58,11 +59,10 @@ final class ExecuteCompactionStepSerializerTest extends TestCase
             ),
             new AgentMessage(
                 role: 'tool',
-                content: [['type' => 'text', 'text' => 'tool output']],
+                content: [],
                 toolCallId: 'call-1',
                 toolName: 'read_file',
-                details: ['path' => '/tmp/x'],
-                isError: true,
+                toolResponse: new ToolResult('call-1', 'read_file', [['type' => 'text', 'text' => 'tool output']], ['path' => '/tmp/x'], true),
             ),
         ];
 
@@ -121,8 +121,8 @@ final class ExecuteCompactionStepSerializerTest extends TestCase
         $this->assertSame('tool', $decoded->retainedTailMessages[1]->role);
         $this->assertSame('call-1', $decoded->retainedTailMessages[1]->toolCallId);
         $this->assertSame('read_file', $decoded->retainedTailMessages[1]->toolName);
-        $this->assertSame(['path' => '/tmp/x'], $decoded->retainedTailMessages[1]->details);
-        $this->assertTrue($decoded->retainedTailMessages[1]->isError);
+        $this->assertSame(['path' => '/tmp/x'], $decoded->retainedTailMessages[1]->toolResponse->details);
+        $this->assertTrue($decoded->retainedTailMessages[1]->toolResponse->isError);
     }
 
     public function testCompactionStepResultNestedMessagesSurviveNativePhpSerializer(): void

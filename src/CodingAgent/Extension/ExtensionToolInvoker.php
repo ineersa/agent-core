@@ -7,16 +7,16 @@ namespace Ineersa\CodingAgent\Extension;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
-use Ineersa\AgentCore\Domain\Message\ToolCallResult;
-use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
 use Ineersa\Hatfield\ExtensionApi\Tool\OutputReferenceDTO;
@@ -25,7 +25,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationResultDTO;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
-use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validation;
@@ -40,7 +39,8 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         private EventStoreInterface $events,
         private ToolExecutionResultStore $results,
         private ToolPayloadStoreInterface $payloads,
-        private DenormalizerInterface $serializer,
+        private ToolResponseNormalizer $responses,
+        private ToolResponseRegistry $responseRegistry,
         #[Autowire('%env(HATFIELD_SESSION_ID)%')] private string $controllerId,
         private ToolSetResolverInterface $toolSets,
     ) {
@@ -101,12 +101,15 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
             context: ['turn_no' => $turn, 'tools_ref' => 'registered', 'allows_human_input' => false,
                 'retain_output' => $request->retainOutput, 'cancel_token' => $token],
         )));
-        $details = \is_array($result->details) ? $result->details : [];
-        $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $details);
-        $envelope = new ToolCallResult($request->runId, $turn, $request->invocationId, 1, $request->invocationId, $request->invocationId, 0,
-            ['tool_name' => $result->toolName, 'content' => $result->content, 'details' => $details, ...$result->carriesStructuredContent() ? ['structuredContent' => $result->structuredContent] : []], $result->isError);
-        $message = (new AgentMessageNormalizer())->toolMessage($envelope, $notifications);
-        $text = $message->content[0]['text'] ?? '';
+        if (!$result instanceof ToolResult && !$result instanceof \JsonSerializable) {
+            $text = 'Standalone invocation cannot launch deferred work or request human input.';
+
+            return new ToolInvocationResultDTO($request->invocationId, $request->toolName, true, false, [['type' => 'text', 'text' => $text]], $text);
+        }
+        $native = $result instanceof ToolResult ? $result : null;
+        $details = \is_array($native?->details) ? $native->details : [];
+        $structured = null === $native ? $this->responses->normalize($result) : $native->structuredContent;
+        $content = false === $native?->carriesStructuredContent() ? $native->content : [];
         $outputs = [];
         foreach ($request->retainOutput ? $this->payloads->attachmentReferences($request->runId, $request->invocationId) : [] as $reference) {
             $outputs[] = new OutputReferenceDTO($reference['path'], $reference['byte_count'], $reference['label'] ?? 'output');
@@ -117,7 +120,7 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         }
         $this->results->releaseCompleted($request->runId, $request->invocationId, $request->toolName, null);
 
-        return new ToolInvocationResultDTO($request->invocationId, $request->toolName, $result->isError,
-            $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $result->content, $text, $outputs, $message->structuredContent, $message->explicitNullStructuredContent);
+        return new ToolInvocationResultDTO($request->invocationId, $request->toolName, $this->responseRegistry->isError($result),
+            $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $content, '', $outputs, $structured, $native->explicitNullStructuredContent ?? false);
     }
 }

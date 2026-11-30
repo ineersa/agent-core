@@ -38,21 +38,14 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
                 if ('result' !== $payload->kind || $payload->runId !== getenv('HATFIELD_CODE_MODE_RUN') || 1 !== preg_match('/^code-mode-[a-f0-9]{64}$/D', $payload->toolCallId)) {
                     throw new RuntimeException('Invalid code-mode reply reference.');
                 }
-                $result = $message->callId === $id ? $replyPayloads->read($payload) : null;
+                $result = $message->callId === $id ? $replyPayloads->readWorkspaceReply($payload) : null;
                 $broker->ack($delivery);
                 $replyPayloads->deleteCall($payload->runId, $payload->toolCallId);
                 if ($message->callId !== $id) {
                     continue;
                 }
-                if (!$result instanceof \Ineersa\AgentCore\Domain\Message\ToolCallResult || !\is_array($result->result)) {
-                    throw new RuntimeException('Invalid code-mode reply payload.');
-                }
-                $reply = $result->result;
+                $reply = $result;
                 if (true === ($reply['ok'] ?? false)) {
-                    if (isset($reply['resultJson'])) {
-                        return (array) json_decode($reply['resultJson'], flags: JSON_THROW_ON_ERROR);
-                    }
-
                     return $reply['result'] ?? null;
                 }
                 throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');
@@ -71,7 +64,7 @@ function hatfield_code_mode_terminal(array $frame): void
     $identity = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeTerminalIdentity::forInvocation($runId, $invocationId);
     $id = $identity->toolCallId;
     $payloads->publishFirstResult(new \Ineersa\AgentCore\Domain\Message\ToolCallResult(
-        $runId, 0, $id, 0, $id, $id, 0, $frame, true !== $frame['ok'],
+        $runId, 0, $id, 0, $id, $id, 0, new \Ineersa\AgentCore\Domain\Tool\ToolResult($id, 'code_mode', [], isError: true !== $frame['ok'], structuredContent: $frame), true !== $frame['ok'],
     ), $identity);
 
 }
@@ -181,7 +174,10 @@ $normalizer = new \Symfony\Component\Serializer\Normalizer\ObjectNormalizer(
     nameConverter: new \Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter(),
     propertyTypeExtractor: new \Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor(),
 );
-$codec = new \Symfony\Component\Serializer\Serializer([$normalizer], [new \Symfony\Component\Serializer\Encoder\JsonEncoder()]);
+$registry = new \Ineersa\AgentCore\Application\Tool\ToolResponseRegistry([]);
+$responses = new \Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer($registry);
+$results = new \Ineersa\AgentCore\Infrastructure\Serialization\ToolCallResultNormalizer($registry, $responses);
+$codec = new \Symfony\Component\Serializer\Serializer([$results, $responses, $normalizer], [new \Symfony\Component\Serializer\Encoder\JsonEncoder()]);
 $serializer = new \Symfony\Component\Messenger\Transport\Serialization\Serializer($codec);
 $factory = new \Ineersa\SqliteQueue\Messenger\TransportFactory();
 $endpoint = ['endpoint' => getenv('HATFIELD_SQLITE_QUEUE_ENDPOINT')];

@@ -31,7 +31,6 @@ final readonly class CodeModeTerminalReportHandler
         #[Autowire(service: 'agent.command.bus')] private MessageBusInterface $commandBus,
         private OutputCap $outputCap,
         private ToolPayloadStoreInterface $payloads,
-        private CodeModeDiagnosticsToolResultProcessor $diagnostics,
         private OutputCapToolResultProcessor $capResults,
         private CodeModeReplyTransportFactory $replies,
         private RunOperationalStatusReaderInterface $status,
@@ -53,7 +52,7 @@ final readonly class CodeModeTerminalReportHandler
         $identity = CodeModeTerminalIdentity::forInvocation($runId, $report->invocationId);
         $payload = $this->payloads->findFirstResult($identity);
         $result = null === $payload ? null : $this->payloads->read($payload);
-        $reply = $result instanceof ToolCallResult ? $result->result : null;
+        $reply = $result instanceof ToolCallResult && $result->result instanceof ToolResult ? $result->result->structuredContent : null;
         $interruption = $metadata?->interruptionReason?->value;
         if (null !== $invocation['standaloneTurn'] && (new RunCancellationToken($this->status, $runId))->isCancellationRequested()) {
             $interruption = 'cancelled';
@@ -87,7 +86,7 @@ final readonly class CodeModeTerminalReportHandler
         $result = $this->process($tool, $invocation, $reply);
         $body = 'code-mode-'.bin2hex(random_bytes(32));
         $reference = $this->payloads->publish(new ToolCallResult($runId, $identity->turnNo, $identity->stepId, $identity->attempt,
-            $body, $body, $identity->orderIndex, ['content' => $result->content, 'details' => $result->details], $result->isError));
+            $body, $body, $identity->orderIndex, $result, $result->isError, toolName: $result->toolName));
         $this->replies->sendStandalone($address, $id, $reference);
         $this->processes->retireStandalone($runId, $id);
     }
@@ -102,7 +101,14 @@ final readonly class CodeModeTerminalReportHandler
         $result = $this->process($tool, $invocation, $reply);
         // The usual deferred transport persists the canonical result and the
         // run-control admission path settles duplicate sends by correlation.
-        $this->commandBus->dispatch(ToolCallResultFactory::fromDeferredCorrelationAndCompletion($call, $result->content, $result->details, $result->isError));
+        $this->commandBus->dispatch(ToolCallResultFactory::fromDeferredCorrelationAndCompletion(
+            $call,
+            $result->content,
+            $result->details,
+            $result->isError,
+            structuredContent: $result->structuredContent,
+            explicitNullStructuredContent: $result->explicitNullStructuredContent,
+        ));
     }
 
     /**
@@ -126,10 +132,15 @@ final readonly class CodeModeTerminalReportHandler
             $diagnostics = [];
         }
         $result = $reply['ok']
-            ? $this->diagnostics->process(new ToolResult($tool->toolCallId, $tool->toolName, [], ['raw_result' => [
-                'code_mode_value' => $reply['result'] ?? null,
-                'code_mode_diagnostics' => $diagnostics,
-            ]]), $tool)
+            ? new ToolResult(
+                $tool->toolCallId,
+                $tool->toolName,
+                [],
+                structuredContent: [
+                    'code_mode_value' => $reply['result'] ?? null,
+                    'code_mode_diagnostics' => $diagnostics,
+                ],
+            )
             : new ToolResult($tool->toolCallId, $tool->toolName, [['type' => 'text', 'text' => CodeModeDiagnostics::appendToMessage($reply['error'] ?? 'Code-mode failed.', $diagnostics)]], isError: true);
 
         return $this->capResults->process($result, $tool);

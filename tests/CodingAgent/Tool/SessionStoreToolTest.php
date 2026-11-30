@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
@@ -125,12 +126,15 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
             $result = $executor->execute(new ToolCall($callId, 'session_store', ['action' => 'load', 'key' => "\0key"], 0, $id, context: ['turn_no' => 2, 'tools_ref' => 'registered']));
             $this->assertFalse($result->isError);
             $this->assertSame([], $result->content);
-            $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall($id, 2, 'load', 1, $callId, $callId, 'session_store', [], 0), $result);
-            $this->assertArrayHasKey('structuredContent', $canonical->result);
-            $this->assertSame($value, $canonical->result['structuredContent']);
+            $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall($id, 2, 'load', 1, $callId, $callId, 'session_store', [], 0), $result, new ToolResponseRegistry([]));
+            $this->assertTrue($canonical->result->carriesStructuredContent());
+            $this->assertSame($value, $canonical->result->structuredContent);
             $message = (new AgentMessageNormalizer())->toolMessage($canonical);
-            $this->assertArrayHasKey('structuredContent', $message->toArray());
-            $this->assertSame($value, AgentMessage::fromPayload($message->toArray())?->toArray()['structuredContent']);
+            $serializer = self::getContainer()->get('serializer');
+            $restored = $serializer->deserialize($serializer->serialize($message, 'json'), AgentMessage::class, 'json', ['json_decode_associative' => false]);
+            $this->assertTrue($restored->toolResponse->carriesStructuredContent());
+            $this->assertEquals($value, $restored->toolResponse->structuredContent);
+            $this->assertSame([], $restored->content);
             $this->assertArrayNotHasKey('raw_result', (array) $result->details);
             $this->assertSame($value, $this->call($id, 'load', ['key' => "\0key"]));
         }

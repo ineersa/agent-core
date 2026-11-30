@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -254,7 +255,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         $p = $event->payload();
         $state = $event->state;
         $toolCallId = (string) ($p['tool_call_id'] ?? '');
-        $result = (string) ($p['result'] ?? '');
+        $result = $this->resultText($p);
         $blockId = 'tool_result_'.$toolCallId;
 
         $existing = $state->getBlock($blockId);
@@ -268,7 +269,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         // Empty canonical tool_execution_end must preserve useful progress
         // output (e.g. subagent deltas) and only fall back to tool-name label
         // when the block is still the initial "Running…" placeholder.
-        if ('' === $result) {
+        if (!\array_key_exists('result', $p)) {
             if (null !== $existing && '' !== $existing->text) {
                 $prior = $existing->text;
                 if (str_starts_with($prior, 'Running…')) {
@@ -294,11 +295,10 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             'backgrounded' => true === ($p['backgrounded'] ?? false),
             ...$this->terminalTimingMeta($p, $existing),
         ];
-        if ('' !== $result) {
-            $meta['result'] = $result;
-        }
-        if (\array_key_exists('structuredContent', $p)) {
-            $meta['structuredContent'] = $p['structuredContent'];
+        if (\array_key_exists('result', $p)) {
+            $meta['result'] = $p['result'];
+            $meta['result_is_content'] = true === ($p['result_is_content'] ?? false);
+            $meta['recovery'] = $p['recovery'] ?? [];
         }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {
@@ -326,7 +326,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         $p = $event->payload();
         $state = $event->state;
         $toolCallId = (string) ($p['tool_call_id'] ?? '');
-        $result = (string) ($p['result'] ?? '');
+        $result = $this->resultText($p);
         $blockId = 'tool_result_'.$toolCallId;
 
         $existing = $state->getBlock($blockId);
@@ -338,11 +338,10 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             'is_error' => true,
             ...$this->terminalTimingMeta($p, $existing),
         ];
-        if ('' !== $result) {
-            $meta['result'] = $result;
-        }
-        if (\array_key_exists('structuredContent', $p)) {
-            $meta['structuredContent'] = $p['structuredContent'];
+        if (\array_key_exists('result', $p)) {
+            $meta['result'] = $p['result'];
+            $meta['result_is_content'] = true === ($p['result_is_content'] ?? false);
+            $meta['recovery'] = $p['recovery'] ?? [];
         }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {
@@ -420,6 +419,17 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
     public function onRunCancelled(TranscriptProjectionEvent $event): void
     {
         $event->state->removeOrphanedToolCallBlocks();
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function resultText(array $payload): string
+    {
+        $result = $payload['result'] ?? null;
+        if (true === ($payload['result_is_content'] ?? false) && \is_array($result)) {
+            return MessageContentText::join($result, textPartsOnly: true);
+        }
+
+        return \is_string($result) ? $result : '';
     }
 
     /**

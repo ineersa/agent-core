@@ -13,13 +13,8 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 /**
  * Promotes extension-handler cancelled/timed_out control flags into ToolResult details.
  *
- * Extension tools can report control flags through structuredContent or legacy raw_result. Generic ToolExecutor only
- * promotes kind=interrupt into details, so post-invoke cancel arbitration cannot see
- * handler-owned cancelled/timed_out outcomes and rewrites them as stale_due_to_cancel.
- *
- * This processor is extension-only (extensionOwnerClass non-null). It copies only the
- * control flags needed by that arbitration, leaves content/raw_result/isError intact,
- * and never maps outcomes to kind=interrupt (HITL/WaitingHuman).
+ * Only extension-owned structured outcomes can promote these flags. The flags
+ * support cancellation arbitration without changing the payload or error status.
  */
 final readonly class ExtensionToolControlFlagToolResultProcessor implements ToolResultProcessorInterface
 {
@@ -36,7 +31,7 @@ final readonly class ExtensionToolControlFlagToolResultProcessor implements Tool
         }
 
         $details = \is_array($result->details) ? $result->details : [];
-        $rawResult = $result->structuredContent ?? $details['raw_result'] ?? null;
+        $rawResult = $result->structuredContent;
         if (!\is_array($rawResult)) {
             return $result;
         }
@@ -61,7 +56,7 @@ final readonly class ExtensionToolControlFlagToolResultProcessor implements Tool
             $promoted['timed_out'] = true;
         }
 
-        // Do not promote timeout_seconds or message — raw_result already preserves
+        // Do not promote timeout_seconds or message — structuredContent already preserves
         // the documented handler outcome; ToolExecutor owns ambient timeout metadata.
 
         return new ToolResult(

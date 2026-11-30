@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Compaction;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\String\UnicodeString;
 
 /**
@@ -19,7 +20,7 @@ use Symfony\Component\String\UnicodeString;
  *   - Concatenates non-empty text content parts with newline.
  *   - For custom roles, includes the `[role] ` prefix.
  *   - For tool messages, uses the text content that would be sent
- *     (not details.raw_result).
+ *     from the authoritative response.
  */
 final class CompactionTokenEstimator
 {
@@ -66,16 +67,18 @@ final class CompactionTokenEstimator
      *   - Concatenates non-empty text content parts with newline.
      *   - For custom roles, includes the `[role] ` prefix.
      *   - For tool messages, uses the text content that would be sent
-     *     (not details.raw_result).
+     *     from the authoritative response.
      *   - Does not include metadata, details, or JSON envelope.
      */
     public function messageToText(AgentMessage $message): string
     {
         $text = MessageContentText::join($message->content, textPartsOnly: false);
 
-        if ('tool' === $message->role && $message->carriesStructuredContent()) {
-            $map = json_encode($message->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
-            $text = '' === $text ? $map : $text."\n".$map;
+        $response = $message->toolResponse;
+        if ($response instanceof ToolResult) {
+            $text = $response->carriesStructuredContent() ? json_encode($response->structuredContent, \JSON_THROW_ON_ERROR) : MessageContentText::join($response->content, textPartsOnly: true);
+        } elseif ($response instanceof \JsonSerializable) {
+            $text = json_encode($response, \JSON_THROW_ON_ERROR);
         }
 
         if ($message->isCustomRole()) {

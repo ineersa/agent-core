@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\LlmStepResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
@@ -55,7 +56,7 @@ final class LlmStepResultHandlerTest extends TestCase
 
         $commandStore = new InMemoryCommandStore();
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -151,7 +152,7 @@ final class LlmStepResultHandlerTest extends TestCase
 
         $commandStore = new InMemoryCommandStore();
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -260,7 +261,7 @@ final class LlmStepResultHandlerTest extends TestCase
             messageNormalizer: new AgentMessageNormalizer(),
 
             normalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             toolbox: $this->createStub(ToolboxInterface::class),
             tracer: new RunTracer(new NullLogger()),
@@ -349,7 +350,7 @@ final class LlmStepResultHandlerTest extends TestCase
             messageNormalizer: new AgentMessageNormalizer(),
 
             normalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             toolbox: $this->createStub(ToolboxInterface::class),
             tracer: new RunTracer(new NullLogger()),
@@ -428,7 +429,7 @@ final class LlmStepResultHandlerTest extends TestCase
             messageNormalizer: new AgentMessageNormalizer(),
 
             normalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             toolbox: $this->createStub(ToolboxInterface::class),
             tracer: new RunTracer(new NullLogger()),
@@ -528,7 +529,7 @@ final class LlmStepResultHandlerTest extends TestCase
             messageNormalizer: new AgentMessageNormalizer(),
 
             normalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             toolbox: $this->createStub(ToolboxInterface::class),
             tracer: new RunTracer(new NullLogger()),
@@ -591,7 +592,7 @@ final class LlmStepResultHandlerTest extends TestCase
         $classifier = new LlmProviderErrorClassifier();
 
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -679,7 +680,7 @@ final class LlmStepResultHandlerTest extends TestCase
         $classifier = new LlmProviderErrorClassifier();
 
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = new StepDispatcher(new TestMessageBus(), new TestMessageBus(), new TestLogger(), events: new EventDispatcher());
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -766,7 +767,7 @@ final class LlmStepResultHandlerTest extends TestCase
         };
 
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -860,7 +861,7 @@ final class LlmStepResultHandlerTest extends TestCase
             },
         );
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -941,7 +942,7 @@ final class LlmStepResultHandlerTest extends TestCase
         $executionBus = new TestMessageBus();
         $stepDispatcher = new StepDispatcher($executionBus, $executionBus, new TestLogger(), events: new EventDispatcher());
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(
@@ -1023,7 +1024,7 @@ final class LlmStepResultHandlerTest extends TestCase
         $executionBus = new TestMessageBus();
         $stepDispatcher = new StepDispatcher($executionBus, $executionBus, new TestLogger(), events: new EventDispatcher());
         $coordinationBatches = new TestToolBatchStore();
-        $coordinationCollector = new ToolBatchCollector($coordinationBatches);
+        $coordinationCollector = new ToolBatchCollector($coordinationBatches, new ToolResponseRegistry([]));
         $coordinationDispatcher = $stepDispatcher;
         $handler = new LlmStepResultHandler(
             commandMailboxPolicy: new CommandMailboxPolicy(

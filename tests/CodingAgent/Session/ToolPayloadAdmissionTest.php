@@ -50,8 +50,8 @@ final class ToolPayloadAdmissionTest extends TestCase
 
         $failure = $admission->failedInvocation($this->reference($call));
         $this->assertTrue($failure->isError);
-        $this->assertTrue($failure->result['standalone']);
-        $this->assertArrayNotHasKey('arguments', $failure->result);
+        $this->assertTrue($failure->standalone);
+        $this->assertSame([], $failure->arguments);
     }
 
     public function testFailedAttachedShellDoesNotCompleteModelOperation(): void
@@ -63,7 +63,7 @@ final class ToolPayloadAdmissionTest extends TestCase
         $events = $this->events();
         $events->method('latestSequenceFor')->willReturn(7);
 
-        $this->assertFalse($this->admission($state, $replay, $events)->failedInvocation($this->reference($call))->result['standalone']);
+        $this->assertFalse($this->admission($state, $replay, $events)->failedInvocation($this->reference($call))->standalone);
     }
 
     public function testLoadedDeferredProducerAvoidsQueuedReplay(): void

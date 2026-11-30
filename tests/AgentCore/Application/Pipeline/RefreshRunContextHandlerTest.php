@@ -22,7 +22,7 @@ final class RefreshRunContextHandlerTest extends IsolatedKernelTestCase
         $tail = [new AgentMessage('user', [['type' => 'text', 'text' => 'compacted summary']], metadata: ['compact_summary' => true]), new AgentMessage('user', [['type' => 'text', 'text' => 'question']])];
         $fresh = [new AgentMessage('system', [['type' => 'text', 'text' => 'new']]), new AgentMessage('user-context', [], metadata: ['source' => 'agents_context'])];
         $state = new RunState('refresh-test', RunStatus::Completed, messages: [...$old, ...$tail]);
-        $result = (new RefreshRunContextHandler())->handle(new RefreshRunContext($state->runId, $fresh), $state);
+        $result = self::getContainer()->get(RefreshRunContextHandler::class)->handle(new RefreshRunContext($state->runId, $fresh), $state);
         $this->assertSame([...$fresh, ...$tail], $result->nextState?->messages);
         $this->assertSame(RunStatus::Completed, $result->nextState?->status);
         $this->assertSame([], $result->effects);

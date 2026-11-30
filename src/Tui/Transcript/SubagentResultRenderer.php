@@ -65,7 +65,7 @@ final readonly class SubagentResultRenderer
             return $this->buildProgressWidget($block, $theme, $progress, $resultText);
         }
 
-        $map = $block->meta['structuredContent'] ?? null;
+        $map = $block->meta['result'] ?? null;
         if (\is_string($map['handoff'] ?? null)) {
             return $this->buildHandoffMarkdownWidget($map['handoff'], $theme);
         }
@@ -87,7 +87,7 @@ final readonly class SubagentResultRenderer
     ): AbstractWidget {
         $resultColor = $this->resultColor($block);
         $isError = ThemeColorEnum::Error === $resultColor;
-        $map = $block->meta['structuredContent'] ?? null;
+        $map = $block->meta['result'] ?? null;
         $handoffMarkdown = \is_array($map) ? ($map['handoff'] ?? '') : ($isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText));
         $expandHandoffHint = ('' !== $handoffMarkdown && $this->handoffNeedsExpandHint($handoffMarkdown))
             ? 'Ctrl+O to expand handoff'
@@ -197,7 +197,7 @@ final readonly class SubagentResultRenderer
 
     private function resolveResultText(TranscriptBlock $block): string
     {
-        $map = $block->meta['structuredContent'] ?? null;
+        $map = $block->meta['result'] ?? null;
         if (\is_array($map)) {
             $hint = $map['retrieval_hint'] ?? '';
             if (true === ($map['handoff_omitted'] ?? false) && \is_string($map['artifact_id'] ?? null)) {

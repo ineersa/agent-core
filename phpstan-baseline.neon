@@ -43,12 +43,6 @@ parameters:
 			path: src/AgentCore/Application/Pipeline/HandlerResult.php
 
 		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/AgentCore/Application/Pipeline/ToolExecutionEndPayloadCodec.php
-
-		-
 			message: '#^Constructor parameter \$humanInputAnswer of Ineersa\\AgentCore\\Application\\Tool\\ToolContext is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1

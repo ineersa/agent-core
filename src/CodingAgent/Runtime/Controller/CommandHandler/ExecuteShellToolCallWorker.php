@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\RunLogContext;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -78,6 +79,10 @@ final readonly class ExecuteShellToolCallWorker
             context: ['turn_no' => $message->turnNo(), 'step_id' => $message->stepId()],
         ));
 
+        if (!$result instanceof ToolResult) {
+            throw new \LogicException('Standalone shell execution cannot suspend or defer.');
+        }
+
         $this->logger->info('shell.tool_result_ready', [
             'run_id' => $message->runId(),
             'component' => 'tool.shell',
@@ -94,14 +99,10 @@ final readonly class ExecuteShellToolCallWorker
             idempotencyKey: $message->idempotencyKey(),
             toolCallId: $message->toolCallId,
             orderIndex: 0,
-            result: [
-                'tool_name' => $result->toolName,
-                'content' => $result->content,
-                'details' => $result->details,
-                ...$result->carriesStructuredContent() ? ['structuredContent' => $result->structuredContent] : [],
-                'arguments' => $arguments,
-                'standalone' => $message->standalone,
-            ],
+            result: $result,
+            toolName: $result->toolName,
+            arguments: $arguments,
+            standalone: $message->standalone,
             isError: $result->isError,
         ))->finalized();
     }

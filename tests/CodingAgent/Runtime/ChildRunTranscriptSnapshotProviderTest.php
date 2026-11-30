@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
@@ -99,7 +100,9 @@ final class ChildRunTranscriptSnapshotProviderTest extends TestCase
                 idempotencyKey: 'shell-result',
                 toolCallId: 'sh_child_1',
                 orderIndex: 0,
-                result: ['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => "child-shell\n"]], 'arguments' => ['command' => 'echo child-shell']],
+                result: new ToolResult('sh_child_1', 'bash', [['type' => 'text', 'text' => "child-shell\n"]]),
+                toolName: 'bash',
+                arguments: ['command' => 'echo child-shell'],
             ))),
         ];
 

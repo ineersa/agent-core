@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
@@ -116,6 +117,7 @@ final class OutputCapTest extends TestCase
         $executor = new ToolExecutor(
             resultStore: new ToolExecutionResultStore(),
             toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor],
+            toolResponses: new ToolResponseRegistry([]),
         );
         $call = ToolCallBuilder::create('executor-call')
             ->withToolName('read')->withArguments([])->withRunId('executor-run')
@@ -558,26 +560,28 @@ final class OutputCapTest extends TestCase
         $inline = [...$empty, 'output' => str_repeat('x', 30)];
         foreach ([$empty, ['state' => 'backgrounded', 'pid' => 123], $inline] as $map) {
             $result = new ToolResult('bash-cap', 'bash', [], structuredContent: $map);
-            $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $map);
+            $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', toolResponse: new ToolResult('bash-cap', 'bash', [], structuredContent: $map));
             $this->assertSame($result, $processor->process($result, $call));
             $this->assertSame($message, $hook->transformContext([$message], null, 'test-run')[0]);
         }
-        $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $inline);
+        $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', toolResponse: new ToolResult('bash-cap', 'bash', [], structuredContent: $inline));
         $replayed = $lower->transformContext([$message], null, 'test-run')[0];
-        $this->assertSame('xxxxx', $replayed->structuredContent['output']);
-        $this->assertTrue($replayed->structuredContent['output_truncated']);
-        $this->assertSame($inline['output'], file_get_contents($replayed->structuredContent['output_path']));
+        $this->assertInstanceOf(ToolResult::class, $replayed->toolResponse);
+        $this->assertSame('xxxxx', $replayed->toolResponse->structuredContent['output']);
+        $this->assertTrue($replayed->toolResponse->structuredContent['output_truncated']);
+        $this->assertSame($inline['output'], file_get_contents($replayed->toolResponse->structuredContent['output_path']));
         $this->assertSame($replayed, $lower->transformContext([$replayed], null, 'test-run')[0]);
         $big = [...$empty, 'output' => str_repeat('z', 80)];
         $processed = $processor->process(new ToolResult('bash-cap', 'bash', [], structuredContent: $big), $call);
         $this->assertSame(str_repeat('z', 50), $processed->structuredContent['output']);
         $reference = $processed->structuredContent['output_path'];
         $this->assertSame($big['output'], file_get_contents($reference));
-        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $processed->structuredContent);
+        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', toolResponse: new ToolResult('bash-cap', 'bash', [], structuredContent: $processed->structuredContent));
         $this->assertSame($capped, $hook->transformContext([$capped], null, 'test-run')[0]);
         $recapped = $lower->transformContext([$capped], null, 'test-run')[0];
-        $this->assertSame($reference, $recapped->structuredContent['output_path']);
-        $this->assertSame('zzzzz', $recapped->structuredContent['output']);
+        $this->assertInstanceOf(ToolResult::class, $recapped->toolResponse);
+        $this->assertSame($reference, $recapped->toolResponse->structuredContent['output_path']);
+        $this->assertSame('zzzzz', $recapped->toolResponse->structuredContent['output']);
         foreach ([...array_map(static fn ($map) => ['bash', $map], [
             [...$empty, 'extra' => str_repeat('x', 60)],
             [...$empty, 'pid' => '123'],
@@ -586,8 +590,10 @@ final class OutputCapTest extends TestCase
         ]), ['other', $inline]] as [$name, $map]) {
             $invalidCall = new ToolCall('bash-cap', $name, [], 0, runId: 'test-run');
             $this->assertNull($processor->process(new ToolResult('bash-cap', $name, [], structuredContent: $map), $invalidCall)->structuredContent);
-            $invalid = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: $name, structuredContent: $map);
-            $this->assertNull($hook->transformContext([$invalid], null, 'test-run')[0]->structuredContent);
+            $invalid = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: $name, toolResponse: new ToolResult('bash-cap', $name, [], structuredContent: $map));
+            $response = $hook->transformContext([$invalid], null, 'test-run')[0]->toolResponse;
+            $this->assertInstanceOf(ToolResult::class, $response);
+            $this->assertNull($response->structuredContent);
         }
     }
 
@@ -620,14 +626,10 @@ final class OutputCapTest extends TestCase
         $this->assertSame($body, $processedDocs->content[0]['text'] ?? null);
         $this->assertArrayNotHasKey('output_cap', \is_array($processedDocs->details) ? $processedDocs->details : []);
 
-        $docsMessage = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $body]],
-            toolCallId: 'call-docs-1',
-            toolName: 'hatfield_docs',
-            details: ['arguments' => ['operation' => 'read', 'id' => 'settings']],
-        );
-        $this->assertSame($body, $hook->transformContext([$docsMessage], null, 'test-run')[0]->content[0]['text'] ?? null);
+        $docsMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-docs-1', toolName: 'hatfield_docs', metadata: ['arguments' => ['operation' => 'read', 'id' => 'settings']], toolResponse: new ToolResult('call-docs-1', 'hatfield_docs', [['type' => 'text', 'text' => $body]]));
+        $docsResponse = $hook->transformContext([$docsMessage], null, 'test-run')[0]->toolResponse;
+        $this->assertInstanceOf(ToolResult::class, $docsResponse);
+        $this->assertSame($body, $docsResponse->content[0]['text'] ?? null);
 
         $handoff = str_repeat('S', 20478);
         $subCall = new ToolCall(
@@ -645,14 +647,10 @@ final class OutputCapTest extends TestCase
             isError: false,
         );
         $this->assertSame($handoff, $processor->process($subResult, $subCall)->content[0]['text'] ?? null);
-        $subMessage = new AgentMessage(
-            role: 'tool',
-            content: [['type' => 'text', 'text' => $handoff]],
-            toolCallId: 'call-sub-1',
-            toolName: 'subagent',
-            details: ['arguments' => ['task' => 'scout']],
-        );
-        $this->assertSame($handoff, $hook->transformContext([$subMessage], null, 'test-run')[0]->content[0]['text'] ?? null);
+        $subMessage = new AgentMessage(role: 'tool', content: [], toolCallId: 'call-sub-1', toolName: 'subagent', metadata: ['arguments' => ['task' => 'scout']], toolResponse: new ToolResult('call-sub-1', 'subagent', [['type' => 'text', 'text' => $handoff]]));
+        $subResponse = $hook->transformContext([$subMessage], null, 'test-run')[0]->toolResponse;
+        $this->assertInstanceOf(ToolResult::class, $subResponse);
+        $this->assertSame($handoff, $subResponse->content[0]['text'] ?? null);
     }
 
     public function testHatfieldDocsReadOverDocCapIsCappedAtFiftyK(): void

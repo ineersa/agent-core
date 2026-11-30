@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
@@ -17,6 +18,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseNormalizer;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -36,7 +38,6 @@ use Ineersa\HatfieldExt\ObservationalMemory\Tool\OmToolRegistrationFactory;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\Component\Clock\MonotonicClock;
-use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
@@ -52,7 +53,7 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
         $toolSets = $container->get(ToolSetResolverInterface::class);
         $makeInvoker = static fn (ToolExecutorInterface $executor): ExtensionToolInvoker => new ExtensionToolInvoker(
             static fn () => $executor, $contexts, $projection, $container->get(EventStoreInterface::class),
-            $container->get(ToolExecutionResultStore::class), $payloads, $container->get(DenormalizerInterface::class), $run, $toolSets,
+            $container->get(ToolExecutionResultStore::class), $payloads, $container->get(ToolResponseNormalizer::class), $container->get(ToolResponseRegistry::class), $run, $toolSets,
         );
         $invoker = $makeInvoker($container->get(ToolExecutorInterface::class));
         $api = $container->get(ExtensionApiInterface::class);
@@ -96,12 +97,11 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
         $path = $this->isolatedCwd().'/large.txt';
         file_put_contents($path, str_repeat('x', 1_200_000)."\n");
         $direct = $invoker->invoke(new ToolInvocationRequestDTO($run, 'direct', 'read', ['path' => $path], true));
-        $this->assertFalse($direct->isError, $direct->text);
+        $this->assertFalse($direct->isError, $direct->content[0]['text']);
         $this->assertCount(1, $direct->outputs, 'Native capture and processor must not retain duplicate copies.');
-        $this->assertStringContainsString($direct->outputs[0]->path, $direct->text);
         $standaloneCodeMode = $invoker->invoke(new ToolInvocationRequestDTO($run, 'outer', 'code_mode', ['script' => 'return 42;'], true));
         $this->assertTrue($standaloneCodeMode->isError);
-        $this->assertStringContainsString('Code-mode session broker unavailable.', $standaloneCodeMode->text);
+        $this->assertStringContainsString('Code-mode session broker unavailable.', $standaloneCodeMode->content[0]['text']);
 
         $container->get(OutputCap::class)->cleanupRun($run, 'test-retained-output');
         $reference = $direct->outputs[0];
@@ -116,12 +116,12 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
                 throw new \RuntimeException('processor failed after cancellation');
             }
         };
-        $executor = new ToolExecutor(new ToolExecutionResultStore(), $container->get(ToolboxInterface::class), $contexts, $toolSets, clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor]);
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $container->get(ToolboxInterface::class), $contexts, $toolSets, clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor], toolResponses: new ToolResponseRegistry([]));
         $cancelled = $makeInvoker($executor)->invoke(new ToolInvocationRequestDTO($run, 'cancelled', 'native_probe', ['cancel' => true]));
         $this->assertTrue($handler->observedCancellation);
         $this->assertSame(RunStatus::Completed, $projection->findOperationalStatus($run)?->status);
         $this->assertTrue($cancelled->isError, 'Keep the processor failure rather than replacing it with success.');
-        $this->assertStringContainsString('result could not be processed', $cancelled->text);
+        $this->assertStringContainsString('result could not be processed', $cancelled->content[0]['text']);
         $this->assertTrue($cancelled->cancelled, 'Owner continuation cannot clear the invocation cancellation latch.');
     }
 
@@ -154,7 +154,7 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
             static fn () => $container->get(ToolExecutorInterface::class),
             $container->get(StackToolExecutionContextAccessor::class), $projection, $container->get(EventStoreInterface::class),
             $container->get(ToolExecutionResultStore::class), $container->get(ToolPayloadStoreInterface::class),
-            $container->get(DenormalizerInterface::class), $run, $container->get(ToolSetResolverInterface::class),
+            $container->get(ToolResponseNormalizer::class), $container->get(ToolResponseRegistry::class), $run, $container->get(ToolSetResolverInterface::class),
         );
         $response = $invoker->invoke(new ToolInvocationRequestDTO($run, 'recall-cancel', 'recall', ['id' => str_repeat('a', 12)]));
 

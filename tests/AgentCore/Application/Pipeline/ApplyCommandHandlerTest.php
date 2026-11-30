@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -40,6 +41,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
@@ -64,7 +66,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -117,7 +119,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -162,7 +164,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -207,7 +209,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -265,7 +267,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -301,7 +303,7 @@ final class ApplyCommandHandlerTest extends TestCase
     #[DataProvider('humanResponseRedriveCases')]
     public function testHumanResponseRedriveDistinguishesMissingAnswerFromInvalidMatches(int $matches, ?string $reason): void
     {
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $calls = [];
         for ($i = 0; $i < 2; ++$i) {
             $callId = 'call-'.$i;
@@ -361,12 +363,12 @@ final class ApplyCommandHandlerTest extends TestCase
         $store->expects($this->once())->method('load')->with('run-redrive', 1, 'step-redrive')->willThrowException($failure);
         $this->expectExceptionObject($failure);
 
-        $this->handleStoredHumanResponseRedrive(new ToolBatchCollector($store));
+        $this->handleStoredHumanResponseRedrive(new ToolBatchCollector($store, new ToolResponseRegistry([])));
     }
 
     public function testCompletedHumanResponseRedriveAcknowledgesWithoutRedispatch(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $answer = new ToolCallHumanInputAnswerDTO('q-redrive', 'yes', [
             'run_id' => 'run-redrive', 'turn_no' => 1, 'step_id' => 'step-redrive', 'tool_call_id' => 'call-0',
         ], ['question_id' => 'q-redrive']);
@@ -374,7 +376,9 @@ final class ApplyCommandHandlerTest extends TestCase
             new ExecuteToolCall('run-redrive', 1, 'step-redrive', 1, 'exec-0', 'call-0', 'read', [], 0, humanInputAnswer: $answer),
         ]);
         TestToolBatchCoordination::collect($collector, $store, new ToolCallResult(
-            'run-redrive', 1, 'step-redrive', 1, 'exec-0', 'call-0', 0, ['ok' => true], false, null,
+            'run-redrive', 1, 'step-redrive', 1, 'exec-0', 'call-0', 0,
+            new ToolResult('call-0', 'read', [], structuredContent: ['ok' => true]),
+            toolName: 'read',
         ));
 
         $prepared = $collector->prepareHumanInputRedrive('run-redrive', 1, 'step-redrive', 'q-redrive', 'yes');
@@ -398,7 +402,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -452,7 +456,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -501,7 +505,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -554,7 +558,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -649,7 +653,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -723,7 +727,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -784,7 +788,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -829,7 +833,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -878,7 +882,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -965,7 +969,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1027,7 +1031,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1079,7 +1083,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1127,7 +1131,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1196,7 +1200,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1254,7 +1258,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1308,7 +1312,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1368,7 +1372,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1419,7 +1423,7 @@ final class ApplyCommandHandlerTest extends TestCase
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
             messageNormalizer: new AgentMessageNormalizer(),
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             logger: new NullLogger(),
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
             maxPendingCommands: 10,
@@ -1463,7 +1467,7 @@ final class ApplyCommandHandlerTest extends TestCase
         $codec = new ToolExecutionEndPayloadCodec($serializer);
         $reducer = new RunStateReducer($serializer, $codec, new AgentMessageNormalizer(), new ReplayAssistantMessageFactory());
         $commandStore = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         $handler = new ApplyCommandHandler(
             commandStore: $commandStore,
             eventFactory: new EventFactory(),
@@ -1484,7 +1488,8 @@ final class ApplyCommandHandlerTest extends TestCase
         }
         $completed = new ToolCallResult(
             $runId, 1, $stepId, 1, 'read-invocation', 'completed', 0,
-            ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'Read result']]], false, null,
+            new ToolResult('completed', 'read', [['type' => 'text', 'text' => 'Read result']]), false, null,
+            toolName: 'read',
         );
         $history = [
             new RunEvent($runId, 1, 0, RunEventTypeEnum::RunStarted->value, [
@@ -1584,7 +1589,7 @@ final class ApplyCommandHandlerTest extends TestCase
     public function testCancelDeferredToolCallHumanWaitTerminalizesWithSyntheticResults(): void
     {
         $commandStore = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $batchStore, 'run-deferred-cancel', 1, 'step-d', [
             new ExecuteToolCall(
                 'run-deferred-cancel',
@@ -1667,7 +1672,7 @@ final class ApplyCommandHandlerTest extends TestCase
         );
         $this->assertSame('tool', $result->nextState?->messages[1]->role);
         $this->assertSame('call-d', $result->nextState?->messages[1]->toolCallId);
-        $this->assertTrue($result->nextState?->messages[1]->isError);
+        $this->assertTrue($result->nextState?->messages[1]->toolResponse->isError);
         $synthetic = (new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()))
             ->fromEventPayload($result->events[1]->payload);
         $text = 'Tool execution cancelled by user.';
@@ -1679,7 +1684,7 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertSame('call-d', $synthetic->toolCallId);
         $this->assertSame(0, $synthetic->orderIndex);
         $this->assertTrue($synthetic->isError);
-        $this->assertSame(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => $text]]], $synthetic->result);
+        $this->assertEquals(new ToolResult('call-d', 'bash', [['type' => 'text', 'text' => $text]], isError: true), $synthetic->result);
         $this->assertSame(['type' => 'cancelled', 'message' => $text], $synthetic->error);
         $finalizations = array_values(array_filter($result->postCommitActions, static fn (object $action): bool => $action instanceof FinalizeToolBatchDTO));
         $this->assertCount(1, $finalizations);
@@ -1692,7 +1697,7 @@ final class ApplyCommandHandlerTest extends TestCase
     public function testCancelMultiDeferredToolCallHumanWaitsSynthesizesAll(): void
     {
         $commandStore = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $batchStore, 'run-multi-d', 1, 'step-m', [
             new ExecuteToolCall('run-multi-d', 1, 'step-m', 1, 'idemp-a', 'call-a', 'bash', ['command' => 'a'], 0),
             new ExecuteToolCall('run-multi-d', 1, 'step-m', 1, 'idemp-b', 'call-b', 'bash', ['command' => 'b'], 1),
@@ -1728,7 +1733,7 @@ final class ApplyCommandHandlerTest extends TestCase
             turnNo: 1,
             lastSeq: 12,
             pendingToolCalls: ['call-b' => false, 'call-done' => true, 'call-a' => false],
-            messages: [$assistant, new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'completed']], toolCallId: 'call-done')],
+            messages: [$assistant, new AgentMessage(role: 'tool', content: [], toolCallId: 'call-done', toolResponse: new ToolResult('call-done', '', [['type' => 'text', 'text' => 'completed']]))],
             activeStepId: 'step-m',
             pendingHumanInputRequests: [
                 PendingHumanInputRequestDTO::toolCallFromPayload(
@@ -1769,7 +1774,7 @@ final class ApplyCommandHandlerTest extends TestCase
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $commandStore = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $batchStore, 'run-partial-d', 1, 'step-p', [
             new ExecuteToolCall('run-partial-d', 1, 'step-p', 1, 'idemp-a', 'call-a', 'bash', ['command' => 'a'], 0),
             new ExecuteToolCall('run-partial-d', 1, 'step-p', 1, 'idemp-b', 'call-b', 'ask_human', ['prompt' => 'B?'], 1),
@@ -1783,25 +1788,22 @@ final class ApplyCommandHandlerTest extends TestCase
             idempotencyKey: 'result-a',
             toolCallId: 'call-a',
             orderIndex: 0,
-            result: [
-                'tool_name' => 'bash',
-                'content' => [['type' => 'text', 'text' => 'A succeeded']],
-                'details' => [
-                    'model_notifications' => [[
-                        'id' => 'n-a',
-                        'source' => 'output_cap',
-                        'kind' => 'output_capped',
-                        'severity' => 'warning',
-                        'delivery' => 'tool_result_replace',
-                        'text' => 'A capped for model',
-                        'tool_call_id' => 'call-a',
-                        'tool_name' => 'bash',
-                        'order_index' => 0,
-                    ]],
-                ],
-            ],
+            result: new ToolResult('call-a', 'bash', [['type' => 'text', 'text' => 'A succeeded']], details: [
+                'model_notifications' => [[
+                    'id' => 'n-a',
+                    'source' => 'output_cap',
+                    'kind' => 'output_capped',
+                    'severity' => 'warning',
+                    'delivery' => 'tool_result_replace',
+                    'text' => 'A capped for model',
+                    'tool_call_id' => 'call-a',
+                    'tool_name' => 'bash',
+                    'order_index' => 0,
+                ]],
+            ]),
             isError: false,
             error: null,
+            toolName: 'bash',
         );
         $accepted = TestToolBatchCoordination::collect($collector, $batchStore, $completedA);
         $this->assertTrue($accepted->accepted);
@@ -1869,16 +1871,17 @@ final class ApplyCommandHandlerTest extends TestCase
         ));
         $this->assertCount(2, $toolMessages);
         $this->assertSame('call-a', $toolMessages[0]->toolCallId);
-        $this->assertFalse($toolMessages[0]->isError);
-        $this->assertSame('A capped for model', $toolMessages[0]->content[0]['text'] ?? null);
-        $this->assertSame($completedA->result, $toolMessages[0]->details);
-        $this->assertIsArray($toolMessages[0]->details['details']['model_notifications'] ?? null);
+        $this->assertInstanceOf(ToolResult::class, $toolMessages[0]->toolResponse);
+        $this->assertFalse($toolMessages[0]->toolResponse->isError);
+        $this->assertEquals($completedA->result, $toolMessages[0]->toolResponse);
+        $this->assertIsArray($toolMessages[0]->toolResponse->details['model_notifications'] ?? null);
         $this->assertSame(
             'A capped for model',
-            $toolMessages[0]->details['details']['model_notifications'][0]['text'] ?? null,
+            $toolMessages[0]->toolResponse->details['model_notifications'][0]['text'] ?? null,
         );
         $this->assertSame('call-b', $toolMessages[1]->toolCallId);
-        $this->assertTrue($toolMessages[1]->isError);
+        $this->assertInstanceOf(ToolResult::class, $toolMessages[1]->toolResponse);
+        $this->assertTrue($toolMessages[1]->toolResponse->isError);
 
         $eventTypes = array_map(static fn ($event): string => $event->type, $result->events);
         $this->assertSame(
@@ -1954,14 +1957,10 @@ final class ApplyCommandHandlerTest extends TestCase
         ));
         $this->assertCount(2, $replayTools);
         $this->assertSame($toolMessages[0]->toolCallId, $replayTools[0]->toolCallId);
-        $this->assertSame($toolMessages[0]->isError, $replayTools[0]->isError);
-        $this->assertSame($toolMessages[0]->content, $replayTools[0]->content);
-        $this->assertSame($toolMessages[0]->details, $replayTools[0]->details);
+        $this->assertEquals($toolMessages[0]->toolResponse, $replayTools[0]->toolResponse);
         $this->assertSame($toolMessages[0]->toolName, $replayTools[0]->toolName);
         $this->assertSame($toolMessages[1]->toolCallId, $replayTools[1]->toolCallId);
-        $this->assertSame($toolMessages[1]->isError, $replayTools[1]->isError);
-        $this->assertSame($toolMessages[1]->content, $replayTools[1]->content);
-        $this->assertSame($toolMessages[1]->details, $replayTools[1]->details);
+        $this->assertEquals($toolMessages[1]->toolResponse, $replayTools[1]->toolResponse);
         $this->assertSame($toolMessages[1]->toolName, $replayTools[1]->toolName);
         $this->assertSame($result->nextState->status, $replayed->status);
         $this->assertSame($result->nextState->pendingToolCalls, $replayed->pendingToolCalls);
@@ -1973,7 +1972,7 @@ final class ApplyCommandHandlerTest extends TestCase
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $commandStore = new InMemoryCommandStore();
-        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $batchStore, 'run-missing-store', 1, 'step-m', [
             new ExecuteToolCall('run-missing-store', 1, 'step-m', 1, 'idemp-a', 'call-a', 'bash', ['command' => 'a'], 0, mode: 'parallel'),
             new ExecuteToolCall('run-missing-store', 1, 'step-m', 1, 'idemp-b', 'call-b', 'ask_human', ['prompt' => 'B?'], 1, mode: 'parallel'),

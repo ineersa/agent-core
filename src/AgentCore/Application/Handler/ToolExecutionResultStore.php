@@ -4,27 +4,28 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Handler;
 
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 
 final class ToolExecutionResultStore
 {
-    /** @var array<string, ToolResult> */
+    /** @var array<string, ToolResult|\JsonSerializable|DeferredToolCompletionOutcome> */
     private array $resultsByRunToolCall = [];
 
-    /** @var array<string, ToolResult> */
+    /** @var array<string, ToolResult|\JsonSerializable|DeferredToolCompletionOutcome> */
     private array $resultsByToolIdempotency = [];
 
-    public function findByRunToolCall(string $runId, string $toolCallId): ?ToolResult
+    public function findByRunToolCall(string $runId, string $toolCallId): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome|null
     {
         return $this->resultsByRunToolCall[$this->runToolCallKey($runId, $toolCallId)] ?? null;
     }
 
-    public function findByToolAndIdempotencyKey(string $toolName, string $toolIdempotencyKey): ?ToolResult
+    public function findByToolAndIdempotencyKey(string $toolName, string $toolIdempotencyKey): ToolResult|\JsonSerializable|DeferredToolCompletionOutcome|null
     {
         return $this->resultsByToolIdempotency[$this->toolIdempotencyKey($toolName, $toolIdempotencyKey)] ?? null;
     }
 
-    public function remember(string $runId, string $toolCallId, string $toolName, ?string $toolIdempotencyKey, ToolResult $result): void
+    public function remember(string $runId, string $toolCallId, string $toolName, ?string $toolIdempotencyKey, ToolResult|\JsonSerializable|DeferredToolCompletionOutcome $result): void
     {
         $this->resultsByRunToolCall[$this->runToolCallKey($runId, $toolCallId)] = $result;
 

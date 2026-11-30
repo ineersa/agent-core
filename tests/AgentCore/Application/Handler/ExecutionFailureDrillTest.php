@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\ExecuteToolCallWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -95,11 +96,12 @@ final class ExecutionFailureDrillTest extends TestCase
             deferredToolCompletionRepository: new InMemoryDeferredToolCompletionRepository(),
             resultStore: new ToolExecutionResultStore(),
             statusReader: new NullRunOperationalStatusReader(), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $this->createStub(ToolLaunchInputStoreInterface::class),
+            responses: new ToolResponseRegistry([]),
         );
 
         $result = $worker($message);
         $this->assertInstanceOf(ToolCallResult::class, $result);
-        $this->assertSame('web_search', $result->result['tool_name']);
+        $this->assertSame('web_search', $result->toolName);
         $this->assertFalse($result->isError);
     }
 }

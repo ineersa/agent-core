@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
@@ -102,7 +103,7 @@ final class SessionHistoryProviderTest extends IsolatedKernelTestCase
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
         $calls = array_values(array_filter($expected, static fn (array $item): bool => 'function_call' === $item['type']));
         foreach ($calls as $index => $call) {
-            PreparedEventStoreSeeder::append($store, RunEvent::forAppend($runId, 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult(runId: $runId, turnNo: 1, stepId: 'read', attempt: 1, idempotencyKey: $call['call_id'], toolCallId: $call['call_id'].'|'.$call['id'], orderIndex: $index, result: ['tool_name' => 'read_file', 'content' => [['type' => 'text', 'text' => 'contents']]]))));
+            PreparedEventStoreSeeder::append($store, RunEvent::forAppend($runId, 1, 'tool_execution_end', $codec->toEventPayload(new ToolCallResult(runId: $runId, turnNo: 1, stepId: 'read', attempt: 1, idempotencyKey: $call['call_id'], toolCallId: $call['call_id'].'|'.$call['id'], orderIndex: $index, result: new ToolResult($call['call_id'].'|'.$call['id'], 'read_file', [['type' => 'text', 'text' => 'contents']]), toolName: 'read_file'))));
         }
         if ([] !== $calls) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($runId, 1, 'tool_batch_committed', ['count' => \count($calls)]));
@@ -158,6 +159,6 @@ final class SessionHistoryProviderTest extends IsolatedKernelTestCase
         $storage->method('update')->willReturnCallback(static fn (callable $update) => $update($record));
         $provider = Factory::createProvider(ChatGPTAuthFixture::service($storage, $http), $http, new ProjectedSymfonyModelCatalog(['gpt-5.5' => new AiModelDefinition('gpt-5.5')], ResponsesModel::class, 'openai-codex'), name: 'openai-codex');
 
-        return new LlmPlatformAdapter(new NullRunOperationalStatusReader(), toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()), platform: new Platform([$provider]), transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class), logger: new NullLogger(), denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(), modelResolver: $resolver, providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(), clock: new NativeClock());
+        return new LlmPlatformAdapter(new NullRunOperationalStatusReader(), toolDescriptionProcessor: new DynamicToolDescriptionProcessor(toolbox: $this->createStub(ToolboxInterface::class), toolSetResolver: PlatformCollaborators::toolSetResolver()), platform: new Platform([$provider]), transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer())), streamObserver: $this->createStub(LlmStreamObserverInterface::class), costCalculator: $this->createStub(CostCalculatorInterface::class), logger: new NullLogger(), denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(), modelResolver: $resolver, providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(), clock: new NativeClock());
     }
 }

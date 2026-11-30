@@ -60,7 +60,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $small = new ToolResult('call-1', 'fixture', [], structuredContent: []);
         $this->assertSame($small, $processor->process($small, $call));
 
-        $map = ['value' => str_repeat('A', 300)];
+        $map = ['value' => str_repeat('A', 300), 'serialized_tool_response' => true, 'content' => [], 'isError' => false];
         $processed = $processor->process(new ToolResult('call-1', 'fixture', [], structuredContent: $map), $call);
         $this->assertNull($processed->structuredContent);
         $this->assertSame('fixture completed', $processed->content[0]['text']);

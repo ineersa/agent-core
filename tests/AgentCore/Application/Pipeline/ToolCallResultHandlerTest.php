@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
@@ -28,6 +29,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\AdvanceRunMessageBuilder;
@@ -62,7 +64,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testStandaloneShellCompletionPreservesAttachedShellAndWakesMailbox(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -100,12 +102,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('shell-result-a')
             ->withToolCallId('shell-call-a')
             ->withOrderIndex(0)
-            ->withResult([
-                'tool_name' => 'bash',
-                'content' => [['type' => 'text', 'text' => 'A done']],
-                'arguments' => ['command' => 'echo A'],
-                'standalone' => true,
-            ])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'A done']]), arguments: ['command' => 'echo A'], standalone: true)
             ->build();
 
         $completedStandalone = $handler->handle($standalone, $state);
@@ -150,12 +147,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('shell-result-b')
             ->withToolCallId('shell-call-b')
             ->withOrderIndex(1)
-            ->withResult([
-                'tool_name' => 'bash',
-                'content' => [['type' => 'text', 'text' => 'B done']],
-                'arguments' => ['command' => 'echo B'],
-                'standalone' => false,
-            ])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'B done']]), arguments: ['command' => 'echo B'], standalone: false)
             ->build();
         $completedAttached = $handler->handle($attached, $completedStandalone->nextState);
 
@@ -164,12 +156,12 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame([RunEventTypeEnum::ToolExecutionEnd->value], array_map(static fn ($event): string => $event->type, $completedAttached->events));
         $typedAttachedResult = (new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()))
             ->fromEventPayload($completedAttached->events[0]->payload);
-        $this->assertSame($attached->result, $typedAttachedResult->result);
+        $this->assertEquals($attached->result, $typedAttachedResult->result);
     }
 
     public function testHandleAcceptedPendingResultReturnsPostCommitEffectsForNextToolCall(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
 
         TestToolBatchRegistration::register($collector, $store,
             runId: 'run-tool-handler-1',
@@ -230,10 +222,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-a')
             ->withToolCallId('tool-a')
             ->withOrderIndex(0)
-            ->withResult([
-                'tool_name' => 'alpha',
-                'content' => [['type' => 'text', 'text' => 'A']],
-            ])
+            ->withResult(new ToolResult('', 'alpha', [['type' => 'text', 'text' => 'A']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -258,7 +247,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame('turn-1-step', $typedResult->stepId());
         $this->assertSame('tool-result-a', $typedResult->idempotencyKey());
         $this->assertSame('tool-a', $typedResult->toolCallId);
-        $this->assertSame($message->result, $typedResult->result);
+        $this->assertEquals($message->result, $typedResult->result);
         $this->assertFalse($typedResult->isError);
 
         $this->assertSame([], $result->effects);
@@ -272,7 +261,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testUntrackedCurrentTokenRedeliveryIsIdempotentNoOp(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -289,7 +278,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('untracked-result')
             ->withToolCallId('unknown-call')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'ignored']]])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'ignored']]))
             ->build();
 
         foreach ([$handler->handle($message, $state), $handler->handle($message, $state)] as $result) {
@@ -304,7 +293,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testCancellingWithPendingToolCallsSynthesizesToolMessages(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -337,7 +326,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-arriving')
             ->withToolCallId('tc-cat')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'results']]])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'results']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -356,7 +345,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame('assistant', $result->nextState->messages[0]->role);
         $this->assertSame('tool', $result->nextState->messages[1]->role);
         $this->assertSame('tc-cat', $result->nextState->messages[1]->toolCallId);
-        $this->assertFalse($result->nextState->messages[1]->isError);
+        $this->assertFalse($result->nextState->messages[1]->toolResponse->isError);
         $this->assertSame('bash', $result->nextState->messages[1]->toolName);
 
         $this->assertSame(
@@ -372,7 +361,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testCancellingWithEmptyPendingCallsDoesNotSynthesize(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -400,7 +389,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-arriving')
             ->withToolCallId('tc-old')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'done']]])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'done']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -420,7 +409,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testCancellingWithMultiplePendingToolCallsSynthesizesAll(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -445,7 +434,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-read-2' => false, 'tc-done' => true, 'tc-read-1' => false])
             ->withActiveStepId('turn-step-1')
-            ->withMessages([$assistantMsg, new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'completed']], toolCallId: 'tc-done')])
+            ->withMessages([$assistantMsg, new AgentMessage(role: 'tool', content: [], toolCallId: 'tc-done', toolResponse: new ToolResult('tc-done', '', [['type' => 'text', 'text' => 'completed']]))])
             ->build();
 
         $message = ToolCallResultBuilder::success('run-cancel-multi')
@@ -454,7 +443,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-arriving')
             ->withToolCallId('tc-read-1')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'a content']]])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'a content']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -475,7 +464,7 @@ final class ToolCallResultHandlerTest extends TestCase
 
     public function testCancellingWithPartialCompleteClosesAll(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store,
             runId: 'run-cancel-partial',
             turnNo: 1,
@@ -544,7 +533,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-done')
             ->withToolCallId('tc-done')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'done']]])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'done']]))
             ->build();
 
         $partial = $handler->handle($doneResult, $runningState);
@@ -566,7 +555,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-done-redeliver')
             ->withToolCallId('tc-done')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'done']]])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'done']]))
             ->build();
 
         $result = $handler->handle($staleA, $cancellingState);
@@ -621,7 +610,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $store->expects($this->once())->method('loadResults')->with('cancel-batch', 1, 'tools')->willReturn($results);
         $store->expects($this->once())->method('load')->with('cancel-batch', 1, 'tools')->willReturn($batch);
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector($store),
+            toolBatchCollector: new ToolBatchCollector($store, new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -641,7 +630,7 @@ final class ToolCallResultHandlerTest extends TestCase
 
     public function testCancellingPreserveIncomingProjectsDeferredSiblingMessageOnly(): void
     {
-        $collector = new ToolBatchCollector($store = new TestToolBatchStore());
+        $collector = new ToolBatchCollector($store = new TestToolBatchStore(), new ToolResponseRegistry([]));
         TestToolBatchRegistration::register($collector, $store,
             runId: 'run-cancel-preserve',
             turnNo: 1,
@@ -708,7 +697,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-done')
             ->withToolCallId('tc-done')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'done']]])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'done']]))
             ->build();
 
         $partial = $handler->handle($doneResult, $runningState);
@@ -729,10 +718,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-pending-cancel')
             ->withToolCallId('tc-pending')
             ->withOrderIndex(1)
-            ->withResult([
-                'tool_name' => 'bash',
-                'content' => [['type' => 'text', 'text' => 'Tool execution cancelled by user.']],
-            ])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'Tool execution cancelled by user.']]))
             ->withError(['type' => 'cancelled', 'message' => 'Tool execution cancelled by user.'])
             ->build();
 
@@ -773,7 +759,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testCancellingSyntheticMessagesPassValidator(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -806,7 +792,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('tool-result-arriving')
             ->withToolCallId('tc-cat')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'results']]])
+            ->withResult(new ToolResult('', 'bash', [['type' => 'text', 'text' => 'results']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -837,7 +823,7 @@ final class ToolCallResultHandlerTest extends TestCase
         ]);
 
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -871,10 +857,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withToolCallId('tc-sub')
             ->withOrderIndex(0)
             ->withIsError(true)
-            ->withResult([
-                'tool_name' => 'subagent',
-                'content' => [['type' => 'text', 'text' => $richMessage]],
-            ])
+            ->withResult(new ToolResult('', 'subagent', [['type' => 'text', 'text' => $richMessage]]))
             ->withError(['type' => 'cancelled', 'message' => $richMessage])
             ->build();
 
@@ -886,13 +869,13 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame($richMessage, $typed->error['message']);
         $this->assertSame('cancelled', $typed->error['type']);
         $this->assertSame('tool', $result->nextState->messages[1]->role);
-        $this->assertStringContainsString('Artifact: agent_41d4ca5566368a6b', $result->nextState->messages[1]->content[0]['text'] ?? '');
+        $this->assertStringContainsString('Artifact: agent_41d4ca5566368a6b', $result->nextState->messages[1]->toolResponse->content[0]['text'] ?? '');
     }
 
     public function testFinalizedRedeliveryAfterCanonicalCommitIsIdempotentNoOp(): void
     {
         $store = $this->createSessionToolBatchStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         TestToolBatchRegistration::register($collector, $store, 'run-redeliver-post', 1, 'step-1', [
             new ExecuteToolCall(
@@ -922,10 +905,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('result-call-1')
             ->withToolCallId('call-1')
             ->withOrderIndex(0)
-            ->withResult([
-                'tool_name' => 'read',
-                'content' => [['type' => 'text', 'text' => 'committed-body']],
-            ])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'committed-body']]))
             ->build();
 
         $pendingState = RunStateBuilder::running('run-redeliver-post')
@@ -955,7 +935,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testFinalizedRedeliveryBeforeCanonicalCommitRecoversOnce(): void
     {
         $store = $this->createSessionToolBatchStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
 
         TestToolBatchRegistration::register($collector, $store, 'run-redeliver-pre', 1, 'step-1', [
             new ExecuteToolCall(
@@ -985,10 +965,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('result-call-pre')
             ->withToolCallId('call-pre')
             ->withOrderIndex(0)
-            ->withResult([
-                'tool_name' => 'read',
-                'content' => [['type' => 'text', 'text' => 'recover-body']],
-            ])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'recover-body']]))
             ->build();
 
         $pendingState = RunStateBuilder::running('run-redeliver-pre')
@@ -1022,7 +999,7 @@ final class ToolCallResultHandlerTest extends TestCase
     public function testCancellingSyntheticUnresolvedToolExecutionEndHasResultAndCancellationMetadata(): void
     {
         $handler = new ToolCallResultHandler(
-            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()),
+            toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore(), new ToolResponseRegistry([])),
             eventFactory: new EventFactory(),
             toolCallExtractor: new ToolCallExtractor(),
             messageNormalizer: new AgentMessageNormalizer(),
@@ -1056,7 +1033,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ->withIdempotencyKey('stale')
             ->withToolCallId('tc-other')
             ->withOrderIndex(0)
-            ->withResult(['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'ignored']]])
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'ignored']]))
             ->build();
 
         $result = $handler->handle($message, $state);
@@ -1081,15 +1058,15 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame('tc-only', $typed->toolCallId);
         $this->assertSame(0, $typed->orderIndex);
         $this->assertTrue($typed->isError);
-        $this->assertSame(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => $text]]], $typed->result);
+        $this->assertEquals(new ToolResult('tc-only', 'bash', [['type' => 'text', 'text' => $text]], isError: true), $typed->result);
         $this->assertSame(['type' => 'cancelled', 'message' => $text], $typed->error);
-        $this->assertSame('Tool execution cancelled by user.', $result->nextState->messages[1]->content[0]['text'] ?? null);
+        $this->assertSame('Tool execution cancelled by user.', $result->nextState->messages[1]->toolResponse->content[0]['text'] ?? null);
     }
 
     public function testMixedForkCancellationPreservesCompletedSiblingResult(): void
     {
         $store = $this->createSessionToolBatchStore();
-        $collector = new ToolBatchCollector($store);
+        $collector = new ToolBatchCollector($store, new ToolResponseRegistry([]));
         $runId = 'run-cancel-fork-retention';
         $fork = new ExecuteToolCall(
             runId: $runId, turnNo: 1, stepId: 'tools', attempt: 1,
@@ -1110,7 +1087,7 @@ final class ToolCallResultHandlerTest extends TestCase
         ]);
         $read = ToolCallResultBuilder::success($runId)->withTurnNo(1)->withStepId('tools')
             ->withToolCallId('read-call')->withOrderIndex(0)
-            ->withResult(['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'saved read result']]])->build();
+            ->withResult(new ToolResult('', 'read', [['type' => 'text', 'text' => 'saved read result']]))->build();
         $this->assertFalse(TestToolBatchCoordination::collect($collector, $store, $read)->complete);
         $handler = new ToolCallResultHandler(
             toolBatchCollector: $collector, eventFactory: new EventFactory(),
@@ -1126,7 +1103,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $result = $handler->handle($read, $state);
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
-        $this->assertSame('saved read result', $result->nextState->messages[1]->content[0]['text']);
+        $this->assertSame('saved read result', $result->nextState->messages[1]->toolResponse->content[0]['text']);
         $this->assertNotNull($fork->launchContext);
         $this->assertSame('fork-call', $fork->launchContext->toolCallId);
     }

@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Listener;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
@@ -699,14 +703,19 @@ final class ExportCommandHandlerTest extends TestCase
                 'step_id' => 's1',
                 'payload' => ['messages' => [[
                     'role' => 'tool',
-                    'content' => [
-                        ['type' => 'text', 'text' => 'Image loaded'],
-                        [
-                            'type' => 'image_ref',
-                            'path' => '/tmp/image.png',
-                            'media_type' => 'image/png',
-                            'width' => 640,
-                            'height' => 480,
+                    'content' => [],
+                    '_response_type' => 'native',
+                    'tool_response' => [
+                        'toolCallId' => 'tc-image', 'toolName' => 'view_image', 'details' => null, 'isError' => false,
+                        'content' => [
+                            ['type' => 'text', 'text' => 'Image loaded'],
+                            [
+                                'type' => 'image_ref',
+                                'path' => '/tmp/image.png',
+                                'media_type' => 'image/png',
+                                'width' => 640,
+                                'height' => 480,
+                            ],
                         ],
                     ],
                     'tool_call_id' => 'tc-image',
@@ -1500,24 +1509,11 @@ You are a helpful assistant.
     /** @return array<string, mixed> */
     private function toolEndPayload(string $toolCallId, string $toolName, string $text, int $orderIndex = 0, bool $isError = false): array
     {
-        return [
-            'tool_result' => [
-                'run_id' => 'test-session',
-                'turn_no' => 1,
-                'step_id' => 'tool-end-'.$toolCallId,
-                'attempt' => 1,
-                'idempotency_key' => 'result-'.$toolCallId,
-                'tool_call_id' => $toolCallId,
-                'order_index' => $orderIndex,
-                'result' => [
-                    'tool_name' => $toolName,
-                    'content' => [['type' => 'text', 'text' => $text]],
-                ],
-                'is_error' => $isError,
-                'error' => null,
-                'pending_human_input' => null,
-            ],
-        ];
+        return (new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()))->toEventPayload(new ToolCallResult(
+            'test-session', 1, 'tool-end-'.$toolCallId, 1, 'result-'.$toolCallId, $toolCallId, $orderIndex,
+            new ToolResult($toolCallId, $toolName, [['type' => 'text', 'text' => $text]], isError: $isError),
+            isError: $isError, toolName: $toolName,
+        ));
     }
 
     private function createHandler(string $sessionId, ?ToolboxInterface $toolbox = null): ExportCommandHandler

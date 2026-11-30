@@ -7,7 +7,12 @@ namespace Ineersa\AgentCore\Tests\Domain\Message;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\NativeClock;
 
 /**
  * Thesis: first typed delivery=tool_result_replace replaces model-facing tool
@@ -17,21 +22,6 @@ final class AgentMessageNormalizerModelNotificationTest extends TestCase
 {
     public function testFirstValidReplacementTextWins(): void
     {
-        $result = new ToolCallResult(
-            runId: 'run-1',
-            turnNo: 1,
-            stepId: 'step-1',
-            attempt: 1,
-            idempotencyKey: 'ik',
-            toolCallId: 'c1',
-            orderIndex: 0,
-            result: [
-                'content' => [['type' => 'text', 'text' => 'normal tool content']],
-            ],
-            isError: false,
-            error: null,
-        );
-
         $notifications = [
             new ModelNotificationDTO(
                 id: 'first',
@@ -53,8 +43,26 @@ final class AgentMessageNormalizerModelNotificationTest extends TestCase
             ),
         ];
 
-        $message = (new AgentMessageNormalizer())->toolMessage($result, $notifications);
-        $this->assertSame('replacement wins', $message->content[0]['text'] ?? null);
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $result = new ToolCallResult(
+            runId: 'run-1',
+            turnNo: 1,
+            stepId: 'step-1',
+            attempt: 1,
+            idempotencyKey: 'ik',
+            toolCallId: 'c1',
+            orderIndex: 0,
+            result: new ToolResult('c1', 'fixture', [['type' => 'text', 'text' => 'normal tool content']], ['model_notifications' => $serializer->normalize($notifications)]),
+            isError: false,
+            error: null,
+            toolName: 'fixture',
+        );
+
+        $message = (new AgentMessageNormalizer())->toolMessage($result);
+        $converter = new AgentMessageConverter(new ConversationHistoryConversion(), new NativeClock(), $serializer);
+        $wire = json_decode($converter->toMessageBag([$message])->getMessages()[0]->asText(), true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertSame([['type' => 'text', 'text' => 'replacement wins']], $wire['content']);
+        $this->assertEquals($result->result, $message->toolResponse);
     }
 
     public function testNoNotificationsUsesNormalContent(): void
@@ -67,14 +75,12 @@ final class AgentMessageNormalizerModelNotificationTest extends TestCase
             idempotencyKey: 'ik',
             toolCallId: 'c1',
             orderIndex: 0,
-            result: [
-                'content' => [['type' => 'text', 'text' => 'normal tool content']],
-            ],
+            result: new ToolResult('c1', 'unknown', [['type' => 'text', 'text' => 'normal tool content']]),
             isError: false,
             error: null,
         );
 
         $message = (new AgentMessageNormalizer())->toolMessage($result);
-        $this->assertSame('normal tool content', $message->content[0]['text'] ?? null);
+        $this->assertSame('normal tool content', $message->toolResponse->content[0]['text'] ?? null);
     }
 }

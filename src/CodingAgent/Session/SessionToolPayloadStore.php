@@ -12,8 +12,10 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadDataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseJsonDocument;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\SerializerInterface;
@@ -65,9 +67,9 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         $data += ['run_id' => $message->runId(), 'turn_no' => $message->turnNo(), 'step_id' => $message->stepId(), 'attempt' => $message->attempt(), 'idempotency_key' => $message->idempotencyKey()];
         $document = new ToolPayloadDataDTO($kind, $data);
         $this->validate($document);
-        $json = $this->serializer->serialize($document, 'json');
-        $name = $message instanceof ExecuteToolCall ? $message->toolName : ($message instanceof ExecuteShellToolCall ? 'bash' : ($data['result']['tool_name'] ?? null));
-        $reference = new ToolPayloadReferenceDTO($kind, $message->runId(), $message->turnNo(), $message->stepId(), $message->attempt(), $message->idempotencyKey(), $message->toolCallId, $message instanceof ExecuteShellToolCall ? 0 : $message->orderIndex, \is_string($name) ? $name : null, hash('sha256', $json), \strlen($json));
+        $json = (new JsonEncoder())->encode(['kind' => $document->kind, 'data' => $document->data], 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION]);
+        $name = $message instanceof ExecuteToolCall ? $message->toolName : ($message instanceof ExecuteShellToolCall ? 'bash' : $message->toolName);
+        $reference = new ToolPayloadReferenceDTO($kind, $message->runId(), $message->turnNo(), $message->stepId(), $message->attempt(), $message->idempotencyKey(), $message->toolCallId, $message instanceof ExecuteShellToolCall ? 0 : $message->orderIndex, $name, hash('sha256', $json), \strlen($json));
         $this->seal($reference, $json);
 
         return $reference;
@@ -78,7 +80,7 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         $data = $this->serializer->normalize($correlation);
         $document = new ToolPayloadDataDTO('correlation', $data);
         $this->validate($document);
-        $json = $this->serializer->serialize($document, 'json');
+        $json = (new JsonEncoder())->encode(['kind' => $document->kind, 'data' => $document->data], 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION]);
         $reference = new ToolPayloadReferenceDTO('correlation', $correlation->runId, $correlation->turnNo, $correlation->stepId, $correlation->attempt, $correlation->idempotencyKey, $correlation->toolCallId, $correlation->orderIndex, $correlation->toolName, hash('sha256', $json), \strlen($json));
         $this->seal($reference, $json);
 
@@ -164,12 +166,43 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         });
     }
 
+    /**
+     * Read the sealed response tree in the sandbox without hydrating host DTOs.
+     *
+     * @return array<string, mixed>
+     */
+    public function readWorkspaceReply(ToolPayloadReferenceDTO $reference): array
+    {
+        if (!($this->runRoot['workspace_replies'] ?? false) || 'result' !== $reference->kind) {
+            throw new ToolPayloadException('Expected a code-mode workspace result.');
+        }
+        $this->validate($reference);
+        $raw = ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($this->readJson($reference), 'json', ['json_decode_associative' => false]));
+        $data = $raw['data'] ?? null;
+        if ('result' !== ($raw['kind'] ?? null) || !\is_array($data)
+            || [$data['run_id'], $data['turn_no'], $data['step_id'], $data['attempt'], $data['idempotency_key'], $data['tool_call_id'], $data['order_index']]
+                !== [$reference->runId, $reference->turnNo, $reference->stepId, $reference->attempt, $reference->idempotencyKey, $reference->toolCallId, $reference->orderIndex]) {
+            throw new ToolPayloadException('Code-mode reply does not match its reference.');
+        }
+        $body = $data['result'] ?? null;
+        if (!$body instanceof \stdClass && !\is_array($body)) {
+            throw new ToolPayloadException('Code-mode reply has no response body.');
+        }
+        if ('native' !== $data['_response_type']) {
+            // Host admission already limited external replies to registered DTOs.
+            // The script gets the SDK's root map and unmodified nested JSON values.
+            return ['ok' => true, 'result' => (array) $body];
+        }
+
+        return ToolResponseJsonDocument::schemaArrays(((array) $body)['structuredContent']);
+    }
+
     public function read(ToolPayloadReferenceDTO $reference): ExecuteToolCall|ExecuteShellToolCall|ToolCallResult|DeferredToolCompletionCorrelation
     {
         $this->validate($reference);
 
         $json = $this->readJson($reference);
-        $document = $this->serializer->deserialize($json, ToolPayloadDataDTO::class, 'json');
+        $document = $this->serializer->denormalize(ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($json, 'json', ['json_decode_associative' => false])), ToolPayloadDataDTO::class);
         $this->validate($document);
         if ($document->kind !== $reference->kind) {
             throw new ToolPayloadException('Tool data kind does not match its reference.');

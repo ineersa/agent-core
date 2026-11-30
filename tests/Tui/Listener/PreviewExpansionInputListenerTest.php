@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptPreviewsConfig;
@@ -359,9 +360,7 @@ line9';
         if ($omitted) {
             $map['retrieval_hint'] = 'Use agent_retrieve with this artifact_id.';
         }
-        $result = new ToolCallResult($runId, 1, 'step', 1, 'key', 'call', 0, [
-            'tool_name' => $tool, 'content' => [], 'structuredContent' => $map,
-        ]);
+        $result = new ToolCallResult($runId, 1, 'step', 1, 'key', 'call', 0, new ToolResult('call', $tool, [], structuredContent: $map), toolName: $tool);
         $projector->accept($mapper->toRuntimeEvent(new RunEvent($runId, 3, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result))));
         $state->replaceTranscript($projector->blocks());
         $harness->screen()->setTranscriptBlocks($state->transcript);

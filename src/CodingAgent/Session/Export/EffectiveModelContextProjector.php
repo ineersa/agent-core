@@ -11,8 +11,11 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Infrastructure\Serialization\AgentMessageStorageNormalizer;
+use Ineersa\AgentCore\Infrastructure\Serialization\ToolResponseJsonDocument;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 /**
  * Projects canonical events.jsonl into the effective model message context.
@@ -27,6 +30,7 @@ final readonly class EffectiveModelContextProjector
         private ReplayEventPreparer $replayEventPreparer,
         private HistoryReplayFilter $historyReplayFilter,
         private RunStateReducer $runStateReducer,
+        private AgentMessageStorageNormalizer $messageStorage,
     ) {
     }
 
@@ -71,7 +75,7 @@ final readonly class EffectiveModelContextProjector
             }
 
             try {
-                $payload = json_decode($trimmed, true, 512, \JSON_THROW_ON_ERROR);
+                $payload = ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($trimmed, 'json', ['json_decode_associative' => false]));
             } catch (\JsonException $exception) {
                 throw new \RuntimeException(\sprintf('Cannot project model context for session %s: unparseable JSONL at line %d (%s).', $runId, $lineIndex + 1, $exception->getMessage()), previous: $exception);
             }
@@ -228,11 +232,14 @@ final readonly class EffectiveModelContextProjector
                     }
 
                     try {
-                        $message = AgentMessage::fromPayload($rawMessage);
-                    } catch (\InvalidArgumentException $exception) {
+                        $message = $this->messageStorage->denormalize($rawMessage, AgentMessage::class);
+                    } catch (\InvalidArgumentException|\UnexpectedValueException $exception) {
                         throw new \RuntimeException(\sprintf('Cannot project model context for session %s: event seq %d has a malformed message (%s).', $runId, $event->seq, $exception->getMessage()), previous: $exception);
                     }
 
+                    if ('tool' === $message->role) {
+                        continue;
+                    }
                     $rawContent = $rawMessage['content'] ?? null;
                     if (null === $message
                         || !\is_array($rawContent)

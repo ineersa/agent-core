@@ -6,10 +6,13 @@ namespace Ineersa\AgentCore\Tests\Infrastructure\SymfonyAi;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\Contract\ChatGPTContract;
@@ -38,7 +41,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
     protected function setUp(): void
     {
         // Only the service-reset wiring case boots the isolated kernel.
-        $this->converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $this->converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock(), denormalizer: AttributeSerializerValidatorTestFactory::serializer());
     }
 
     #[DataProvider('payloadCutoffs')]
@@ -59,9 +62,9 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
     public static function payloadCutoffs(): iterable
     {
-        // Source and converted text count twice, plus 803 estimated bytes.
-        yield 'at cutoff' => [8 * 1024 * 1024 - 402, true];
-        yield 'above cutoff' => [8 * 1024 * 1024 - 401, false];
+        // Source and converted text count twice, plus 699 estimated bytes.
+        yield 'at cutoff' => [8 * 1024 * 1024 - 350, true];
+        yield 'above cutoff' => [8 * 1024 * 1024 - 349, false];
     }
 
     #[DataProvider('expandedPayloads')]
@@ -69,15 +72,14 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
     {
         $part = str_repeat($structured ? "\0" : 'x', ($structured ? 3 : 6) * 1024 * 1024);
         $message = $structured
-            ? new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', structuredContent: ['payload' => $part])
+            ? new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: new ToolResult('call', 'fixture', [], structuredContent: ['payload' => $part]))
             : new AgentMessage('user', [['type' => 'text', 'text' => $part], ['type' => 'text', 'text' => $part]]);
         $expected = $structured ? json_encode(['structuredContent' => ['payload' => $part], 'isError' => false, 'details' => (object) []], \JSON_THROW_ON_ERROR) : $part."\n".$part;
         $sourceReference = \WeakReference::create($message);
         $bag = $this->converter->toMessageBagForTarget([$message], 'target');
         $bagReference = \WeakReference::create($bag);
-        $content = $bag->getMessages()[0]->getContent()[0];
-        $this->assertInstanceOf(Text::class, $content);
-        $this->assertSame($expected, $content->getText());
+        $actual = $structured ? $bag->getMessages()[0]->asText() : $bag->getMessages()[0]->getContent()[0]->getText();
+        $this->assertSame($expected, $actual);
         unset($message, $bag);
         $this->assertNull($sourceReference->get(), 'Converted payload must count alongside retained source payload.');
         $this->assertNull($bagReference->get());
@@ -92,21 +94,46 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
     public function testNativeContentCannotSpoofSerializedResponseProvenance(): void
     {
         $content = [['type' => 'text', 'text' => 'Failure', 'serialized_tool_response' => true]];
-        $message = new AgentMessage('tool', $content, toolCallId: 'call', toolName: 'fixture', details: ['content' => $content, 'details' => ['retryable' => true]], isError: true);
+        $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: new ToolResult('call', 'fixture', $content, ['retryable' => true], true));
         $converted = $this->converter->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+        $this->assertSame(['content' => $content, 'isError' => true, 'details' => ['retryable' => true]], json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
+    }
 
-        $this->assertSame(['content' => 'Failure', 'isError' => true, 'details' => ['retryable' => true]], json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
+    public function testNativeReplacementNoticeIsAppliedOnlyAtProviderBoundary(): void
+    {
+        $details = ['model_notifications' => [[
+            'id' => 'notice', 'source' => 'output_cap', 'kind' => 'output_capped', 'severity' => 'warning',
+            'delivery' => 'tool_result_replace', 'text' => 'See the retained artifact.', 'tool_call_id' => 'call',
+        ]]];
+        $content = [['type' => 'text', 'text' => 'Original diagnostics']];
+        foreach ([false, true] as $isError) {
+            $response = new ToolResult('call', 'fixture', $content, $details, $isError);
+            $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: $response);
+            $converted = $this->converter->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+            $this->assertSame($isError
+                ? ['content' => $content, 'isError' => true, 'details' => ['notification' => 'See the retained artifact.']]
+                : ['content' => [['type' => 'text', 'text' => 'See the retained artifact.']], 'isError' => false, 'details' => []],
+                json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertSame($response, $message->toolResponse);
+        }
     }
 
     public function testNativeStructuredPayloadPreservesJsonTypes(): void
     {
-        foreach ([[null, 'null'], [42, '42'], [1.0, '1.0'], [[], '[]'], [[1, false], '[1,false]'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {
-            $message = new AgentMessage('tool', [['type' => 'text', 'text' => 'summary']], toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], structuredContent: $value, explicitNullStructuredContent: null === $value);
-            $roundTrip = AgentMessage::fromPayload($message->toArray());
-            $this->assertSame($value, $roundTrip->structuredContent);
-            $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];
-            $this->assertSame('{"structuredContent":'.$json.',"isError":false,"details":{}}', $converted->asText());
+        foreach ([null, 42, 1.0, [], [1, false], ['value' => [null, true]]] as $value) {
+            $response = new ToolResult('call', 'fixture', [['type' => 'text', 'text' => 'discarded']], ['hint' => 'retry', 'retryable' => true], true, $value, null === $value);
+            $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: $response);
+            $converted = $this->converter->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+            $this->assertSame(['structuredContent' => $value, 'isError' => true, 'details' => ['hint' => 'retry', 'retryable' => true]], json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
         }
+    }
+
+    public function testSdkResultSerializesAsOriginalProviderResponse(): void
+    {
+        $response = CallToolResult::fromArray(['content' => [['type' => 'text', 'text' => 'original', 'annotations' => ['priority' => 0.5]]], 'isError' => true, 'structuredContent' => null, '_meta' => ['nested' => (object) ['object' => new \stdClass(), 'list' => []]]]);
+        $message = new AgentMessage('tool', [], toolCallId: 'call', toolName: 'fixture', toolResponse: $response);
+        $converted = $this->converter->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+        $this->assertSame(json_encode($response, \JSON_THROW_ON_ERROR), $converted->asText());
     }
 
     public function testDetailsAndMetadataCountTowardRetentionWithoutChangingOutput(): void
@@ -140,7 +167,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
     public function testIdleExpiryUsesLastCacheUseAndPreservesReturnedBag(): void
     {
         $clock = new MockClock();
-        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: $clock);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: $clock, denormalizer: AttributeSerializerValidatorTestFactory::serializer());
         $messages = [new AgentMessage('user', [['type' => 'text', 'text' => 'kept']])];
         $bag = $converter->toMessageBagForTarget($messages, 'target');
         $clock->sleep(59);
@@ -470,12 +497,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                     ]],
                 ],
             ),
-            new AgentMessage(
-                role: 'tool',
-                content: [['type' => 'text', 'text' => 'ok']],
-                toolCallId: 'call_native|fc_native',
-                toolName: 'bash',
-            ),
+            new AgentMessage(role: 'tool', content: [], toolCallId: 'call_native|fc_native', toolName: 'bash', toolResponse: new ToolResult('call_native|fc_native', 'bash', [['type' => 'text', 'text' => 'ok']])),
         ];
 
         $bag = $this->converter->toMessageBagForTarget($messages, 'zai/glm-5.3-flash');
@@ -529,7 +551,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                 'source_model' => 'openai-codex/gpt-6-astra',
                 'tool_calls' => [['id' => 'call_empty', 'name' => 'bash', 'arguments' => ['command' => 'pwd']]],
             ]),
-            new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => '/synthetic']], toolCallId: 'call_empty', toolName: 'bash'),
+            new AgentMessage(role: 'tool', content: [], toolCallId: 'call_empty', toolName: 'bash', toolResponse: new ToolResult('call_empty', 'bash', [['type' => 'text', 'text' => '/synthetic']])),
         ];
         $source = serialize($messages);
 
@@ -602,7 +624,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                     'tool_calls' => [['id' => 'call_native|fc_native', 'name' => 'bash', 'arguments' => ['command' => 'pwd']]],
                 ],
             ),
-            new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'ok']], toolCallId: 'call_native|fc_native', toolName: 'bash'),
+            new AgentMessage(role: 'tool', content: [], toolCallId: 'call_native|fc_native', toolName: 'bash', toolResponse: new ToolResult('call_native|fc_native', 'bash', [['type' => 'text', 'text' => 'ok']])),
         ];
 
         $same = OpenResponsesContract::create()->createRequestPayload(
@@ -633,12 +655,12 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $calls = array_map(static fn (string $id): array => ['id' => $id, 'name' => 'bash', 'arguments' => []], $ids);
         $messages = [new AgentMessage(role: 'assistant', content: [], metadata: ['source_model' => 'codex/a', 'tool_calls' => $calls])];
         foreach ($ids as $id) {
-            $messages[] = new AgentMessage(role: 'tool', content: [], toolCallId: $id, toolName: 'bash', structuredContent: ['value' => $id]);
+            $messages[] = new AgentMessage(role: 'tool', content: [], toolCallId: $id, toolName: 'bash', toolResponse: new ToolResult($id, 'bash', [], structuredContent: ['value' => $id]));
         }
         $bag = $this->converter->toMessageBagForTarget($messages, 'openai/b');
         $requestIds = [];
         foreach ($bag->getMessages()[0]->getToolCalls() as $index => $call) {
-            $this->assertSame(json_encode(['structuredContent' => ['value' => $ids[$index]], 'isError' => false, 'details' => (object) []], \JSON_UNESCAPED_SLASHES), $bag->getMessages()[$index + 1]->asText());
+            $this->assertSame(['structuredContent' => ['value' => $ids[$index]], 'isError' => false, 'details' => []], json_decode($bag->getMessages()[$index + 1]->asText(), true, flags: \JSON_THROW_ON_ERROR));
             $requestIds[] = $call->getId();
             $this->assertMatchesRegularExpression('/^[a-zA-Z0-9_-]{1,40}$/', $call->getId());
             $this->assertSame($call->getId(), $bag->getMessages()[$index + 1]->getToolCall()->getId());
@@ -710,17 +732,13 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                     'tool_calls' => [['id' => 'call_1|fc_1', 'name' => 'bash', 'arguments' => ['command' => 'pwd']]],
                 ],
             ),
-            new AgentMessage(
-                role: 'tool',
-                content: [['type' => 'text', 'text' => 'ok']],
-                toolCallId: 'call_1|fc_1',
-                toolName: 'bash',
-            ),
+            new AgentMessage(role: 'tool', content: [], toolCallId: 'call_1|fc_1', toolName: 'bash', toolResponse: new ToolResult('call_1|fc_1', 'bash', [['type' => 'text', 'text' => 'ok']])),
         ];
 
         $first = $this->converter->toMessageBagForTarget($original, 'openai-codex/gpt-6-astra');
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $fresh = array_map(
-            static fn (AgentMessage $message): AgentMessage => AgentMessage::fromPayload($message->toArray()) ?? throw new \RuntimeException('payload round-trip failed'),
+            static fn (AgentMessage $message): AgentMessage => $serializer->deserialize($serializer->serialize($message, 'json'), AgentMessage::class, 'json'),
             $original,
         );
         $this->assertNotSame($original[0], $fresh[0]);
@@ -753,12 +771,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
         $withResult = [
             $assistant,
-            new AgentMessage(
-                role: 'tool',
-                content: [['type' => 'text', 'text' => 'ok']],
-                toolCallId: 'call_native|fc_native',
-                toolName: 'bash',
-            ),
+            new AgentMessage(role: 'tool', content: [], toolCallId: 'call_native|fc_native', toolName: 'bash', toolResponse: new ToolResult('call_native|fc_native', 'bash', [['type' => 'text', 'text' => 'ok']])),
             new AgentMessage(
                 role: 'user',
                 content: [['type' => 'text', 'text' => 'continue']],
@@ -831,15 +844,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                         ],
                     ],
                 ),
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'a'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_a',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_a', toolName: 'view_image', toolResponse: new ToolResult('call_a', 'view_image', [
+                    ['type' => 'text', 'text' => 'a'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
             ];
 
             $first = $this->converter->toMessageBagForTarget($openBatch, 'vision/model');
@@ -849,15 +857,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
             $completed = [
                 ...$openBatch,
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'b'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_b',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_b', toolName: 'view_image', toolResponse: new ToolResult('call_b', 'view_image', [
+                    ['type' => 'text', 'text' => 'b'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
                 new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'done']]),
             ];
             $second = $this->converter->toMessageBagForTarget($completed, 'vision/model');
@@ -946,24 +949,14 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
             $withTools = [
                 $prefix[0],
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'a'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_a',
-                    toolName: 'view_image',
-                ),
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'b'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_b',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_a', toolName: 'view_image', toolResponse: new ToolResult('call_a', 'view_image', [
+                    ['type' => 'text', 'text' => 'a'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_b', toolName: 'view_image', toolResponse: new ToolResult('call_b', 'view_image', [
+                    ['type' => 'text', 'text' => 'b'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
                 new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'done']]),
             ];
 
@@ -1015,15 +1008,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                         'tool_calls' => [['id' => 'call_img', 'name' => 'view_image', 'arguments' => []]],
                     ],
                 ),
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'img'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_img',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_img', toolName: 'view_image', toolResponse: new ToolResult('call_img', 'view_image', [
+                    ['type' => 'text', 'text' => 'img'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
             ];
 
             $readable = $this->converter->toMessageBagForTarget($messages, 'vision/model');
@@ -1076,15 +1064,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                         ],
                     ],
                 ),
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'a'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_a',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_a', toolName: 'view_image', toolResponse: new ToolResult('call_a', 'view_image', [
+                    ['type' => 'text', 'text' => 'a'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
             ];
             $first = $this->converter->toMessageBagForTarget($openBatch, 'vision/model');
             $stableUser = $first->getMessages()[0];
@@ -1092,15 +1075,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
             $completed = [
                 ...$openBatch,
-                new AgentMessage(
-                    role: 'tool',
-                    content: [
-                        ['type' => 'text', 'text' => 'b'],
-                        ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
-                    ],
-                    toolCallId: 'call_b',
-                    toolName: 'view_image',
-                ),
+                new AgentMessage(role: 'tool', content: [], toolCallId: 'call_b', toolName: 'view_image', toolResponse: new ToolResult('call_b', 'view_image', [
+                    ['type' => 'text', 'text' => 'b'],
+                    ['type' => 'image_ref', 'path' => $imagePath, 'media_type' => 'image/png', 'bytes' => 68, 'width' => 1, 'height' => 1],
+                ])),
             ];
             $second = $this->converter->toMessageBagForTarget($completed, 'vision/model');
             $this->assertSame($stableUser, $second->getMessages()[0]);
@@ -1148,12 +1126,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                     'tool_calls' => [['id' => $callId, 'name' => 'bash', 'arguments' => ['command' => 'echo '.$i]]],
                 ],
             );
-            $messages[] = new AgentMessage(
-                role: 'tool',
-                content: [['type' => 'text', 'text' => 'result '.$i]],
-                toolCallId: $callId,
-                toolName: 'bash',
-            );
+            $messages[] = new AgentMessage(role: 'tool', content: [], toolCallId: $callId, toolName: 'bash', toolResponse: new ToolResult($callId, 'bash', [['type' => 'text', 'text' => 'result '.$i]]));
         }
 
         $bag = $this->converter->toMessageBagForTarget($messages, 'zai/glm-5.3-flash');

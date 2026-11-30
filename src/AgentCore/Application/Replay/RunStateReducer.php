@@ -22,6 +22,7 @@ use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 final readonly class RunStateReducer
@@ -167,7 +168,7 @@ final readonly class RunStateReducer
                 continue;
             }
 
-            $msg = AgentMessage::fromPayload($rawMessage);
+            $msg = $this->denormalizer->denormalize($rawMessage, AgentMessage::class);
             if (null !== $msg) {
                 $messages[] = $msg;
             }
@@ -301,7 +302,7 @@ final readonly class RunStateReducer
         if (true === AgentCommandKindEnum::fromPayload($kind)?->appendsMessage()) {
             $messagePayload = \is_array($payload['message'] ?? null) ? $payload['message'] : null;
             if (null !== $messagePayload) {
-                $msg = AgentMessage::fromPayload($messagePayload);
+                $msg = $this->denormalizer->denormalize($messagePayload, AgentMessage::class);
                 if (null !== $msg) {
                     $messages[] = $msg;
                 }
@@ -345,7 +346,7 @@ final readonly class RunStateReducer
 
             $messagePayload = \is_array($payload['message'] ?? null) ? $payload['message'] : null;
             if (null !== $messagePayload) {
-                $msg = AgentMessage::fromPayload($messagePayload);
+                $msg = $this->denormalizer->denormalize($messagePayload, AgentMessage::class);
                 if (null !== $msg) {
                     $messages[] = $msg;
                 }
@@ -552,7 +553,7 @@ final readonly class RunStateReducer
         foreach ($completedToolResultsByCallId as $result) {
             $notifications = ModelNotificationCodec::denormalizeFromDetails(
                 $this->denormalizer,
-                \is_array($result->result) ? ($result->result['details'] ?? null) : null,
+                $result->result instanceof ToolResult ? $result->result->details : null,
             );
             $messages[] = $this->messageNormalizer->toolMessage($result, $notifications);
         }
@@ -664,7 +665,7 @@ final readonly class RunStateReducer
     {
         $context = [];
         foreach ($payload['messages'] ?? [] as $raw) {
-            $message = AgentMessage::fromPayload($raw);
+            $message = $this->denormalizer->denormalize($raw, AgentMessage::class);
             if (null !== $message) {
                 $context[] = $message;
             }
@@ -705,7 +706,7 @@ final readonly class RunStateReducer
                 continue;
             }
 
-            $msg = AgentMessage::fromPayload($rawMessage);
+            $msg = $this->denormalizer->denormalize($rawMessage, AgentMessage::class);
             if (null !== $msg) {
                 $messages[] = $msg;
             }

@@ -20,6 +20,7 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
@@ -265,7 +266,7 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
             $interruptPayload = null;
 
             foreach ($outcome->orderedResults as $orderedResult) {
-                $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $orderedResult->result['details'] ?? null);
+                $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $orderedResult->result instanceof ToolResult ? $orderedResult->result->details : null);
                 $toolMsg = $this->messageNormalizer->toolMessage($orderedResult, $notifications);
                 $messages[] = $toolMsg;
                 // Emit model_notification events for any notifications
@@ -341,7 +342,7 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
             'payload' => $this->toolExecutionEndPayloadCodec->toEventPayload($message),
         ]];
 
-        $standalone = \is_array($message->result) && true === ($message->result['standalone'] ?? false);
+        $standalone = $message->standalone;
         if ($standalone) {
             $eventSpecs[] = [
                 'type' => RunEventTypeEnum::AgentEnd->value,
@@ -501,11 +502,7 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
                 continue;
             }
 
-            if ($message->isError !== $result->isError) {
-                continue;
-            }
-
-            if ($message->details !== $result->result) {
+            if (($message->metadata['invocation_key'] ?? null) !== $result->idempotencyKey()) {
                 continue;
             }
 

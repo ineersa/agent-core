@@ -30,6 +30,7 @@ use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkCodeModeBackgroundedDTO;
@@ -675,10 +676,8 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             idempotencyKey: hash('sha256', \sprintf('%s-%s-%s', $idempotencyPurpose, $runId, $toolCallId)),
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: [
-                'tool_name' => $toolName,
-                'content' => [['type' => 'text', 'text' => $message]],
-            ],
+            result: new ToolResult($toolCallId, $toolName, [['type' => 'text', 'text' => $message]], isError: true),
+            toolName: $toolName,
             isError: true,
             error: [
                 'type' => $errorType,

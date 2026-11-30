@@ -252,9 +252,9 @@ final class AgentArtifactRetrievalService
     private function summarizeToolEnd(array $payload): string
     {
         $typedResult = $this->toolExecutionEndPayloadCodec->fromEventPayload($payload);
-        $name = $typedResult->result['tool_name'] ?? 'unknown';
+        $name = $typedResult->toolName;
         $exit = $payload['exit_code'] ?? $payload['exitCode'] ?? null;
-        $base = \is_string($name) ? 'tool end: '.$name : 'tool end';
+        $base = '' !== $name ? 'tool end: '.$name : 'tool end';
         if (\is_int($exit)) {
             return $base.' exit='.$exit;
         }

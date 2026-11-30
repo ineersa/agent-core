@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -179,6 +180,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
+            toolResponses: new ToolResponseRegistry([]),
         );
         $call = ToolCallBuilder::create('bash-exit')
             ->withToolName('bash')
@@ -212,7 +214,7 @@ final class BashToolTest extends IsolatedKernelTestCase
                 'arguments' => $call->arguments,
             ]),
             new RunEvent($this->sessionId, 2, 1, RunEventTypeEnum::ToolExecutionEnd->value,
-                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result))),
+                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result, new ToolResponseRegistry([])))),
         ];
         $mapper = self::getContainer()->get(RuntimeEventMapper::class);
         $dispatcher = new EventDispatcher();
@@ -481,12 +483,13 @@ final class BashToolTest extends IsolatedKernelTestCase
                 toolSetResolver: PlatformCollaborators::toolSetResolver(),
                 clock: new MonotonicClock(),
                 tracer: new RunTracer(new NullLogger()),
+                toolResponses: new ToolResponseRegistry([]),
             );
             $call = ToolCallBuilder::create('tc_bash')->withToolName('bash')->withArguments($arguments)
                 ->withRunId($this->sessionId)->withContext(['cancel_token' => $token, 'turn_no' => 1, 'step_id' => 'accept-first'])->build();
             $first = new ExecuteToolCall($this->sessionId, 1, 'accept-first', 1, 'first', 'tc_bash', 'bash', $arguments, 0, mode: 'parallel');
             $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
-            TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $this->sessionId, 1, 'accept-first', [$first]);
+            TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $this->sessionId, 1, 'accept-first', [$first]);
 
             $result = $executor->execute($call);
             $this->assertFalse($result->isError, 'Later cancellation must not rewrite a successful background acknowledgment.');
@@ -648,7 +651,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             'output_truncated' => false, 'output_path' => null,
         ], $result->structuredContent);
         $messages = self::getContainer()->get(AgentMessageConverter::class)->convertAgentMessages([
-            new AgentMessage('tool', $result->content, toolCallId: $result->toolCallId, toolName: $result->toolName, structuredContent: $result->structuredContent),
+            new AgentMessage('tool', [], toolCallId: $result->toolCallId, toolName: $result->toolName, toolResponse: new ToolResult($result->toolCallId, $result->toolName, $result->content, structuredContent: $result->structuredContent)),
         ]);
         $this->assertCount(1, $messages);
         $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
@@ -963,6 +966,7 @@ final class BashToolTest extends IsolatedKernelTestCase
                 toolSetResolver: PlatformCollaborators::toolSetResolver(),
                 clock: new MonotonicClock(),
                 tracer: new RunTracer(new NullLogger()),
+                toolResponses: new ToolResponseRegistry([]),
             );
             $call = ToolCallBuilder::create('tc_bash')->withToolName('bash')->withArguments($arguments)
                 ->withRunId($session)->withContext(['cancel_token' => $token, 'turn_no' => 1, 'step_id' => 'detach-step'])->build();
@@ -975,7 +979,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $result = $executor->execute($call);
             $this->assertFalse($result->isError);
             $acknowledgment = $result->structuredContent;
-            $receipt = ToolCallResultFactory::fromExecuteToolCallAndToolResult($first, $result);
+            $receipt = ToolCallResultFactory::fromExecuteToolCallAndToolResult($first, $result, new ToolResponseRegistry([]));
             $collected = TestToolBatchCoordination::collect($batch, $store, $receipt);
             $this->assertTrue($collected->accepted);
             $this->assertFalse($collected->complete);
@@ -1000,7 +1004,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertNull($record->finishedAt);
             $this->assertNotNull($record->backgroundedAt);
             $this->assertCount(1, $this->recordsForSession($session));
-            $siblingResult = ToolCallResultFactory::fromExecuteToolCallAndToolResult($sibling, new ToolResult('sibling', 'read', [['type' => 'text', 'text' => 'sibling output']]));
+            $siblingResult = ToolCallResultFactory::fromExecuteToolCallAndToolResult($sibling, new ToolResult('sibling', 'read', [['type' => 'text', 'text' => 'sibling output']]), new ToolResponseRegistry([]));
             $settled = TestToolBatchCoordination::collect($batch, $store, $siblingResult);
             $this->assertTrue($settled->complete);
             $this->assertSame(['tc_bash', 'sibling'], array_column($settled->orderedResults, 'toolCallId'));
@@ -1154,7 +1158,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $command = 'IFS= read -r release < '.escapeshellarg($fifo).'; printf child-finished';
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         $call = new ExecuteToolCall($this->sessionId, 1, 'child-step', 1, 'child-key', 'tc_child', 'bash', ['command' => $command], 0);
-        TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $this->sessionId, 1, 'child-step', [$call]);
+        TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $this->sessionId, 1, 'child-step', [$call]);
         $token = $this->createStub(CancellationTokenInterface::class);
         $checked = false;
         $token->method('isCancellationRequested')->willReturnCallback(function () use ($manager, &$checked): bool {
@@ -1322,7 +1326,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             orderIndex: 0,
         );
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
-        TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $sessionId, 1, $stepId, [$call]);
+        TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $sessionId, 1, $stepId, [$call]);
     }
 
     /**

@@ -6,17 +6,17 @@ namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Session\SessionToolPayloadStore;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeReplyDTO;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeStandaloneReplyDTO;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\SqliteQueue\Messenger\Transport;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
-use Mcp\Schema\Result\CallToolResult;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
 use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 final readonly class CodeModeReplyTransportFactory
 {
@@ -62,17 +62,13 @@ final readonly class CodeModeReplyTransportFactory
         return \strlen(json_encode($fragment, \JSON_THROW_ON_ERROR)) - 2;
     }
 
-    /** @param array<string, mixed>|CallToolResult $reply */
-    public function publish(string $workspace, ToolPayloadReferenceDTO $root, array|CallToolResult $reply): ToolPayloadReferenceDTO
+    /** @param array<string, mixed>|\JsonSerializable $reply */
+    public function publish(string $workspace, ToolPayloadReferenceDTO $root, array|\JsonSerializable $reply): ToolPayloadReferenceDTO
     {
         // Give each publication its own body: consuming a duplicate must not
         // delete the body another delivery still references.
         $id = 'code-mode-'.bin2hex(random_bytes(32));
-        if ($reply instanceof CallToolResult) {
-            // This branch is reachable only for an actual received SDK result,
-            // not an array supplied by a native tool or extension.
-            $reply = ['ok' => true, 'resultJson' => (new JsonEncoder())->encode($reply, JsonEncoder::FORMAT, ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION])];
-        } else {
+        if (\is_array($reply)) {
             try {
                 $encoded = self::encode(CodeModeValueCodec::assertEncodable($reply, 'Code-mode result'));
                 if (\strlen($encoded) > self::MAX_REPLY_BYTES) {
@@ -85,7 +81,8 @@ final readonly class CodeModeReplyTransportFactory
 
         return $this->payloads->forWorkspaceReplies($root->runId, $workspace)->publish(new ToolCallResult(
             $root->runId, $root->turnNo, $root->stepId, $root->attempt, $id, $id, $root->orderIndex,
-            $reply, true !== ($reply['ok'] ?? false),
+            \is_array($reply) ? new ToolResult($id, CodeModeTool::NAME, [], isError: true !== ($reply['ok'] ?? false), structuredContent: $reply) : $reply,
+            \is_array($reply) && true !== ($reply['ok'] ?? false), toolName: CodeModeTool::NAME,
         ));
     }
 

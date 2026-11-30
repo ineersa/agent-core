@@ -129,27 +129,27 @@ final readonly class ToolPayloadAdmission
     /** Propagate an unreadable active invocation without inventing its arguments. */
     public function failedInvocation(ToolPayloadReferenceDTO $reference): ToolCallResult
     {
-        $result = ['tool_name' => $reference->toolName];
+        $standalone = false;
         if ('shell' === $reference->kind) {
             $state = $this->loadedState($reference->runId);
             // An attached shell must not complete the model's current operation.
             // Execution has its own key; the shell ID derives from the command key.
             if (null !== $state) {
-                $result['standalone'] = null !== $state->currentOperation
+                $standalone = null !== $state->currentOperation
                     && $reference->toolCallId === RunState::standaloneShellToolCallId($state->currentOperation->idempotencyKey);
             } else {
                 $pending = $this->pendingShell($reference->runId, $reference->toolCallId, $reference->turnNo, $reference->stepId, $reference->attempt, $reference->idempotencyKey);
                 if (null === $pending) {
                     throw new ToolPayloadException('Failed invocation no longer has a pending shell identity.');
                 }
-                $result['standalone'] = $pending->standalone;
+                $standalone = $pending->standalone;
             }
         }
 
         return (new ToolCallResult(
             $reference->runId, $reference->turnNo, $reference->stepId,
             $reference->attempt, $reference->idempotencyKey,
-            $reference->toolCallId, $reference->orderIndex, $result,
+            $reference->toolCallId, $reference->orderIndex, toolName: $reference->toolName ?? '', standalone: $standalone,
         ))->withRepresentationFailure('Tool invocation data is missing or invalid.');
     }
 

@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\StartRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
@@ -87,7 +88,7 @@ final class StartRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             normalizer: TestSerializerFactory::normalizer(),
         );
-        $shellMessage = new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'shell output']]);
+        $shellMessage = new AgentMessage(role: 'tool', content: [], toolResponse: new ToolResult('', '', [['type' => 'text', 'text' => 'shell output']]));
         $shellOnly = RunStateBuilder::create('run-shell-only-start')
             ->withStatus(RunStatus::Completed)
             ->withVersion(8)

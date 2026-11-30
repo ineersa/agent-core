@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -202,6 +203,7 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
             clock: new MonotonicClock(),
             tracer: new RunTracer(new NullLogger()),
             toolResultProcessors: [$processor],
+            toolResponses: new ToolResponseRegistry([]),
         );
 
         $result = $executor->execute(ToolCallBuilder::create('fork-mismatch')

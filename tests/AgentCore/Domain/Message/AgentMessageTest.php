@@ -10,15 +10,12 @@ use PHPUnit\Framework\TestCase;
 
 final class AgentMessageTest extends TestCase
 {
-    public function testImportedStructuredContentDistinguishesAbsentFromNullAndRefusesOpaqueData(): void
+    public function testPlainPayloadImportRefusesToolRoles(): void
     {
         $payload = ['role' => 'tool', 'content' => []];
-        $this->assertArrayNotHasKey('structuredContent', AgentMessage::fromPayload($payload)->toArray());
-        $this->assertArrayHasKey('structuredContent', AgentMessage::fromPayload($payload + ['structuredContent' => null])->toArray());
-        $this->assertSame([], AgentMessage::fromPayload($payload + ['structuredContent' => []])->structuredContent);
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid AgentMessage structuredContent');
-        AgentMessage::fromPayload($payload + ['structuredContent' => new \stdClass()]);
+        foreach ([$payload, $payload + ['structuredContent' => null], $payload + ['structuredContent' => []], $payload + ['structuredContent' => new \stdClass()]] as $row) {
+            $this->assertNull(AgentMessage::fromPayload($row));
+        }
     }
 
     public function testFromPayloadReturnsNullWhenRequiredFieldsAreNull(): void
@@ -65,7 +62,6 @@ final class AgentMessageTest extends TestCase
             'tool_call_id' => 'call-1',
             'tool_name' => 'weather',
             'details' => ['foo' => 'bar'],
-            'is_error' => true,
             'metadata' => ['trace' => 'abc'],
         ]);
 
@@ -75,7 +71,6 @@ final class AgentMessageTest extends TestCase
         $this->assertSame('call-1', $message->toolCallId);
         $this->assertSame('weather', $message->toolName);
         $this->assertSame(['foo' => 'bar'], $message->details);
-        $this->assertTrue($message->isError);
         $this->assertSame(['trace' => 'abc'], $message->metadata);
     }
 
@@ -124,10 +119,10 @@ final class AgentMessageTest extends TestCase
 
         $payload = $message->toArray();
 
-        $this->assertSame(['role', 'content', 'is_error'], array_keys($payload));
+        $this->assertSame(['role', 'content'], array_keys($payload));
         $this->assertSame('assistant', $payload['role']);
         $this->assertSame([['type' => 'text', 'text' => 'hello']], $payload['content']);
-        $this->assertFalse($payload['is_error']);
+        $this->assertArrayNotHasKey('is_error', $payload);
         $this->assertArrayNotHasKey('timestamp', $payload);
         $this->assertArrayNotHasKey('name', $payload);
         $this->assertArrayNotHasKey('tool_call_id', $payload);
@@ -139,22 +134,20 @@ final class AgentMessageTest extends TestCase
     public function testToArrayIncludesAllOptionalFields(): void
     {
         $message = new AgentMessage(
-            role: 'tool',
+            role: 'assistant',
             content: [['type' => 'text', 'text' => 'result']],
             timestamp: new \DateTimeImmutable('2026-05-15T12:00:00+00:00'),
             name: 'weather_service',
             toolCallId: 'call-42',
             toolName: 'get_weather',
             details: ['temp' => 22],
-            isError: true,
             metadata: ['trace_id' => 'abc123'],
         );
 
         $payload = $message->toArray();
 
-        $this->assertSame('tool', $payload['role']);
+        $this->assertSame('assistant', $payload['role']);
         $this->assertSame([['type' => 'text', 'text' => 'result']], $payload['content']);
-        $this->assertTrue($payload['is_error']);
         $this->assertSame('2026-05-15T12:00:00+00:00', $payload['timestamp']);
         $this->assertSame('weather_service', $payload['name']);
         $this->assertSame('call-42', $payload['tool_call_id']);
@@ -173,7 +166,6 @@ final class AgentMessageTest extends TestCase
             toolCallId: null,
             toolName: null,
             details: ['confidence' => 0.95],
-            isError: false,
             metadata: ['source' => 'test'],
         );
 
@@ -188,7 +180,6 @@ final class AgentMessageTest extends TestCase
         $this->assertNull($restored->toolCallId);
         $this->assertNull($restored->toolName);
         $this->assertSame(['confidence' => 0.95], $restored->details);
-        $this->assertFalse($restored->isError);
         $this->assertSame(['source' => 'test'], $restored->metadata);
     }
 

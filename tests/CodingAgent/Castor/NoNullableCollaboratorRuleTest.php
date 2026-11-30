@@ -42,17 +42,26 @@ final class NoNullableCollaboratorRuleTest extends RuleTestCase
         ], []);
     }
 
+    public function testAllowsOnlyTheToolResponseDataUnionOnReadonlyRecords(): void
+    {
+        $class = 'Ineersa\\CodingAgent\\Tests\\Fixtures\\PHPStan\\NullableCollaborator\\Source\\ReadonlyToolResponseFixture';
+        $this->analyse([self::FIXTURES.'/Source/ReadonlyToolResponseFixture.php'], [
+            [$this->message('optionalService', $class), 14],
+            [$this->message('mixedService', $class), 15],
+        ]);
+    }
+
     protected function getRule(): Rule
     {
         return new NoNullableCollaboratorRule((string) realpath(self::FIXTURES.'/Source'), $this->createReflectionProvider());
     }
 
-    private function message(string $parameter): string
+    private function message(string $parameter, string $class = self::CLASS_NAME): string
     {
         return \sprintf(
             'Constructor parameter $%s of %s is a nullable collaborator with a null default; inject a required service or a null object instead.',
             $parameter,
-            self::CLASS_NAME,
+            $class,
         );
     }
 }

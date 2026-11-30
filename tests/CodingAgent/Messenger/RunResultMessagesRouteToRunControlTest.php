@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Messenger;
 
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
+use Ineersa\AgentCore\Application\Tool\ToolResponseRegistry;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
@@ -16,6 +17,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -46,7 +48,7 @@ final class RunResultMessagesRouteToRunControlTest extends IsolatedKernelTestCas
                 orderIndex: $message->orderIndex, result: $message->result,
             );
             $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
-            TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $message->runId(), $message->turnNo(), $message->stepId(), [
+            TestToolBatchRegistration::register(new ToolBatchCollector($batches, new ToolResponseRegistry([])), $batches, $message->runId(), $message->turnNo(), $message->stepId(), [
                 new ExecuteToolCall(
                     $message->runId(), $message->turnNo(), $message->stepId(), $message->attempt(), $message->idempotencyKey(),
                     $message->toolCallId, 'read', [], $message->orderIndex,
@@ -155,7 +157,8 @@ final class RunResultMessagesRouteToRunControlTest extends IsolatedKernelTestCas
                     idempotencyKey: 'ik-tool-route',
                     toolCallId: 'call-route-1',
                     orderIndex: 0,
-                    result: ['ok' => true],
+                    result: new ToolResult('call-route-1', 'route-tool', [], structuredContent: ['ok' => true]),
+                    toolName: 'route-tool',
                 ),
             ],
             'CompactionStepResult' => [

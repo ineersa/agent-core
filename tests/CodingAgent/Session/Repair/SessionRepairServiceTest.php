@@ -39,6 +39,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -128,7 +129,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             $em->clear();
             $this->assertNull($connection->fetchOne('SELECT accepted_result_reference_json FROM tool_deferred_completion WHERE deferred_id = ?', [$call->deferredId]));
             $this->assertEquals($reference, $deferred->findMetadataByDeferredId($call->deferredId)->acceptedResultReference, 'First immutable reference survives failed SQL admission.');
-            $changed = new ToolCallResult($run, 1, 'step', 2, 'exact-key', 'host', 0, ['tool_name' => 'code_mode', 'content' => [['type' => 'text', 'text' => 'SECOND']]]);
+            $changed = new ToolCallResult($run, 1, 'step', 2, 'exact-key', 'host', 0, new ToolResult('host', 'code_mode', [['type' => 'text', 'text' => 'SECOND']]), toolName: 'code_mode');
             $this->assertEquals($reference, $payloads->publishFirstResult($changed, $invocation));
             if ($accepted) {
                 $deferred->acceptResultReference($call->deferredId, $reference);
@@ -307,7 +308,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ]],
             ['type' => RunEventTypeEnum::ToolCallAcknowledged->value, 'payload' => static::getContainer()->get(ToolExecutionEndPayloadCodec::class)->toEventPayload(new ToolCallResult(
                 $runId, $turnNo, $stepId, 1, 'host-key', 'background-host', 1,
-                ['content' => [['type' => 'text', 'text' => 'HOST_ACK']], 'backgrounded' => true],
+                new ToolResult('background-host', 'bash', [['type' => 'text', 'text' => 'HOST_ACK']], details: ['backgrounded' => true]), toolName: 'bash',
             ))],
             ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => [
                 'reason' => 'failed',
@@ -348,10 +349,10 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertCount(3, $messages);
         $this->assertSame('assistant', $messages[0]->role);
         $toolMessages = array_column(\array_slice($messages, 1), null, 'toolCallId');
-        $this->assertSame('HOST_ACK', $toolMessages['background-host']->content[0]['text']);
-        $this->assertFalse($toolMessages['background-host']->isError);
-        $this->assertTrue($toolMessages[$toolCallId]->isError);
-        $this->assertStringContainsString('run failed before the result was committed', (string) ($toolMessages[$toolCallId]->content[0]['text'] ?? ''));
+        $this->assertSame('HOST_ACK', $toolMessages['background-host']->toolResponse->content[0]['text']);
+        $this->assertFalse($toolMessages['background-host']->toolResponse->isError);
+        $this->assertTrue($toolMessages[$toolCallId]->toolResponse->isError);
+        $this->assertStringContainsString('run failed before the result was committed', (string) ($toolMessages[$toolCallId]->toolResponse->content[0]['text'] ?? ''));
         $this->assertReplayStatus($runId, RunStatus::Failed);
 
         $lineCountAfterFirst = \count($this->readRawLines($runId));
@@ -564,7 +565,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             }
             $this->assertSame($runId, $typedResult->runId());
             $this->assertSame(self::TOOL_CALL_ID, $typedResult->toolCallId);
-            $this->assertSame('Tool execution cancelled by user.', $typedResult->result['content'][0]['text'] ?? null);
+            $this->assertSame('Tool execution cancelled by user.', $typedResult->result->content[0]['text'] ?? null);
             $this->assertTrue($typedResult->isError);
             $this->assertSame(['type' => 'cancelled', 'message' => 'Tool execution cancelled by user.'], $typedResult->error);
             $this->assertSame(hash('sha256', 'repair-cancel-'.$runId.'-'.self::TOOL_CALL_ID), $typedResult->idempotencyKey());
@@ -985,12 +986,10 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             idempotencyKey: hash('sha256', $toolCallId.'-result'),
             toolCallId: $toolCallId,
             orderIndex: $orderIndex,
-            result: [
-                'tool_name' => $toolName,
-                'content' => [['type' => 'text', 'text' => $resultText]],
-            ],
+            result: new ToolResult($toolCallId, $toolName, [['type' => 'text', 'text' => $resultText]], isError: $isError),
             isError: $isError,
             error: $isError ? ['type' => 'error', 'message' => $resultText] : null,
+            toolName: $toolName,
         );
 
         return [

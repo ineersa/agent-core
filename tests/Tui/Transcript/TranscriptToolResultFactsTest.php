@@ -30,12 +30,24 @@ final class TranscriptToolResultFactsTest extends TestCase
     public function structuredBodySupersedesContentEvenForNullAndFalse(): void
     {
         $base = ['result' => 'unstructured fallback'];
-        foreach ([[], ['value' => 'answer'], [1, false], false, null] as $value) {
-            $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: $base + ['structuredContent' => $value]);
+        foreach ([[], ['value' => 'answer'], [1, false], false, null, 0, ['content' => 'native', 'isError' => false, 'structuredContent' => null]] as $value) {
+            $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: ['result' => $value]);
             $this->assertSame($value, Yaml::parse($this->facts->toolResultBodyText($block)));
         }
         $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: $base);
         $this->assertSame('unstructured fallback', $this->facts->toolResultBodyText($block));
+    }
+
+    #[Test]
+    public function rendersRecoveryWithoutReplacingDiagnosticContent(): void
+    {
+        $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: [
+            'result' => [['type' => 'text', 'text' => 'Original diagnostic']],
+            'result_is_content' => true,
+            'is_error' => true,
+            'recovery' => ['hint' => 'Check the path.', 'retryable' => true],
+        ]);
+        $this->assertSame("Original diagnostic\nHint: Check the path.\nRetryable: yes", $this->facts->toolResultBodyText($block));
     }
 
     #[Test]
@@ -140,7 +152,7 @@ final class TranscriptToolResultFactsTest extends TestCase
     }
 
     #[Test]
-    public function toolResultBodyTextDumpsArrayResultAsYaml(): void
+    public function toolResultBodyTextDumpsArrayResultAsJson(): void
     {
         $block = new TranscriptBlock(
             id: 'r-1',
@@ -151,8 +163,8 @@ final class TranscriptToolResultFactsTest extends TestCase
         );
 
         $this->assertSame(
-            trim(Yaml::dump(['a' => 'b'], 4, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK)),
-            $this->facts->toolResultBodyText($block),
+            ['a' => 'b'],
+            json_decode($this->facts->toolResultBodyText($block), true, flags: \JSON_THROW_ON_ERROR),
         );
     }
 
@@ -199,7 +211,7 @@ final class TranscriptToolResultFactsTest extends TestCase
     {
         $block = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolResult, 'run', 1, 'bash', meta: [
             'tool_name' => BashTool::NAME,
-            'structuredContent' => $map,
+            'result' => $map,
         ]);
 
         $this->assertSame($expected, $this->facts->toolResultBodyText($block));
