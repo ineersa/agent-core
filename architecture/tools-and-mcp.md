@@ -155,3 +155,11 @@ it does not modify persisted conversation history. Broker discovery requests use
 invocation's own final allowlist and the same catalog snapshot used for registration,
 intersected with successfully registered MCP names. Catalog refresh never activates
 model declarations or changes the nested tool execution path.
+
+The registrar owns the catalog snapshot for each toolset resolution. It reads
+the invoking run's catalog once and, only when absent, reads its parent's catalog.
+Parent availability filters against the registered snapshot using current server
+configuration. Child scope intersects the resulting toolset with the stored
+launch policy; it does not resolve selectors again. Declaration projection and
+code-mode metadata use the same registered snapshot and final allowlist. Failed
+registration clears MCP-owned entries before the resolver delegates.

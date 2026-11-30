@@ -87,13 +87,17 @@ final class McpToolRegistrar
      * with structured diagnostics — empty catch blocks are forbidden
      * per AGENTS.md.
      */
-    public function registerUsingCatalogFrom(string $runId, string $catalogRunId): void
+    public function registerUsingCatalogFrom(string $runId, string $catalogRunId, ?string $fallbackRunId = null): void
     {
         // Read the catalog first: the fingerprint must cover both the
         // catalog run id and the effective content so switching runs or
         // catalogs can never reuse a stale snapshot.
         $this->registeredRunId = null;
         $catalog = $this->catalogStore->read($catalogRunId);
+        if (null === $catalog && null !== $fallbackRunId) {
+            $catalogRunId = $fallbackRunId;
+            $catalog = $this->catalogStore->read($catalogRunId);
+        }
         $fingerprint = $this->fingerprintFor($catalogRunId, $catalog);
 
         // Idempotent no-op: this exact catalog state was already
@@ -125,6 +129,14 @@ final class McpToolRegistrar
         $this->registeredCatalog = $catalog;
         $this->registeredRunId = $runId;
         $this->catalogFingerprint = $fingerprint;
+    }
+
+    public function clearRegistration(): void
+    {
+        $this->registeredRunId = null;
+        $this->registeredCatalog = null;
+        $this->catalogFingerprint = null;
+        $this->removeOwnedTools();
     }
 
     /**

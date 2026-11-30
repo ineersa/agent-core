@@ -13,10 +13,15 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 /**
  * Thesis: parent/main active toolsets must exclude MCP tools from availability=specific servers
@@ -90,10 +95,14 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
             return $parentRunId === $runId ? $catalog : null;
         });
 
+        $invoker = (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
+        $registrar = new McpToolRegistrar($catalogStore, new ToolRegistry(), new McpToolHandlerFactory($invoker), new NullLogger());
+        $registrar->registerUsingCatalogFrom($parentRunId, $parentRunId);
+
         return new McpParentAvailabilityToolSetResolver(
             inner: $inner,
             relationshipReader: $relationshipReader,
-            catalogStore: $catalogStore,
+            registrar: $registrar,
             configLoader: TestMcpConfigLoaderFactory::smokeLoader(),
             availability: new McpServerToolAvailability(),
         );

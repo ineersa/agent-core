@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Psr\Log\LoggerInterface;
 
@@ -37,7 +36,6 @@ final readonly class McpCatalogRegisteringToolSetResolver implements ToolSetReso
         private ToolSetResolverInterface $inner,
         private McpToolRegistrar $mcpToolRegistrar,
         private RunRelationshipReaderInterface $relationshipReader,
-        private McpToolCatalogStoreInterface $catalogStore,
         private LoggerInterface $logger,
     ) {
     }
@@ -50,9 +48,10 @@ final readonly class McpCatalogRegisteringToolSetResolver implements ToolSetReso
         // MCP tools are session-scoped and not relevant there.
         if (null !== $runId && '' !== $runId) {
             try {
-                $catalogRunId = $this->resolveCatalogRunId($runId);
-                $this->mcpToolRegistrar->registerUsingCatalogFrom($runId, $catalogRunId);
+                $parentRunId = $this->relationshipReader->readParentRunId($runId);
+                $this->mcpToolRegistrar->registerUsingCatalogFrom($runId, $runId, $parentRunId);
             } catch (\Throwable $e) {
+                $this->mcpToolRegistrar->clearRegistration();
                 // MCP catalog registration is optional — a failure
                 // here must not prevent the resolver from returning
                 // a valid toolset.  Log a structured warning and
@@ -74,22 +73,10 @@ final readonly class McpCatalogRegisteringToolSetResolver implements ToolSetReso
                     ],
                 );
             }
+        } else {
+            $this->mcpToolRegistrar->clearRegistration();
         }
 
         return $this->inner->resolve($toolsRef, $turnNo, $runId);
-    }
-
-    private function resolveCatalogRunId(string $runId): string
-    {
-        $parentRunId = $this->relationshipReader->readParentRunId($runId);
-        if (null === $parentRunId) {
-            return $runId;
-        }
-
-        if (null !== $this->catalogStore->read($runId)) {
-            return $runId;
-        }
-
-        return $parentRunId;
     }
 }

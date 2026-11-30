@@ -943,7 +943,7 @@ services:
     arguments:
       $inner: '@Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver'
       $relationshipReader: '@Ineersa\CodingAgent\Repository\RunRelationshipReader'
-      $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface'
+      $registrar: '@Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar'
       $configLoader: '@Ineersa\CodingAgent\Mcp\Config\McpConfigLoader'
       $availability: '@Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability'
 
@@ -954,7 +954,6 @@ services:
       $inner: '@Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver'
       $mcpToolRegistrar: '@Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar'
       $relationshipReader: '@Ineersa\CodingAgent\Repository\RunRelationshipReader'
-      $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface'
       $logger: '@logger'
 
   # Subagent tool-set decorator: wraps the MCP-registering resolver and
