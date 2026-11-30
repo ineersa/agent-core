@@ -450,10 +450,18 @@ final class RuntimeEventMapper
      * cancel → cancellation.requested,
      * everything else → status.updated.
      */
-    private function onAgentCommandApplied(RunEvent $runEvent): RuntimeEvent
+    private function onAgentCommandApplied(RunEvent $runEvent): ?RuntimeEvent
     {
         $p = $runEvent->payload;
         $kind = (string) ($p['kind'] ?? '');
+
+        // Owner-generated context has no mailbox command identity. It belongs
+        // in model history, not the human transcript or activity notifications.
+        if (AgentCommandKindEnum::AppendMessage->value === $kind
+            && !isset($p['idempotency_key'])
+            && 'user-context' === ($p['message']['role'] ?? null)) {
+            return null;
+        }
 
         if ('human_response' === $kind) {
             return new RuntimeEvent(
