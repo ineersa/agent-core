@@ -26,10 +26,17 @@ final readonly class AgentMessage
         public mixed $details = null,
         public bool $isError = false,
         public array $metadata = [],
-        /** @var array<string, mixed>|null */
         #[SerializedName('structuredContent')]
-        public ?array $structuredContent = null,
+        public mixed $structuredContent = null,
+        #[Ignore]
+        public bool $explicitNullStructuredContent = false,
     ) {
+    }
+
+    #[Ignore]
+    public function carriesStructuredContent(): bool
+    {
+        return null !== $this->structuredContent || $this->explicitNullStructuredContent;
     }
 
     /**
@@ -65,7 +72,7 @@ final readonly class AgentMessage
         }
 
         $structuredContent = $payload['structuredContent'] ?? null;
-        if (null !== $failure = ToolResultText::structuredFailure($structuredContent)) {
+        if (null !== $failure = ToolResultText::failureMessage($structuredContent)) {
             throw new \InvalidArgumentException('Invalid AgentMessage structuredContent: '.$failure);
         }
 
@@ -80,6 +87,7 @@ final readonly class AgentMessage
             isError: \is_bool($payload['is_error'] ?? null) ? $payload['is_error'] : false,
             metadata: \is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [],
             structuredContent: $structuredContent,
+            explicitNullStructuredContent: null === $structuredContent && \array_key_exists('structuredContent', $payload),
         );
     }
 
@@ -126,7 +134,7 @@ final readonly class AgentMessage
             $payload['metadata'] = $this->metadata;
         }
 
-        if (null !== $this->structuredContent) {
+        if ($this->carriesStructuredContent()) {
             $payload['structuredContent'] = $this->structuredContent;
         }
 

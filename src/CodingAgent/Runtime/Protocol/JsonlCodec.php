@@ -33,12 +33,7 @@ final class JsonlCodec
      */
     public static function encodeEvent(RuntimeEvent $event): string
     {
-        $wire = $event->toArray();
-        if (\is_array($wire['payload']['structuredContent'] ?? null)) {
-            $wire['payload']['structuredContent'] = (object) $wire['payload']['structuredContent'];
-        }
-
-        return self::encodeLine($wire);
+        return self::encodeLine($event->toArray());
     }
 
     /**
@@ -76,7 +71,7 @@ final class JsonlCodec
      */
     private static function encodeLine(array $data): string
     {
-        return json_encode($data, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)."\n";
+        return json_encode($data, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION)."\n";
     }
 
     /**

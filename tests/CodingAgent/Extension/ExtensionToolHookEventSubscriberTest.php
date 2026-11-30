@@ -491,7 +491,10 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
     #[TestWith([['value' => 42], false])]
     #[TestWith([['error' => 'ambiguous'], true, false])]
     #[TestWith([['value' => 42], false, false])]
-    public function testResultHooksSeeCanonicalMapUntilContentIsReplaced(?array $map, bool $error, bool $hasPresentation = true): void
+    #[TestWith([[1, false], false])]
+    #[TestWith([false, false])]
+    #[TestWith([null, false, true, true])]
+    public function testResultHooksSeeStructuredPayloadUntilContentIsReplaced(mixed $map, bool $error, bool $hasPresentation = true, bool $explicitNull = false): void
     {
         $seen = [];
         $registry = new ExtensionHookRegistry();
@@ -503,21 +506,21 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
                 public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
                 {
-                    $this->seen[] = [$context->structuredContent, $context->isError, $context->content, $context->details];
+                    $this->seen[] = [$context->structuredContent, $context->isError, $context->content, $context->details, $context->explicitNullStructuredContent];
 
                     return $this->decision;
                 }
             });
         }
         $content = $hasPresentation ? [['type' => 'text', 'text' => 'presentation']] : [];
-        $value = new DomainToolResult('call', 'fixture', $content, isError: $error, structuredContent: $map);
+        $value = new DomainToolResult('call', 'fixture', $content, isError: $error, structuredContent: $map, explicitNullStructuredContent: $explicitNull);
         (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
             tool: new \stdClass(),
             definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
             arguments: [],
             result: new ToolResult(new ToolCall('call', 'fixture', []), $value),
         ));
-        $this->assertSame([[$map, $error, $content, []], [$map, $error, $content, []], [null, $error, [], []]], $seen);
+        $this->assertSame([[$map, $error, $content, [], $explicitNull], [$map, $error, $content, [], $explicitNull], [null, $error, [], [], false]], $seen);
         $this->assertSame($map, $value->structuredContent);
     }
 

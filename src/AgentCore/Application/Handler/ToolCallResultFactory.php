@@ -115,7 +115,7 @@ final class ToolCallResultFactory
                 'tool_name' => $toolResult->toolName,
                 'content' => $toolResult->content,
                 'details' => $toolResult->details,
-                ...null !== $toolResult->structuredContent ? ['structuredContent' => $toolResult->structuredContent] : [],
+                ...$toolResult->carriesStructuredContent() ? ['structuredContent' => $toolResult->structuredContent] : [],
                 'tool_idempotency_key' => $toolIdempotencyKey,
                 'mode' => $message->mode,
                 'arguments' => $message->args,
@@ -203,7 +203,6 @@ final class ToolCallResultFactory
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>|null        $details
      * @param array<string, mixed>|null        $error
-     * @param array<string, mixed>|null        $structuredContent
      */
     public static function fromDeferredCorrelationAndCompletion(
         DeferredToolCompletionCorrelation $correlation,
@@ -211,7 +210,8 @@ final class ToolCallResultFactory
         ?array $details = null,
         bool $isError = false,
         ?array $error = null,
-        ?array $structuredContent = null,
+        mixed $structuredContent = null,
+        bool $explicitNullStructuredContent = false,
     ): ToolCallResult {
         $toolIdempotencyKey = \is_array($details)
             && \is_string($details['tool_idempotency_key'] ?? null)
@@ -231,7 +231,7 @@ final class ToolCallResultFactory
                 'tool_name' => $correlation->toolName,
                 'content' => $content,
                 'details' => $details,
-                ...null !== $structuredContent ? ['structuredContent' => $structuredContent] : [],
+                ...(null !== $structuredContent || $explicitNullStructuredContent) ? ['structuredContent' => $structuredContent] : [],
                 'tool_idempotency_key' => $toolIdempotencyKey,
                 'mode' => $correlation->mode,
                 'arguments' => $correlation->arguments,

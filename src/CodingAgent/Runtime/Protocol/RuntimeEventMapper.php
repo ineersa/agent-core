@@ -365,7 +365,7 @@ final class RuntimeEventMapper
         }
 
         $isUserCancelled = $isError && 'cancelled' === ($typedResult->error['type'] ?? null);
-        if (!$isUserCancelled && null !== $structuredContent) {
+        if (!$isUserCancelled && \is_array($typedResult->result) && \array_key_exists('structuredContent', $typedResult->result)) {
             $payload['structuredContent'] = $structuredContent;
         }
 

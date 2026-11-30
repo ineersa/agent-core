@@ -27,6 +27,18 @@ final class TranscriptToolResultFactsTest extends TestCase
     }
 
     #[Test]
+    public function structuredBodySupersedesContentEvenForNullAndFalse(): void
+    {
+        $base = ['result' => 'unstructured fallback'];
+        foreach ([[], ['value' => 'answer'], [1, false], false, null] as $value) {
+            $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: $base + ['structuredContent' => $value]);
+            $this->assertSame($value, Yaml::parse($this->facts->toolResultBodyText($block)));
+        }
+        $block = new TranscriptBlock(id: 'r', kind: TranscriptBlockKindEnum::ToolResult, runId: 'run', seq: 1, meta: $base);
+        $this->assertSame('unstructured fallback', $this->facts->toolResultBodyText($block));
+    }
+
+    #[Test]
     public function successfulEditResultBodyIsCompactedBeforeFileContextMarker(): void
     {
         $block = new TranscriptBlock(

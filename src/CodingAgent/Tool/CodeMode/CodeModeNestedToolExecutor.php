@@ -85,27 +85,11 @@ final readonly class CodeModeNestedToolExecutor
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
             }
             $failure = ToolResultText::failureMessage($result->content) ?? ToolResultText::failureMessage($result->details)
-                ?? ToolResultText::structuredFailure($result->structuredContent);
+                ?? ToolResultText::failureMessage($result->structuredContent);
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
-            $payload = [];
-            if (null !== $result->structuredContent) {
-                $payload['structuredContent'] = $result->structuredContent;
-            } elseif (null !== $result->programmaticResult) {
-                if ([0] !== array_keys($result->programmaticResult)) {
-                    throw new ToolCallException('Typed tool result has an invalid programmatic value slot.', retryable: false);
-                }
-                $value = $result->programmaticResult[0];
-                if (null !== $failure = ToolResultText::failureMessage($value)) {
-                    throw new ToolCallException($failure, retryable: false);
-                }
-                $payload['structuredContent'] = $value;
-            }
-
-            if ([] === $result->content && null !== $result->structuredContent && [] === ($result->details ?? [])) {
-                return CodeModeReplyTransportFactory::mapResult($result->structuredContent, $result->isError);
-            }
+            $payload = $result->carriesStructuredContent() ? ['structuredContent' => $result->structuredContent] : [];
 
             return ['content' => $result->content, ...$payload, 'isError' => $result->isError, 'details' => array_intersect_key(\is_array($result->details) ? $result->details : [], ['hint' => true, 'retryable' => true])];
         });

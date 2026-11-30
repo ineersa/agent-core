@@ -106,6 +106,7 @@ final readonly class AgentMessageNormalizer
         // output and not a JSON envelope. First matching typed row wins; DTO guarantees
         // nonblank text + toolCallId for this delivery.
         $structuredContent = $result->result['structuredContent'] ?? null;
+        $hasStructuredContent = \is_array($result->result) && \array_key_exists('structuredContent', $result->result);
         $notificationText = null;
         foreach ($modelNotifications as $notif) {
             if ('tool_result_replace' === $notif->delivery) {
@@ -117,6 +118,7 @@ final readonly class AgentMessageNormalizer
         if (null !== $notificationText) {
             $text = $notificationText;
             $structuredContent = null;
+            $hasStructuredContent = false;
         } else {
             // Normal tool-result path: extract text from content parts.
             // Do NOT JSON-encode the full ToolCallResult with details.raw_result
@@ -137,7 +139,7 @@ final readonly class AgentMessageNormalizer
             }
 
             // If still empty, produce a compact label so the model knows what happened.
-            if ('' === $text && null === $structuredContent) {
+            if ('' === $text && !$hasStructuredContent) {
                 $toolLabel = \is_string($result->result['tool_name'] ?? null) && '' !== $result->result['tool_name']
                     ? $result->result['tool_name']
                     : null;
@@ -215,6 +217,7 @@ final readonly class AgentMessageNormalizer
             toolName: $toolName,
             details: \is_array($result->result) ? array_diff_key($result->result, ['structuredContent' => true]) : $result->result,
             structuredContent: $structuredContent,
+            explicitNullStructuredContent: $hasStructuredContent && null === $structuredContent,
             isError: $result->isError,
             metadata: [
                 'order_index' => $result->orderIndex,

@@ -33,7 +33,7 @@ final readonly class CodeModeReplyTransportFactory
     /** @param array<string, mixed> $reply */
     public static function encode(array $reply): string
     {
-        return json_encode($reply, \JSON_THROW_ON_ERROR);
+        return json_encode($reply, \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION);
     }
 
     /**

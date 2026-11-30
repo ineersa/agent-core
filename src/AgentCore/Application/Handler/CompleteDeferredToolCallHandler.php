@@ -62,6 +62,7 @@ final readonly class CompleteDeferredToolCallHandler
                 $message->isError,
                 $message->error,
                 $message->structuredContent,
+                $message->explicitNullStructuredContent,
             );
             // Keep the existing pending correlation until sending succeeds. A
             // transport loss needs explicit repair, not another publication queue.

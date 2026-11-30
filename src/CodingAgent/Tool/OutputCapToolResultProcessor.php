@@ -52,7 +52,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
         }
 
         $text = MessageContentText::join($result->content, textPartsOnly: true);
-        $text = $this->outputCap->outputForRetention($text, $result->structuredContent);
+        $text = $this->outputCap->outputForRetention($text, $result->structuredContent, $result->explicitNullStructuredContent);
         if ('' === $text) {
             return $result;
         }

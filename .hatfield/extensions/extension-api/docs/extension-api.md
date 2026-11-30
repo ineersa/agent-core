@@ -67,10 +67,11 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `registerRecurringJobSource` | Extension-owned recurring jobs on Symfony Scheduler |
 
 Tool handlers can return `Tool\DTO\ToolResponseDTO(content, structuredContent, isError)`.
-Use `structuredContent` for a string-keyed map and `content` for independent presentation
-parts, not a serialized copy of the map. `null` means absent; `[]` is a present empty map.
-Existing handler return forms remain supported. Registered calls expose the same map on
-`ToolInvocationResultDTO::structuredContent`, independently of `content` and `text`.
+Use `structuredContent` for a data-only map, list, scalar or null. A non-null value
+or `explicitNullStructuredContent: true` means the structured payload is present.
+Otherwise `content` supplies the result. Existing handler return forms remain
+supported. Registered calls expose the same structured value and presence flag on
+`ToolInvocationResultDTO`.
 
 
 Focused references: [extension-api-tools.md](extension-api-tools.md),

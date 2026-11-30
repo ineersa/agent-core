@@ -97,7 +97,11 @@ store. Use files for large data; storing a path does not keep that file alive.
 Broker delivery can repeat a nested tool request. Individual tools own idempotency if they need it.
 
 `tool()` returns a complete response. Check `isError`, then use
-`structuredContent` if the key exists, or read `content` blocks otherwise.
+`structuredContent` if the key exists, even when its value is `null`; otherwise
+use the `content` blocks. The present structured value is the entire selected
+payload, not an addition to `content`. Native structured values can be maps,
+lists, scalars, or null. For example, `session_store` loads return the stored
+value directly in `structuredContent`.
 Native tools expose recovery guidance in `details` when available. MCP results
 retain the SDK response, including explicit `null`, content and metadata. In
 PHP the top-level result is an associative array; nested MCP JSON objects are

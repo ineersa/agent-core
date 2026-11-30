@@ -75,6 +75,15 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         }
         $this->assertNull($serializer->deserialize('{"role":"tool","content":[]}', AgentMessage::class, 'json')->structuredContent);
 
+        $messages[] = new AgentMessage('tool', [], explicitNullStructuredContent: true);
+        $messages[] = new AgentMessage('tool', [], structuredContent: [1.0, false]);
+
+        $runId = $container->get(HatfieldSessionStore::class)->createSession('structured-input');
+        $store = $container->get(ToolLaunchInputStoreInterface::class);
+        $reference = $store->publish('fork', $runId, 1, 'step', 'structured-call', 'model', '', $messages);
+        $restored = $store->read($reference)->forkMessages;
+        $this->assertSame(array_map(static fn (AgentMessage $message): array => $message->toArray(), $messages), array_map(static fn (AgentMessage $message): array => $message->toArray(), $restored));
+
         $state = RunState::queued('seeded-structure');
         $handler = new StartRunHandler(new EventFactory(), $normalizer);
         $result = $handler->handle(new StartRun($state->runId, 0, 'start', 1, 'start-key', new StartRunPayload(
@@ -87,7 +96,11 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $this->assertSame([], $seeded[1]['structuredContent']);
         $this->assertSame($maps[2], $seeded[2]['structuredContent']);
         $replayed = $container->get(RunStateReducer::class)->replay($state, $result->events);
-        $this->assertSame($maps, array_column($replayed->messages, 'structuredContent'));
+        $this->assertArrayHasKey('structuredContent', $seeded[3]);
+        $this->assertNull($seeded[3]['structuredContent']);
+        $this->assertSame([...$maps, null, [1.0, false]], array_column($replayed->messages, 'structuredContent'));
+        $this->assertArrayNotHasKey('structuredContent', $replayed->messages[0]->toArray());
+        $this->assertArrayHasKey('structuredContent', $replayed->messages[3]->toArray());
     }
 
     public function testLargeHistoryDoesNotGrowTransportOrBatchAndSiblingMutationDoesNotReadInput(): void

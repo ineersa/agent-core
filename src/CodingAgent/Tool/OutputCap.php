@@ -111,13 +111,15 @@ final class OutputCap
      * Apply the default budget to the command output of a recognized native Bash result.
      * Anything outside the closed, bounded envelope uses the generic result budget.
      *
-     * @param array<string, mixed>|null                         $map
      * @param (callable(callable(resource): void): string)|null $persist
      *
      * @return array<string, mixed>|null
      */
-    public function capBashOutcome(?array $map, bool $isError, ?string $runId, ?callable $persist = null): ?array
+    public function capBashOutcome(mixed $map, bool $isError, ?string $runId, ?callable $persist = null): ?array
     {
+        if (!\is_array($map)) {
+            return null;
+        }
         $pid = $map['pid'] ?? null;
         if (!\is_int($pid) || $pid < 1 || $pid > 2147483647) {
             return null;
@@ -164,15 +166,14 @@ final class OutputCap
         return null === $persist ? $this->persistUsing($runId, $write) : $persist($write);
     }
 
-    /** @param array<string, mixed>|null $structuredContent */
-    public function outputForRetention(string $text, ?array $structuredContent): string
+    public function outputForRetention(string $text, mixed $structuredContent, bool $explicitNull = false): string
     {
-        if (null === $structuredContent) {
+        if (null === $structuredContent && !$explicitNull) {
             return $text;
         }
 
         // This representation is for size measurement and overflow artifacts only.
-        $encoded = (new JsonEncode())->encode((object) $structuredContent, JsonEncoder::FORMAT, [
+        $encoded = (new JsonEncode())->encode($structuredContent, JsonEncoder::FORMAT, [
             JsonEncode::OPTIONS => \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR,
         ]);
 
@@ -185,10 +186,9 @@ final class OutputCap
         return u($this->outputForRetention('', $map))->length() <= min($this->config->docCap, $ceiling);
     }
 
-    /** @param array<string, mixed>|null $map */
-    public function isBoundedChildOmission(?array $map): bool
+    public function isBoundedChildOmission(mixed $map): bool
     {
-        if (null === $map || true !== ($map['handoff_omitted'] ?? false)
+        if (!\is_array($map) || true !== ($map['handoff_omitted'] ?? false)
             || !\array_key_exists('handoff', $map) || null !== $map['handoff']
             || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
             || [] !== array_diff(array_keys($map), ['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])) {

@@ -247,6 +247,7 @@ final class ConversationHistoryConversion
             isError: $message->isError,
             metadata: $message->metadata,
             structuredContent: $message->structuredContent,
+            explicitNullStructuredContent: $message->explicitNullStructuredContent,
         );
     }
 

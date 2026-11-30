@@ -104,7 +104,7 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         $details = \is_array($result->details) ? $result->details : [];
         $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $details);
         $envelope = new ToolCallResult($request->runId, $turn, $request->invocationId, 1, $request->invocationId, $request->invocationId, 0,
-            ['tool_name' => $result->toolName, 'content' => $result->content, 'details' => $details, 'structuredContent' => $result->structuredContent], $result->isError);
+            ['tool_name' => $result->toolName, 'content' => $result->content, 'details' => $details, ...$result->carriesStructuredContent() ? ['structuredContent' => $result->structuredContent] : []], $result->isError);
         $message = (new AgentMessageNormalizer())->toolMessage($envelope, $notifications);
         $text = $message->content[0]['text'] ?? '';
         $outputs = [];
@@ -118,6 +118,6 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         $this->results->releaseCompleted($request->runId, $request->invocationId, $request->toolName, null);
 
         return new ToolInvocationResultDTO($request->invocationId, $request->toolName, $result->isError,
-            $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $result->content, $text, $outputs, $message->structuredContent);
+            $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $result->content, $text, $outputs, $message->structuredContent, $message->explicitNullStructuredContent);
     }
 }

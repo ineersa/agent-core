@@ -37,12 +37,13 @@ Handlers implement one of:
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
 handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its optional
-`structuredContent` is a string-keyed map: `null` is absent; `[]` is a present empty
-map. Keep independent presentation text in `content`, not a serialized copy.
+`structuredContent` accepts data-only maps, lists, scalars and null. It is present
+if its value is non-null or `explicitNullStructuredContent: true` is set. When
+present it is the entire payload; otherwise `content` supplies the result.
 Legacy return forms (including strings and arrays) remain supported. Output capping
-happens after execution. Registered calls expose the map separately on
+happens after execution. Registered calls expose the value and its presence flag on
 `ToolInvocationResultDTO::structuredContent`. Code-mode `tool()` returns the complete response:
-`content`, `isError`, and `structuredContent` when present. The map stays data
+`content`, `isError`, and `structuredContent` when present. The value stays data
 when `isError` is true.
 
 ## Hook interfaces
@@ -98,9 +99,10 @@ Rewrite and result hooks receive the flat provider-visible argument map (typed b
 `ToolResultDecisionDTO::keep()` or `ToolResultDecisionDTO::replace(?bool $isError,
 ?array $content, ?array $details)`; later hooks see the replaced values. A throwing
 result hook is logged and skipped. The context exposes the canonical
-`structuredContent` separately from `content` and `details`: `null` means absent,
-and `[]` means a present empty map. Replacing `content` clears the map for later
-hooks, without changing the live result.
+`structuredContent` and `explicitNullStructuredContent` separately from `content`
+and `details`, with the same presence rule as a tool response. Replacing `content`
+clears the structured value and presence flag for later hooks without changing
+the live result.
 
 **Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`
 events expose readonly result data, so replacement decisions from

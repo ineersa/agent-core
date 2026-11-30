@@ -116,7 +116,7 @@ final class RunStateReducerTest extends TestCase
     {
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
         $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
-            'tool_name' => 'fixture', 'content' => [], 'structuredContent' => ['value' => null],
+            'tool_name' => 'fixture', 'content' => [], 'structuredContent' => null,
         ]);
         $state = $this->reducer()->replay(RunState::queued('run'), [
             new RunEvent('run', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)),
@@ -125,7 +125,8 @@ final class RunStateReducerTest extends TestCase
 
         $this->assertCount(1, $state->messages);
         $message = $state->messages[0];
-        $this->assertSame(['value' => null], $message->structuredContent);
+        $this->assertArrayHasKey('structuredContent', $message->toArray());
+        $this->assertNull($message->structuredContent);
         $this->assertSame([], $message->content);
         $this->assertArrayNotHasKey('structuredContent', $message->details);
     }

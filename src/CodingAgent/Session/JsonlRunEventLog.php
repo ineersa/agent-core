@@ -105,7 +105,7 @@ final class JsonlRunEventLog
             }
             $records = (function () use ($persisted): iterable {
                 foreach ($persisted as $event) {
-                    yield json_encode($this->eventPayloadNormalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR)."\n";
+                    yield json_encode($this->eventPayloadNormalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION)."\n";
                 }
             })();
             (new JsonlAppendJournal())->append($path, $records, $work);

@@ -24,6 +24,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolCall as DomainToolCall;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
@@ -478,9 +479,11 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $failure = $standalone->await(new TimeoutCancellation(3));
                 $this->assertTrue($failure->isError);
                 $this->assertStringContainsString('after committed save', $failure->text);
-                $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
-                $this->assertFalse($saved->isError, $saved->text);
-                $this->assertSame('43', trim($saved->text));
+                $saved = self::getContainer()->get(ToolExecutorInterface::class)->execute(new DomainToolCall(
+                    'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior'], 0, $runId, context: ['turn_no' => 1, 'tools_ref' => 'registered'],
+                ));
+                $this->assertFalse($saved->isError);
+                $this->assertSame(43, $saved->structuredContent);
             } finally {
                 putenv(false === $previousSlot ? 'HATFIELD_CODE_MODE_REPLY_SLOT' : 'HATFIELD_CODE_MODE_REPLY_SLOT='.$previousSlot);
             }

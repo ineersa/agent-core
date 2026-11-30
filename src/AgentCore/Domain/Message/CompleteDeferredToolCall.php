@@ -22,8 +22,8 @@ final readonly class CompleteDeferredToolCall
         public ?array $details = null,
         public bool $isError = false,
         public ?array $error = null,
-        /** @var array<string, mixed>|null */
-        public ?array $structuredContent = null,
+        public mixed $structuredContent = null,
+        public bool $explicitNullStructuredContent = false,
     ) {
     }
 }

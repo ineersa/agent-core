@@ -56,7 +56,7 @@ use Symfony\Component\Validator\ValidatorBuilder;
 
 final class ToolExecutorTest extends TestCase
 {
-    public function testProgrammaticResultDoesNotReachCanonicalHistoryOrImageConversion(): void
+    public function testStructuredDataDoesNotBecomeAnImageAttachment(): void
     {
         $root = TestDirectoryIsolation::createOsTempDir('test-tool-image');
         try {
@@ -72,11 +72,10 @@ final class ToolExecutorTest extends TestCase
                 $call,
                 'view_image' === $call->getName()
                     ? new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], ['raw_result' => ['attachment_refs' => $refs]])
-                    : new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], programmaticResult: [['attachment_refs' => $refs, 'data' => str_repeat('x', 20 * 1024 * 1024)]]),
+                    : new ToolResult($call->getId(), $call->getName(), [['type' => 'text', 'text' => 'OK']], structuredContent: ['attachment_refs' => $refs]),
             ));
             $processor = $this->createMock(ToolResultProcessorInterface::class);
             $processor->expects($this->exactly(2))->method('process')->willReturnCallback(function (ToolResult $result) use ($refs): ToolResult {
-                $this->assertNull($result->programmaticResult);
                 $this->assertSame('view_image' === $result->toolName ? ['raw_result' => ['attachment_refs' => $refs]] : null, $result->details);
 
                 return $result;
@@ -88,7 +87,6 @@ final class ToolExecutorTest extends TestCase
                 $result = $executor->execute($call);
                 $this->assertFalse($result->isError);
                 $this->assertSame($result, $store->findByRunToolCall('run', $name));
-                $this->assertNull($result->programmaticResult);
                 $this->assertSame($isImage, \array_key_exists('raw_result', $result->details));
                 $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall('run', 1, 'step', 1, $name, $name, $name, [], 0), $result);
                 $this->assertLessThan(1024, \strlen(json_encode($canonical->result, \JSON_THROW_ON_ERROR)));

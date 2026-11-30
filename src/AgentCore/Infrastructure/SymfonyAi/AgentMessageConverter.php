@@ -439,7 +439,8 @@ final class AgentMessageConverter
 
     private function messagesEqual(AgentMessage $left, AgentMessage $right): bool
     {
-        return $left->structuredContent === $right->structuredContent
+        return $left->carriesStructuredContent() === $right->carriesStructuredContent()
+            && $left->structuredContent === $right->structuredContent
             && $left->role === $right->role
             && $left->content === $right->content
             && $left->name === $right->name
@@ -549,13 +550,13 @@ final class AgentMessageConverter
                 ? $message->details['arguments']
                 : [];
 
-            if (true === ($message->details['details']['serialized_tool_response'] ?? false) && null === $message->structuredContent) {
+            if (true === ($message->details['details']['serialized_tool_response'] ?? false) && !$message->carriesStructuredContent()) {
                 $content = $textContent;
             } else {
                 $details = $message->details['details'] ?? [];
                 $public = \is_array($details) ? array_intersect_key($details, ['hint' => true, 'retryable' => true]) : [];
                 $content = $this->stringify([
-                    ...(null !== $message->structuredContent ? ['structuredContent' => (object) $message->structuredContent] : ['content' => $textContent]),
+                    ...($message->carriesStructuredContent() ? ['structuredContent' => $message->structuredContent] : ['content' => $textContent]),
                     'isError' => $message->isError,
                     'details' => (object) $public,
                 ]);
@@ -790,7 +791,7 @@ final class AgentMessageConverter
             return $value;
         }
 
-        $encoded = json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+        $encoded = json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION);
 
         return false === $encoded ? '{}' : $encoded;
     }

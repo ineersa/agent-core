@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -161,6 +162,8 @@ final readonly class StartRunHandler implements RunMessageHandler
         if (!\is_array($payload)) {
             throw new \RuntimeException('StartRun payload normalization must return an array.');
         }
+
+        $payload['messages'] = array_map(static fn (AgentMessage $message): array => $message->toArray(), $message->payload->messages);
 
         return $payload;
     }

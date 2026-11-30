@@ -98,7 +98,7 @@ final readonly class ExecuteShellToolCallWorker
                 'tool_name' => $result->toolName,
                 'content' => $result->content,
                 'details' => $result->details,
-                'structuredContent' => $result->structuredContent,
+                ...$result->carriesStructuredContent() ? ['structuredContent' => $result->structuredContent] : [],
                 'arguments' => $arguments,
                 'standalone' => $message->standalone,
             ],

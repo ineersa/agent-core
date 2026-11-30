@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
@@ -11,8 +12,9 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
-use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
@@ -117,16 +119,19 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
     {
         $id = $this->createSession();
         $executor = self::getContainer()->get(ToolExecutorInterface::class);
-        foreach ([null, false, true, '', 1.0, ['kind' => 'interrupt', 'attachment_refs' => [['path' => '/fake']]]] as $index => $value) {
+        foreach ([null, false, true, '', 1.0, [1, null], ['kind' => 'interrupt', 'attachment_refs' => [['path' => '/fake']]]] as $index => $value) {
             $this->call($id, 'save', ['key' => "\0key", 'value' => $value]);
             $callId = 'model-load-'.$index;
             $result = $executor->execute(new ToolCall($callId, 'session_store', ['action' => 'load', 'key' => "\0key"], 0, $id, context: ['turn_no' => 2, 'tools_ref' => 'registered']));
             $this->assertFalse($result->isError);
-            $message = (new AgentMessageNormalizer())->toolMessage(new ToolCallResult($id, 2, 'load', 1, $callId, $callId, 0,
-                ['content' => $result->content, 'details' => $result->details], $result->isError));
-            $this->assertSame($value, json_decode($message->content[0]['text'], true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertSame([], $result->content);
+            $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall($id, 2, 'load', 1, $callId, $callId, 'session_store', [], 0), $result);
+            $this->assertArrayHasKey('structuredContent', $canonical->result);
+            $this->assertSame($value, $canonical->result['structuredContent']);
+            $message = (new AgentMessageNormalizer())->toolMessage($canonical);
+            $this->assertArrayHasKey('structuredContent', $message->toArray());
+            $this->assertSame($value, AgentMessage::fromPayload($message->toArray())?->toArray()['structuredContent']);
             $this->assertArrayNotHasKey('raw_result', (array) $result->details);
-            $this->assertNull($result->programmaticResult);
             $this->assertSame($value, $this->call($id, 'load', ['key' => "\0key"]));
         }
     }
@@ -187,7 +192,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $tool = new SessionStoreTool($sessions, $container->get(RunRelationshipReaderInterface::class), $contexts, new ToolRuntime($contexts), $container->get(ValidatorInterface::class), new Filesystem());
         $context = new ToolContext($id, 2, 'resumed', 'session_store', $this->createStub(CancellationTokenInterface::class), null);
         $result = $contexts->with($context, static fn () => $tool(['action' => 'load', 'key' => 'work']));
-        $this->assertSame([['pending' => 2]], $result->programmaticResult);
+        $this->assertSame(['pending' => 2], $result->structuredContent);
     }
 
     private function createSession(): string

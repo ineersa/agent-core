@@ -95,8 +95,9 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
                     $context = $this->contexts->requireCurrent();
 
                     return new ToolResult($context->toolCallId(), $context->toolName(),
-                        [['type' => 'text', 'text' => $entries[$key]]],
-                        programmaticResult: [$this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true])]);
+                        [],
+                        structuredContent: $this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true]),
+                        explicitNullStructuredContent: 'null' === $entries[$key]);
                 }
                 if ('delete' === $action) {
                     $deleted = isset($entries[$key]);

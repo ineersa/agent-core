@@ -71,6 +71,7 @@ final readonly class ExtensionToolControlFlagToolResultProcessor implements Tool
             details: $promoted,
             isError: $result->isError,
             structuredContent: $result->structuredContent,
+            explicitNullStructuredContent: $result->explicitNullStructuredContent,
         );
     }
 

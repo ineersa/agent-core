@@ -16,14 +16,13 @@ namespace Ineersa\Hatfield\ExtensionApi\Tool;
 final readonly class ToolResultContextDTO
 {
     /**
-     * @param array<string, mixed>             $arguments         tool parameters that were passed — the flat
-     *                                                            provider/rewrite map for both typed built-in
-     *                                                            and raw dynamic tools (never an internal
-     *                                                            resolution envelope)
-     * @param array<int, array<string, mixed>> $content           tool result content blocks
-     * @param array<string, mixed>             $details           tool result details metadata
-     * @param array<string, mixed>             $metadata          runtime context (e.g. session flags, provider metadata)
-     * @param array<string, mixed>|null        $structuredContent canonical map; null means absent
+     * @param array<string, mixed>             $arguments tool parameters that were passed — the flat
+     *                                                    provider/rewrite map for both typed built-in
+     *                                                    and raw dynamic tools (never an internal
+     *                                                    resolution envelope)
+     * @param array<int, array<string, mixed>> $content   tool result content blocks
+     * @param array<string, mixed>             $details   tool result details metadata
+     * @param array<string, mixed>             $metadata  runtime context (e.g. session flags, provider metadata)
      */
     public function __construct(
         public string $toolCallId,
@@ -36,7 +35,8 @@ final readonly class ToolResultContextDTO
         public ?int $turnNo = null,
         public ?string $cwd = null,
         public array $metadata = [],
-        public ?array $structuredContent = null,
+        public mixed $structuredContent = null,
+        public bool $explicitNullStructuredContent = false,
     ) {
     }
 }

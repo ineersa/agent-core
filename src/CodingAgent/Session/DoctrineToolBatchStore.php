@@ -537,7 +537,7 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
     /** @param array<mixed> $data */
     private function encodeJson(array $data): string
     {
-        return json_encode($data, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+        return json_encode($data, \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
     }
 
     /** @return array<mixed> */

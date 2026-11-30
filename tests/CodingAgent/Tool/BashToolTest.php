@@ -641,7 +641,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertInstanceOf(ToolResult::class, $result);
         $this->assertSame([], $result->content);
         $this->assertNull($result->details);
-        $this->assertNull($result->programmaticResult);
         $this->assertSame(0 !== $exit, $result->isError);
         $this->assertSame([
             'state' => 'completed', 'output' => $output, 'exit_code' => $exit,

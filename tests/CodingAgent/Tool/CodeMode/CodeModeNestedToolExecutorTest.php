@@ -22,10 +22,10 @@ final class CodeModeNestedToolExecutorTest extends TestCase
 {
     private const array CONTENT = [['type' => 'text', 'text' => 'presentation']];
 
-    public function testProgrammaticValuePreservesNullAndAttachmentShapedData(): void
+    public function testStructuredValuePreservesNullAndAttachmentShapedData(): void
     {
         foreach ([null, ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]] as $value) {
-            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$value]))['structuredContent']);
+            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: $value, explicitNullStructuredContent: null === $value))['structuredContent']);
         }
     }
 
@@ -61,10 +61,7 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         $identityError = 'Typed tool result identity does not match its invocation.';
         yield 'wrong call id' => [new ToolResult('different-call', 'fixture', self::CONTENT), $identityError];
         yield 'wrong tool name' => [new ToolResult('nested-call', 'different-tool', self::CONTENT), $identityError];
-        yield 'empty programmatic slot' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: []), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'wrong programmatic slot key' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [1 => null]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'extra programmatic slot value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [null, 42]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'malformed content despite safe programmatic value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], programmaticResult: [42]), ToolResultText::FAILURE_MESSAGE];
+        yield 'malformed content despite safe structured value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], structuredContent: 42), ToolResultText::FAILURE_MESSAGE];
 
         $opaque = new class implements \JsonSerializable, \Stringable {
             public function jsonSerialize(): never
@@ -77,8 +74,8 @@ final class CodeModeNestedToolExecutorTest extends TestCase
                 throw new \LogicException('Opaque tool data must not be stringified.');
             }
         };
-        yield 'opaque programmatic data' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$opaque]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
-        yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], programmaticResult: [42]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'opaque structured data' => [new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: $opaque), ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], structuredContent: 42), ToolResultText::INSPECTION_FAILURE_MESSAGE];
     }
 
     public function testExecutionExceptionPreservesOriginalDiagnostic(): void

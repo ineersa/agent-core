@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\SerializerInterface;
 
 /** Sealed, per-invocation files separate from mutable batch snapshots. */
@@ -35,7 +36,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 $header = compact('kind', 'runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
                 $this->filesystem->appendToFile($staging, json_encode($header, \JSON_THROW_ON_ERROR)."\n");
                 foreach ($messages as $message) {
-                    $this->filesystem->appendToFile($staging, $this->serializer->serialize($message, 'json')."\n");
+                    $this->filesystem->appendToFile($staging, $this->serializer->serialize($message->toArray(), 'json', ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION])."\n");
                 }
                 $bytes = filesize($staging);
                 $sha256 = hash_file('sha256', $staging);
@@ -130,8 +131,14 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 throw new \RuntimeException('Tool launch input ownership mismatch.');
             }
             $messages = [];
+            $json = new JsonEncoder();
             while (false !== ($line = fgets($stream))) {
-                $messages[] = $this->serializer->deserialize($line, AgentMessage::class, 'json');
+                $payload = $json->decode($line, 'json', ['json_decode_associative' => true]);
+                $message = \is_array($payload) ? AgentMessage::fromPayload($payload) : null;
+                if (null === $message) {
+                    throw new \RuntimeException('Invalid tool launch message payload.');
+                }
+                $messages[] = $message;
             }
             if (!feof($stream)) {
                 throw new \RuntimeException('Incomplete tool launch input read.');

@@ -98,10 +98,10 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $this->assertSame(['content' => 'Failure', 'isError' => true, 'details' => ['retryable' => true]], json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
     }
 
-    public function testNativeMapAppearsOnceAndEmptyMapRemainsAnObject(): void
+    public function testNativeStructuredPayloadPreservesJsonTypes(): void
     {
-        foreach ([[[], '{}'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {
-            $message = new AgentMessage('tool', [['type' => 'text', 'text' => 'summary']], toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], structuredContent: $value);
+        foreach ([[null, 'null'], [42, '42'], [1.0, '1.0'], [[], '[]'], [[1, false], '[1,false]'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {
+            $message = new AgentMessage('tool', [['type' => 'text', 'text' => 'summary']], toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], structuredContent: $value, explicitNullStructuredContent: null === $value);
             $roundTrip = AgentMessage::fromPayload($message->toArray());
             $this->assertSame($value, $roundTrip->structuredContent);
             $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];

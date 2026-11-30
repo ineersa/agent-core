@@ -60,6 +60,6 @@ final readonly class ExtensionToolHandlerAdapter
         }
         $context = $this->contextAccessor->requireCurrent();
 
-        return new ToolResult($context->toolCallId(), $context->toolName(), $response->content, isError: $response->isError, structuredContent: $response->structuredContent);
+        return new ToolResult($context->toolCallId(), $context->toolName(), $response->content, isError: $response->isError, structuredContent: $response->structuredContent, explicitNullStructuredContent: $response->explicitNullStructuredContent);
     }
 }

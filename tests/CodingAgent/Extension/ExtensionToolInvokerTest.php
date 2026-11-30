@@ -73,7 +73,9 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
                     $this->projection->replace(new RunState($context->runId, RunStatus::Completed));
                 }
 
-                return ($arguments['structured'] ?? false) ? new ToolResponseDTO(structuredContent: ['value' => null]) : 'native handler returned';
+                return \array_key_exists('structured', $arguments)
+                    ? new ToolResponseDTO(structuredContent: $arguments['structured'], explicitNullStructuredContent: null === $arguments['structured'])
+                    : 'native handler returned';
             }
         };
         $api->registerTool(new ToolRegistrationDTO('native_probe', 'Observe native context', ['type' => 'object'], $handler, timeoutSeconds: 10));
@@ -81,11 +83,15 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
         $this->assertFalse($budget->isError);
         $this->assertSame(10, $handler->budget);
         $this->assertNull($budget->structuredContent);
-        $structured = $invoker->invoke(new ToolInvocationRequestDTO($run, 'structured', 'native_probe', ['structured' => true]));
-        $this->assertFalse($structured->isError, $structured->text);
-        $this->assertSame(['value' => null], $structured->structuredContent);
-        $this->assertSame('', $structured->text);
-        $this->assertSame([], $structured->content);
+        $this->assertFalse($budget->explicitNullStructuredContent);
+        foreach ([['value' => null], [1, false], false, null] as $index => $value) {
+            $structured = $invoker->invoke(new ToolInvocationRequestDTO($run, 'structured-'.$index, 'native_probe', ['structured' => $value]));
+            $this->assertFalse($structured->isError, $structured->text);
+            $this->assertSame($value, $structured->structuredContent);
+            $this->assertSame(null === $value, $structured->explicitNullStructuredContent);
+            $this->assertSame('', $structured->text);
+            $this->assertSame([], $structured->content);
+        }
 
         $path = $this->isolatedCwd().'/large.txt';
         file_put_contents($path, str_repeat('x', 1_200_000)."\n");

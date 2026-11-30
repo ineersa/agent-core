@@ -32,18 +32,16 @@ final readonly class TranscriptToolResultFacts
 
     public function toolResultBodyText(TranscriptBlock $block): string
     {
-        $map = $block->meta['structuredContent'] ?? null;
-        if (\is_array($map)) {
-            if (BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
+        if (\array_key_exists('structuredContent', $block->meta)) {
+            $map = $block->meta['structuredContent'];
+            if (\is_array($map) && BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
                 $bash = $this->bashBody($map);
                 if (null !== $bash) {
                     return $bash;
                 }
             }
-            $structured = [] === $map ? '{}' : trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
-            $text = $block->meta['result'] ?? '';
 
-            return \is_string($text) && '' !== $text ? $text."\n".$structured : $structured;
+            return trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
         }
 
         $result = $block->meta['result'] ?? null;

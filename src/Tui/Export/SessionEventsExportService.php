@@ -387,11 +387,9 @@ HTML;
                 $contentBlocks[] = $block;
             }
         }
-        $text = $this->extractTextFromContentBlocks($contentBlocks);
-        if (null !== $message->structuredContent) {
-            $map = self::encodePrettyJson((object) $message->structuredContent);
-            $text = '' === $text ? $map : $text."\n".$map;
-        }
+        $text = $message->carriesStructuredContent()
+            ? self::encodePrettyJson($message->structuredContent)
+            : $this->extractTextFromContentBlocks($contentBlocks);
         $cssRole = self::escapeHtml($role);
         if ($isCompactSummary) {
             $cssRole .= ' message-compact-summary';
