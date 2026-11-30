@@ -55,6 +55,13 @@ host native artifact and `SHA256SUMS` unless the `--allow-missing-*` flags say
 otherwise. The wrapper script runs the same tasks under a worktree-local lock and
 builds only the PHAR unless you pass `--static`.
 
+Packaged topology checks cover controller readiness, actual broker/worker and
+Messenger child paths, a queue roundtrip, and owned-process shutdown. Native
+topology also runs without a separate PHP executable on PATH. These checks do
+not run model-driven Bash or code-mode tool journeys or prove packaged tool
+cancellation; source tool tests and PHAR runtime-materialization checks remain
+separate coverage.
+
 Run `castor package:local` to build a fresh PHAR and a host-native binary from
 the current checkout, then install it as `~/.local/bin/hatfield`. Use
 `castor package:local --install-dir=/path/to/bin` to install elsewhere. The task
