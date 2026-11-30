@@ -42,7 +42,7 @@ final class ExportCommandHandler implements SlashCommandHandler
     private function doHandle(SlashCommand $command): CommandResult
     {
         $sessionId = $this->state->sessionId;
-        if ('' === $sessionId) {
+        if ($this->state->draft || '' === $sessionId) {
             return new TranscriptMessage(
                 'No active session — start a conversation first.',
                 'system',

@@ -4,27 +4,18 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Screen;
 
-use Doctrine\ORM\EntityManagerInterface;
-use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\LoggingConfig;
-use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\ResumeCanonicalEventsFixture;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
 
-final class TuiResumeSessionVirtualTest extends TestCase
+final class TuiResumeSessionVirtualTest extends IsolatedKernelTestCase
 {
     private const string SESSION_ID = 'resume-virtual-session';
 
@@ -32,6 +23,7 @@ final class TuiResumeSessionVirtualTest extends TestCase
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->projectDir = TestDirectoryIsolation::createProjectTempDir('tui-resume-virtual');
         ResumeCanonicalEventsFixture::write($this->projectDir, self::SESSION_ID);
     }
@@ -39,14 +31,13 @@ final class TuiResumeSessionVirtualTest extends TestCase
     protected function tearDown(): void
     {
         TestDirectoryIsolation::removeDirectory($this->projectDir);
+        parent::tearDown();
     }
 
     #[Test]
     public function testResumeShowsRestoringNoticeInsteadOfReconstructingTheArchive(): void
     {
-        $store = new HatfieldSessionStore(new AppConfig(new TuiConfig(theme: 'default'), new LoggingConfig(), cwd: $this->projectDir),
-            $this->createStub(EntityManagerInterface::class), new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $initializer = new SessionInitializer($store, new TranscriptBlockFactory());
+        $initializer = self::getContainer()->get(SessionInitializer::class);
         $state = new TuiSessionState(self::SESSION_ID, true);
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $harness->screen()->setTranscriptBlocks($initializer->buildInitialTranscript($state));

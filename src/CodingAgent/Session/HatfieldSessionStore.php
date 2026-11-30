@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Session;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
@@ -63,27 +64,7 @@ final class HatfieldSessionStore
 
     public function withStorage(string $sessionId, callable $write): mixed
     {
-        $sessionId = (string) ($this->parsePositiveSessionId($sessionId) ?? $sessionId);
-        if (isset($this->storageLocks[$sessionId])) {
-            if (!$this->storageLocks[$sessionId]) {
-                throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
-            }
-
-            return $write();
-        }
-        $lock = $this->lockFactory->createLock('hatfield-tool-storage-'.hash('sha256', $this->getSessionDir($sessionId)));
-        $lock->acquire(true);
-        try {
-            if (!$this->exists($sessionId)) {
-                throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
-            }
-            $this->storageLocks[$sessionId] = true;
-
-            return $write();
-        } finally {
-            unset($this->storageLocks[$sessionId]);
-            $lock->release();
-        }
+        return $this->withStorageLock($sessionId, $write);
     }
 
     /**
@@ -106,12 +87,17 @@ final class HatfieldSessionStore
      *
      * @throws \RuntimeException if session creation cannot complete
      */
-    public function createSession(string $prompt = '', ?string $goal = null): string
+    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null): string
     {
         $session = new HatfieldSession();
         $session->cwd = $this->appConfig->cwd;
         $session->prompt = '' !== $prompt ? $prompt : null;
         $session->goal = $goal;
+        $session->draft = $draft;
+        $session->model = $model?->toString();
+        $session->modelProvider = $model?->providerId;
+        $session->modelName = $model?->modelName;
+        $session->reasoning = $reasoning;
         $session->name = $this->resolveDefaultName($prompt);
 
         $this->entityManager->persist($session);
@@ -245,6 +231,17 @@ final class HatfieldSessionStore
         }
     }
 
+    /** Check existence and promotion in one database read for explicit resume. */
+    public function isResumable(string $sessionId): bool
+    {
+        $id = $this->parsePositiveSessionId($sessionId);
+
+        return null !== $id && false !== $this->entityManager->getConnection()->fetchOne(
+            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0',
+            [$id],
+        );
+    }
+
     /**
      * Check whether a session exists by looking up its database row.
      *
@@ -272,6 +269,29 @@ final class HatfieldSessionStore
     public function deleteSession(string $sessionId): void
     {
         $this->withStorage($sessionId, fn () => $this->deleteStoredSession($sessionId));
+    }
+
+    public function promoteDraft(string $sessionId, string $prompt, ?string $goal): void
+    {
+        $this->withStorage($sessionId, function () use ($sessionId, $prompt, $goal): void {
+            $session = $this->fetchEntityOrNull($sessionId);
+            if (null === $session) {
+                throw new \RuntimeException(\sprintf('Draft session "%s" not found.', $sessionId));
+            }
+            $this->entityManager->refresh($session);
+            if ($session->draft) {
+                $session->draft = false;
+                $session->prompt = '' !== $prompt ? $prompt : null;
+                $session->goal = $goal;
+                $session->name = $this->resolveDefaultName($prompt);
+                $this->entityManager->flush();
+            }
+        });
+    }
+
+    public function deleteDraft(string $sessionId): void
+    {
+        $this->withStorageLock($sessionId, fn () => $this->deleteStoredSession($sessionId, draftOnly: true), allowMissing: true);
     }
 
     /**
@@ -398,15 +418,52 @@ final class HatfieldSessionStore
         return $attachments;
     }
 
-    private function deleteStoredSession(string $sessionId): void
+    private function withStorageLock(string $sessionId, callable $write, bool $allowMissing = false): mixed
+    {
+        $sessionId = (string) ($this->parsePositiveSessionId($sessionId) ?? $sessionId);
+        if (isset($this->storageLocks[$sessionId])) {
+            if (!$this->storageLocks[$sessionId]) {
+                if ($allowMissing) {
+                    return null;
+                }
+                throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
+            }
+
+            return $write();
+        }
+        $lock = $this->lockFactory->createLock('hatfield-tool-storage-'.hash('sha256', $this->getSessionDir($sessionId)));
+        $lock->acquire(true);
+        try {
+            if (!$this->exists($sessionId)) {
+                if ($allowMissing) {
+                    return null;
+                }
+                throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
+            }
+            $this->storageLocks[$sessionId] = true;
+
+            return $write();
+        } finally {
+            unset($this->storageLocks[$sessionId]);
+            $lock->release();
+        }
+    }
+
+    private function deleteStoredSession(string $sessionId, bool $draftOnly = false): void
     {
         $id = $this->parsePositiveSessionId($sessionId);
         if (null === $id || !$this->getRepository()->existsById($id)) {
+            if ($draftOnly) {
+                return;
+            }
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
         }
 
         $entity = $this->entityManager->find(HatfieldSession::class, $id);
         if (null === $entity) {
+            if ($draftOnly) {
+                return;
+            }
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
         }
 
@@ -416,11 +473,14 @@ final class HatfieldSessionStore
         $shutdown = new ControllerSessionShutdownEvent($sessionId, permanentDeletion: true);
 
         $connection = $this->entityManager->getConnection();
-        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId): SessionDeletedEvent {
+        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId, $draftOnly): ?SessionDeletedEvent {
             // Another process may have updated the identity-map copy's row.
             // Capture committed identity inside deletion's transaction while it
             // still exists; post-delete consumers cannot reread this metadata.
             $this->entityManager->refresh($entity);
+            if ($draftOnly && !$entity->draft) {
+                return null;
+            }
             $deleted = new SessionDeletedEvent($sessionId, $entity->cwd, $entity->parentId);
 
             // Permanent-deletion listeners remove pending SQL work before other
@@ -432,13 +492,19 @@ final class HatfieldSessionStore
             return $deleted;
         });
 
+        if (null === $deleted) {
+            return;
+        }
+
         // A reentrant deletion invalidates the held publication scope only
         // after SQL commits. Failed deletion must leave its authority intact.
         $this->storageLocks[$sessionId] = false;
         (new Filesystem())->remove(array_unique([$sessionDir, ...$shutdown->payloadDirectories]));
         // Unlike shutdown listeners, extension notifications run only after both
         // local persistence and filesystem deletion have succeeded.
-        $this->dispatcher->dispatch($deleted);
+        if (!$draftOnly) {
+            $this->dispatcher->dispatch($deleted);
+        }
     }
 
     /**

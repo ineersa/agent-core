@@ -13,9 +13,9 @@ use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 /**
  * Handles the /new slash command.
  *
- * Requests a switch to a fresh lazy draft session via
+ * Requests a switch to a fresh draft session via
  * {@see TuiSessionSwitchServiceInterface::requestNewDraft()}.
- * No DB row is created — the draft is promoted on first
+ * The draft row is allocated on activation and promoted on first
  * normal message submission.
  */
 final class NewSessionCommandHandler implements SlashCommandHandler

@@ -80,6 +80,31 @@ final class ModelSelectionService
     //  Persistence (model)
     // ──────────────────────────────────────────────
 
+    public function validateExplicitSelection(?string $model, ?string $reasoning): ?AiModelReference
+    {
+        if (null !== $reasoning && null === ThinkingLevelEnum::tryFrom($reasoning)) {
+            throw new \InvalidArgumentException(\sprintf('Invalid reasoning level "%s". Valid levels: %s.', $reasoning, implode(', ', ThinkingLevelEnum::values())));
+        }
+        if (null === $model) {
+            return null;
+        }
+        $ref = AiModelReference::tryParse($model) ?? throw new \InvalidArgumentException(\sprintf('Invalid --model value "%s".', $model));
+        $catalog = $this->appConfig->catalog;
+        if (null === $catalog) {
+            throw new \RuntimeException('No AI configuration available.');
+        }
+        if (!$catalog->isAvailable($ref)) {
+            throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model));
+        }
+
+        return $ref;
+    }
+
+    public function effectiveDisplayReasoning(string $level, ?AiModelReference $model): string
+    {
+        return $this->resolver->effectiveDisplayReasoning($level, $model);
+    }
+
     /**
      * Change the model for the current session.
      *
@@ -106,7 +131,7 @@ final class ModelSelectionService
         // that only supports up to high, causing the footer/API to show
         // xhigh with no reasoning-options effect (e.g. thinking.type, reasoning_effort).
         $currentReasoning = $this->getCurrentReasoning($sessionId);
-        $clamped = $this->clampReasoningLevel($currentReasoning, $model);
+        $clamped = $this->effectiveDisplayReasoning($currentReasoning, $model);
         if ($clamped !== $currentReasoning) {
             $this->changeReasoning($clamped, $sessionId);
         }
@@ -271,7 +296,7 @@ final class ModelSelectionService
     /**
      * Compute the next favorite model without persisting.
      *
-     * Callers persist via {@see changeModel()} / PendingModelSelection.
+     * Callers persist via {@see changeModel()}.
      */
     public function nextFavoriteModel(string $sessionId): ?AiModelReference
     {
@@ -298,7 +323,7 @@ final class ModelSelectionService
     /**
      * Compute the next reasoning level for the current model without persisting.
      *
-     * Callers persist via {@see changeReasoning()} / PendingModelSelection.
+     * Callers persist via {@see changeReasoning()}.
      */
     public function nextReasoningLevel(string $sessionId): ?string
     {

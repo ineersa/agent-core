@@ -48,6 +48,10 @@ class HatfieldSession
     #[ORM\Column(type: 'string', nullable: true)]
     public ?string $prompt = null;
 
+    /** Persisted selection owner until the first submission promotes the session. */
+    #[ORM\Column(type: 'boolean', options: ['default' => false])]
+    public bool $draft = false;
+
     /** Current main-session objective; null after completion or cancellation. */
     #[ORM\Column(type: 'text', nullable: true)]
     public ?string $goal = null;

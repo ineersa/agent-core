@@ -4,21 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
-use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Config\Ai\AiConfig;
-use Ineersa\CodingAgent\Config\Ai\AiModelReference;
-use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
-use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\SessionsConfig;
-use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
-use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
@@ -32,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\DispatchRuntime;
@@ -48,7 +40,6 @@ use Ineersa\Tui\ImagePaste\PastedImagePendingDTO;
 use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
 use Ineersa\Tui\Listener\CompactCommandHandler;
-use Ineersa\Tui\Listener\PendingModelSelection;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Question\QuestionCoordinator;
@@ -68,18 +59,11 @@ use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
-use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
-use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
-use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\FlockStore;
-use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Tui;
 
-final class SubmitListenerDispatchRuntimeTest extends TestCase
+final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
 {
     use TuiRuntimeContextBuilderTrait;
 
@@ -94,6 +78,7 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->tempCwd = TestDirectoryIsolation::createOsTempDir('hatfield-dispatch');
 
         $this->state = new TuiSessionState('test-session');
@@ -538,139 +523,21 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
     // ── Draft session promotion for DispatchRuntime ─────────────
 
     #[Test]
-    #[AllowMockObjectsWithoutExpectations]
     public function dispatchRuntimePromotesDraftSession(): void
     {
-        $this->state->sessionId = '';
-        $this->state->handle = null;
-        $this->state->activity = RunActivityStateEnum::Idle;
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession(draft: true);
+        $this->state = new TuiSessionState($id, draft: true);
+        $this->client->expects($this->once())->method('start')
+            ->with($this->callback(static fn (StartRunRequest $req): bool => $req->runId === $id && '/review draft' === $req->prompt))
+            ->willReturn(new RunHandle($id));
 
-        // Set up a mock EntityManager that simulates auto-increment ID
-        // assignment on flush(), so createSession() can return a real ID
-        // without requiring a full SQLite database.
-        $nextId = 1;
-        $persisted = null;
-        $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('persist')->willReturnCallback(static function ($entity) use (&$persisted) {
-            $persisted = $entity;
-        });
-        $em->method('flush')->willReturnCallback(static function () use (&$persisted, &$nextId) {
-            if ($persisted instanceof HatfieldSession) {
-                $persisted->id = $nextId++;
-                $persisted = null;
-            }
-        });
-        // find() returns null (no existing sessions)
-        $em->method('find')->willReturn(null);
+        $this->dispatchSubmit('/review draft', $store);
 
-        $sessionStore = new HatfieldSessionStore(
-            appConfig: new AppConfig(
-                tui: new TuiConfig(theme: 'default'),
-                logging: new LoggingConfig(),
-                sessions: new SessionsConfig(),
-                cwd: $this->tempCwd,
-            ),
-            entityManager: $em,
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-
-        $this->client->expects($this->once())
-            ->method('start')
-            ->with($this->callback(static function (StartRunRequest $req): bool {
-                return '/review draft' === $req->prompt;
-            }))
-            ->willReturn(new RunHandle('draft-run-1'));
-
-        $screen = $this->dispatchSubmit('/review draft', $sessionStore);
-
-        $this->assertNotSame('', $this->state->sessionId, 'Draft sessionId should be promoted');
-        $this->assertSame(RunActivityStateEnum::Starting, $this->state->activity);
-        $this->assertNotNull($this->state->handle);
-    }
-
-    #[Test]
-    #[AllowMockObjectsWithoutExpectations]
-    public function draftModelSelectionSurvivesFirstSubmitIntoStartRequest(): void
-    {
-        // Picker/slash/Ctrl+P must update the pending draft request through
-        // PendingModelSelection so first submit starts that model, not a
-        // stale AppConfig default.
-        $this->state->sessionId = '';
-        $this->state->handle = null;
-        $this->state->activity = RunActivityStateEnum::Idle;
-        $this->state->request = null;
-
-        $appConfig = self::footerAppConfig($this->tempCwd);
-        $homeDir = $this->tempCwd.'/home';
-        $settingsDir = $homeDir.'/.hatfield';
-        TestDirectoryIsolation::ensureDirectory($settingsDir);
-        $this->assertSame($settingsDir, realpath($settingsDir));
-        $settingsPath = $settingsDir.'/settings.yaml';
-        $this->assertFileDoesNotExist($settingsPath);
-        $this->assertFalse(is_link($settingsPath));
-        file_put_contents($settingsPath, "tui:\n    theme: default\n");
-        $pathResolver = new SettingsPathResolver($this->tempCwd, $homeDir);
-        $homeWriter = new SettingsOverrideWriter(
-            $pathResolver,
-            PropertyAccess::createPropertyAccessor(),
-            new Filesystem(),
-        );
-
-        $nextId = 1;
-        $entityById = [];
-        $persisted = null;
-        $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('persist')->willReturnCallback(static function ($entity) use (&$persisted): void {
-            $persisted = $entity;
-        });
-        $em->method('flush')->willReturnCallback(
-            static function () use (&$persisted, &$nextId, &$entityById): void {
-                if ($persisted instanceof HatfieldSession) {
-                    $persisted->id = $nextId++;
-                    $entityById[(string) $persisted->id] = $persisted;
-                    $persisted = null;
-                }
-            },
-        );
-        $em->method('find')->willReturnCallback(
-            static fn (string $class, mixed $id): ?HatfieldSession => $entityById[(string) $id] ?? null,
-        );
-
-        $sessionStore = new HatfieldSessionStore(
-            appConfig: $appConfig,
-            entityManager: $em,
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $modelService = new ModelSelectionService(
-            $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
-            $homeWriter,
-            $sessionStore,
-        );
-
-        $selected = AiModelReference::tryParse('llama_cpp_test/test');
-        $this->assertNotNull($selected);
-        PendingModelSelection::updateModel($modelService, $selected, $this->state);
-        $this->assertSame('llama_cpp_test/test', $this->state->request?->model);
-
-        $startedModel = null;
-        $this->client->expects($this->once())
-            ->method('start')
-            ->willReturnCallback(
-                static function (StartRunRequest $req) use (&$startedModel, &$entityById): RunHandle {
-                    $startedModel = $req->model;
-                    $entity = $entityById[$req->runId] ?? null;
-                    \assert(null !== $entity);
-                    $entity->model = $req->model;
-                    $entity->reasoning = $req->reasoning ?? 'off';
-
-                    return new RunHandle('draft-run-selected');
-                },
-            );
-
-        $this->dispatchSubmit('/review selected-model', $sessionStore);
-
-        $this->assertSame('llama_cpp_test/test', $startedModel, 'First submit must start the draft-selected model');
-        $this->assertNotSame('', $this->state->sessionId);
-        $this->assertSame('llama_cpp_test/test', $this->state->request?->model);
+        $this->assertSame($id, $this->state->sessionId);
+        $this->assertFalse($this->state->draft);
+        $this->assertFalse($store->findSession($id)?->draft);
+        $this->assertSame('/review draft', $store->findSession($id)?->name);
     }
 
     // ── Shell restart path for DispatchRuntime ─────────────────
@@ -705,83 +572,20 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
     }
 
     #[Test]
-    public function firstInputShellMovesDraftModelSelectionToSession(): void
+    public function firstInputShellPromotesExistingDraft(): void
     {
-        // /new --model draft followed by a first-input ! command: the shell
-        // promotes the draft, so the session row becomes the selection
-        // authority. The draft model/reasoning must land there (not stay on
-        // the pending request) so later picker changes win on the next run.
-        $this->state->sessionId = '';
-        $this->state->handle = null;
-        $this->state->activity = RunActivityStateEnum::Idle;
-        $this->state->request = new StartRunRequest(
-            prompt: '',
-            cwd: '/work',
-            options: ['draft' => true],
-            model: 'llama_cpp_test/test',
-            reasoning: 'high',
-        );
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession(draft: true, reasoning: 'high');
+        $this->state = new TuiSessionState($id, draft: true);
+        $this->client->expects($this->once())->method('shellExecute')->with('!ls', $id, '')->willReturn(new RunHandle($id));
+        $this->client->expects($this->never())->method('start');
 
-        $nextId = 1;
-        $entityById = [];
-        $persisted = null;
-        $em = $this->createStub(EntityManagerInterface::class);
-        $em->method('persist')->willReturnCallback(static function ($entity) use (&$persisted): void {
-            $persisted = $entity;
-        });
-        $em->method('flush')->willReturnCallback(
-            static function () use (&$persisted, &$nextId, &$entityById): void {
-                if ($persisted instanceof HatfieldSession) {
-                    $persisted->id = $nextId++;
-                    $entityById[(string) $persisted->id] = $persisted;
-                    $persisted = null;
-                }
-            },
-        );
-        $em->method('find')->willReturnCallback(
-            static function (string $class, mixed $id) use (&$entityById): ?HatfieldSession {
-                return $entityById[(string) $id] ?? null;
-            },
-        );
-        $sessionStore = new HatfieldSessionStore(
-            appConfig: self::footerAppConfig($this->tempCwd),
-            entityManager: $em,
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $this->dispatchSubmit('!ls', $store);
 
-        $this->client->expects($this->once())
-            ->method('shellExecute')
-            ->with('!ls', '1', '/work')
-            ->willReturn(new RunHandle('1'));
-        $started = null;
-        $this->client->expects($this->once())
-            ->method('start')
-            ->willReturnCallback(static function (StartRunRequest $req) use (&$started): RunHandle {
-                $started = $req;
-
-                return new RunHandle('fresh-run');
-            });
-
-        $this->dispatchSubmit('!ls', $sessionStore);
-
-        $session = $entityById['1'] ?? null;
-        $this->assertInstanceOf(HatfieldSession::class, $session);
-        $this->assertSame('llama_cpp_test/test', $session->model);
-        $this->assertSame('high', $session->reasoning);
-        $this->assertNull($this->state->request?->model);
-        $this->assertNull($this->state->request?->reasoning);
-
-        // A picker change after promotion writes session metadata only
-        // (PendingModelSelection leaves the pending request alone).
-        $sessionStore->updateMetadata('1', ['model' => 'llama_cpp_test/other', 'reasoning' => 'low']);
-
-        $this->dispatchSubmit('explain the listing', $sessionStore);
-
-        $this->assertInstanceOf(StartRunRequest::class, $started);
-        $this->assertSame('explain the listing', $started->prompt);
-        $this->assertSame('/work', $started->cwd);
-        $this->assertSame(['draft' => true], $started->options);
-        $this->assertNull($started->model, 'Session metadata must decide the model, not a stale draft value');
-        $this->assertNull($started->reasoning);
+        $this->assertSame($id, $this->state->sessionId);
+        $this->assertFalse($store->findSession($id)?->draft);
+        $this->assertSame('!ls', $store->findSession($id)?->name);
+        $this->assertSame('high', $store->findSession($id)?->reasoning);
     }
 
     // ── Normal prompt still works after refactor ────────────────────
@@ -975,41 +779,9 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
     #[AllowMockObjectsWithoutExpectations]
     public function dispatchRuntimeStartsRunForPreconfiguredDraftWithPastedImage(): void
     {
-        $this->state->sessionId = '';
-        $this->state->handle = null;
-        $this->state->activity = RunActivityStateEnum::Idle;
-        $this->state->request = new StartRunRequest(
-            prompt: '',
-            runId: '',
-            cwd: $this->tempCwd,
-            options: [],
-            model: 'llama_cpp_test/test',
-            reasoning: 'off',
-        );
-
-        $nextId = 1;
-        $persisted = null;
-        $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('persist')->willReturnCallback(static function ($entity) use (&$persisted) {
-            $persisted = $entity;
-        });
-        $em->method('flush')->willReturnCallback(static function () use (&$persisted, &$nextId) {
-            if ($persisted instanceof HatfieldSession) {
-                $persisted->id = $nextId++;
-                $persisted = null;
-            }
-        });
-        $em->method('find')->willReturn(null);
-
-        $sessionStore = new HatfieldSessionStore(
-            appConfig: new AppConfig(
-                tui: new TuiConfig(theme: 'default'),
-                logging: new LoggingConfig(),
-                sessions: new SessionsConfig(),
-                cwd: $this->tempCwd,
-            ),
-            entityManager: $em,
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $sessionStore = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $sessionStore->createSession(draft: true, reasoning: 'off');
+        $this->state = new TuiSessionState($id, draft: true);
 
         $png = file_get_contents(__DIR__.'/../E2E/fixtures/paste-test-1x1.png');
         $this->assertNotFalse($png);
@@ -1022,8 +794,7 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
             ->with($this->callback(static function (StartRunRequest $req): bool {
                 return str_contains($req->prompt, 'view_image')
                     && str_contains($req->prompt, 'attachments/pasted-image-1.png')
-                    && 'llama_cpp_test/test' === $req->model
-                    && 'off' === $req->reasoning;
+                    && null === $req->model && null === $req->reasoning;
             }))
             ->willReturn(new RunHandle('draft-paste-run'));
 
@@ -1033,6 +804,33 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         $this->assertSame(RunActivityStateEnum::Starting, $this->state->activity);
         $this->assertNotNull($this->state->handle);
         $this->assertStringContainsString('view_image', $this->state->request->prompt ?? '');
+    }
+
+    #[Test]
+    public function rejectedStagedImagePromotesBeforeFirstRunAndSelectionRemainsEditable(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession(draft: true, reasoning: 'off');
+        $this->state = new TuiSessionState($id, draft: true);
+        $this->state->pastedImagePendingByIndex[1] = new PastedImagePendingDTO($this->tempCwd.'/missing-image.png');
+        $this->client->expects($this->once())->method('start')->willReturnCallback(function (StartRunRequest $request) use ($store, $id): RunHandle {
+            $this->assertSame($id, $request->runId);
+            $this->assertSame('corrected prompt', $request->prompt);
+            $this->assertNull($request->model);
+            $this->assertNull($request->reasoning);
+            $this->assertSame('new-provider/new-model', $store->findSession($id)?->model);
+            $this->assertSame('high', $store->findSession($id)?->reasoning);
+
+            return new RunHandle($id);
+        });
+
+        $this->dispatchSubmit('describe [Image #1]', $store);
+        $this->assertNull($this->state->handle);
+        $this->assertFalse($this->state->draft);
+        $this->assertFalse($store->findSession($id)?->draft);
+        $store->updateMetadata($id, ['model' => 'new-provider/new-model', 'reasoning' => 'high']);
+        $this->dispatchSubmit('corrected prompt', $store);
+        $this->assertSame($id, $this->state->handle?->runId);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────
@@ -1112,48 +910,6 @@ final class SubmitListenerDispatchRuntimeTest extends TestCase
         ($listeners[0])(new SubmitEvent($promptEditor->getWidget(), $text));
 
         return $screen;
-    }
-
-    /**
-     * AppConfig with a minimal AI catalog for draft model-selection tests.
-     */
-    private static function footerAppConfig(string $cwd): AppConfig
-    {
-        $raw = [
-            'tui' => ['theme' => 'default'],
-            'ai' => [
-                'default_model' => 'llama_cpp_test/test',
-                'default_reasoning' => 'off',
-                'providers' => [
-                    'llama_cpp_test' => [
-                        'type' => 'generic',
-                        'enabled' => true,
-                        'base_url' => 'http://127.0.0.1:9052/v1',
-                        'models' => [
-                            'test' => [
-                                'name' => 'test',
-                                'context_window' => 32768,
-                                'max_tokens' => 32768,
-                                'input' => ['text'],
-                                'tool_calling' => true,
-                                'reasoning' => false,
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-        $ai = AiConfig::optionalFromArray($raw);
-
-        return new AppConfig(
-            tui: new TuiConfig(theme: 'default'),
-            logging: new LoggingConfig(),
-            sessions: new SessionsConfig(),
-            ai: $ai,
-            raw: $raw,
-            catalog: null !== $ai ? new HatfieldModelCatalog($ai) : null,
-            cwd: $cwd,
-        );
     }
 
     /** @return list<string> */

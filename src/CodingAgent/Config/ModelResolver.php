@@ -184,18 +184,14 @@ final class ModelResolver
      */
     public function getDisplayReasoning(string $sessionId): string
     {
-        if (!$this->supportsThinkingLevelsForSession($sessionId)) {
-            return 'off';
-        }
+        return $this->effectiveDisplayReasoning($this->getCurrentReasoning($sessionId), $this->getCurrentModel($sessionId));
+    }
 
-        $level = $this->getCurrentReasoning($sessionId);
-        $model = $this->getCurrentModel($sessionId);
-
-        if (null === $model) {
-            return $level;
-        }
-
-        return $this->clampReasoningLevel($level, $model);
+    public function effectiveDisplayReasoning(string $level, ?AiModelReference $model): string
+    {
+        return null !== $model && $this->appConfig->catalog?->supportsThinkingLevels($model)
+            ? $this->clampReasoningLevel($level, $model)
+            : 'off';
     }
 
     /**

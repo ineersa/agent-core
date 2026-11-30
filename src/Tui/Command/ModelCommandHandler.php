@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
-use Ineersa\Tui\Listener\PendingModelSelection;
 use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -103,7 +102,7 @@ final class ModelCommandHandler implements SlashCommandHandler
         }
 
         try {
-            PendingModelSelection::updateModel($this->modelService, $ref, $this->state);
+            $this->modelService->changeModel($ref, $this->state->sessionId);
         } catch (\RuntimeException $e) {
             $this->logger->warning('Failed to change model', [
                 'exception' => $e,

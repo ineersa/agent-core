@@ -98,34 +98,21 @@ final readonly class InteractiveMode
         ?StartRunRequest $request = null,
         string $sessionId = '',
     ): int {
-        // ── Install signal handlers for graceful process cleanup ──
-        // On SIGTERM/SIGINT: log a structured diagnostic event before
-        // terminating so the crash trail is visible. bare exit(0) still
-        // triggers PHP's shutdown sequence (destructors, __destruct,
-        // register_shutdown_function callbacks), which run the process
-        // client cleanup and stop the controller subprocess.
-        // SIGKILL: uncatchable; orphaned consumers are reaped on next controller startup.
+        $shutdownSignal = null;
+        // Only record intent here: a signal can interrupt a Doctrine flush or
+        // storage lock acquisition, before the interactive state owns the row.
         if (\function_exists('pcntl_async_signals') && \function_exists('pcntl_signal')) {
             pcntl_async_signals(true);
-
-            $logger = $this->logger;
-            pcntl_signal(\SIGTERM, static function () use ($logger): void {
-                $logger->info('TUI received SIGTERM — terminating', [
-                    'component' => 'InteractiveMode',
-                    'event_type' => 'signal_exit',
-                    'signal' => 'SIGTERM',
-                ]);
-                exit(0);
-            });
-            pcntl_signal(\SIGINT, static function () use ($logger): void {
-                $logger->info('TUI received SIGINT — terminating', [
-                    'component' => 'InteractiveMode',
-                    'event_type' => 'signal_exit',
-                    'signal' => 'SIGINT',
-                ]);
-                exit(0);
-            });
+            $requestShutdown = static function (int $signal) use (&$shutdownSignal): void {
+                $shutdownSignal ??= $signal;
+            };
+            pcntl_signal(\SIGTERM, $requestShutdown);
+            pcntl_signal(\SIGINT, $requestShutdown);
         }
+
+        $readShutdownSignal = static function () use (&$shutdownSignal): ?int {
+            return $shutdownSignal;
+        };
 
         $theme = new DefaultTheme($this->themeRegistry->getOrThrow($this->appConfig->tui->theme));
 
@@ -140,7 +127,7 @@ final readonly class InteractiveMode
         // therefore iterates once per session, not infinitely.
         $targetSessionId = $sessionId;
         $targetRequest = $request;
-        $isDraft = ('' === $sessionId && null === $request);
+        $isDraft = '' === $sessionId && '' === ($request->prompt ?? '');
 
         // Set true once per session switch and intentionally never reset
         // to false — every later switch iteration also needs a fresh
@@ -164,7 +151,7 @@ final readonly class InteractiveMode
             $registrar->registerCatalog($this->commandCatalog);
         }
 
-        while (true) {
+        while (null === $readShutdownSignal()) {
             // ── Initialize session state ──
             if ($isDraft) {
                 $state = $this->sessionInit->initializeDraft($targetRequest);
@@ -174,6 +161,11 @@ final readonly class InteractiveMode
                 // Fresh session — pass through any initial request so
                 // `bin/console agent --prompt ...` starts a run immediately.
                 $state = $this->sessionInit->initialize('', $targetRequest);
+            }
+
+            if (null !== $readShutdownSignal()) {
+                $this->deleteDraft($state);
+                break;
             }
 
             // ── Initialize per-session transcript display state ──
@@ -272,7 +264,15 @@ final readonly class InteractiveMode
             }
 
             // Install single Symfony tick callback that multiplexes to all registered handlers
-            $tui->onTick(static fn (TickEvent $event): ?bool => $ticks->dispatch($event));
+            $tui->onTick(static function (TickEvent $event) use ($tui, $ticks, $readShutdownSignal): ?bool {
+                if (null !== $readShutdownSignal()) {
+                    $tui->stop();
+
+                    return null;
+                }
+
+                return $ticks->dispatch($event);
+            });
 
             // ── Dispatch session lifecycle start event ──
             // Must happen AFTER listener registrars have run so that
@@ -287,6 +287,11 @@ final readonly class InteractiveMode
             $reloadIntent = $services->switch->consumePendingReload();
             $switchTarget = $services->switch->consumePendingSwitch();
             $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
+            $this->deleteDraft($state);
+            $state->draft = false;
+            if (null !== $readShutdownSignal()) {
+                break;
+            }
 
             // ── Full-process settings reload (/reload) ──
             //
@@ -323,7 +328,7 @@ final readonly class InteractiveMode
                 // Hard session boundary: stop the previous controller/consumers
                 // and clear client-local buffers/child observation before the
                 // next draft or resume attaches. /new must not keep the old
-                // runtime alive under a sessionless draft; /resume then
+                // runtime alive under the next draft; /resume then
                 // attach() starts a fresh session-scoped controller.
                 $client->shutdown();
 
@@ -352,7 +357,23 @@ final readonly class InteractiveMode
             }
         }
 
+        if (null !== ($signal = $readShutdownSignal())) {
+            $this->logger->info('TUI received shutdown signal', [
+                'component' => 'InteractiveMode',
+                'event_type' => 'signal_exit',
+                'signal' => \SIGTERM === $signal ? 'SIGTERM' : 'SIGINT',
+            ]);
+            $client->shutdown();
+        }
+
         return Command::SUCCESS;
+    }
+
+    private function deleteDraft(?TuiSessionState $state): void
+    {
+        if (null !== $state && $state->draft) {
+            $this->sessionStore->deleteDraft($state->sessionId);
+        }
     }
 
     /**
@@ -442,9 +463,9 @@ final readonly class InteractiveMode
         TuiSessionState $state,
         ChatScreen $screen,
     ): void {
-        // Draft sessions (empty sessionId) never start a run here —
+        // Draft sessions never start a run here —
         // the first message submitted later promotes them to a real session.
-        if ('' === $state->sessionId) {
+        if ($state->draft) {
             return;
         }
 

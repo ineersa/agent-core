@@ -27,7 +27,7 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
     {
         $text = trim($command->args);
         try {
-            $goal = '' === $this->state->sessionId ? $this->state->pendingGoal : $this->goals->get($this->state->sessionId);
+            $goal = $this->state->draft ? $this->state->pendingGoal : $this->goals->get($this->state->sessionId);
             if ('' === $text) {
                 return new TranscriptMessage(null === $goal
                     ? 'No session goal. Set one with /goal <objective>.'
@@ -56,7 +56,7 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 return new NoOp();
             }
             if (\in_array(strtolower($text), ['clear', 'cancel'], true)) {
-                if ('' !== $this->state->sessionId) {
+                if (!$this->state->draft) {
                     $this->goals->set($this->state->sessionId, null);
                 }
                 $this->state->pendingGoal = null;
@@ -64,7 +64,7 @@ final readonly class GoalCommandHandler implements SlashCommandHandler
                 return new TranscriptMessage('Session goal cleared. Already running work uses the normal interrupt controls.', 'system');
             }
             $goal = $this->goals->validateObjective($text);
-            if ('' === $this->state->sessionId) {
+            if ($this->state->draft) {
                 // SubmitListener promotes the draft and persists this before its normal start().
                 $this->state->pendingGoal = $goal;
             } else {

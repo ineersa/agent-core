@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
@@ -642,7 +643,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
                 new AppConfig(new TuiConfig(theme: 'default'), new LoggingConfig(), cwd: $directory),
                 static::getContainer()->get(EntityManagerInterface::class), new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
             $runId = $store->createSession('Original catalog prompt');
-            $initializer = new SessionInitializer($store, new TranscriptBlockFactory());
+            $initializer = new SessionInitializer($store, new TranscriptBlockFactory(), static::getContainer()->get(ModelSelectionService::class));
             $state = $initializer->initialize($runId, new StartRunRequest('Startup follow-up', cwd: $directory));
             $state->replaceTranscript($initializer->buildInitialTranscript($state));
             [, $harness, $poller] = $this->scope($runId);

@@ -4,37 +4,21 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Application;
 
-use Doctrine\ORM\EntityManagerInterface;
-use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\LoggingConfig;
-use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
-use Ineersa\Tui\Transcript\TranscriptBlockFactory;
-use PHPUnit\Framework\TestCase;
-use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\FlockStore;
 
-final class SessionInitializerTest extends TestCase
+final class SessionInitializerTest extends IsolatedKernelTestCase
 {
-    private string $projectDir;
     private SessionInitializer $sessionInit;
 
     protected function setUp(): void
     {
-        $this->projectDir = TestDirectoryIsolation::createProjectTempDir('session-initializer');
-        $store = new HatfieldSessionStore(new AppConfig(new TuiConfig(theme: 'default'), new LoggingConfig(), cwd: $this->projectDir), $this->createStub(EntityManagerInterface::class), new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $this->sessionInit = new SessionInitializer($store, new TranscriptBlockFactory());
-    }
-
-    protected function tearDown(): void
-    {
-        TestDirectoryIsolation::removeDirectory($this->projectDir);
+        parent::setUp();
+        $this->sessionInit = self::getContainer()->get(SessionInitializer::class);
     }
 
     public function testResumeWaitsForOwnerTransferWithoutChangingTheDurableCursor(): void
@@ -61,25 +45,37 @@ final class SessionInitializerTest extends TestCase
         $this->assertStringContainsString('Welcome to Hatfield', $blocks[0]->text);
     }
 
-    public function testInitializeDraftReturnsEmptySessionId(): void
+    public function testInitializeDraftAllocatesIdleSession(): void
     {
-        // Draft init is pure in-memory — no projector interaction.
-
         $state = $this->sessionInit->initializeDraft();
-
-        $this->assertSame('', $state->sessionId);
+        $this->assertTrue(ctype_digit($state->sessionId));
+        $this->assertTrue($state->draft);
         $this->assertFalse($state->resuming);
         $this->assertNull($state->request);
         $this->assertNull($state->handle);
     }
 
-    public function testInitializeDraftWithRequestPreservesRequest(): void
+    public function testVanishedResumeTargetDoesNotAllocateAnotherSession(): void
     {
-        $request = new StartRunRequest(prompt: '', runId: '', model: 'gpt-4');
-        $state = $this->sessionInit->initializeDraft($request);
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession('to delete');
+        $store->deleteSession($id);
+        $before = $store->listSessions();
+        try {
+            $this->sessionInit->initialize($id);
+            $this->fail('Vanished session was accepted');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Session not found: '.$id, $e->getMessage());
+        }
+        $this->assertSame($before, $store->listSessions());
+    }
 
-        $this->assertSame('', $state->sessionId);
-        $this->assertSame($request, $state->request);
+    public function testDraftRetainsNonSelectionStartOptions(): void
+    {
+        $state = $this->sessionInit->initializeDraft(new StartRunRequest('', cwd: '/example', options: ['example' => true], reasoning: 'off'));
+        $this->assertSame('/example', $state->request?->cwd);
+        $this->assertSame(['example' => true], $state->request?->options);
+        $this->assertNull($state->request?->reasoning);
     }
 
     public function testBuildInitialTranscriptForDraftReturnsWelcome(): void
@@ -92,62 +88,5 @@ final class SessionInitializerTest extends TestCase
         $this->assertCount(1, $blocks);
         $this->assertSame(TranscriptBlockKindEnum::System, $blocks[0]->kind);
         $this->assertStringContainsString('Welcome to Hatfield', $blocks[0]->text);
-    }
-
-    public function testDraftPromotionStartRunRequestNullDefaultsDoNotTypeError(): void
-    {
-        // Does not touch projector — this is a pure DTO construction test.
-
-        $stateRequest = null;
-        $sessionId = 'promo-test-42';
-        $text = 'Hello from draft';
-
-        $request = new StartRunRequest(
-            prompt: $text,
-            runId: $sessionId,
-            cwd: $stateRequest->cwd ?? '',
-            options: $stateRequest->options ?? [],
-            model: $stateRequest?->model,
-            reasoning: $stateRequest?->reasoning
-        );
-
-        $this->assertSame('Hello from draft', $request->prompt);
-        $this->assertSame('promo-test-42', $request->runId);
-        $this->assertSame('', $request->cwd);
-        $this->assertSame([], $request->options);
-        $this->assertNull($request->model);
-        $this->assertNull($request->reasoning);
-    }
-
-    public function testDraftPromotionStartRunRequestPreservesDraftValues(): void
-    {
-        // Does not touch projector — pure DTO construction test.
-
-        $stateRequest = new StartRunRequest(
-            prompt: 'stale',
-            runId: '',
-            cwd: '/custom/path',
-            options: ['foo' => 'bar'],
-            model: 'gpt-4',
-            reasoning: 'high'
-        );
-        $sessionId = 'promo-test-43';
-        $text = 'Real user message';
-
-        $request = new StartRunRequest(
-            prompt: $text,
-            runId: $sessionId,
-            cwd: $stateRequest->cwd,
-            options: $stateRequest->options,
-            model: $stateRequest->model,
-            reasoning: $stateRequest->reasoning
-        );
-
-        $this->assertSame('Real user message', $request->prompt);
-        $this->assertSame('promo-test-43', $request->runId);
-        $this->assertSame('/custom/path', $request->cwd);
-        $this->assertSame(['foo' => 'bar'], $request->options);
-        $this->assertSame('gpt-4', $request->model);
-        $this->assertSame('high', $request->reasoning);
     }
 }

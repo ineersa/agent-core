@@ -73,6 +73,19 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $this->assertSame(901, (int) $connection->lastInsertId(), 'A retained receipt for record 900 must never name a new job.');
     }
 
+    public function testDraftMigrationKeepsExistingRowsNonDraft(): void
+    {
+        $connection = $this->createSqliteConnection($this->isolatedDir.'/before-draft.sqlite');
+        $executor = new ApplicationMigrationExecutor($connection, new NullLogger());
+        $executor();
+        // Recreate the exact pre-migration column shape on the executor-built schema.
+        $connection->executeStatement('ALTER TABLE hatfield_session DROP COLUMN draft');
+        $connection->delete('doctrine_migration_versions', ['version' => 'Version20261130001201']);
+        $connection->insert('hatfield_session', ['id' => 42, 'cwd' => '/example', 'name' => 'existing', 'created_at' => '2026-11-30', 'updated_at' => '2026-11-30']);
+        (new ApplicationMigrationExecutor($connection, new NullLogger()))();
+        $this->assertSame(0, $connection->fetchOne('SELECT draft FROM hatfield_session WHERE id = 42'));
+    }
+
     public function testEmptySqliteDatabaseGetsAppSchemaAfterStartupExecutor(): void
     {
         $connection = $this->createSqliteConnection($this->isolatedDir.'/empty.sqlite');
@@ -80,6 +93,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
 
         $executor();
 
+        $this->assertArrayHasKey('draft', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $this->assertArrayHasKey('goal_paused', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $processColumns = $connection->createSchemaManager()->listTableColumns('background_process');
         $this->assertArrayHasKey('tool_call_id', $processColumns);

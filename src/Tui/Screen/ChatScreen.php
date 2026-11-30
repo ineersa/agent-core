@@ -665,19 +665,7 @@ final class ChatScreen
     }
 
     /**
-     * Update the session ID displayed in the default footer segment.
-     *
-     * Used by SubmitListener when a draft session (empty ID) is
-     * promoted to a real session on the first submitted message.
-     */
-    public function updateSessionId(string $sessionId): void
-    {
-        $this->sessionId = $sessionId;
-        $this->footerDataProvider->setProvider('_default', $this->createDefaultFooterProvider());
-    }
-
-    /**
-     * Current session id shown in the footer (empty for draft sessions).
+     * Current session ID shown in the footer.
      */
     public function sessionId(): string
     {

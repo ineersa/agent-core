@@ -21,7 +21,7 @@ enum TuiSessionLifecycleEventTypeEnum: string
     /** An existing session was resumed. */
     case SessionResumed = 'session_resumed';
 
-    /** A lazy draft session was activated (no DB row yet). */
+    /** A persisted, unpromoted draft session was activated. */
     case SessionDraftStarted = 'session_draft_started';
 
     /** A session ended (quit or switch). */

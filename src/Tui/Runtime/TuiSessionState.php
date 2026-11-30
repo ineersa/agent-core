@@ -204,6 +204,7 @@ final class TuiSessionState
     public function __construct(
         string $sessionId,
         bool $resuming = false,
+        public bool $draft = false,
     ) {
         $this->sessionId = $sessionId;
         $this->resuming = $resuming;

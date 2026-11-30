@@ -66,12 +66,11 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
     /**
      * Request a switch to a fresh draft session.
      *
-     * Same cancel semantics as {@see requestResume()} but targets a
-     * lazy draft — no DB session row is created until the first
-     * user-submitted message (see SubmitListener).
+     * Same cancel semantics as {@see requestResume()}, but the next
+     * interactive iteration allocates a fresh draft instead of attaching.
      *
-     * @param StartRunRequest|null $request Optional pre-configured
-     *                                      request (e.g. from /new --model).
+     * @param StartRunRequest|null $request optional pre-configured
+     *                                      request with explicit model or reasoning selection
      */
     public function requestNewDraft(?StartRunRequest $request = null): void
     {

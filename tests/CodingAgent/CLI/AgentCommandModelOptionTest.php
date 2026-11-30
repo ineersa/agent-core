@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
+use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -124,6 +125,30 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     {
         $this->assertNull($this->buildInitialRequest('', 'llama_cpp_test/test', 'high'));
         $this->assertNull($this->buildInitialRequest('', '', ''));
+    }
+
+    #[Test]
+    public function testDraftSelectionBelongsToAnAllocatedSession(): void
+    {
+        $initializer = self::getContainer()->get(SessionInitializer::class);
+        $state = $initializer->initializeDraft(new StartRunRequest(prompt: '', model: 'llama_cpp_test/alt', reasoning: 'high'));
+
+        $this->assertNotSame('', $state->sessionId);
+        $this->assertNull($state->handle);
+        $this->assertNull($state->request);
+        $session = $this->sessionStore->findSession($state->sessionId);
+        $this->assertTrue($session?->draft);
+        $this->assertSame('llama_cpp_test/alt', $session->model);
+        $this->assertSame('high', $session->reasoning);
+    }
+
+    #[Test]
+    public function publicResumeRejectsPersistedDraft(): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+        $id = $this->sessionStore->createSession(draft: true);
+        $this->expectExceptionMessage('Session not found: "'.$id.'"');
+        $this->invokePublicAgentCommand(['command' => 'agent', '--resume' => $id]);
     }
 
     #[Test]

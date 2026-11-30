@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Application;
 
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -15,7 +16,7 @@ use Symfony\Component\Finder\Finder;
  * Initializes session state for the interactive TUI.
  *
  * Handles:
- *   - New session creation (generates ID, no file persistence)
+ *   - New session creation (allocates persisted metadata and a session ID)
  *   - Session resumption (waits for the owner-produced bootstrap)
  *   - Initial run start (if a pre-configured request is provided)
  *
@@ -30,24 +31,22 @@ final readonly class SessionInitializer
     public function __construct(
         private HatfieldSessionStore $sessionStore,
         private TranscriptBlockFactory $blockFactory,
+        private ModelSelectionService $modelSelection,
     ) {
     }
 
-    /**
-     * Initialize a fresh draft session state without creating a DB row.
-     *
-     * The session is created lazily by SubmitListener when the user
-     * submits their first message — no orphan DB/session records are
-     * created if the user types /new and never sends a message.
-     *
-     * @param StartRunRequest|null $request Optional pre-configured request
-     */
     public function initializeDraft(?StartRunRequest $request = null): TuiSessionState
     {
-        $state = new TuiSessionState(sessionId: '', resuming: false);
+        $model = $this->modelSelection->validateExplicitSelection($request?->model, $request?->reasoning)
+            ?? $this->modelSelection->resolveInitialModel();
+        $reasoning = $this->modelSelection->effectiveDisplayReasoning(
+            $this->modelSelection->resolveInitialReasoning($request?->reasoning),
+            $model,
+        );
 
-        if (null !== $request) {
-            $state->request = $request;
+        $state = new TuiSessionState($this->sessionStore->createSession(draft: true, model: $model, reasoning: $reasoning), draft: true);
+        if (null !== $request && ('' !== $request->cwd || [] !== $request->options)) {
+            $state->request = new StartRunRequest('', cwd: $request->cwd, options: $request->options);
         }
 
         return $state;
@@ -63,7 +62,10 @@ final readonly class SessionInitializer
         string $sessionId = '',
         ?StartRunRequest $request = null,
     ): TuiSessionState {
-        $resuming = '' !== $sessionId && $this->sessionStore->exists($sessionId);
+        $resuming = '' !== $sessionId;
+        if ($resuming && !$this->sessionStore->isResumable($sessionId)) {
+            throw new \RuntimeException(\sprintf('Session not found: %s', $sessionId));
+        }
 
         if (!$resuming) {
             $promptText = null !== $request ? $request->prompt : '';

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
-use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
@@ -296,10 +295,10 @@ final class SubmitListener implements TuiListenerRegistrar
         PastedImageSubmissionService $pastedImageSubmissionService,
     ): void {
         try {
-            // Capture first-run intent before pasted-image promotion may create a session id
-            // (e.g. lazy /new --model draft still has handle=null and a preconfigured request).
+            // Promotion can precede image validation; an already promoted row
+            // without a start request still needs its first runtime turn.
             $shouldStartFirstRun = null === $state->handle
-                && (null === $state->request || '' === $state->sessionId);
+                && '' === ($state->request->prompt ?? '');
 
             $text = self::promotePastedImagesInPrompt(
                 $text,
@@ -331,14 +330,9 @@ final class SubmitListener implements TuiListenerRegistrar
 
             // Start a run if this is the first message
             if ($shouldStartFirstRun) {
-                // ── Draft session promotion ──
-                // If this is a lazy draft (sessionId === ''), create the
-                // real session row now so no orphan records are left when
-                // /new is typed but never followed by a message.
-                self::ensureRealSessionForSubmit(
+                self::promoteDraft(
                     $text,
                     $state,
-                    $screen,
                     $sessionStore,
                     $lifecycle,
                     $logger,
@@ -436,24 +430,23 @@ final class SubmitListener implements TuiListenerRegistrar
      */
 
     /**
-     * Create a real session row when the TUI is still on a lazy draft (empty session id).
+     * Promote the existing draft row without changing the session identity.
      */
-    private static function ensureRealSessionForSubmit(
+    private static function promoteDraft(
         string $seedPrompt,
         TuiSessionState $state,
-        ChatScreen $screen,
         HatfieldSessionStore $sessionStore,
         TuiSessionLifecycleDispatcher $lifecycle,
         LoggerInterface $logger,
         string $eventType,
     ): void {
-        if ('' !== $state->sessionId) {
+        if (!$state->draft) {
             return;
         }
 
-        $state->sessionId = $sessionStore->createSession($seedPrompt, $state->pendingGoal);
+        $sessionStore->promoteDraft($state->sessionId, $seedPrompt, $state->pendingGoal);
+        $state->draft = false;
         $state->pendingGoal = null;
-        $screen->updateSessionId($state->sessionId);
         $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionStarted);
         $logger->info('Draft session promoted to real session', [
             'component' => 'SubmitListener',
@@ -463,7 +456,7 @@ final class SubmitListener implements TuiListenerRegistrar
     }
 
     /**
-     * Promote pasted image placeholders once a session id exists (draft promotion when needed).
+     * Promote the draft before validating staged images so attachments belong to the session.
      */
     private static function promotePastedImagesInPrompt(
         string $text,
@@ -495,10 +488,9 @@ final class SubmitListener implements TuiListenerRegistrar
             return $text;
         }
 
-        self::ensureRealSessionForSubmit(
+        self::promoteDraft(
             $text,
             $state,
-            $screen,
             $sessionStore,
             $lifecycle,
             $logger,
@@ -512,9 +504,7 @@ final class SubmitListener implements TuiListenerRegistrar
      * Start a fresh LLM run for the submitted prompt.
      *
      * Carries the pending request's cwd, options, model and reasoning forward.
-     * On first submit that is the draft selection (/new --model, picker);
-     * after a first-input shell command the selection already lives on the
-     * session row (see moveDraftModelSelectionToSession()).
+     * Draft model and reasoning selection already live on the session row.
      */
     private static function startRun(
         string $text,
@@ -566,37 +556,6 @@ final class SubmitListener implements TuiListenerRegistrar
         }
     }
 
-    /**
-     * Hand a draft's model/reasoning to the session row a shell command just created.
-     *
-     * Once the session exists, PendingModelSelection writes picker changes to
-     * session metadata only. Leaving the draft values on the pending request
-     * would let them override later picker changes on the next start().
-     */
-    private static function moveDraftModelSelectionToSession(TuiSessionState $state, HatfieldSessionStore $sessionStore): void
-    {
-        $request = $state->request;
-        if (null === $request || (null === $request->model && null === $request->reasoning)) {
-            return;
-        }
-
-        $meta = [];
-        $model = null !== $request->model ? AiModelReference::tryParse($request->model) : null;
-        if (null !== $model) {
-            $meta['model'] = $model->toString();
-            $meta['model_provider'] = $model->providerId;
-            $meta['model_name'] = $model->modelName;
-        }
-        if (null !== $request->reasoning) {
-            $meta['reasoning'] = $request->reasoning;
-        }
-        if ([] !== $meta) {
-            $sessionStore->updateMetadata($state->sessionId, $meta);
-        }
-
-        $state->request = $request->withModel(null)->withReasoning(null);
-    }
-
     private static function handleShellCommand(
         DispatchShellCommand $shellCommand,
         TuiSessionState $state,
@@ -609,18 +568,7 @@ final class SubmitListener implements TuiListenerRegistrar
     ): void {
         try {
             // Shell commands do not promote [Image #N] placeholders — image paste is chat-submit only.
-            // Create a session if this is the first input.
-            if ('' === $state->sessionId) {
-                $state->sessionId = $sessionStore->createSession($shellCommand->rawInput);
-                $screen->updateSessionId($state->sessionId);
-                $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionStarted);
-                $logger->info('Draft session promoted for shell command', [
-                    'component' => 'SubmitListener',
-                    'event_type' => 'draft_promoted_shell',
-                    'session_id' => $state->sessionId,
-                ]);
-                self::moveDraftModelSelectionToSession($state, $sessionStore);
-            }
+            self::promoteDraft($shellCommand->rawInput, $state, $sessionStore, $lifecycle, $logger, 'draft_promoted_shell');
 
             // No local transcript echo: canonical agent_command_applied
             // projects the raw bang input through the runtime event stream.

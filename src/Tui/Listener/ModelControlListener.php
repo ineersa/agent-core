@@ -22,8 +22,8 @@ use Symfony\Component\Tui\Event\InputEvent;
  *  - Ctrl+P listener cycles favorite models
  *  - Shift+Tab listener cycles reasoning levels
  *
- * Persists changes through PendingModelSelection so settings, session
- * metadata, and draft pending request stay aligned. Updates TuiSessionState
+ * Persists changes through ModelSelectionService so settings, session
+ * metadata stay aligned. Updates TuiSessionState
  * for immediate footer refresh.
  *
  * Command metadata is static data in {@see BuiltInSlashCommands}; each
@@ -73,7 +73,7 @@ final class ModelControlListener implements TuiListenerRegistrar
                 return;
             }
 
-            PendingModelSelection::updateModel($modelService, $nextRef, $state);
+            $modelService->changeModel($nextRef, $state->sessionId);
 
             // Update footer state for immediate refresh.
             // getDisplayReasoning returns 'off' for non-thinking models so
@@ -102,7 +102,7 @@ final class ModelControlListener implements TuiListenerRegistrar
                 return;
             }
 
-            PendingModelSelection::updateReasoning($modelService, $nextLevel, $state);
+            $modelService->changeReasoning($nextLevel, $state->sessionId);
 
             // Update footer colour through the state field.
             // The FooterStateSegmentProvider reads this to colour the ◆

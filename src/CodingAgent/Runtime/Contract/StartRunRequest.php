@@ -28,40 +28,4 @@ final readonly class StartRunRequest
         public ?string $reasoning = null,
     ) {
     }
-
-    /**
-     * Return a copy of this request with the model field replaced.
-     *
-     * Used by ModelControlListener (Ctrl+P in draft sessions) to carry
-     * the selected model forward without reconstructing the full request.
-     */
-    public function withModel(?string $model): self
-    {
-        return new self(
-            prompt: $this->prompt,
-            runId: $this->runId,
-            cwd: $this->cwd,
-            options: $this->options,
-            model: $model,
-            reasoning: $this->reasoning,
-        );
-    }
-
-    /**
-     * Return a copy of this request with the reasoning field replaced.
-     *
-     * Used by draft-session model controls so reasoning selected before the
-     * first submit rides the pending request into StartRunRequest merge.
-     */
-    public function withReasoning(?string $reasoning): self
-    {
-        return new self(
-            prompt: $this->prompt,
-            runId: $this->runId,
-            cwd: $this->cwd,
-            options: $this->options,
-            model: $this->model,
-            reasoning: $reasoning,
-        );
-    }
 }
