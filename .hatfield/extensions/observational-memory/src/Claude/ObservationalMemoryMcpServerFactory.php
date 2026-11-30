@@ -63,16 +63,38 @@ final readonly class ObservationalMemoryMcpServerFactory
 
         // Claude Code has no Hatfield child runs; its subagents share the main session's memory.
         $query = new OmQueryService($this->exec, $projectDir, static fn (string $runId): bool => false, $settings, $this->logger, $this->httpClient);
-        foreach ([OmToolRegistrationFactory::search($query), OmToolRegistrationFactory::recall($query)] as $tool) {
+        $tools = [OmToolRegistrationFactory::search($query), OmToolRegistrationFactory::recall($query)];
+        foreach ($tools as $tool) {
             $builder->addTool(
                 fn (RequestContext $context): CallToolResult => $this->callTool($tool, $context),
                 name: $tool->name,
                 description: $tool->description."\n\n".implode("\n", $tool->promptGuidelines),
                 inputSchema: $tool->parametersJsonSchema,
+                // Claude Code defers MCP tools behind tool search by default; memory must be visible up front.
+                meta: ['anthropic/alwaysLoad' => true],
             );
         }
 
-        return $builder->build();
+        return $builder->setInstructions(self::instructions($tools))->build();
+    }
+
+    /**
+     * The tools' summaries and guidelines, as Hatfield's system prompt carries them.
+     *
+     * @param list<ToolRegistrationDTO> $tools
+     */
+    private static function instructions(array $tools): string
+    {
+        $lines = ['Observational memory of earlier sessions in this project (Hatfield and Claude Code).'];
+        foreach ($tools as $tool) {
+            $lines[] = '';
+            $lines[] = $tool->promptSummary ?? $tool->name;
+            foreach ($tool->promptGuidelines as $guideline) {
+                $lines[] = '- '.$guideline;
+            }
+        }
+
+        return implode("\n", $lines);
     }
 
     private function callTool(ToolRegistrationDTO $tool, RequestContext $context): CallToolResult
