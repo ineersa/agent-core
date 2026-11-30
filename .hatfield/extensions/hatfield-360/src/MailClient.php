@@ -25,6 +25,8 @@ final class MailClient
 {
     private const int MAX_FRAME_BYTES = 65536;
     private const int TIMEOUT_SECONDS = 5;
+    // The app gives a worker pane up to 30 seconds to take its launch ticket.
+    private const int LAUNCH_TIMEOUT_SECONDS = 35;
     private readonly MailFrameValidator $frames;
     private bool $receiving = false;
 
@@ -42,7 +44,7 @@ final class MailClient
      * pushed message to $deliver until the connection ends. A call while
      * connected does nothing; a call after the connection ended reconnects.
      *
-     * @param \Closure(array{id: string, from: string, text: string, replyTo: ?string}): void $deliver
+     * @param \Closure(array{id: string, from: string, text: string, replyTo: ?string, to?: string, cc?: string}, string): void $deliver
      */
     public function receive(\Closure $deliver): void
     {
@@ -54,7 +56,7 @@ final class MailClient
             $socket = null;
             $buffer = '';
             try {
-                $socket = $this->connect(true, $buffer, new TimeoutCancellation(self::TIMEOUT_SECONDS));
+                [$socket, $hello] = $this->connect(true, $buffer, new TimeoutCancellation(self::TIMEOUT_SECONDS));
                 foreach ($this->lines($socket, $buffer, null) as $line) {
                     try {
                         $frame = $this->frames->decode($line);
@@ -66,7 +68,7 @@ final class MailClient
                         $this->logFailure('receive_frame', $exception);
                         continue;
                     }
-                    $deliver(['id' => $frame->message['id'], 'from' => $frame->message['from'], 'text' => $frame->message['text'], 'replyTo' => $frame->message['replyTo']]);
+                    $deliver(['id' => $frame->message['id'], 'from' => $frame->message['from'], 'text' => $frame->message['text'], 'replyTo' => $frame->message['replyTo'], ...array_intersect_key($frame->message, ['to' => true, 'cc' => true])], (string) $hello->name);
                 }
             } catch (\Throwable $exception) {
                 $this->logFailure('receive', $exception);
@@ -77,6 +79,23 @@ final class MailClient
         })->ignore();
     }
 
+    /** Whether the app has identified this launch as a lead. */
+    public function isLead(): bool
+    {
+        $buffer = '';
+        try {
+            [$socket, $hello] = $this->connect(false, $buffer, new TimeoutCancellation(self::TIMEOUT_SECONDS));
+            $socket->close();
+
+            return false === $hello->worker;
+        } catch (\Throwable $exception) {
+            // Keep peer tools available to report the connection error, but never assume the lead role.
+            $this->logFailure('role', $exception);
+
+            return false;
+        }
+    }
+
     /**
      * Sends one request on its own send-only connection and returns the reply.
      *
@@ -84,11 +103,11 @@ final class MailClient
      */
     public function request(array $body): MailFrameDTO
     {
-        $deadline = new TimeoutCancellation(self::TIMEOUT_SECONDS);
+        $deadline = new TimeoutCancellation(\in_array($body['type'] ?? null, ['start', 'resume'], true) ? self::LAUNCH_TIMEOUT_SECONDS : self::TIMEOUT_SECONDS);
         $socket = null;
         $buffer = '';
         try {
-            $socket = $this->connect(false, $buffer, $deadline);
+            [$socket] = $this->connect(false, $buffer, $deadline);
             $frame = self::encode($body + ['id' => 1]);
             if (\strlen($frame) > self::MAX_FRAME_BYTES + 1) {
                 throw new \UnexpectedValueException('Hatfield 360 mail frame exceeds 64 KiB.');
@@ -111,8 +130,12 @@ final class MailClient
         }
     }
 
-    /** @param string $buffer receives bytes read after the hello reply */
-    private function connect(bool $receive, string &$buffer, Cancellation $deadline): Socket
+    /**
+     * @param string $buffer receives bytes read after the hello reply
+     *
+     * @return array{Socket, MailFrameDTO}
+     */
+    private function connect(bool $receive, string &$buffer, Cancellation $deadline): array
     {
         $socket = (new DnsSocketConnector())->connect('unix://'.$this->endpoint, cancellation: $deadline);
         try {
@@ -123,7 +146,7 @@ final class MailClient
                     throw new \UnexpectedValueException('Hatfield 360 mail hello refused: '.($frame->error ?? 'unexpected '.$frame->type.' frame'));
                 }
 
-                return $socket;
+                return [$socket, $frame];
             }
             throw new \UnexpectedValueException('Hatfield 360 closed the mail connection before hello.');
         } catch (\Throwable $exception) {

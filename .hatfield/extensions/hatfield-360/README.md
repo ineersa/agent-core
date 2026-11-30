@@ -78,18 +78,28 @@ becomes a session, while a cancellation settles, or in a session that has
 only run `!` shell commands. Pending mail lives in the process and is lost if
 Hatfield exits first.
 
-`list_agents` shows open agents; `send_message` takes the recipient's `to`
-name, `text`, and an optional `reply_to` message ID. Results are structured:
-`list_agents` returns `agents`, and `send_message` returns `to`, `message_id`
-and `delivered` (false while the recipient is not receiving yet; the app queues
-it). Each tool call opens its
-own send-only connection, so it never replaces the receiving one. Without the
-app, the tools report that messaging is unavailable.
+`list_peers` returns `peers` (open by default), with optional `show: closed`
+or `show: all` to see closed workers. Leads also get eligible workspace folders
+when the app supplies them. `message_peer` takes `to` (a peer name, or `lead`
+from a worker), `text`, and an optional `reply_to` message ID. It returns `to`,
+`message_id`, and `delivered` (false if the app queued the mail).
+
+Hatfield 360 leads can `start_worker` with `provider` (`claude` or `hatfield`),
+`folder`, `prompt`, and optional `model` and `reasoning`. Use `resume_worker`
+with `name` and optional `prompt`, `model`, and `reasoning` to reopen a closed
+worker. `stop_worker` interrupts a turn without closing its pane; `close_worker`
+closes the pane and frees the slot. Both take `name`. Hatfield 360 enforces
+worker permissions and limits. Worker launches do not expose these four tools.
+The role check and tool calls use send-only connections and never replace the
+receiver. Without Hatfield 360 mail credentials, no mail tools are registered.
 
 Mail reaches the conversation through the Extension API's `sendMessage`: an
 idle conversation starts a turn, and during an active turn mail waits for the
 next safe boundary. The transcript shows it as a dimmed automatic message
-headed "Agent mail from <sender>" or "Hatfield 360 notice" and the message's
-first line, separate from human input. The model text names the sender, message ID and any reply ID.
-External agents are colleagues, not built-in subagents, and mail is never
-permission. An app delivery notice is not a message to answer.
+with a sender, copy, or app notice heading and the message's first line,
+separate from human input. The model text names the sender, message ID and
+any reply ID. A lead's copy of worker-to-worker mail identifies both workers
+and needs no answer unless something is going wrong. The app sends worker
+completion, failure, and closure notices through the same mail path; do not
+reply to app notices. External agents are colleagues, not built-in subagents,
+and mail is never permission.
