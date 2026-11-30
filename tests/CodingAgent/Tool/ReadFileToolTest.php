@@ -313,8 +313,14 @@ final class ReadFileToolTest extends TestCase
         $path = $this->tmpDir.'/long-line.txt';
         $this->assertSame($this->tmpDir, realpath(\dirname($path)));
         $this->assertFileDoesNotExist($path);
-        file_put_contents($path, str_repeat('"', 4_194_304));
+        $factory = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory::class;
+        $overhead = \strlen($factory::encode(['ok' => true, 'result' => $factory::textResult('')]));
+        $available = $factory::MAX_REPLY_BYTES - $overhead - 2;
+        $fits = str_repeat('"', intdiv($available, 2)).str_repeat('a', $available % 2);
+        file_put_contents($path, $fits);
         $context = new ToolContext('1', 1, 'call', 'read', $this->createToken(false), null, programmaticOutput: true);
+        $this->assertSame($fits."\n", $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $path))));
+        file_put_contents($path, $fits.'a');
         $this->expectExceptionMessage('8388608 bytes');
         $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $path)));
     }

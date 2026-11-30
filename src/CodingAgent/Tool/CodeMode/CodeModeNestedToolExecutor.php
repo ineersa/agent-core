@@ -76,7 +76,7 @@ final readonly class CodeModeNestedToolExecutor
             }
             if (!$result instanceof ToolResult) {
                 return [
-                    ...(\is_string($result) ? ['content' => [['type' => 'text', 'text' => $result]]] : ['content' => [], 'structuredContent' => $result]),
+                    ...(\is_string($result) ? CodeModeReplyTransportFactory::textResult($result) : ['content' => [], 'structuredContent' => $result]),
                     'isError' => false,
                     'details' => [],
                 ];
@@ -101,6 +101,10 @@ final readonly class CodeModeNestedToolExecutor
                     throw new ToolCallException($failure, retryable: false);
                 }
                 $payload['structuredContent'] = $value;
+            }
+
+            if ([] === $result->content && null !== $result->structuredContent && [] === ($result->details ?? [])) {
+                return CodeModeReplyTransportFactory::mapResult($result->structuredContent, $result->isError);
             }
 
             return ['content' => $result->content, ...$payload, 'isError' => $result->isError, 'details' => array_intersect_key(\is_array($result->details) ? $result->details : [], ['hint' => true, 'retryable' => true])];

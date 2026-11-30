@@ -34,6 +34,24 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertSame("Original diagnostic\nHint: Retry when the service is available.", $event->payload['result']);
     }
 
+    public function testToolFailureProjectsRetryabilityWithoutHint(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
+            'content' => [['type' => 'text', 'text' => 'Original diagnostic']],
+            'details' => ['retryable' => true],
+        ], isError: true);
+
+        $event = $mapper->toRuntimeEvent(new RunEvent('run', 4, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)));
+
+        $this->assertNotNull($event);
+        $this->assertSame(RuntimeEventTypeEnum::ToolExecutionFailed->value, $event->type);
+        $this->assertTrue($event->payload['is_error']);
+        $this->assertSame("Original diagnostic\nRetryable: yes", $event->payload['result']);
+    }
+
     public function testToolExecutionEndCarriesModelFacingTextPartsJoinedWithNewlines(): void
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();

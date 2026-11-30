@@ -23,7 +23,7 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
  *
  * This hook remains as a safety net for any tool-role AgentMessage
  * that reaches the LLM boundary with oversized text — for example
- * extension tools, MCP tools, third-party tools, or messages that
+ * extension tools, third-party tools, or messages that
  * bypass the normal ToolExecutor→tool result processor pipeline.
  *
  * The hook uses structured model_notifications metadata for skip
@@ -55,7 +55,7 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
 
     private function transformMessage(AgentMessage $message, ?string $runId): AgentMessage
     {
-        if (true === ($message->details['content'][0]['serialized_tool_response'] ?? false)) {
+        if (true === ($message->details['details']['serialized_tool_response'] ?? false)) {
             return $message;
         }
 

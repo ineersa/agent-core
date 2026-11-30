@@ -93,7 +93,7 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             $chunks = $this->validatedChunks($this->readSelectedContent($resolvedPath, $offset, $limit, $programmatic));
             if ($programmatic) {
                 $result = '';
-                $bytes = \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => '']));
+                $bytes = \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => CodeModeReplyTransportFactory::textResult('')]));
                 foreach ($chunks as $chunk) {
                     // Validated chunks end at UTF-8 boundaries; JSON string
                     // payload lengths are additive after removing each pair of quotes.

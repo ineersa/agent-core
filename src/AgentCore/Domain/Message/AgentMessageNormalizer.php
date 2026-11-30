@@ -148,8 +148,11 @@ final readonly class AgentMessageNormalizer
         }
 
         $recovery = $result->result['details'] ?? [];
-        if ($result->isError && \is_string($hint = $recovery['hint'] ?? $result->error['hint'] ?? null) && '' !== trim($hint) && !str_contains($text, $hint)) {
+        $hint = $recovery['hint'] ?? $result->error['hint'] ?? null;
+        if ($result->isError && \is_string($hint) && '' !== trim($hint) && !str_contains($text, $hint)) {
             $text .= ('' !== $text ? "\n" : '').'Hint: '.$hint;
+        } elseif ($result->isError && !\is_string($hint) && true === ($recovery['retryable'] ?? $result->error['retryable'] ?? false)) {
+            $text .= ('' !== $text ? "\n" : '').'Retryable: yes';
         }
 
         // Build content parts: start with the standard text part

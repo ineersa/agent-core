@@ -653,7 +653,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         ]);
         $this->assertCount(1, $messages);
         $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
-        $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
+        $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR)['structuredContent']);
     }
 
     #[TestWith([':', '', false])]

@@ -221,7 +221,7 @@ final class ToolExecutor implements ToolExecutorInterface
             // Completed successes and structured outcomes survive a later cancel signal;
             // handlers that lose to cancel before returning must throw/return
             // an explicit cancellation outcome themselves.
-            if (!$alreadyCancelled && $result->isError && null === $result->structuredContent && !$this->isDeferredOutcomeResult($result)) {
+            if (!$alreadyCancelled && $result->isError && null === $result->structuredContent && true !== ($details['serialized_tool_response'] ?? false) && !$this->isDeferredOutcomeResult($result)) {
                 $errorType = \is_array($details) ? ($details['error_type'] ?? null) : null;
                 if (ToolCallException::class === $errorType) {
                     $details['cancelled'] = true;

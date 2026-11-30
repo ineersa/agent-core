@@ -141,7 +141,8 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
             return new ToolResult($rewrittenCall, new DomainToolResult(
                 toolCallId: $rewrittenCall->getId(),
                 toolName: $rewrittenCall->getName(),
-                content: [['type' => 'text', 'text' => $json, 'serialized_tool_response' => true]],
+                content: [['type' => 'text', 'text' => $json]],
+                details: ['serialized_tool_response' => true],
                 isError: $result->isError,
             ), $toolResult->getSources());
         } catch (ToolExecutionExceptionInterface $e) {

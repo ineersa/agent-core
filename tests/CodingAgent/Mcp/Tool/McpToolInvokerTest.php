@@ -123,18 +123,18 @@ final class McpToolInvokerTest extends TestCase
     }
 
     #[DataProvider('remoteRequestErrors')]
-    public function testRemoteRequestErrorRemainsRetryable(string $message): void
+    public function testRemoteRequestErrorDoesNotRecommendConnectionRecovery(Error $response): void
     {
-        $error = RequestException::fromError(Error::forInvalidRequest($message, 1));
+        $error = RequestException::fromError($response);
         $manager = $this->createStub(McpConnectionManagerInterface::class);
         $manager->method('callTool')->willThrowException($error);
-        $this->assertActionableFailure($manager, 'tool.invoke_failed', RequestException::class.': '.$message, $error, retryable: true);
+        $this->assertActionableFailure($manager, 'tool.invoke_failed', RequestException::class.': '.$response->message, $error);
     }
 
     public static function remoteRequestErrors(): iterable
     {
-        yield 'established HTTP 503 represented as an SDK request error' => ['Server answered with HTTP 503 Service Unavailable.'];
-        yield 'remote JSON-RPC invalid request' => ['Invalid request.'];
+        yield 'invalid request' => [Error::forInvalidRequest('Invalid request.', 1)];
+        yield 'invalid params' => [Error::forInvalidParams('Invalid parameters.', 1)];
     }
 
     public function testRequestExceptionDoesNotMakeWrappedProgrammingErrorRetryable(): void

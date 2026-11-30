@@ -549,7 +549,7 @@ final class AgentMessageConverter
                 ? $message->details['arguments']
                 : [];
 
-            if (true === ($message->details['content'][0]['serialized_tool_response'] ?? false) && null === $message->structuredContent) {
+            if (true === ($message->details['details']['serialized_tool_response'] ?? false) && null === $message->structuredContent) {
                 $content = $textContent;
             } else {
                 $details = $message->details['details'] ?? [];

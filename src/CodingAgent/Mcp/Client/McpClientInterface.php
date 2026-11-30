@@ -11,8 +11,7 @@ use Mcp\Schema\Result\CallToolResult;
  * Hatfield-owned MCP client boundary interface.
  *
  * This interface defines the contract that the rest of the Hatfield app
- * uses to interact with MCP servers. It returns only Hatfield-owned or
- * PHP-native types — no `Mcp\*` vendor types leak through this boundary.
+ * uses to interact with MCP servers. Tool invocation returns the SDK {@see CallToolResult} unchanged.
  *
  * The concrete implementation {@see McpSdkClientAdapter} wraps the
  * official `mcp/sdk` package and translates between the vendor API

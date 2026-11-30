@@ -92,7 +92,6 @@ final readonly class McpToolInvoker
         }
         $retryable = 'tool.invoke_failed' === $event && ($origin instanceof TransportExceptionInterface
             || $origin instanceof ConnectionException
-            || $origin instanceof RequestException
             || $origin instanceof McpClientConnectionException
             || $origin instanceof McpClientInvocationException);
 

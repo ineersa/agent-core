@@ -520,6 +520,33 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame($map, $value->structuredContent);
     }
 
+    public function testSdkFailureHookReceivesDataAndOriginalStatus(): void
+    {
+        $seen = [];
+        $registry = new ExtensionHookRegistry();
+        $registry->addToolResultHook(new class($seen) implements ToolResultHookInterface {
+            public function __construct(private array &$seen) {}
+
+            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
+            {
+                $this->seen[] = [$context->isError, $context->content, $context->details];
+
+                return ToolResultDecisionDTO::keep();
+            }
+        });
+        $content = [['type' => 'text', 'text' => 'diagnostic']];
+        $value = \Mcp\Schema\Result\CallToolResult::fromArray(['content' => $content, 'isError' => true, 'structuredContent' => null]);
+        $result = new ToolResult(new ToolCall('call', 'fixture', []), $value);
+        (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
+            tool: new \stdClass(),
+            definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
+            arguments: [],
+            result: $result,
+        ));
+        $this->assertSame([[true, $content, ['raw_result' => ['content' => $content, 'isError' => true, 'structuredContent' => null]]]], $seen);
+        $this->assertSame($value, $result->getResult());
+    }
+
     public function testResultHookFailureIsLoggedAndSkipped(): void
     {
         $hook = new class implements ToolResultHookInterface {

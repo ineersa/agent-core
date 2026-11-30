@@ -266,7 +266,7 @@ final class BashTool implements HatfieldToolProviderInterface
 
             if ($programmatic) {
                 if (!$result->truncated) {
-                    $reply = ['ok' => false, 'error' => $renderError('')];
+                    $reply = ['ok' => true, 'result' => CodeModeReplyTransportFactory::textResult($renderError(''), true, ['retryable' => false])];
                     if ($this->fitsProgrammaticLog($result->content, \strlen(CodeModeReplyTransportFactory::encode($reply)))) {
                         return $result->content;
                     }
@@ -400,7 +400,7 @@ final class BashTool implements HatfieldToolProviderInterface
             $truncated = $tail->truncated || $tail->totalBytes >= BashLogWriter::PREFIX;
             if (!$truncated) {
                 $truncated = $programmatic
-                    ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
+                    ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => CodeModeReplyTransportFactory::mapResult(array_replace($map, ['output' => '']), 0 !== $exitCode)])))
                     : !$this->outputCap->fitsDefaultOutput($tail->content);
             }
             if ($truncated) {

@@ -80,7 +80,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $result = new ToolResult(
             toolCallId: 'call-1',
             toolName: 'read',
-            content: [['type' => 'text', 'text' => $largeText]],
+            content: [['type' => 'text', 'text' => $largeText, 'serialized_tool_response' => true]],
             details: [
                 'raw_result' => $largeText,
                 'mode' => 'parallel',

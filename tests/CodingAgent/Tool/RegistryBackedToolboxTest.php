@@ -4,8 +4,20 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
+use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Handler\ToolExecutor;
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
+use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
@@ -30,8 +42,10 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
+use Mcp\Schema\Result\CallToolResult;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallArgumentsResolved;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallFailed;
@@ -48,6 +62,8 @@ use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Contract\Normalizer\ToolNormalizer;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Clock\MonotonicClock;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -117,6 +133,50 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertSame(['goal' => null], $toolbox->execute(new ToolCall('goal-call', 'get_goal', []))->getResult());
     }
 
+    public function testSdkFailureSurvivesLateCancellationAndModelProjection(): void
+    {
+        $token = new class implements CancellationTokenInterface {
+            public bool $cancelled = false;
+
+            public function isCancellationRequested(): bool
+            {
+                return $this->cancelled;
+            }
+        };
+        $sdk = CallToolResult::fromArray([
+            'content' => [['type' => 'text', 'text' => 'diagnostic', 'annotations' => ['priority' => 0.5]]],
+            'isError' => true,
+            'structuredContent' => null,
+            '_meta' => ['example/trace' => 'trace'],
+        ]);
+        $registry = new ToolRegistry();
+        $registry->addDynamicTool('mcp_fixture', 'Fixture', static function (array $arguments) use ($token, $sdk): CallToolResult {
+            $token->cancelled = true;
+
+            return $sdk;
+        }, []);
+        $executor = new ToolExecutor(
+            new ToolExecutionResultStore(),
+            $this->createToolbox($registry),
+            new StackToolExecutionContextAccessor(),
+            PlatformCollaborators::toolSetResolver(),
+            new MonotonicClock(),
+            new RunTracer(new NullLogger()),
+        );
+        $call = ToolCallBuilder::create('call')->withToolName('mcp_fixture')->withContext(['cancel_token' => $token])->build();
+        $result = $executor->execute($call);
+        $this->assertTrue($result->isError);
+        $json = json_encode($sdk, \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION);
+        $this->assertSame($json, $result->content[0]['text']);
+        $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(
+            new ExecuteToolCall('run', 1, 'step', 1, 'key', 'call', 'mcp_fixture', [], 0),
+            $result,
+        );
+        $message = (new AgentMessageNormalizer())->toolMessage($canonical);
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $this->assertSame($json, $converter->toMessageBag([$message])->getMessages()[0]->asText());
+    }
+
     public function testGetToolsReturnsEmptyForEmptyRegistry(): void
     {
         $registry = new ToolRegistry();
@@ -163,7 +223,6 @@ final class RegistryBackedToolboxTest extends TestCase
         $description = $normalizer->normalize($original)['function']['description'];
         $this->assertStringStartsWith("Fixture\n\n", $description);
         $this->assertStringContainsString("Output schema (applies only when structured content is supplied): {}\n", $description);
-        $this->assertStringContainsString('the original JSON is validated before objects become associative PHP arrays', $description);
         $this->assertStringContainsString('tool() returns the complete MCP response', $description);
 
         $schema = ['properties' => ['object' => ['const' => new \stdClass()], 'list' => ['const' => []]]];

@@ -38,7 +38,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
 
     public function process(ToolResult $result, ToolCall $toolCall): ToolResult
     {
-        if (true === ($result->content[0]['serialized_tool_response'] ?? false)) {
+        if (true === ($result->details['serialized_tool_response'] ?? false)) {
             return $result;
         }
 

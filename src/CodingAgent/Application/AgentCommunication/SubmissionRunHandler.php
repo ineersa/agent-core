@@ -111,6 +111,6 @@ final readonly class SubmissionRunHandler implements RunMessageHandler
 
     private function refuse(string $runId, string $identity, string $reason): HandlerResult
     {
-        return new HandlerResult(postCommitEffects: [new CompleteSubmissionDTO($runId, new CompleteDeferredToolCall($identity, [['type' => 'text', 'text' => $reason]], isError: true, structuredContent: ['status' => 'source_refused']))]);
+        return new HandlerResult(postCommitEffects: [new CompleteSubmissionDTO($runId, new CompleteDeferredToolCall($identity, [['type' => 'text', 'text' => $reason]], isError: true, structuredContent: ['status' => 'source_refused', 'reason' => $reason]))]);
     }
 }

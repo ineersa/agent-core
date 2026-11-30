@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
@@ -24,7 +25,6 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 #[AsMessageHandler(fromTransport: 'code_mode_requests')]
@@ -70,7 +70,7 @@ final readonly class CodeModeCallRequestHandler
         }
         $turn = $call?->turnNo() ?? $standaloneTurn ?? 0;
         $ownerId = $call->toolCallId ?? $rootId;
-        $respond = function (array $reply) use ($runId, $request, $ref): void {
+        $respond = function (array|CallToolResult $reply) use ($runId, $request, $ref): void {
             $body = $this->processes->withReplyWorkspace($runId, $request->invocationId,
                 fn (string $workspace) => $this->replies->publish($workspace, $ref, $reply));
             if (null !== $body) {
@@ -93,7 +93,7 @@ final readonly class CodeModeCallRequestHandler
 
             return;
         }
-        $execute = function () use ($request, $call, $rootId, $policy, $runId, $turn, $ownerId): array {
+        $execute = function () use ($request, $call, $rootId, $policy, $runId, $turn, $ownerId): array|CallToolResult {
             try {
                 $parent = new RunCancellationToken($this->status, $runId);
                 $unavailable = fn (bool $backgrounded): bool => $this->processes->hasExited($runId, $rootId)
@@ -141,15 +141,25 @@ final readonly class CodeModeCallRequestHandler
                 }
 
                 if ($value instanceof CallToolResult) {
-                    return ['ok' => true, 'resultJson' => (new JsonEncoder())->encode($value, JsonEncoder::FORMAT, ['json_encode_options' => \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION])];
+                    return $value;
                 }
 
                 return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'Nested tool result')];
             } catch (\Throwable $error) {
-                $message = $error->getMessage();
+                $message = DiagnosticMessageSanitizer::redact($error->getMessage());
 
                 if ('tool' === $request->operation && $error instanceof ToolCallException && isset($token) && !$token->isCancellationRequested()) {
-                    return ['ok' => true, 'result' => ['content' => [['type' => 'text', 'text' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE]], 'isError' => true, 'details' => array_filter(['hint' => $error->hint(), 'retryable' => $error->retryable()], static fn (mixed $value): bool => null !== $value)]];
+                    $hint = $error->hint();
+                    $details = ['retryable' => $error->retryable()];
+                    if (null !== $hint && mb_check_encoding($hint, 'UTF-8')) {
+                        $details['hint'] = DiagnosticMessageSanitizer::redact($hint);
+                    }
+
+                    return ['ok' => true, 'result' => CodeModeReplyTransportFactory::textResult(
+                        mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE,
+                        true,
+                        $details,
+                    )];
                 }
 
                 return ['ok' => false, 'error' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE];

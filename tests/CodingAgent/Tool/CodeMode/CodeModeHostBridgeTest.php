@@ -81,6 +81,7 @@ use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tool\ReadTaskHandler;
 use Ineersa\SqliteQueue\Client;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
+use Mcp\Schema\Result\CallToolResult;
 use Psr\Log\NullLogger;
 use Revolt\EventLoop;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -164,7 +165,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                         'empty' => new ToolResponseDTO(),
                         'map' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'not the value']], structuredContent: []),
                         'error' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'actual content diagnostic']], isError: true),
-                        default => throw new \RuntimeException('actual execution diagnostic'),
+                        default => throw new ToolCallException('actual execution diagnostic', retryable: true, hint: 'Authorization: Bearer example-credential'),
                     };
                 }
             }));
@@ -301,6 +302,14 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $root = $deferred->findMetadataByDeferredId($outcome->deferredId)->reference;
             $publish = static fn () => $owner->withReplyWorkspace($runId, $outcome->deferredId,
                 static fn (string $workspace) => $replyFactory->publish($workspace, $root, ['ok' => true, 'result' => 42]));
+            $escaped = str_repeat(\chr(92), 3_000_000);
+            $sdk = new CallToolResult([], true, $escaped, ['example/trace' => 'trace']);
+            $large = $owner->withReplyWorkspace($runId, $outcome->deferredId,
+                static fn (string $workspace) => $replyFactory->publish($workspace, $root, $sdk));
+            $frame = $replyStore->read($large)->result;
+            $this->assertTrue($frame['ok']);
+            $this->assertSame($sdk->jsonSerialize(), json_decode($frame['resultJson'], true, flags: \JSON_THROW_ON_ERROR));
+            $replyStore->deleteCall($large->runId, $large->toolCallId);
             $unread = $publish();
             $replyFactory->send($outcome->deferredId, 'unread', $unread);
             $orphan = $publish(); // A persisted body whose send did not reach the broker.
@@ -390,6 +399,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     try {
                         $response = tool('native_response', ['kind' => $kind]);
                         if (!$response['isError'] || !str_contains($response['content'][0]['text'], $diagnostic)) { $errors[] = 'Expected ' . $kind; }
+                        if ($kind === 'exception' && (!( $response['details']['retryable'] ?? false) || !isset($response['details']['hint']) || str_contains($response['details']['hint'], 'example-credential'))) { $errors[] = 'Missing sanitized recovery metadata'; }
                     } catch (RuntimeException $e) {
                         if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
                     }

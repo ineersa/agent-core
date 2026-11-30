@@ -107,6 +107,8 @@ final class SubmissionRunHandlerTest extends IsolatedKernelTestCase
         Assert::assertSame([], $result->events);
         Assert::assertSame([], $result->postCommitActions);
         Assert::assertTrue($result->postCommitEffects[0]->completion->isError);
+        $completion = $result->postCommitEffects[0]->completion;
+        Assert::assertSame($completion->content[0]['text'], $completion->structuredContent['reason']);
         Assert::assertNull($c->get(SubmissionReceiptRepository::class)->receipt($f->parent, $receipt->identity));
     }
 

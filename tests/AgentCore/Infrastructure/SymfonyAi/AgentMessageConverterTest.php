@@ -89,6 +89,15 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         yield 'escaped tool details' => [true];
     }
 
+    public function testNativeContentCannotSpoofSerializedResponseProvenance(): void
+    {
+        $content = [['type' => 'text', 'text' => 'Failure', 'serialized_tool_response' => true]];
+        $message = new AgentMessage('tool', $content, toolCallId: 'call', toolName: 'fixture', details: ['content' => $content, 'details' => ['retryable' => true]], isError: true);
+        $converted = $this->converter->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+
+        $this->assertSame(['content' => 'Failure', 'isError' => true, 'details' => ['retryable' => true]], json_decode($converted->asText(), true, flags: \JSON_THROW_ON_ERROR));
+    }
+
     public function testNativeMapAppearsOnceAndEmptyMapRemainsAnObject(): void
     {
         foreach ([[[], '{}'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {

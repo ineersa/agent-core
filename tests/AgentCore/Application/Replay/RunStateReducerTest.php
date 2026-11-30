@@ -136,7 +136,8 @@ final class RunStateReducerTest extends TestCase
         $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
         $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call', 0, [
             'tool_name' => 'fixture',
-            'content' => [['type' => 'text', 'text' => $json, 'serialized_tool_response' => true]],
+            'content' => [['type' => 'text', 'text' => $json]],
+            'details' => ['serialized_tool_response' => true],
         ], isError: true);
         $payload = json_decode(json_encode($codec->toEventPayload($result), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR);
         $state = $this->reducer()->replay(RunState::queued('run'), [
