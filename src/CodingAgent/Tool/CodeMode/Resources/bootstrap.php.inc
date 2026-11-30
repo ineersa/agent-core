@@ -49,7 +49,16 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
                 }
                 $reply = $result->result;
                 if (true === ($reply['ok'] ?? false)) {
-                    return $reply['result'] ?? null;
+                    $value = $reply['result'] ?? null;
+                    if ('describe_tool' === $operation && \is_array($value) && \is_string($value['outputSchema'] ?? null)) {
+                        $schema = json_decode($value['outputSchema'], false, flags: JSON_THROW_ON_ERROR);
+                        $fields = (array) $schema;
+                        // Preserve ordinary schema indexing; retain the object when an array
+                        // would encode as a list instead of the schema's JSON map.
+                        $value['outputSchema'] = array_is_list($fields) ? $schema : $fields;
+                    }
+
+                    return $value;
                 }
                 throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');
             }
@@ -246,7 +255,13 @@ try {
         return include $scriptPath;
     })();
 
-    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::assertEncodable($result, 'Code-mode script return value');
+    $hasObjects = false;
+    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::inspectJsonData($result, 'Code-mode script return value', $hasObjects);
+    if ($hasObjects) {
+        // The model sees JSON for complex returns; render before the terminal
+        // payload store can collapse object/list distinctions.
+        $result = json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
     $frame = ['ok' => true, 'result' => $result];
 } catch (Throwable $exception) {
     $message = $exception->getMessage();

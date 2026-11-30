@@ -132,6 +132,14 @@ final readonly class CodeModeCallRequestHandler
                     $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
                     $value = $this->discovery->inspect($active, $runId, $request->operation, $arguments);
 
+                    if ('describe_tool' === $request->operation && \is_array($value['outputSchema'] ?? null)) {
+                        // The generic payload store decodes JSON maps as arrays. Carry the schema
+                        // as JSON inside this reply so even empty and numeric-key maps survive.
+                        $hasObjects = false;
+                        $schema = CodeModeValueCodec::inspectJsonData((object) $value['outputSchema'], 'MCP discovery result', $hasObjects);
+                        $value['outputSchema'] = json_encode($schema, \JSON_THROW_ON_ERROR);
+                    }
+
                     return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'MCP discovery result')];
                 }
                 if (CodeModeTool::NAME === $request->name || CodeModeUnsupportedTools::contains($request->name)) {

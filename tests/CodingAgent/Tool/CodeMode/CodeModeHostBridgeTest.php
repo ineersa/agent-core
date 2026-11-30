@@ -173,7 +173,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('fixture_echo', 'fixture', 'echo', 'Echo fixture text', [
                         'type' => 'object', 'properties' => ['text' => ['type' => 'string']], 'required' => ['text'],
-                    ], outputSchema: ['type' => 'object']),
+                    ], outputSchema: ['type' => 'object', 'properties' => ['value' => ['type' => 'string']], 'examples' => [new \stdClass(), [], (object) ['0' => (object) ['nested' => true]]]]),
+                    new McpToolDefinitionDTO('fixture_empty', 'fixture', 'empty', 'Empty schema', [], outputSchema: []),
+                    new McpToolDefinitionDTO('fixture_numeric', 'fixture', 'numeric', 'Numeric schema keys', [], outputSchema: ['0' => true]),
                 ]),
                 'denied' => new McpServerCatalogEntryDTO('denied', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('denied_echo', 'denied', 'echo', 'Private fixture', []),
@@ -196,7 +198,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $shutdownRelease = $this->tmpDir.'/shutdown-release';
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
             $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
-                .' if ($definition["inputSchema"]["required"] !== ["text"] || $definition["outputSchema"] !== ["type" => "object"] || $server["toolCount"] !== 1) { throw new LogicException("Incorrect MCP metadata"); }'
+                .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 3) { throw new LogicException("Incorrect MCP metadata"); }'
                 .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
                 .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
                 .' if ($refuse("unknown_operation", []) !== "Invalid code-mode call request.") { throw new LogicException("Unknown discovery operation was not rejected"); }'
@@ -230,7 +232,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             );
             $execution = $container->get('agent.execution.bus');
             $bus = new RoutableMessageBus(new ServiceLocator(['agent.execution.bus' => static fn () => $execution]), $execution);
-            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus): array {
+            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $container, $runId, $outcome): array {
                 $events = new EventDispatcher();
                 $handled = [];
                 $worker = new Worker($receivers + ['code_mode_requests' => $newTransport()], $bus, $events, messageExecutionStrategy: new FiberMessageExecutionStrategy($bus, 1));
@@ -252,7 +254,11 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     }
                 });
                 $worker->run(['fetch_size' => 1, 'sleep' => 0]);
-                $this->assertCount($count, $handled);
+                if (\count($handled) !== $count) {
+                    $payloads = $container->get(SessionToolPayloadStore::class);
+                    $reference = $payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId));
+                    $this->fail(null === $reference ? 'Missing expected broker requests and terminal result.' : ($payloads->read($reference)->result['error'] ?? 'Missing expected broker requests.'));
+                }
 
                 return $handled;
             };
@@ -426,7 +432,11 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
                 }
                 if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
-                return 42;
+                if (json_encode(describeTool('fixture_empty')['outputSchema'], JSON_THROW_ON_ERROR) !== '{}' ||
+                    json_encode(describeTool('fixture_numeric')['outputSchema'], JSON_THROW_ON_ERROR) !== '{"0":true}') {
+                    throw new LogicException('Schema root object was converted into a list');
+                }
+                return describeTool("fixture_echo");
                 PHP;
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
@@ -439,13 +449,14 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             [$job] = iterator_to_array($scheduler->jobs($runId), false);
             $api->expects($this->once())->method('notifyOwner')->with($this->callback(static fn ($notice) => $notice->runId === $runId
                 && 'schedule:scheduled-occurrence' === $notice->identity
-                && 'Scheduled code_mode result ['.$job->payload['id']."]:\n42" === trim($notice->text)
+                && str_starts_with($notice->text, 'Scheduled code_mode result ['.$job->payload['id']."]:\n")
+                && str_contains($notice->text, '"outputSchema":{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}')
                 && !$notice->interrupted));
             $replies = $container->get(CodeModeStandaloneRepliesService::class);
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(21, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(24, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();

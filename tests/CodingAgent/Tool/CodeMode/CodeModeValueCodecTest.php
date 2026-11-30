@@ -21,6 +21,44 @@ final class CodeModeValueCodecTest extends TestCase
         $this->assertSame(['a' => 1], CodeModeValueCodec::assertEncodable(['a' => 1], 'value'));
     }
 
+    public function testOptInPreservesJsonObjectsAndKeepsDefaultClosed(): void
+    {
+        $value = [(object) ['0' => [new \stdClass(), []]]];
+        $hasObjects = false;
+        $this->assertSame('[{"0":[{},[]]}]', json_encode(CodeModeValueCodec::inspectJsonData($value, 'value', $hasObjects), \JSON_THROW_ON_ERROR));
+        $this->assertTrue($hasObjects);
+        $this->assertSame(['plain' => 42], CodeModeValueCodec::inspectJsonData(['plain' => 42], 'value', $hasObjects));
+        $this->assertFalse($hasObjects);
+        $this->expectExceptionMessage('value contains an unsupported IPC value.');
+        CodeModeValueCodec::assertEncodable($value, 'value');
+    }
+
+    public function testOptInRejectsUnsafeObjectsAndText(): void
+    {
+        $cycle = new \stdClass();
+        $cycle->self = $cycle;
+        $hook = new class extends \stdClass implements \JsonSerializable {
+            public function jsonSerialize(): mixed
+            {
+                throw new \LogicException('Serialization hook must not be invoked.');
+            }
+        };
+        foreach ([
+            [$cycle, 'Tool call failed: its result could not be safely inspected.'],
+            [(object) ["bad\x80" => 1], CodeModeValueCodec::MALFORMED_MESSAGE],
+            [(object) ['good' => "bad\x80"], CodeModeValueCodec::MALFORMED_MESSAGE],
+            [$hook, 'value contains an unsupported IPC value.'],
+        ] as [$value, $expected]) {
+            $hasObjects = false;
+            try {
+                CodeModeValueCodec::inspectJsonData($value, 'value', $hasObjects);
+                $this->fail('Unsafe value was accepted.');
+            } catch (\RuntimeException $error) {
+                $this->assertSame($expected, $error->getMessage());
+            }
+        }
+    }
+
     public function testRejectsCyclicArraysBeforeHanging(): void
     {
         $cycle = [];

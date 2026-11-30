@@ -123,6 +123,8 @@ Limits are 1–100. Unknown and unauthorized names fail the same way. The helper
 
 Call discovery helpers directly as PHP functions, not through `tool()`. Start with a small candidate limit, return only names and short description excerpts from `searchTools()["matches"]`, and use `describeTool()` for the selected tool's full schema before invoking it.
 
+Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `tool()` execution results.
+
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
 Even `return tool('view_image', ...)` returns metadata without attaching the image;
