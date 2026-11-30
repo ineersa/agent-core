@@ -141,6 +141,7 @@ final class PharSmokeTest extends TestCase
             require 'autoload.php';
             if (!class_exists(Ineersa\SqliteQueue\Messenger\TransportFactory::class)
                 || !class_exists(Ineersa\CodingAgent\Session\SessionToolPayloadStore::class)
+                || !class_exists(Revolt\EventLoop::class)
                 || class_exists(Ineersa\CodingAgent\Kernel::class)) {
                 exit(1);
             }
