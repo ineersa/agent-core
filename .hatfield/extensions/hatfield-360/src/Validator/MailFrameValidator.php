@@ -38,29 +38,46 @@ final readonly class MailFrameValidator
         $string = new Assert\Type('string');
         $bool = new Assert\Type('bool');
         $fields = match ($frame['type'] ?? null) {
-            'hello' => ['ok' => $bool, ...(true === ($frame['ok'] ?? null) ? ['name' => $string] : ['error' => $string])],
+            'hello' => ['ok' => $bool, ...(true === ($frame['ok'] ?? null) ? ['name' => $string, 'worker' => $bool] : ['error' => $string])],
             'result' => ['id' => new Assert\Type('int'), 'ok' => $bool, ...match (true) {
                 true !== ($frame['ok'] ?? null) => ['error' => $string],
-                \array_key_exists('agents', $frame) => ['agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection(allowExtraFields: true, fields: [
-                    'name' => [$string, new Assert\NotNull()],
-                    'provider' => new Assert\Choice(choices: ['hatfield', 'claude', null]),
-                    'project' => $string,
-                    'cwd' => [$string, new Assert\NotNull()],
-                    'title' => $string,
-                    'state' => [new Assert\Choice(choices: ['starting', 'working', 'idle', 'needs-input']), new Assert\NotNull()],
-                    'receiving' => [$bool, new Assert\NotNull()],
-                    'you' => [$bool, new Assert\NotNull()],
-                ])])]],
+                \array_key_exists('agents', $frame) => [
+                    'closed' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([new Assert\NotNull(), new Assert\Collection(allowExtraFields: true, fields: [
+                        'name' => [$string, new Assert\NotNull()],
+                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude']), new Assert\NotNull()],
+                        'folder' => [$string, new Assert\NotNull()],
+                    ])])]),
+                    'folders' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([$string, new Assert\NotNull()])]),
+                    'agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection(allowExtraFields: true, fields: [
+                        'name' => [$string, new Assert\NotNull()],
+                        'provider' => new Assert\Choice(choices: ['hatfield', 'claude', null]),
+                        'project' => $string,
+                        'cwd' => [$string, new Assert\NotNull()],
+                        'title' => $string,
+                        'state' => [new Assert\Choice(choices: ['starting', 'working', 'idle', 'needs-input']), new Assert\NotNull()],
+                        'receiving' => [$bool, new Assert\NotNull()],
+                        'you' => [$bool, new Assert\NotNull()],
+                        'worker' => [$bool, new Assert\NotNull()],
+                        'lead' => $string,
+                        'yours' => [$bool, new Assert\NotNull()],
+                    ])])],
+                ],
+                \array_key_exists('worker', $frame) => ['worker' => $string],
                 default => ['messageId' => $string, 'delivered' => $bool],
             }],
             'mail' => ['message' => new Assert\Collection(allowExtraFields: true, fields: [
                 'id' => [$string, new Assert\NotNull()], 'from' => [$string, new Assert\NotNull()],
                 'text' => [$string, new Assert\NotNull()], 'replyTo' => $string,
+                'to' => new Assert\Optional([$string, new Assert\NotNull()]),
+                'cc' => new Assert\Optional([$string, new Assert\NotNull()]),
                 'sentAt' => [new Assert\Type(type: ['int', 'float']), new Assert\NotNull()],
             ])],
             default => throw new \UnexpectedValueException('Unknown Hatfield 360 mail frame type.'),
         };
         foreach ($fields as &$field) {
+            if ($field instanceof Assert\Optional) {
+                continue;
+            }
             $field = [...(\is_array($field) ? $field : [$field]), new Assert\NotNull()];
         }
         unset($field);

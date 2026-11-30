@@ -62,7 +62,7 @@ final class MailClientTest extends TestCase
                 $lines = splitLines($socket, $deadline);
                 $lines->valid();
                 if ($afterHello) {
-                    $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
+                    $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
                     $lines->next();
                 }
                 if ('' !== $reply) {
@@ -108,7 +108,7 @@ final class MailClientTest extends TestCase
                 $lines = splitLines($socket, $deadline);
                 $lines->valid();
                 self::assertSame(['type' => 'hello', 'launchId' => 'launch', 'token' => 'token', 'receive' => false], json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR));
-                $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
+                $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
                 $lines->next();
                 $request = json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR);
                 self::assertSame($type, $request['type']);
@@ -135,7 +135,7 @@ final class MailClientTest extends TestCase
             $lines->valid();
             self::assertSame(['type' => 'hello', 'launchId' => 'launch', 'token' => 'token'], json_decode($lines->current(), true, flags: \JSON_THROW_ON_ERROR));
             // The app drains its queue right after the hello reply.
-            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n"
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n"
                 ."{\"type\":\"mail\",\"message\":{\"id\":\"m1\",\"from\":\"heron\",\"text\":\"First\",\"replyTo\":null,\"sentAt\":1}}\n"
                 ."{\"type\":\"mail\",\"message\":{\"id\":\"m2\",\"from\":\"heron\",\"text\":\"Second\",\"replyTo\":\"m0\",\"sentAt\":2}}\n");
 
@@ -180,7 +180,7 @@ final class MailClientTest extends TestCase
         };
         $peer = async(function () use ($deadline): void {
             $socket = $this->acceptReceiver($deadline);
-            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n"
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n"
                 ."{\"type\":\"result\",\"id\":1,\"ok\":true,\"agents\":[]}\n"
                 ."not json\n"
                 ."{\"type\":\"mail\",\"message\":{\"id\":\"m1\",\"from\":\"heron\",\"text\":\"Kept\",\"replyTo\":null,\"sentAt\":1,\"subject\":\"new field\"},\"priority\":1}\n"
@@ -203,7 +203,7 @@ final class MailClientTest extends TestCase
         // The failed connection no longer blocks a new receiver.
         $reconnected = async(function () use ($deadline): Socket {
             $socket = $this->acceptReceiver($deadline);
-            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\"}\n");
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
 
             return $socket;
         });

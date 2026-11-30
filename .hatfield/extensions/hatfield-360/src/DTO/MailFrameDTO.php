@@ -7,7 +7,9 @@ namespace Ineersa\HatfieldExt\Hatfield360\DTO;
 final readonly class MailFrameDTO
 {
     /** @param list<array<string, mixed>>|null $agents
-     * @param array{id: string, from: string, text: string, replyTo: ?string, sentAt: int|float}|null $message
+     * @param array{id: string, from: string, text: string, replyTo: ?string, sentAt: int|float, to?: string, cc?: string}|null $message
+     * @param list<array{name: string, provider: string, folder: string}>|null                                                  $closed
+     * @param list<string>|null                                                                                                 $folders
      */
     public function __construct(
         public string $type,
@@ -19,6 +21,9 @@ final readonly class MailFrameDTO
         public ?string $messageId = null,
         public ?bool $delivered = null,
         public ?array $message = null,
+        public bool|string|null $worker = null,
+        public ?array $closed = null,
+        public ?array $folders = null,
     ) {
     }
 }
