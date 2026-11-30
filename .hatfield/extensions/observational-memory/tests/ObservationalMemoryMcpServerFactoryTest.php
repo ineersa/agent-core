@@ -39,6 +39,14 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
             $this->assertSame(json_encode($registration->parametersJsonSchema), json_encode($tools[$registration->name]['inputSchema']));
             $this->assertStringStartsWith($registration->description, $tools[$registration->name]['description']);
             $this->assertStringContainsString($registration->promptGuidelines[0], $tools[$registration->name]['description']);
+            // Loaded up front in Claude Code, not behind tool search.
+            $this->assertSame(['anthropic/alwaysLoad' => true], $tools[$registration->name]['_meta']);
+            // Server instructions carry the summary and every guideline, as Hatfield's system prompt does.
+            $this->assertIsString($registration->promptSummary);
+            $this->assertStringContainsString($registration->promptSummary, $responses[1]['result']['instructions']);
+            foreach ($registration->promptGuidelines as $guideline) {
+                $this->assertStringContainsString($guideline, $responses[1]['result']['instructions']);
+            }
         }
         // Rejected arguments are a tool error with the same TOON text Hatfield returns.
         $this->assertTrue($responses[3]['result']['isError']);
