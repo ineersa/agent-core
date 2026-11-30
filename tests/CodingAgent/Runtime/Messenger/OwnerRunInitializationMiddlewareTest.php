@@ -452,6 +452,9 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
 
     private function childStart(string $run, string $parent): StartRun
     {
+        $entry = self::getContainer()->get(AgentChildRunDirectory::class)->locate($run);
+        $this->assertNotNull($entry);
+
         return new StartRun(
             $run,
             0,
@@ -460,7 +463,12 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             'start-late-'.$run,
             new StartRunPayload(
                 'system',
-                metadata: new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'),
+                metadata: new RunMetadata(
+                    session: ['kind' => 'agent_child', 'parent_run_id' => $parent, 'agent_name' => $entry->agentName, 'artifact_id' => $entry->artifactId],
+                    model: 'test-model',
+                    reasoning: 'high',
+                    toolsScope: ['allowed_tools' => []],
+                ),
             ),
         );
     }
