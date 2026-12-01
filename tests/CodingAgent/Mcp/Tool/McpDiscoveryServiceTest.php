@@ -60,6 +60,9 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['second_exact'], array_column($first->matches, 'name'));
         $filtered = $service->searchTools($active, 'scope', 'pick_file', 'b', 100);
         $this->assertSame(['direct'], array_column($filtered->matches, 'name'));
+        $unfiltered = $service->searchTools($active, 'scope', 'duplicated', ' ');
+        $this->assertSame(['direct'], array_column($unfiltered->matches, 'name'), 'A blank server selector searches every permitted server.');
+        $this->assertSame([], $service->searchTools($active, 'scope', 'duplicated', 'a')->matches);
         $limited = $service->searchTools($active, 'scope', "pick\tfile", limit: 1);
         $this->assertTrue($limited->truncated);
         $this->assertSame(['second_exact'], array_column($limited->matches, 'name'));

@@ -22,7 +22,8 @@ final readonly class McpDiscoveryService
     public function searchTools(ActiveToolSet $active, string $runId, string $query, ?string $server = null, int $limit = 20): McpToolSearchResultDTO
     {
         $servers = $this->availableServers($active, $runId);
-        if (null !== $server) {
+        // Models pass an empty selector to mean "no server filter"; only a named server narrows the search.
+        if (null !== $server && '' !== trim($server)) {
             $servers = [$server => $this->requireServer($servers, $server)];
         }
         $query = mb_strtolower(trim($query));
