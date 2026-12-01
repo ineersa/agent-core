@@ -267,37 +267,45 @@ final class Hatfield360ClaudeHookTest extends TestCase
 
     public function testCompletedTurnReportsTheTruncatedFinalMessageUntilTheNextPrompt(): void
     {
-        // Stop payload shape recorded from Claude Code 2.1.331.
-        $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
-        $server = listen('unix://'.$directory.'/s');
-        $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
-        $send = fn (array $hook): array => $this->exchange($server, $this->launch($environment, $hook + ['session_id' => 'response-session']));
-        $stop = ['hook_event_name' => 'Stop', 'stop_hook_active' => false, 'background_tasks' => []];
-        $prompt = static fn (int $i): array => ['prompt_id' => \sprintf('55555555-5555-4555-8555-%012d', $i)];
-        try {
-            $send(['hook_event_name' => 'SessionStart', 'source' => 'startup']);
-            $send($prompt(1) + ['hook_event_name' => 'UserPromptSubmit']);
-            $done = $send($prompt(1) + $stop + ['last_assistant_message' => "Reviewed 3 files.\nAll checks pass."]);
-            $this->assertSame("Reviewed 3 files.\nAll checks pass.", $done['turn']['response']);
-            $settled = $send(['agent_id' => 'late-child', 'hook_event_name' => 'SubagentStart']);
-            $this->assertSame($done['turn'], $settled['turn'], 'Settling snapshots resend the response.');
+        // These are lifecycle/snapshot contracts, not socket timing contracts.
+        // Exercise the real reducer without the CLI's short reporting deadline.
+        // Stop payload shape recorded from Claude Code 2.1.331. Cross-invocation
+        // transport remains covered separately, not by this response regression.
+        $code = <<<'JS'
+            import assert from 'node:assert/strict';
+            import { observe, snapshot } from './src/lifecycle.mjs';
+            let state = null;
+            const send = hook => {
+                const next = observe(state, { ...hook, session_id: 'response-session' }, 'a'.repeat(64));
+                assert.ok(next, 'The lifecycle accepts the recorded hook.');
+                state = next.state;
+                return structuredClone(snapshot(state));
+            };
+            const stop = { hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [] };
+            const prompt = i => ({ prompt_id: '55555555-5555-4555-8555-' + String(i).padStart(12, '0') });
+            send({ hook_event_name: 'SessionStart', source: 'startup' });
+            send({ ...prompt(1), hook_event_name: 'UserPromptSubmit' });
+            const done = send({ ...prompt(1), ...stop, last_assistant_message: 'Reviewed 3 files.\nAll checks pass.' });
+            assert.equal(done.turn.response, 'Reviewed 3 files.\nAll checks pass.');
+            const settled = send({ agent_id: 'late-child', hook_event_name: 'SubagentStart' });
+            assert.deepEqual(settled.turn, done.turn, 'Settling snapshots resend the response.');
 
-            $working = $send($prompt(2) + ['hook_event_name' => 'UserPromptSubmit']);
-            $this->assertArrayNotHasKey('response', $working['turn']);
-            $long = $send($prompt(2) + $stop + ['last_assistant_message' => 'x'.str_repeat('🐕', 999).'end']);
-            $this->assertSame('…'.str_repeat('🐕', 996).'end', $long['turn']['response']);
+            const working = send({ ...prompt(2), hook_event_name: 'UserPromptSubmit' });
+            assert.equal(Object.hasOwn(working.turn, 'response'), false);
+            const long = send({ ...prompt(2), ...stop, last_assistant_message: 'x' + '🐕'.repeat(999) + 'end' });
+            assert.equal(long.turn.response, '…' + '🐕'.repeat(996) + 'end');
 
-            foreach ([3 => ['last_assistant_message' => " \n"], 4 => []] as $i => $message) {
-                $send($prompt($i) + ['hook_event_name' => 'UserPromptSubmit']);
-                $this->assertArrayNotHasKey('response', $send($prompt($i) + $stop + $message)['turn']);
-            }
-            $send($prompt(5) + ['hook_event_name' => 'UserPromptSubmit']);
-            $failed = $send($prompt(5) + ['hook_event_name' => 'StopFailure', 'error' => 'rate_limit', 'last_assistant_message' => 'Partial.']);
-            $this->assertSame(['id' => $prompt(5)['prompt_id'], 'status' => 'failed'], $failed['turn']);
-        } finally {
-            $server->close();
-            TestDirectoryIsolation::removeDirectory($directory);
-        }
+            send({ ...prompt(3), hook_event_name: 'UserPromptSubmit' });
+            assert.equal(Object.hasOwn(send({ ...prompt(3), ...stop, last_assistant_message: ' \n' }).turn, 'response'), false);
+            send({ ...prompt(4), hook_event_name: 'UserPromptSubmit' });
+            assert.equal(Object.hasOwn(send({ ...prompt(4), ...stop }).turn, 'response'), false);
+            send({ ...prompt(5), hook_event_name: 'UserPromptSubmit' });
+            const failed = send({ ...prompt(5), hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: 'Partial.' });
+            assert.deepEqual(failed.turn, { id: prompt(5).prompt_id, status: 'failed' });
+            JS;
+        $process = new Process(['node', '--input-type=module', '-e', $code], self::$pluginDirectory, ['HATFIELD_SESSION_ID' => false, 'NODE_OPTIONS' => false], timeout: 9);
+        $this->assertSame(0, $process->run(), $process->getErrorOutput());
+        $this->assertSame('', $process->getErrorOutput());
     }
 
     public function testCronJobsAreReportedAndTheirRunsAreScheduledTurns(): void
