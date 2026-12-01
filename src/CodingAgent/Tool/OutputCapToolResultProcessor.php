@@ -171,7 +171,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
      */
     private function mirrors(string $text, mixed $structuredContent): bool
     {
-        return json_validate($text) && json_decode($text, true) == $structuredContent;
+        return json_validate($text) && json_decode($text, true) === $structuredContent;
     }
 
     /**
