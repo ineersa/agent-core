@@ -355,6 +355,29 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         $consume->invoke($supervisor);
     }
 
+    public function testBrokerExitBeforeIsolationReportsItsOutputAndExitCode(): void
+    {
+        $script = $this->tmpDir.'/dying-broker.php';
+        file_put_contents($script, "<?php fwrite(STDERR, 'Could not create server'); exit(3);");
+        $locator = $this->createStub(AppExecutableLocator::class);
+        $locator->method('path')->willReturn($script);
+        $locator->method('command')->willReturn([\PHP_BINARY, $script]);
+        $supervisor = new SessionSqliteQueueBrokerSupervisor(
+            new TestLogger(),
+            new RuntimeProcessConfig($locator, $this->tmpDir),
+            readyTimeoutSeconds: 15.0,
+        );
+
+        try {
+            $supervisor->start(SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'broker-dies'));
+            $this->fail('A broker that exits at once must fail startup.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('exited before process-group isolation', $exception->getMessage());
+            $this->assertStringContainsString('exit_code=3', $exception->getMessage());
+            $this->assertStringContainsString('stderr=Could not create server', $exception->getMessage());
+        }
+    }
+
     private function runtimeConfig(): RuntimeProcessConfig
     {
         $locator = $this->createStub(AppExecutableLocator::class);

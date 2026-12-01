@@ -60,6 +60,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             'H360_STATUS_ENDPOINT' => $endpoint,
             'H360_STATUS_LAUNCH_ID' => $launchId,
             'H360_STATUS_TOKEN' => $token,
+            // This fixture owns only the status socket. Do not send its
+            // synthetic credentials to an inherited Hatfield 360 mail peer.
             'H360_MAIL_ENDPOINT' => false,
         ];
         $previous = [];
@@ -203,7 +205,9 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
         $launch = '44444444-4444-4444-8444-444444444444';
         $token = str_repeat('a', 64);
         $environment = ['H360_STATUS_ENDPOINT' => $socket, 'H360_STATUS_LAUNCH_ID' => $manual ? false : $launch,
-            'H360_STATUS_TOKEN' => $manual ? false : $token, 'H360_STATUS_BOOTSTRAP_TOKEN' => str_repeat('b', 64), 'H360_MAIL_ENDPOINT' => false];
+            'H360_STATUS_TOKEN' => $manual ? false : $token, 'H360_STATUS_BOOTSTRAP_TOKEN' => str_repeat('b', 64),
+            // This status-only fixture must not contact the host's mail endpoint.
+            'H360_MAIL_ENDPOINT' => false];
         $previous = [];
         try {
             foreach ($environment as $key => $value) {

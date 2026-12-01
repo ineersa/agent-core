@@ -902,11 +902,15 @@ final class Hatfield360ClaudeHookTest extends TestCase
     /** @param array<string, string> $environment @param array<string, mixed>|string $input */
     private function launch(array $environment, array|string $input, bool $notify = false): Process
     {
-        $command = ['node', $this->entry()];
-        if ($notify) {
-            $command[] = '--notify';
-        }
-        $process = new Process($command, env: $environment + ['HATFIELD_SESSION_ID' => false, 'NODE_OPTIONS' => false], input: \is_string($input) ? $input : json_encode($input, \JSON_THROW_ON_ERROR), timeout: 9);
+        // The socket wait does not pump Symfony Process pipes. Supply stdin before
+        // launch so payloads larger than a pipe buffer can reach EOF independently.
+        $filesystem = new Filesystem();
+        $stdin = $filesystem->tempnam(self::$pluginDirectory, 'hook-stdin-');
+        $this->assertSame(self::$pluginDirectory, realpath(\dirname($stdin)));
+        $this->assertSame($stdin, realpath($stdin));
+        $filesystem->dumpFile($stdin, \is_string($input) ? $input : json_encode($input, \JSON_THROW_ON_ERROR));
+        $command = 'exec node '.escapeshellarg($this->entry()).($notify ? ' --notify' : '').' < '.escapeshellarg($stdin);
+        $process = Process::fromShellCommandline($command, env: $environment + ['HATFIELD_SESSION_ID' => false, 'NODE_OPTIONS' => false], timeout: 9);
         $process->start();
 
         return $process;

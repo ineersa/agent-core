@@ -498,8 +498,12 @@ final class SessionSqliteQueueBrokerSupervisor
         $lastPgid = 0;
         do {
             if (null === $this->process || !$this->process->isRunning()) {
+                // A broker that dies this early has usually printed why; keep its
+                // output and exit code before the tree teardown drops the process.
+                $this->drainStreams();
+                $exitCode = $this->process?->getExitCode();
                 $this->forceStopOwnedTree();
-                throw new \RuntimeException(\sprintf('Session sqlite-queue broker for session "%s" exited before process-group isolation (pid=%d).', $sessionId, $pid));
+                throw new \RuntimeException(\sprintf('Session sqlite-queue broker for session "%s" exited before process-group isolation (pid=%d, exit_code=%s). stderr=%s stdout=%s', $sessionId, $pid, null === $exitCode ? 'null' : (string) $exitCode, $this->stderrTail, $this->stdoutCarry));
             }
 
             $lastPgid = $this->resolveOwnedProcessGroupId($pid);
