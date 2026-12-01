@@ -646,6 +646,8 @@ final class BashToolTest extends IsolatedKernelTestCase
         $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
         $this->assertInstanceOf(ToolResult::class, $result);
         $text = 0 === $exit ? $output : "Command failed with exit code {$exit}.\n\nOutput:\n".$output;
+        // A silent success has placeholder text, so the model never reads the outcome map.
+        $text = '' === $text ? '(no output)' : $text;
         $this->assertSame([['type' => 'text', 'text' => $text]], $result->content);
         $this->assertNull($result->details);
         $this->assertSame(0 !== $exit, $result->isError);
@@ -659,12 +661,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         ]);
         $this->assertCount(1, $messages);
         $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
-        if ('' === $text) {
-            // Without text, the model receives the structured outcome as JSON.
-            $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
-        } else {
-            $this->assertSame($text, $messages[0]->asText());
-        }
+        $this->assertSame($text, $messages[0]->asText());
     }
 
     #[TestWith([':', '', false])]
@@ -682,7 +679,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertStringStartsWith("[Output capped: 60 chars (~15 tokens) > 5-char cap]\nSaved full output: {$path}\n", $result->content[0]['text']);
         } else {
             $this->assertNull($path);
-            $this->assertSame('', $result->content[0]['text']);
+            $this->assertSame('(no output)', $result->content[0]['text']);
         }
     }
 

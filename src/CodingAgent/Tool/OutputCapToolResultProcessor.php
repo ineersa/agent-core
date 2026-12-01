@@ -60,7 +60,8 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             // hold both whenever either one is over budget.
             if ('' === $text) {
                 $text = $structured;
-            } elseif (!$this->outputCap->fits($structured, $path) || !$this->outputCap->fits($text, $path)) {
+            } elseif (!$this->mirrors($text, $result->structuredContent)
+                && (!$this->outputCap->fits($structured, $path) || !$this->outputCap->fits($text, $path))) {
                 $text .= "\n".$structured;
             }
         }
@@ -162,6 +163,15 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             details: $safeDetails,
             isError: $isError,
         );
+    }
+
+    /**
+     * MCP servers commonly send their structured content again as JSON text.
+     * Saving both would store, and report the size of, the same value twice.
+     */
+    private function mirrors(string $text, mixed $structuredContent): bool
+    {
+        return json_validate($text) && json_decode($text, true) == $structuredContent;
     }
 
     /**

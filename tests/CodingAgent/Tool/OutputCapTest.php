@@ -625,6 +625,12 @@ final class OutputCapTest extends TestCase
         $this->assertStringContainsString(str_repeat('t', 80), $saved);
         $this->assertStringContainsString('{"record_id":"abc"}', $saved);
 
+        // Text that is the structured value as JSON is saved once, not twice.
+        $mirrored = ['payload' => str_repeat('m', 80)];
+        $json = json_encode($mirrored, \JSON_THROW_ON_ERROR);
+        $processed = $processor->process(new ToolResult('structured-cap', 'fixture', [['type' => 'text', 'text' => $json]], structuredContent: $mirrored), $call);
+        $this->assertSame($json, (string) file_get_contents($processed->details['model_notifications'][0]['metadata']['saved_path']));
+
         // The late hook measures what the model reads: text, not the structured value beside it.
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $message = new AgentMessage('tool', $text, toolCallId: 'structured-cap', toolName: 'fixture', structuredContent: ['payload' => str_repeat('s', 80)]);

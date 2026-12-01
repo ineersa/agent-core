@@ -399,7 +399,11 @@ final class BashTool implements HatfieldToolProviderInterface
                 $text = $this->truncatedOutputText($tail, $map['output_path'], $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars);
             }
 
-            return $this->outcome($map, $render($text), 0 !== $exitCode);
+            // A silent success still needs text: an empty result would reach
+            // the model as the structured outcome map.
+            $modelText = $render($text);
+
+            return $this->outcome($map, '' === $modelText ? '(no output)' : $modelText, 0 !== $exitCode);
         } catch (MalformedToolResultException|ToolCallException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
