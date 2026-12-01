@@ -5,7 +5,9 @@
       "headers": {
         "Authorization": "Bearer ${DATADOG_MCP_KEY}"
       },
-      "availability": "specific"
+      "availability": "specific",
+      "discovery": "codemode",
+      "description": "Datadog observability: investigate logs, metrics, and service evidence, and inspect permitted dashboards, widgets, and alerts."
     }
   }
 }

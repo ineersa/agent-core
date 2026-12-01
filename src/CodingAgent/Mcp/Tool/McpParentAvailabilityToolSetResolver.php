@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 
@@ -21,7 +20,7 @@ final readonly class McpParentAvailabilityToolSetResolver implements ToolSetReso
     public function __construct(
         private ToolSetResolverInterface $inner,
         private RunRelationshipReaderInterface $relationshipReader,
-        private McpToolCatalogStoreInterface $catalogStore,
+        private McpToolRegistrar $registrar,
         private McpConfigLoader $configLoader,
         private McpServerToolAvailability $availability,
     ) {
@@ -41,7 +40,7 @@ final readonly class McpParentAvailabilityToolSetResolver implements ToolSetReso
         }
 
         $config = $this->configLoader->load();
-        $catalog = $this->catalogStore->read($runId);
+        [$catalog] = $this->registrar->registeredCatalog($runId);
         $hidden = $this->availability->specificRuntimeToolNames($catalog, $config);
         if ([] === $hidden) {
             return $inner;

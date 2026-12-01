@@ -3,10 +3,8 @@
 Use these known identifiers and queries instead of rediscovering the Hatfield service. Re-run discovery only when a query stops returning data or the user asks for broader coverage.
 
 Status (2026-09-05): the ddtrace PHP extension was retired, so Hatfield emits no APM
-spans, no `trace.*` metrics, and no `dd.trace_id` log correlation. The span sections
-below, including the correlation fields and trace-inspection guidance, describe the
-pre-retirement state and no longer return current data. Logs and Process Check
-metrics continue. Replacement log-based metric definitions live in
+spans, no `trace.*` metrics, and no `dd.trace_id` log correlation. Logs and Process
+Check metrics continue. Log-based replacements live in
 [`docs/datadog.md`](../../../../docs/datadog.md).
 
 ## Known identifiers
@@ -16,47 +14,17 @@ metrics continue. Replacement log-based metric definitions live in
 | Service | `hatfield` |
 | Known environment | `dev` |
 | Log source | `php` |
-| LLM call resource | `llm.call` |
-| Tool call resource | `tool.call` |
-| Messenger operation | `symfony.messenger.consume` |
-| Database operation | `PDOStatement.execute` |
 
-## Confirmed queries
+## Confirmed log signals
 
-The Hatfield dashboard defines an `env` template variable with the `env` prefix. Use `$env` in dashboard widget queries. Datadog expands it to `env:<value>`. Outside a dashboard, replace `$env` with an explicit filter such as `env:dev`.
+Use `service:hatfield env:dev` for Hatfield dev logs. The dashboard's `$env`
+variable expands to `env:<value>`; use an explicit environment outside the dashboard.
 
-| Signal | Query |
-|---|---|
-| All Hatfield logs | `service:hatfield $env` |
-| Warning and higher logs | `service:hatfield $env source:php status:(warn OR error OR critical OR alert OR emergency)` |
-| LLM call spans | `service:hatfield $env resource_name:llm.call` |
-| Tool call spans | `service:hatfield $env resource_name:tool.call` |
-| Messenger consume spans | `service:hatfield $env operation_name:symfony.messenger.consume` |
-| Database statement spans | `service:hatfield $env operation_name:PDOStatement.execute` |
-| LLM-step errors | `sum:trace.symfony.messenger.consume.errors{service:hatfield AND $env AND resource_name:llm_-_ineersa_agentcore_domain_message_executellmstep}.as_count()` |
-| LLM-step count | `sum:trace.symfony.messenger.consume.hits{service:hatfield AND $env AND resource_name:llm_-_ineersa_agentcore_domain_message_executellmstep}.as_count()` |
+- Warnings and errors: `service:hatfield env:dev source:php status:(warn OR error OR critical OR alert OR emergency)`.
+- Tool failures: `service:hatfield env:dev status:warn "Failed to execute tool"`.
+- Completed LLM and tool calls: `service:hatfield env:dev message:"agent_loop.trace.finish"`, with `@context.span_name:llm.call` or `@context.span_name:tool.call`. These are log events, not APM spans. Filter to finish events so start and finish records do not double counts.
 
-Use `pc50` and `pc95` as span percentile aggregations in dashboard widget definitions. Add `indexes: ["*"]` to each span query. A percentile computation also requires `metric: "@duration"`. Datadog investigation tools may label equivalent results p50 and p95.
-
-`llm.call` and `turn.execution.llm_worker` are nested duplicates. `tool.call` and `turn.execution.tool_worker` are also nested duplicates. Use only the canonical call resources listed above when counting or measuring logical calls.
-
-Recent evidence confirmed log statuses `info`, `ok`, `notice`, `warn`, `error`, and `emergency`. Recent APM data included LLM calls, tool calls, Messenger work, database statements, and controller work.
-
-## Correlation fields
-
-Logs and spans have exposed these fields:
-
-- `trace_id` or `traceid`
-- `span_id` or `spanid`
-- `service`
-- `env`
-- `operation_name`
-- `resource_name`
-- `status`
-
-Do not assume that `run_id`, `session_id`, `component`, `event_type`, tool name, provider, or model are indexed facets. Check a current result before filtering or grouping on them.
-
-To trace a failure, search warning and higher logs over `now-15m` to `now`. Extract a returned trace ID, then call `datadog_get_datadog_trace`. Expand to one hour only when the narrow range lacks evidence.
+Aggregate counts and correlate timestamps, service, environment, and known changes. Do not assume `run_id`, `session_id`, `component`, `event_type`, tool name, provider, or model are indexed facets. Verify fields before filtering or grouping; timing alone does not prove causation.
 
 ## Unsupported signals
 
@@ -103,25 +71,14 @@ No read or write I/O variant returned a current `service:hatfield`, `env:dev` se
 
 ### Other gaps
 
-- Tool names are not available as a usable span facet, so the dashboard cannot rank slow tools honestly.
-- Some tool failure event spans report `status:ok`, so a tool failure-rate widget is unreliable.
-- Provider and model fields are not available as confirmed span facets.
 - No queue-depth or oldest-message metric exists.
-- No run-level span measures end-to-end run duration and outcome.
+- No confirmed run-level signal measures end-to-end run duration and outcome.
 - Disk and network metrics have only shared-host scope.
 
 ## Discovery tools
 
 Use these tools when current data needs confirmation:
 
-1. `datadog_search_datadog_entities` finds the Hatfield service.
-2. `datadog_search_datadog_logs` checks log fields and representative events.
-3. `datadog_analyze_datadog_logs` counts or groups logs without sampling messages.
-4. `datadog_search_datadog_spans` checks span fields and resources.
-5. `datadog_aggregate_spans` counts resources and measures latency.
-6. `datadog_search_datadog_metrics` finds Hatfield and host metrics.
-7. `datadog_get_datadog_metric_context` checks metric dimensions and units.
-8. `datadog_get_datadog_metric` confirms current metric data.
-9. `datadog_get_widget` executes a dashboard widget and exposes runtime query errors that schema validation misses.
+Discover the smallest read-only capability for service context, metric metadata, metric time series, or log aggregation using [MCP guidance](mcp.md). Use aggregate counts in place of raw log bodies where possible; load any server-provided guide required by the selected tool before calling it.
 
-Read-back of a dashboard proves its definitions, not rendered values. Execute every final widget with `datadog_get_widget`, then prove current data with the corresponding log, span, or metric tool.
+Read-back of a dashboard proves its definitions, not rendered values. Execute each final widget, then prove current data with the corresponding log or metric tool.

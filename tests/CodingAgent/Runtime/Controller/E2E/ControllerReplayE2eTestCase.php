@@ -22,7 +22,7 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
         // Ephemeral replay E2E runs must not use all-digit ids: SessionAwareModelResolver treats
         // ctype_digit session ids as persisted Hatfield sessions and fails when metadata is missing.
         $this->sessionId = 'e2e-'.substr(bin2hex(random_bytes(16)), 0, 12);
-        $this->tempDir = TestDirectoryIsolation::createProjectTempDir($this->tempDirPrefix());
+        $this->tempDir = TestDirectoryIsolation::createProjectTempDir($this->tempDirPrefix(), $this->tempDirPermissions());
 
         $this->createIsolatedProjectDir();
 
@@ -49,6 +49,11 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
     }
 
     abstract protected function tempDirPrefix(): string;
+
+    protected function tempDirPermissions(): int
+    {
+        return 0o750;
+    }
 
     /**
      * @return array<string, string> extra env vars passed to the

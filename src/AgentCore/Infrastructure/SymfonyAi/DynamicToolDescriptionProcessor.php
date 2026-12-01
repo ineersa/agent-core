@@ -25,7 +25,7 @@ final readonly class DynamicToolDescriptionProcessor implements InputProcessorIn
 
         // Resolver correlation stays in typed Hatfield input and never enters
         // the provider options array.
-        if (null !== $invocationInput?->toolsRef) {
+        if ([] !== ($options['tools'] ?? null) && null !== $invocationInput?->toolsRef) {
             if ($this->resolveToolset($options, $input, $invocationInput)) {
                 return;
             }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Catalog;
 
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -50,11 +51,16 @@ final class McpToolCatalogBuilder
             if ('connected' === $result['status']) {
                 $tools = $this->mapTools($serverName, $result['tools'], $excludeTools, $globalSeenNames, $runId);
 
+                $description = trim($config->servers[$serverName]->description ?? '');
+
                 $servers[$serverName] = new McpServerCatalogEntryDTO(
                     serverName: $serverName,
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::CONNECTED,
                     tools: $tools,
+                    // Configured descriptions can mention tools omitted by catalog policy.
+                    description: '' !== $description && \count($tools) === \count($result['tools']) ? $description : null,
+                    discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                 );
             } else {
                 // Failed server — record with no tools and diagnostic-safe error
@@ -63,6 +69,7 @@ final class McpToolCatalogBuilder
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::FAILED,
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
+                    discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                     tools: [],
                 );
             }
@@ -105,6 +112,8 @@ final class McpToolCatalogBuilder
                 'timeoutMs' => $server->timeoutMs,
                 'startupTimeoutMs' => $server->startupTimeoutMs,
                 'excludeTools' => $server->excludeTools,
+                'description' => trim($server->description ?? ''),
+                'discovery' => $server->discovery->value,
                 // Include keys only (not values) for change detection
                 // on env/headers — values are hashed separately.
                 'envKeys' => array_keys($server->env),
@@ -168,7 +177,7 @@ final class McpToolCatalogBuilder
                 continue;
             }
 
-            $hatfieldName = $this->mapHatfieldName($serverName, $mcpName);
+            $hatfieldName = McpToolNameMapper::map($serverName, $mcpName);
 
             // Cross-catalog duplicate detection — sanitized names
             // from different servers can collide (e.g. "a.b/tool" and
@@ -200,48 +209,5 @@ final class McpToolCatalogBuilder
         }
 
         return $tools;
-    }
-
-    /**
-     * Map a single tool to its Hatfield name: `{server}_{tool}` after sanitization.
-     */
-    private function mapHatfieldName(string $serverName, string $mcpToolName): string
-    {
-        return $this->sanitizeToolNameComponent($serverName).'_'.$this->sanitizeToolNameComponent($mcpToolName);
-    }
-
-    /**
-     * Sanitize a name component for use in LLM tool identifiers.
-     *
-     * Replacement rules:
-     *  - Allow: a-z, A-Z, 0-9, underscore, hyphen
-     *  - Replace any other character with underscore
-     *  - Collapse consecutive underscores
-     *  - Trim leading/trailing underscores
-     *  - Ensure non-empty result
-     */
-    private function sanitizeToolNameComponent(string $name): string
-    {
-        if ('' === $name) {
-            return 'unknown';
-        }
-
-        $sanitized = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $name);
-
-        if (null === $sanitized || '' === $sanitized) {
-            return 'unknown';
-        }
-
-        // Collapse consecutive underscores
-        $sanitized = preg_replace('/_+/', '_', $sanitized);
-
-        // Trim leading/trailing underscores
-        $sanitized = trim($sanitized, '_');
-
-        if ('' === $sanitized) {
-            return 'unknown';
-        }
-
-        return $sanitized;
     }
 }

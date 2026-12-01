@@ -13,7 +13,9 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunD
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
 final class ForkChildLaunchInputBuilder
@@ -26,6 +28,7 @@ final class ForkChildLaunchInputBuilder
         private readonly AppConfig $appConfig,
         private readonly ChildExtensionSelectionService $childExtensionSelection,
         private readonly ToolRegistryInterface $toolRegistry,
+        private readonly McpContextBuilder $mcpContext,
     ) {
     }
 
@@ -71,6 +74,8 @@ final class ForkChildLaunchInputBuilder
         );
 
         $allowedTools = $this->filterToolsByExtensions($policy['tools'], $effectiveExtensions);
+        /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
+        $mcpTools = $policy['mcp']['tools'] ?? [];
 
         $composed = $this->messageComposer->compose(
             inheritedMessages: $inherited,
@@ -80,6 +85,7 @@ final class ForkChildLaunchInputBuilder
             agentsMd: $this->extractUserContextFromMessages($inherited, 'agents_context'),
             skillsContext: $this->extractSkillsContext($inherited),
             allowedExtensions: $effectiveExtensions,
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
 
         // Resolver fails closed: model/thinking are concrete non-empty strings.

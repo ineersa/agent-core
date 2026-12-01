@@ -14,8 +14,8 @@ require_once __DIR__.'/../vendor/autoload.php';
 require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/shared.php';
 
-#[AsTask(name: 'llm:cassette:record', description: 'Record the extension agent cassette privately using configured llama_cpp/flash')]
-function llm_cassette_record(): void
+#[AsTask(name: 'llm:cassette:record', description: 'Record privately with llama_cpp/flash (use --mcp for the live discovery fixture comparison)')]
+function llm_cassette_record(bool $mcp = false): void
 {
     $root = project_root_dir();
     // Read the operator's settings before entering isolated QA HOME. Never write them.
@@ -28,14 +28,17 @@ function llm_cassette_record(): void
     file_put_contents($settings, Yaml::dump($connection));
     chmod($settings, 0600);
     try {
-        $prefix = qa_test_home_shell_prefix().' APP_ENV=test ';
+        $prefix = 'umask 077; '.qa_test_home_shell_prefix().' DD_TRACE_ENABLED=0 DD_TRACE_CLI_ENABLED=0 DD_LOGS_INJECTION=0 APP_ENV=test ';
         $migrate = run_test_db_migrate_bounded($prefix.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration');
         if (0 !== $migrate['exitCode']) {
             throw new RuntimeException('Cassette test database migration failed: '.$migrate['output']);
         }
+        $selection = $mcp
+            ? 'tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php'
+            : '--filter=ConfiguredModelAgentRunnerCassetteTest';
         $result = run_test_command_bounded(
             'llm-cassette-record',
-            $prefix.'HATFIELD_PRIVATE_CASSETTE_DIR='.escapeshellarg($output->path).' '.\PHP_BINARY.' vendor/bin/phpunit --filter=ConfiguredModelAgentRunnerCassetteTest',
+            $prefix.'HATFIELD_PRIVATE_CASSETTE_DIR='.escapeshellarg($output->path).' '.\PHP_BINARY.' vendor/bin/phpunit '.$selection,
             60,
             $output->path.'/recording.log',
         );

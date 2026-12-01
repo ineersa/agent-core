@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -89,6 +90,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly BackgroundWorkSnapshotProvider $backgroundWork,
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
+        private readonly McpContextBuilder $mcpContext,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
@@ -426,6 +428,11 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 content: [['type' => 'text', 'text' => $availableAgentsContext]],
                 metadata: ['source' => 'agents_definitions_context'],
             );
+        }
+
+        $mcpContext = $this->mcpContext->build();
+        if ('' !== $mcpContext) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }
 
         return $messages;

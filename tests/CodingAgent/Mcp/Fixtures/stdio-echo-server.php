@@ -24,10 +24,11 @@ use Psr\Log\NullLogger;
 $autoloadPath = __DIR__.'/../../../../vendor/autoload.php';
 require_once $autoloadPath;
 
-$server = Server::builder()
+$builder = Server::builder()
     ->setServerInfo(
         name: 'hatfield-test-echo',
         version: '0.0.0',
+        description: 'Echoes or reverses fixture text.',
     )
     ->setInstructions('Test echo server for MCP integration tests.')
     ->setLogger(new NullLogger())
@@ -57,11 +58,23 @@ $server = Server::builder()
     )
     ->addTool(
         handler: static function (string $input): array {
+            $result = strrev($input);
+            $audit = getenv('MCP_FIXTURE_REVERSE_AUDIT');
+            if (false !== $audit) {
+                $directory = dirname($audit);
+                if ($audit !== $directory.'/reverse.jsonl' || realpath($directory) !== $directory || !str_starts_with(basename($directory), 'test-mcp-live-') || is_link($audit)) {
+                    throw new LogicException('Expected an isolated MCP fixture audit destination.');
+                }
+                if (false === file_put_contents($audit, json_encode(['input' => $input, 'result' => $result], \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND | \LOCK_EX)) {
+                    throw new RuntimeException('Could not record the fixture reverse call.');
+                }
+            }
+
             return [
                 'content' => [
                     [
                         'type' => 'text',
-                        'text' => strrev($input),
+                        'text' => $result,
                     ],
                 ],
             ];
@@ -79,8 +92,18 @@ $server = Server::builder()
             ],
             'required' => ['input'],
         ],
-    )
-    ->build();
+    );
+
+if ('large' === ($argv[1] ?? null)) {
+    for ($i = 1; $i <= 24; ++$i) {
+        $builder->addTool(
+            handler: static fn (string $input): string => $input,
+            name: 'sample_'.$i,
+            description: 'Echoes an unrelated sample string for fixture slot '.$i.'. This does not reverse text.',
+        );
+    }
+}
+$server = $builder->build();
 
 $transport = new StdioTransport();
 $server->run($transport);

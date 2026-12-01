@@ -11,3 +11,12 @@ Run the public extension agent scenario with `castor test --filter=ConfiguredMod
 3. Inspect the private JSON for credentials, personal data, and machine-local details. Review the HTTP interactions and tool behavior before manually copying an approved cassette to `tests/CodingAgent/Fixtures/cassettes/`. Run the focused offline test after promotion.
 
 A live recording attempt can fail if the model does not follow the tool instructions. Such a capture is evidence for diagnosis, not an approved fixture. Replays cover conversion and application behavior for recorded bytes, not model quality or live connectivity.
+
+### Live MCP discovery fixture comparison
+
+Run `castor llm:cassette:record --mcp` with an enabled local generic
+`llama_cpp/flash` provider using `/chat/completions`. It runs direct and codemode
+against isolated 2-tool and 26-tool STDIO fixture catalogs. It prints the private
+capture directory, which retains outcomes, observed result paths, helper names,
+and request sizes—not the fixture's raw provider payloads. The run does not
+promote a replay fixture or write operator settings.

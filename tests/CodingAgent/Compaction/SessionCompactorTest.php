@@ -800,10 +800,12 @@ final class SessionCompactorTest extends TestCase
     {
         $systemMsg = $this->makeMessage('system', 'You are a coding assistant.');
         $contextMsg = $this->makeMessage('user-context', '<skills_instructions>...</skills_instructions>');
+        $mcpMsg = new AgentMessage('user-context', [['type' => 'text', 'text' => '<mcp_servers>fixture: use describeServer()</mcp_servers>']], metadata: ['source' => 'mcp_servers']);
 
         $messages = [
             $systemMsg,
             $contextMsg,
+            $mcpMsg,
         ];
         $messages = array_merge($messages, $this->makeLongConversation(20));
 
@@ -830,11 +832,12 @@ final class SessionCompactorTest extends TestCase
         // Prologue must be at the front of retainedTailMessages.
         $this->assertSame('system', $result->retainedTailMessages[0]->role);
         $this->assertSame('user-context', $result->retainedTailMessages[1]->role);
+        $this->assertSame($mcpMsg, $result->retainedTailMessages[2]);
 
         // firstRetainedIndex reflects the global index (prologue + body boundary).
-        // Since prologue is at indices 0-1, first body message retained is at
-        // index 2 + bodySafeBoundary.
-        $prologueCount = 2;
+        // Since prologue is at indices 0-2, first body message retained is at
+        // index 3 + bodySafeBoundary.
+        $prologueCount = 3;
         $this->assertGreaterThanOrEqual(
             $prologueCount,
             $result->firstRetainedIndex,

@@ -49,7 +49,16 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
                 }
                 $reply = $result->result;
                 if (true === ($reply['ok'] ?? false)) {
-                    return $reply['result'] ?? null;
+                    $value = $reply['result'] ?? null;
+                    if ('describe_tool' === $operation && \is_array($value) && \is_string($value['outputSchema'] ?? null)) {
+                        $schema = json_decode($value['outputSchema'], false, flags: JSON_THROW_ON_ERROR);
+                        $fields = (array) $schema;
+                        // Preserve ordinary schema indexing; retain the object when an array
+                        // would encode as a list instead of the schema's JSON map.
+                        $value['outputSchema'] = array_is_list($fields) ? $schema : $fields;
+                    }
+
+                    return $value;
                 }
                 throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');
             }
@@ -81,6 +90,27 @@ if (!\function_exists('notify_owner')) {
             return ['status' => 'refused', 'reason' => 'invalid_message'];
         }
         return hatfield_code_mode_broker_call('notice', 'notify_owner', ['message' => $message]);
+    }
+}
+
+if (!\function_exists('searchTools')) {
+    function searchTools(string $query, ?string $server = null, int $limit = 20): array
+    {
+        return hatfield_code_mode_broker_call('search_tools', 'searchTools', ['query' => $query, 'server' => $server, 'limit' => $limit]);
+    }
+}
+
+if (!\function_exists('describeTool')) {
+    function describeTool(string $name): array
+    {
+        return hatfield_code_mode_broker_call('describe_tool', 'describeTool', ['name' => $name]);
+    }
+}
+
+if (!\function_exists('describeServer')) {
+    function describeServer(string $server, int $limit = 20): array
+    {
+        return hatfield_code_mode_broker_call('describe_server', 'describeServer', ['server' => $server, 'limit' => $limit]);
     }
 }
 
@@ -231,7 +261,7 @@ try {
         return include $scriptPath;
     })();
 
-    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::assertEncodable($result, 'Code-mode script return value');
+    $result = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::scriptResult($result);
     $frame = ['ok' => true, 'result' => $result];
 } catch (Throwable $exception) {
     $message = $exception->getMessage();
