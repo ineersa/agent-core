@@ -365,7 +365,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $attachments = array_column($payloads->attachmentReferences($runId, 'attachment-owner'), 'path');
             $this->assertTrue(array_any($attachments, static fn (string $path): bool => str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
             $this->assertSame(str_repeat('x', 1100000), $terminal['result'][4]);
-            $this->assertStringContainsString('echo: cold worker fixture', json_encode($terminal['result'][5], \JSON_THROW_ON_ERROR));
+            // The fixture tool declares an output schema and answers this call
+            // with text only, so the script receives null, not the MCP text.
+            $this->assertNull($terminal['result'][5]);
             $this->assertSame(1_100_000, $terminal['result'][6]);
             $this->assertStringContainsString('does not match the declared output schema', $terminal['result'][7]);
             $this->assertSame([$outcome->deferredId], $owner->controllerInvocationIds($runId));
