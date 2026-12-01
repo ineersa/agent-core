@@ -115,6 +115,16 @@ Large tool outputs are temporary inspection files, not permanent attachments.
 Their notices can remain in history after files expire or are cleared on
 controller restart/shutdown. Save important output into a project file explicitly.
 
+## Migrate session history
+
+Stop Hatfield before migrating an existing project. Run `hatfield session:migrate --dry-run` to see affected logs and estimated disk usage, then `hatfield session:migrate` to convert them. Both commands use the current project by default; use `--cwd /path/to/project` to select another one.
+
+Migration rewrites each main, fork, and subagent history atomically and keeps the original logs as backups. Rerun it to resume after an interruption. It does not execute tools, modify attachments, or recover unfinished work; use `/repair` if needed. Prepared append evidence, when present, is retained separately and is not replayed by migration.
+
+Migration restores a legacy native value only when it can verify that the stored text simply repeats that value. Otherwise it preserves the historical output, including capped output, errors, and attachment references. It does not infer values from unmarked JSON-looking text.
+
+Use `hatfield session:migrate --cleanup-backups --dry-run` to preview backup removal, then omit `--dry-run` to remove verified backups. New events appended since migration do not prevent cleanup. Unrelated backups and retained append evidence are not removed.
+
 ## Repair safely
 
 `/repair` applies repair; it is not a preview. It may redispatch reconstructable

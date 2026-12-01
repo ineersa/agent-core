@@ -1014,7 +1014,7 @@ final class SubagentLivePickerControllerTest extends TestCase
             throw new \RuntimeException('Failed to create parent session dir');
         }
         $event = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => $parentSessionId,
             'seq' => 1,
             'turn_no' => 1,

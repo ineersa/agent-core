@@ -261,6 +261,56 @@ final readonly class JsonlAppendJournal
         return $manifest['offset'];
     }
 
+    /** @return array<string, string> */
+    public function migrationEvidence(string $path): array
+    {
+        if (null === $this->manifest($path)) {
+            return [];
+        }
+        $evidence = [];
+        foreach (['.append.pending.json', '.append.staged', '.append.work'] as $suffix) {
+            $active = $path.$suffix;
+            if (is_link($active) || file_exists($active) && !is_file($active)) {
+                throw new \RuntimeException('Unsafe append evidence: '.$active);
+            }
+            if (is_file($active)) {
+                $hash = hash_file('sha256', $active);
+                if (false === $hash) {
+                    throw new \RuntimeException('Cannot hash append evidence: '.$active);
+                }
+                $evidence[$suffix] = $hash;
+            }
+        }
+
+        return $evidence;
+    }
+
+    /** @param array<string, string> $evidence */
+    public function quarantineMigrationEvidence(string $path, array $evidence): void
+    {
+        foreach ($evidence as $suffix => $hash) {
+            if (!\in_array($suffix, ['.append.pending.json', '.append.staged', '.append.work'], true)) {
+                throw new \UnexpectedValueException('Invalid migration append evidence name: '.$suffix);
+            }
+            $active = $path.$suffix;
+            $retained = $path.'.v1-retained'.$suffix;
+            if (is_link($active) || is_link($retained) || file_exists($active) && (!is_file($active) || $hash !== hash_file('sha256', $active))) {
+                throw new \RuntimeException('Append evidence changed: '.$active);
+            }
+            if (!file_exists($retained) && is_file($active)) {
+                $this->filesystem->hardlink($active, $retained);
+            }
+            if (!is_file($retained) || $hash !== hash_file('sha256', $retained)) {
+                throw new \RuntimeException('Cannot verify retained append evidence: '.$retained);
+            }
+        }
+        // Preserve every captured file before removing the manifest. Removing
+        // it first afterwards prevents recovery from reading stale staged data.
+        foreach (array_keys($evidence) as $suffix) {
+            $this->filesystem->remove($path.$suffix);
+        }
+    }
+
     /** @return array{version: int, offset: int, device: int, inode: int, boundary_length: int, boundary_hash: string, length: int, stage_hash: string, transition: bool, work_hash: string|null}|null */
     private function manifest(string $path): ?array
     {

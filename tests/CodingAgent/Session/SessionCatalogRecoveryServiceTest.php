@@ -290,7 +290,7 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
         mkdir($dir, 0777, true);
         $now = (new \DateTimeImmutable())->format(\DATE_ATOM);
         $event = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => $sessionId,
             'seq' => 1,
             'turn_no' => 0,
@@ -551,7 +551,7 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
     {
         $now = (new \DateTimeImmutable())->format(\DATE_ATOM);
         $event = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => $runId,
             'seq' => 1,
             'turn_no' => 0,

@@ -206,7 +206,7 @@ final class EffectiveModelContextProjectorTest extends TestCase
                 'payload' => ['messages' => []],
             ]),
             [
-                'schema_version' => '1.0',
+                'schema_version' => '2.0',
                 'run_id' => 'run-1',
                 'seq' => 2,
                 'turn_no' => 1,
@@ -412,7 +412,7 @@ final class EffectiveModelContextProjectorTest extends TestCase
     private function event(int $seq, int $turnNo, string $type, array $payload = []): array
     {
         return [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => 'run-1',
             'seq' => $seq,
             'turn_no' => ('run_started' === $type ? 0 : $turnNo),

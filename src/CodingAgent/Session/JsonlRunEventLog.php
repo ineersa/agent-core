@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Schema\SchemaVersion;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\DTO\PendingToolInvocationDTO;
+use Ineersa\CodingAgent\Session\Exception\SessionMigrationRequiredException;
 use Ineersa\CodingAgent\Session\History\RunPresentationDTO;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjector;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
@@ -584,7 +585,12 @@ final class JsonlRunEventLog
      */
     public function decodeLine(string $line): mixed
     {
-        return ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($line, 'json', ['json_decode_associative' => false]));
+        $record = ToolResponseJsonDocument::schemaArrays((new JsonEncoder())->decode($line, 'json', ['json_decode_associative' => false]));
+        if (\is_array($record) && \is_string($version = $record['schema_version'] ?? null) && '1' === explode('.', $version, 2)[0]) {
+            throw new SessionMigrationRequiredException(\sprintf('Session %s uses history schema %s. Stop Hatfield and run `hatfield session:migrate` in the project directory.', (string) ($record['run_id'] ?? '?'), $version));
+        }
+
+        return $record;
     }
 
     /**

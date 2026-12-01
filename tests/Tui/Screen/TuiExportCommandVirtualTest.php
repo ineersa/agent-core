@@ -136,7 +136,7 @@ final class TuiExportCommandVirtualTest extends TestCase
 
         $events = [
             [
-                'schema_version' => '1.0',
+                'schema_version' => '2.0',
                 'run_id' => $sessionId,
                 'seq' => 1,
                 'turn_no' => 0,
@@ -148,7 +148,7 @@ final class TuiExportCommandVirtualTest extends TestCase
                 'ts' => '2026-01-01T00:00:00+00:00',
             ],
             [
-                'schema_version' => '1.0',
+                'schema_version' => '2.0',
                 'run_id' => $sessionId,
                 'seq' => 2,
                 'turn_no' => 1,

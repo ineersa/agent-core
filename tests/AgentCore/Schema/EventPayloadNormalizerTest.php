@@ -38,7 +38,7 @@ final class EventPayloadNormalizerTest extends TestCase
     public function denormalizeReturnsNullForMissingRequiredFields(): void
     {
         $payload = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             // missing run_id, seq, turn_no, type, payload
         ];
 
@@ -53,7 +53,7 @@ final class EventPayloadNormalizerTest extends TestCase
         $this->expectExceptionMessage('Invalid timestamp');
 
         $payload = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => 'test-run',
             'seq' => 1,
             'turn_no' => 0,
@@ -69,7 +69,7 @@ final class EventPayloadNormalizerTest extends TestCase
     public function denormalizeSucceedsWithValidPayload(): void
     {
         $payload = [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => 'test-run',
             'seq' => 1,
             'turn_no' => 0,
@@ -142,7 +142,7 @@ final class EventPayloadNormalizerTest extends TestCase
         $this->expectExceptionMessage('Unsupported canonical RunEvent type: "agent_start".');
 
         $this->normalizer->denormalizeRunEvent([
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => 'test-run',
             'seq' => 1,
             'turn_no' => 0,

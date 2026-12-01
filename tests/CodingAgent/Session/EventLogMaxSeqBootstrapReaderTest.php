@@ -41,9 +41,9 @@ final class EventLogMaxSeqBootstrapReaderTest extends TestCase
         $path = $this->tmpDir.'/events.jsonl';
         file_put_contents(
             $path,
-            '{"schema_version":"1.0.0","run_id":"6","seq":2,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
-            .'{"schema_version":"1.0.0","run_id":"6","seq":7,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
-            .'{"schema_version":"1.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
+            '{"schema_version":"2.0.0","run_id":"6","seq":2,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
+            .'{"schema_version":"2.0.0","run_id":"6","seq":7,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
+            .'{"schema_version":"2.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
         );
         $reader = new EventLogMaxSeqBootstrapReader();
         $this->assertSame(7, $reader->readMaxSeq($path));
@@ -54,10 +54,10 @@ final class EventLogMaxSeqBootstrapReaderTest extends TestCase
         $path = $this->tmpDir.'/events.jsonl';
         file_put_contents(
             $path,
-            '{"schema_version":"1.0.0","run_id":"6","seq":3,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
+            '{"schema_version":"2.0.0","run_id":"6","seq":3,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
             .'not json at all'."\n"
-            .'{"schema_version":"1.0.0","run_id":"6","seq":0,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
-            .'{"schema_version":"1.0.0","run_id":"6","seq":5,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
+            .'{"schema_version":"2.0.0","run_id":"6","seq":0,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n"
+            .'{"schema_version":"2.0.0","run_id":"6","seq":5,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
         );
         $reader = new EventLogMaxSeqBootstrapReader();
         $this->assertSame(5, $reader->readMaxSeq($path));
@@ -68,7 +68,7 @@ final class EventLogMaxSeqBootstrapReaderTest extends TestCase
         $path = $this->tmpDir.'/events.jsonl';
         file_put_contents(
             $path,
-            '{"schema_version":"1.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{"seq":99,"turn_no":0},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
+            '{"schema_version":"2.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{"seq":99,"turn_no":0},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
         );
         $reader = new EventLogMaxSeqBootstrapReader();
         $this->assertSame(4, $reader->readMaxSeq($path));
@@ -79,7 +79,7 @@ final class EventLogMaxSeqBootstrapReaderTest extends TestCase
         $path = $this->tmpDir.'/events.jsonl';
         file_put_contents(
             $path,
-            '{"schema_version":"1.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{"seq":99},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
+            '{"schema_version":"2.0.0","run_id":"6","seq":4,"turn_no":1,"type":"x","payload":{"seq":99},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
         );
         $reader = new EventLogMaxSeqBootstrapReader();
         $this->assertSame(4, $reader->readMaxSeq($path));
@@ -92,7 +92,7 @@ final class EventLogMaxSeqBootstrapReaderTest extends TestCase
         $path = $dir.'/events & seq.jsonl';
         file_put_contents(
             $path,
-            '{"schema_version":"1.0.0","run_id":"6","seq":11,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
+            '{"schema_version":"2.0.0","run_id":"6","seq":11,"turn_no":1,"type":"x","payload":{},"ts":"2026-01-01T00:00:00+00:00"}'."\n",
         );
         $reader = new EventLogMaxSeqBootstrapReader();
         $this->assertSame(11, $reader->readMaxSeq($path));

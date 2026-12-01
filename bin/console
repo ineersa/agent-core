@@ -176,6 +176,7 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
         'completion:file-index:refresh' => true,
         'session:cache:inspect' => true,
         'session:list' => true,
+        'session:migrate' => true,
         'help' => true,
         'list' => true,
         'completion' => true,

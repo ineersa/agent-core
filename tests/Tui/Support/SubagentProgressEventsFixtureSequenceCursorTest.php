@@ -31,10 +31,10 @@ final class SubagentProgressEventsFixtureSequenceCursorTest extends TestCase
         // Live bootstrap turn leaves a stale low cursor before fixtures overwrite events.jsonl.
         file_put_contents(
             $sessionDir.'/events.jsonl',
-            '{"schema_version":"1.0","run_id":"1","seq":1,"turn_no":0,"type":"run_started","payload":{},"ts":"t"}'."\n"
-            .'{"schema_version":"1.0","run_id":"1","seq":2,"turn_no":1,"type":"turn_advanced","payload":{},"ts":"t"}'."\n"
-            .'{"schema_version":"1.0","run_id":"1","seq":3,"turn_no":1,"type":"history_position_set","payload":{},"ts":"t"}'."\n"
-            .'{"schema_version":"1.0","run_id":"1","seq":4,"turn_no":1,"type":"llm_step_completed","payload":{},"ts":"t"}'."\n",
+            '{"schema_version":"2.0","run_id":"1","seq":1,"turn_no":0,"type":"run_started","payload":{},"ts":"t"}'."\n"
+            .'{"schema_version":"2.0","run_id":"1","seq":2,"turn_no":1,"type":"turn_advanced","payload":{},"ts":"t"}'."\n"
+            .'{"schema_version":"2.0","run_id":"1","seq":3,"turn_no":1,"type":"history_position_set","payload":{},"ts":"t"}'."\n"
+            .'{"schema_version":"2.0","run_id":"1","seq":4,"turn_no":1,"type":"llm_step_completed","payload":{},"ts":"t"}'."\n",
         );
         file_put_contents($sessionDir.'/sequence.cursor', "4\n");
 
@@ -46,7 +46,7 @@ final class SubagentProgressEventsFixtureSequenceCursorTest extends TestCase
         file_put_contents(
             $sessionDir.'/events.jsonl',
             json_encode([
-                'schema_version' => '1.0',
+                'schema_version' => '2.0',
                 'run_id' => $sessionId,
                 'seq' => 13,
                 'turn_no' => 1,

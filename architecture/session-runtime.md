@@ -19,6 +19,10 @@ The disposable `history-index.sqlite` stores committed record locations, immutab
 turn anchors and bounded previews, not prompt bodies. Missing/invalid indexes
 trigger a streaming metadata pass; replay then reads selected records. Sequence
 allocation may leave holes, so `sequence.cursor` is never an event-tail oracle.
+Offline session migration rewrites each committed JSONL prefix in place by
+atomic replacement, preserving the source archive and any prepared append
+files separately. A per-log receipt verifies the migrated prefix before
+backup cleanup. Replacing the inode invalidates the disposable history index.
 Parent attach recovers state and display products in one owner-led replay.
 The private bootstrap spool contains bounded transcript blocks and scalar resume
 metadata, never `RunState` or raw event archives. Exact-cut acknowledgement releases

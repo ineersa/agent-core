@@ -1273,7 +1273,7 @@ You are a helpful assistant.
                 'payload' => ['messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Hi']]]]],
             ]),
             [
-                'schema_version' => '1.0',
+                'schema_version' => '2.0',
                 'run_id' => 'test-session',
                 'seq' => 2,
                 'turn_no' => 1,
@@ -1442,7 +1442,7 @@ You are a helpful assistant.
     private function makeEvent(int $seq, int $turnNo, string $type, array $payload = []): array
     {
         return [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => 'test-session',
             'seq' => $seq,
             'turn_no' => $turnNo,

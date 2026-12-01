@@ -61,7 +61,7 @@ final class SessionRunEventStoreSequencingTest extends TestCase
         $runId = 'run-'.bin2hex(random_bytes(4));
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
         TestDirectoryIsolation::ensureDirectory(\dirname($eventsPath));
-        file_put_contents($eventsPath, '{"schema_version":"1.0","run_id":"'.$runId.'","seq":99,"turn_no":0,"type":"run_started","payload":[]}'."\n");
+        file_put_contents($eventsPath, '{"schema_version":"2.0","run_id":"'.$runId.'","seq":99,"turn_no":0,"type":"run_started","payload":[]}'."\n");
         $counterPath = FileRunSequenceAllocator::counterPathForEventsLog($eventsPath);
         file_put_contents($counterPath, "105\n");
 
@@ -85,7 +85,7 @@ final class SessionRunEventStoreSequencingTest extends TestCase
         $runId = 'run-'.bin2hex(random_bytes(4));
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
         TestDirectoryIsolation::ensureDirectory(\dirname($eventsPath));
-        $canonical = '{"schema_version":"1.0","run_id":"'.$runId.'","seq":99,"turn_no":0,"type":"run_started","payload":[]}'."\n";
+        $canonical = '{"schema_version":"2.0","run_id":"'.$runId.'","seq":99,"turn_no":0,"type":"run_started","payload":[]}'."\n";
         file_put_contents($eventsPath, $canonical);
         file_put_contents(FileRunSequenceAllocator::counterPathForEventsLog($eventsPath), "5\n");
 
@@ -105,7 +105,7 @@ final class SessionRunEventStoreSequencingTest extends TestCase
         $runId = 'run-'.bin2hex(random_bytes(4));
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
         TestDirectoryIsolation::ensureDirectory(\dirname($eventsPath));
-        file_put_contents($eventsPath, '{"schema_version":"1.0","run_id":"'.$runId.'","seq":3,"turn_no":0,"type":"run_started","payload":[]}'."\n".'{"schema_version":"1.0","run_id":"'.$runId.'","seq":8,"turn_no":1,"type":"turn_advanced","payload":[]}'."\n");
+        file_put_contents($eventsPath, '{"schema_version":"2.0","run_id":"'.$runId.'","seq":3,"turn_no":0,"type":"run_started","payload":[]}'."\n".'{"schema_version":"2.0","run_id":"'.$runId.'","seq":8,"turn_no":1,"type":"turn_advanced","payload":[]}'."\n");
         $counterPath = FileRunSequenceAllocator::counterPathForEventsLog($eventsPath);
         $this->assertFileDoesNotExist($counterPath);
 

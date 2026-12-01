@@ -205,7 +205,7 @@ final class SubagentProgressEventsFixture
     private static function event(string $runId, int $seq, int $turnNo, string $type, array $payload, string $ts): array
     {
         return [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => $runId,
             'seq' => $seq,
             'turn_no' => $turnNo,

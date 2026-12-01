@@ -94,7 +94,7 @@ final class SubagentChildLiveViewFixtureSupport
     public static function childEvent(string $runId, int $seq, int $turn, string $type, array $payload, string $ts): array
     {
         return [
-            'schema_version' => '1.0',
+            'schema_version' => '2.0',
             'run_id' => $runId,
             'seq' => $seq,
             'turn_no' => $turn,

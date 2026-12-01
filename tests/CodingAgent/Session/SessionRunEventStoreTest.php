@@ -237,7 +237,7 @@ final class SessionRunEventStoreTest extends TestCase
 
         // Tamper with the JSONL to have wrong runId
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
-        $tampered = '{"schema_version":"1.0","run_id":"wrong-id","seq":1,"turn_no":0,"type":"run_started","payload":[]}'."\n";
+        $tampered = '{"schema_version":"2.0","run_id":"wrong-id","seq":1,"turn_no":0,"type":"run_started","payload":[]}'."\n";
         file_put_contents($eventsPath, $tampered);
 
         $this->expectException(\RuntimeException::class);
@@ -292,6 +292,16 @@ final class SessionRunEventStoreTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Corrupt event JSONL for run');
+        $this->store->allFor($runId);
+    }
+
+    public function testV1RequiresOfflineMigration(): void
+    {
+        $runId = 'run-'.bin2hex(random_bytes(4));
+        PreparedEventStoreSeeder::append($this->store, RunEvent::forAppend(runId: $runId, turnNo: 0, type: 'run_started', payload: []));
+        $path = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
+        file_put_contents($path, str_replace('"schema_version":"2.0"', '"schema_version":"1.0"', file_get_contents($path)));
+        $this->expectExceptionMessage('hatfield session:migrate');
         $this->store->allFor($runId);
     }
 
