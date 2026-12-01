@@ -34,8 +34,9 @@ final class JsonlCodec
     public static function encodeEvent(RuntimeEvent $event): string
     {
         $wire = $event->toArray();
-        if (\is_array($wire['payload']['structuredContent'] ?? null)) {
-            $wire['payload']['structuredContent'] = (object) $wire['payload']['structuredContent'];
+        // An empty structured map must stay a JSON object on the wire.
+        if ([] === ($wire['payload']['structuredContent'] ?? null)) {
+            $wire['payload']['structuredContent'] = new \stdClass();
         }
 
         return self::encodeLine($wire);

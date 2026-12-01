@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
@@ -21,6 +22,8 @@ use Symfony\AI\Platform\Result\ToolCall;
 final readonly class CodeModeNestedToolExecutor
 {
     private const string TOOLBOX_LOCATOR_KEY = 'toolbox';
+
+    private const string REGISTRY_LOCATOR_KEY = 'registry';
 
     public function __construct(
         private StackToolExecutionContextAccessor $contextAccessor,
@@ -76,31 +79,44 @@ final readonly class CodeModeNestedToolExecutor
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
             }
             $failure = ToolResultText::failureMessage($result->content) ?? ToolResultText::failureMessage($result->details)
-                ?? ToolResultText::structuredFailure($result->structuredContent);
+                ?? ToolResultText::failureMessage($result->structuredContent);
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
-            if (null !== $result->structuredContent) {
+            // A structured result stays data the script can branch on, even
+            // when the tool reports it as unsuccessful (e.g. a nonzero exit).
+            if ($this->returnsStructuredContent($name, $result)) {
                 return $result->structuredContent;
             }
+            $text = MessageContentText::join($result->content, textPartsOnly: true);
             if ($result->isError) {
-                $text = MessageContentText::join($result->content, textPartsOnly: true);
                 throw new ToolCallException('' !== trim($text) ? $text : 'Nested tool returned an error.', retryable: false);
             }
-            if (null === $result->programmaticResult) {
-                throw new ToolCallException('Typed tool result has no programmatic value.', retryable: false);
-            }
-            if ([0] !== array_keys($result->programmaticResult)) {
-                throw new ToolCallException('Typed tool result has an invalid programmatic value slot.', retryable: false);
-            }
-            $value = $result->programmaticResult[0];
-            $failure = ToolResultText::failureMessage($value);
-            if (null !== $failure) {
-                throw new ToolCallException($failure, retryable: false);
-            }
 
-            return $value;
+            return $text;
         });
+    }
+
+    /**
+     * The single rule choosing a typed result's script value: its structured
+     * content when the value is present, or when the tool declares an output
+     * schema and succeeded (so a declared null stays null); otherwise the
+     * tool's text. A failure without structured content keeps its diagnostic.
+     */
+    private function returnsStructuredContent(string $name, ToolResult $result): bool
+    {
+        return null !== $result->structuredContent
+            || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);
+    }
+
+    private function registry(): ToolRegistryInterface
+    {
+        $registry = $this->toolboxLocator->get(self::REGISTRY_LOCATOR_KEY);
+        if (!$registry instanceof ToolRegistryInterface) {
+            throw new \LogicException(\sprintf('Code-mode toolbox locator must return ToolRegistryInterface, got %s.', get_debug_type($registry)));
+        }
+
+        return $registry;
     }
 
     private function toolbox(): ToolboxInterface

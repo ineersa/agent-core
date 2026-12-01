@@ -5,14 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncode;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 
 use function Amp\delay;
 use function Symfony\Component\String\u;
@@ -97,7 +96,19 @@ final class OutputCap
 
     public function fitsDefaultOutput(string $text): bool
     {
-        return null === $this->oversizedCharacterCount($text, $this->resolveCap(null));
+        return $this->fits($text, null);
+    }
+
+    /** Whether text fits the cap that applies to the optional path. */
+    public function fits(string $text, ?string $path): bool
+    {
+        return null === $this->oversizedCharacterCount($text, $this->resolveCap($path));
+    }
+
+    /** Default-cap notice for output a producer has already retained at the given path. */
+    public function cappedNotice(string $fullText, string $savedPath): string
+    {
+        return $this->buildCappedNotice($fullText, $this->resolveCap(null), $savedPath);
     }
 
     public function defaultOutputTail(string $text): string
@@ -108,40 +119,37 @@ final class OutputCap
     }
 
     /**
-     * Apply the default budget to the command output of a recognized native Bash result.
+     * Whether a native Bash result carries its closed outcome envelope with
+     * command output already within the default budget. Bash bounds its text
+     * and outcome together, so that outcome does not count toward retention.
+     */
+    public function isBoundedBashOutcome(mixed $map, bool $isError): bool
+    {
+        $outcome = $this->bashOutcome($map, $isError);
+
+        return null !== $outcome && ('backgrounded' === $outcome['state'] || $this->fitsDefaultOutput($outcome['output']));
+    }
+
+    /**
+     * Apply the default budget to the command output of a recognized native Bash
+     * result without model-facing text, as recorded by earlier versions.
      * Anything outside the closed, bounded envelope uses the generic result budget.
-     *
-     * @param array<string, mixed>|null                         $map
-     * @param (callable(callable(resource): void): string)|null $persist
      *
      * @return array<string, mixed>|null
      */
-    public function capBashOutcome(?array $map, bool $isError, ?string $runId, ?callable $persist = null): ?array
+    public function capBashOutcome(mixed $map, bool $isError, ?string $runId): ?array
     {
-        $pid = $map['pid'] ?? null;
-        if (!\is_int($pid) || $pid < 1 || $pid > 2147483647) {
-            return null;
+        $map = $this->bashOutcome($map, $isError);
+        if (null === $map || 'backgrounded' === $map['state']) {
+            return $map;
         }
-        if ('backgrounded' === ($map['state'] ?? null)) {
-            return !$isError && 2 === \count($map) ? $map : null;
-        }
-        $output = $map['output'] ?? null;
-        $exit = $map['exit_code'] ?? null;
-        $truncated = $map['output_truncated'] ?? null;
-        if ('completed' !== ($map['state'] ?? null) || 6 !== \count($map)
-            || !\array_key_exists('output_path', $map) || !\is_string($output)
-            || !\is_int($exit) || $exit < 0 || $exit > 255 || $isError !== (0 !== $exit) || !\is_bool($truncated)) {
-            return null;
-        }
-        $path = $map['output_path'];
-        if ($truncated ? !\is_string($path) || \strlen($path) > 4096 || !str_starts_with($path, '/') || 0 !== preg_match('/[\x00-\x1f\x7f]/u', $path) : null !== $path) {
-            return null;
-        }
+        $output = $map['output'];
         if ($this->fitsDefaultOutput($output)) {
             return $map;
         }
-        if (!$truncated) {
-            $path = $this->capIfNeeded($output, $runId, persist: $persist)?->savedPath;
+        $path = $map['output_path'];
+        if (!$map['output_truncated']) {
+            $path = $this->capIfNeeded($output, $runId)?->savedPath;
         }
 
         return [...$map, 'output' => $this->defaultOutputTail($output), 'output_truncated' => true, 'output_path' => $path];
@@ -164,31 +172,15 @@ final class OutputCap
         return null === $persist ? $this->persistUsing($runId, $write) : $persist($write);
     }
 
-    /** @param array<string, mixed>|null $structuredContent */
-    public function outputForRetention(string $text, ?array $structuredContent): string
-    {
-        if (null === $structuredContent) {
-            return $text;
-        }
-
-        // This representation is for size measurement and overflow artifacts only.
-        $encoded = (new JsonEncode())->encode((object) $structuredContent, JsonEncoder::FORMAT, [
-            JsonEncode::OPTIONS => \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR,
-        ]);
-
-        return '' === $text ? $encoded : $text."\n".$encoded;
-    }
-
     /** @param array<string, mixed> $map */
     public function fitsDocumentMap(array $map, int $ceiling): bool
     {
-        return u($this->outputForRetention('', $map))->length() <= min($this->config->docCap, $ceiling);
+        return u(MessageContentText::structuredJson($map))->length() <= min($this->config->docCap, $ceiling);
     }
 
-    /** @param array<string, mixed>|null $map */
-    public function isBoundedChildOmission(?array $map): bool
+    public function isBoundedChildOmission(mixed $map): bool
     {
-        if (null === $map || true !== ($map['handoff_omitted'] ?? false)
+        if (!\is_array($map) || true !== ($map['handoff_omitted'] ?? false)
             || !\array_key_exists('handoff', $map) || null !== $map['handoff']
             || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
             || [] !== array_diff(array_keys($map), ['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])) {
@@ -212,7 +204,7 @@ final class OutputCap
 
         // Preserve the small retrieval envelope even when the document budget
         // is smaller than the selector itself. Never exempt body or extra fields.
-        return \strlen($this->outputForRetention('', $map)) <= 4096;
+        return \strlen(MessageContentText::structuredJson($map)) <= 4096;
     }
 
     /**
@@ -415,6 +407,39 @@ STRING;
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * The map when it is a closed native Bash outcome envelope.
+     *
+     * @return array{state: 'backgrounded', pid: int}|array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: string|null}|null
+     */
+    private function bashOutcome(mixed $map, bool $isError): ?array
+    {
+        if (!\is_array($map)) {
+            return null;
+        }
+        $pid = $map['pid'] ?? null;
+        if (!\is_int($pid) || $pid < 1 || $pid > 2147483647) {
+            return null;
+        }
+        if ('backgrounded' === ($map['state'] ?? null)) {
+            return !$isError && 2 === \count($map) ? ['state' => 'backgrounded', 'pid' => $pid] : null;
+        }
+        $output = $map['output'] ?? null;
+        $exit = $map['exit_code'] ?? null;
+        $truncated = $map['output_truncated'] ?? null;
+        if ('completed' !== ($map['state'] ?? null) || 6 !== \count($map)
+            || !\array_key_exists('output_path', $map) || !\is_string($output)
+            || !\is_int($exit) || $exit < 0 || $exit > 255 || $isError !== (0 !== $exit) || !\is_bool($truncated)) {
+            return null;
+        }
+        $path = $map['output_path'];
+        if ($truncated ? !\is_string($path) || \strlen($path) > 4096 || !str_starts_with($path, '/') || 0 !== preg_match('/[\x00-\x1f\x7f]/u', $path) : null !== $path) {
+            return null;
+        }
+
+        return ['state' => 'completed', 'output' => $output, 'exit_code' => $exit, 'pid' => $pid, 'output_truncated' => $truncated, 'output_path' => $path];
     }
 
     private function oversizedCharacterCount(string $text, int $cap): ?int

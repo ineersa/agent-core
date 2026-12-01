@@ -458,8 +458,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertFalse($complete->isError);
         $this->assertNull($complete->error);
         $this->assertNull($complete->details);
-        $this->assertSame([], $complete->content);
         $map = $complete->structuredContent;
+        // The model reads the presentation; the map stays script data.
+        $this->assertCount(1, $complete->content);
+        $this->assertMatchesRegularExpression('/^Subagent s-nat (was )?'.$scenario.'\b.*\nArtifact: '.$map['artifact_id'].'/', $complete->content[0]['text']);
         $this->assertSame($c1['artifactId'], $map['artifact_id']);
 
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
@@ -688,9 +690,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertCount(1, $commandBus->messages);
         $complete = $commandBus->messages[0];
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
-        $this->assertSame([], $complete->content);
         $map = $complete->structuredContent;
         $this->assertSame($c1['artifactId'], $map['artifact_id']);
+        $this->assertCount(1, $complete->content);
+        $this->assertStringContainsString("\nArtifact: {$map['artifact_id']}", $complete->content[0]['text']);
 
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $art = $registry->get($parent, $c1['artifactId']);
@@ -1335,11 +1338,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $end = array_find($ack->events, static fn (RunEvent $event): bool => RunEventTypeEnum::ToolExecutionEnd->value === $event->type);
         $this->assertNotNull($end);
         $result = $container->get(ToolExecutionEndPayloadCodec::class)->fromEventPayload($end->payload)->result;
+        $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
         if ('fork' === $toolName) {
             $this->assertArrayNotHasKey('structuredContent', $result);
-            $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
         } else {
-            $this->assertSame([], $result['content']);
             $this->assertSame(['artifact_id', 'agent_run_id', 'status', 'message'], array_keys($result['structuredContent']));
             $this->assertSame('backgrounded', $result['structuredContent']['status']);
             $this->assertSame($child['artifactId'], $result['structuredContent']['artifact_id']);
@@ -1468,7 +1470,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $codec = new ToolExecutionEndPayloadCodec($serializer);
         $recovered = $codec->fromEventPayload($codec->toEventPayload($result));
         $map = $recovered->result['structuredContent'];
-        $this->assertSame([], $recovered->result['content']);
+        $this->assertSame($completion->content, $recovered->result['content']);
         $this->assertNull($recovered->result['details']);
         $this->assertSame($completion->structuredContent, $map);
         $this->assertTrue($map['handoff_omitted']);
@@ -1482,12 +1484,14 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         ]);
         $this->assertCount(1, $state->messages);
         $this->assertSame($map, $state->messages[0]->structuredContent);
-        $this->assertSame([], $state->messages[0]->content);
+        $this->assertSame($completion->content, $state->messages[0]->content);
         $this->assertArrayNotHasKey('structuredContent', $state->messages[0]->details);
-        $cap = new OutputCap(new OutputCapConfig(docCap: 160), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
+        $cap = new OutputCap(new OutputCapConfig(docCap: 320), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $this->assertSame($state->messages, $hook->transformContext($state->messages, null, $correlation->runId));
         $this->assertSame('handoff_history', $map['mode']);
+        // The model reads only the text, so it must name the exact handoff.
+        $this->assertStringContainsString('artifact_id='.$map['artifact_id'].' mode=handoff_history handoff_id='.$map['handoff_id'], $completion->content[0]['text']);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $this->assertStringContainsString($diagnostic, $registry->readHandoffHistoryEntry($correlation->runId, $map['artifact_id'], $map['handoff_id']));
     }

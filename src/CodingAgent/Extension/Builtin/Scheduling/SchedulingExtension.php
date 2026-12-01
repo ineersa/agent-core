@@ -167,9 +167,10 @@ final class SchedulingExtension implements ConfigurableExtensionInterface, TuiEx
             return;
         }
         $result = $api->tools()->invoke(new ToolInvocationRequestDTO($runId, $jobId ?? bin2hex(random_bytes(16)), $definition->tool, $definition->arguments, true));
-        $text = null === $result->structuredContent
+        // Like a model tool result: text first, structured JSON only without text.
+        $text = '' !== $result->text || null === $result->structuredContent
             ? $result->text
-            : json_encode((object) $result->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
+            : json_encode([] === $result->structuredContent ? new \stdClass() : $result->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR);
         $api->notifyOwner(new OwnerNotificationDTO($runId, 'schedule:'.$result->invocationId, \sprintf("Scheduled %s result [%s]:\n%s", $definition->tool, $definition->id, $text), $result->cancelled));
     }
 }

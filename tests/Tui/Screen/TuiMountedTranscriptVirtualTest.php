@@ -4,11 +4,24 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Screen;
 
+use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
+use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Handler\ToolExecutor;
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmProviderErrorClassifier;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryExecutor;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryPolicy;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
+use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
@@ -20,6 +33,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscri
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
@@ -28,13 +42,19 @@ use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Transcript\StreamingMarkdownTranscriptWidget;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\ToolExchangeTranscriptWidget;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use Ineersa\Tui\Transcript\TranscriptVisualNode;
 use Ineersa\Tui\Transcript\TranscriptVisualProjector;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Agent\Toolbox\ToolResult as SymfonyToolResult;
+use Symfony\AI\Platform\Result\ToolCall as SymfonyToolCall;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Loop\TickScheduler;
@@ -699,6 +719,51 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $this->assertNotSame($before[0], $after[0], 'Wrong-kind stable key must re-create the widget, not reuse the old one');
         $this->assertInstanceOf(ToolExchangeTranscriptWidget::class, $after[0], 'Stable key re-bound to tool exchange must mount a tool-exchange widget');
         $this->assertSame(TranscriptVisualNode::KIND_TOOL_EXCHANGE, $this->semanticNode($after[0])?->kind, 'Re-created widget must receive its node data via the semantic apply contract');
+    }
+
+    public function testToolFailureHintAndRetryabilityRenderOnce(): void
+    {
+        $toolbox = new class implements ToolboxInterface {
+            public function getTools(): array
+            {
+                return [];
+            }
+
+            public function execute(SymfonyToolCall $toolCall): SymfonyToolResult
+            {
+                throw new ToolCallException('Lookup failed', retryable: true, hint: 'Narrow the query');
+            }
+        };
+        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+        $call = ToolCallBuilder::create('hint-call')->withToolName('lookup')->withArguments(['query' => 'x'])->withRunId(self::SESSION_ID)->build();
+        $result = $executor->execute($call);
+        $this->assertSame(['retryable' => true, 'hint' => 'Narrow the query'], array_intersect_key($result->details, ['retryable' => 0, 'hint' => 0]));
+
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $message = new ExecuteToolCall(self::SESSION_ID, 1, 'step', 1, 'execute-hint', $call->toolCallId, $call->toolName, $call->arguments, 0);
+        foreach ([
+            new RunEvent(self::SESSION_ID, 1, 1, RunEventTypeEnum::ToolExecutionStart->value, ['tool_call_id' => $call->toolCallId, 'tool_name' => $call->toolName, 'arguments' => $call->arguments]),
+            new RunEvent(self::SESSION_ID, 2, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result))),
+        ] as $event) {
+            $runtimeEvent = $mapper->toRuntimeEvent($event);
+            $this->assertNotNull($runtimeEvent);
+            $projector->accept($runtimeEvent);
+        }
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, columns: 100, rows: 30, displayState: new TranscriptDisplayState(previewableBlocksExpanded: true));
+        $harness->screen()->setWorkingVisible(false);
+        $harness->screen()->setTranscriptBlocks($projector->blocks());
+        $rendered = $harness->plainScreenText();
+
+        $this->assertSame(1, substr_count($rendered, 'Lookup failed'));
+        $this->assertSame(1, substr_count($rendered, 'Hint: Narrow the query'));
+        $this->assertSame(1, substr_count($rendered, 'Retryable: yes'));
+        $this->assertSame(1, substr_count($rendered, 'Narrow the query'), 'The typed hint must not render a second time.');
     }
 
     public function testResultBeforeCallUpdatesBothMountedOccurrences(): void

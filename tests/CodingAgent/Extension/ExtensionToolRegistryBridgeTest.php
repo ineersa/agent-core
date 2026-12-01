@@ -120,6 +120,19 @@ final class ExtensionToolRegistryBridgeTest extends TestCase
         $this->assertContains('Use ext_tool for extension operations.', $guidelines);
     }
 
+    public function testRegisterToolForwardsOptionalOutputSchema(): void
+    {
+        $registry = new ToolRegistry();
+        $bridge = $this->bridgeFor($registry);
+        $schema = ['type' => ['object', 'null']];
+
+        $bridge->registerTool(new ToolRegistrationDTO('typed_tool', 'Typed tool', [], new NoOpExtensionToolHandler(), outputSchema: $schema));
+        $bridge->registerTool(new ToolRegistrationDTO('untyped_tool', 'Untyped tool', [], new NoOpExtensionToolHandler()));
+
+        $this->assertSame($schema, $registry->toolDefinition('typed_tool')?->outputJsonSchema);
+        $this->assertNull($registry->toolDefinition('untyped_tool')?->outputJsonSchema);
+    }
+
     public function testRegisterToolDerivesPromptLineFromNameAndDescription(): void
     {
         $registry = new ToolRegistry();

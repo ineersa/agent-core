@@ -96,7 +96,7 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
 
                     return new ToolResult($context->toolCallId(), $context->toolName(),
                         [['type' => 'text', 'text' => $entries[$key]]],
-                        programmaticResult: [$this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true])]);
+                        structuredContent: $this->json->decode($entries[$key], JsonEncoder::FORMAT, [JsonDecode::ASSOCIATIVE => true]));
                 }
                 if ('delete' === $action) {
                     $deleted = isset($entries[$key]);
@@ -151,6 +151,8 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
                 'additionalProperties' => false,
             ],
             promptLine: 'session_store action=save|load|list|delete|clear — keep small JSON working values across turns and code_mode calls; use files for large data',
+            // Declared so that code mode loads a stored null as null, not as text.
+            outputJsonSchema: ['description' => 'The JSON value returned by action=load; any JSON value, including null.'],
         );
     }
 

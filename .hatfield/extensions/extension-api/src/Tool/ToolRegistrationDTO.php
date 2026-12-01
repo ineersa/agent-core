@@ -28,6 +28,7 @@ final readonly class ToolRegistrationDTO
      * @param string|null                                                           $promptSummary        optional one-line summary for the system prompt available-tools section
      * @param string[]                                                              $promptGuidelines     optional bullet-point guidelines for the system prompt guidelines section
      * @param int|null                                                              $timeoutSeconds       optional cooperative timeout budget for this tool; null means no ambient deadline
+     * @param array<string, mixed>|null                                             $outputSchema         optional JSON Schema for the structured content the tool returns to scripts
      */
     public function __construct(
         public readonly string $name,
@@ -38,6 +39,7 @@ final readonly class ToolRegistrationDTO
         public readonly array $promptGuidelines = [],
         public readonly ?int $timeoutSeconds = null,
         public readonly bool $mainOnly = false,
+        public readonly ?array $outputSchema = null,
     ) {
         if (null !== $this->timeoutSeconds && $this->timeoutSeconds <= 0) {
             throw new \InvalidArgumentException('ToolRegistrationDTO timeoutSeconds must be null or a positive integer.');

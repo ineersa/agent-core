@@ -101,6 +101,12 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         SubagentChildRunArtifactPublicationDTO $publication,
     ): void {
         $identity = $publication->identity;
+        $map = $this->completionMap($publication);
+        if (true === $map['handoff_omitted'] && null !== $publication->handoffId) {
+            // The model reads only this text. Without the handoff id, plain
+            // retrieval returns the child's latest handoff after a resume.
+            $presentation .= \sprintf("\nRetrieve this exact handoff: agent_retrieve artifact_id=%s mode=handoff_history handoff_id=%s", $identity->artifactId, $publication->handoffId);
+        }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         if (null === $deferredStatus) {
             $this->logger->info('deferred_subagent_batch.completion_waiting_for_registration', [
@@ -161,11 +167,11 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(
                 deferredId: $lifecycleId,
-                content: $fork ? [['type' => 'text', 'text' => $presentation]] : [],
+                content: [['type' => 'text', 'text' => $presentation]],
                 details: $errorEnvelope['details'] ?? null,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,
-                structuredContent: $fork ? null : $this->completionMap($publication),
+                structuredContent: $fork ? null : $map,
             ));
         } catch (ExceptionInterface $exception) {
             throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);

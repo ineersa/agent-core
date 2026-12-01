@@ -1167,6 +1167,23 @@ You are a helpful assistant.
     }
 
     #[Test]
+    public function exportShowsOnlyTheTextTheModelReceivedWhenAResultAlsoHasStructuredContent(): void
+    {
+        $result = $this->toolEndPayload('bash-call', 'bash', 'model-visible-text');
+        $result['tool_result']['result']['structuredContent'] = ['state' => 'completed', 'output' => 'script-only-value'];
+        $this->setupEventsFile('test-session', [
+            $this->makeEvent(1, 1, 'tool_execution_end', $result),
+            $this->makeEvent(2, 1, 'tool_batch_committed'),
+        ]);
+        $path = $this->projectDir.'/text-and-structured.html';
+        $this->createHandler('test-session')->handle(new SlashCommand('export', $path, '/export '.$path));
+
+        $html = (string) file_get_contents($path);
+        $this->assertStringContainsString('model-visible-text', $html);
+        $this->assertStringNotContainsString('script-only-value', $html);
+    }
+
+    #[Test]
     public function rendersToolCallArgumentsFromAssistantMessage(): void
     {
         // Tool call args come from llm_step_completed.assistant_message.tool_calls.

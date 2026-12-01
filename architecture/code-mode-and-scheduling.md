@@ -138,12 +138,19 @@ flowchart TD
     Reply --> Waiter["Waiting invocation resolves if incarnation matches"]
 ```
 
-Native Bash returns its canonical structured result through the nested toolbox.
-A known nonzero exit stays a result the script can branch on; supervision,
-log-writer, timeout and cancellation failures still surface as exceptions.
-Before constructing the result, Bash bounds inlined command output for the
-model cap or the broker reply budget, whichever applies to the invocation.
-Retained references point to native command logs, not serialized results.
+Native Bash returns plain text for the model and its structured outcome for
+scripts in one result; `tool('bash', ...)` receives the outcome through the
+nested toolbox. A known nonzero exit stays a result the script can branch on;
+supervision, log-writer, timeout and cancellation failures still surface as
+exceptions. Before constructing the result, Bash bounds the inlined command
+output in both the text and the outcome for the model cap or the broker reply
+budget, whichever applies to the invocation. Retained references point to native
+command logs, not serialized results.
+
+`CodeModeNestedToolExecutor::returnsStructuredContent()` is the single rule that
+chooses a typed result's script value: structured content when the value is
+present, or when the tool declares an output schema and the call succeeded (a
+declared `null` stays `null`); otherwise the tool's text.
 
 ## Scheduling
 

@@ -388,9 +388,10 @@ HTML;
             }
         }
         $text = $this->extractTextFromContentBlocks($contentBlocks);
-        if (null !== $message->structuredContent) {
-            $map = self::encodePrettyJson((object) $message->structuredContent);
-            $text = '' === $text ? $map : $text."\n".$map;
+        // Mirrors the model boundary: structured content is shown only as
+        // the fallback for a result without text.
+        if ('' === $text && null !== $message->structuredContent) {
+            $text = self::encodePrettyJson([] === $message->structuredContent ? new \stdClass() : $message->structuredContent);
         }
         $cssRole = self::escapeHtml($role);
         if ($isCompactSummary) {

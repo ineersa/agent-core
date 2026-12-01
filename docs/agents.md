@@ -199,19 +199,22 @@ Provide at least one identifier. Cross-parent retrieval is rejected. Use when a 
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 
 Retrieval results are native structured maps with identity, status, and
-mode-specific fields. History contains bounded message records, not Markdown
-rows to parse; debug paths remain relative and parent-scoped.
+mode-specific fields; the model reads the same map as TOON text. History contains
+bounded message records, not Markdown rows to parse; debug paths remain relative
+and parent-scoped.
 
-Direct `subagent` and `agent_resume` responses carry `structuredContent` with
-`artifact_id`, `agent_run_id`, `status`, `handoff`, and `handoff_omitted`.
-Background acceptance returns `artifact_id`, `agent_run_id`, and `status: backgrounded`,
-with an explanatory message, not a terminal handoff. For an omitted handoff, use
+Direct `subagent` and `agent_resume` responses give the model a text summary and
+carry `structuredContent` with `artifact_id`, `agent_run_id`, `status`, `handoff`,
+and `handoff_omitted`. Background acceptance tells the model the child moved to
+the background and returns `artifact_id`, `agent_run_id`, and
+`status: backgrounded`, with an explanatory message, not a terminal handoff. For an omitted handoff, use
 the returned `mode: handoff_history` and `handoff_id` with `agent_retrieve` to
 retrieve the original archived body, even after a later resume; the TUI shows retrieval guidance instead
 of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 
-`agent_steer` and `notify_parent` return a structured `submission_id` and
-`status: source_accepted` receipt, not confirmation of delivery or attention.
+`agent_steer` and `notify_parent` tell the model the submission was persisted
+at source, and return a structured `submission_id` and `status: source_accepted`
+receipt, not confirmation of delivery or attention.
 These four deferred tools remain unavailable inside `code_mode`.
 
 ## Subagent live view (parent TUI)

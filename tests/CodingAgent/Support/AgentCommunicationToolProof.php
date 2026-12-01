@@ -59,7 +59,7 @@ final class AgentCommunicationToolProof
         Assert::assertInstanceOf(CompleteSubmissionDTO::class, $completion);
         Assert::assertInstanceOf(DeliverSubmissionDTO::class, $delivery);
         Assert::assertSame('source_accepted', $completion->completion->structuredContent['status']);
-        Assert::assertSame([], $completion->completion->content);
+        Assert::assertSame([['type' => 'text', 'text' => 'Submission persisted at source. This does not confirm receiver delivery or attention.']], $completion->completion->content);
         Assert::assertNull($completion->completion->details);
         Assert::assertStringContainsString('does not confirm receiver delivery or attention', $completion->completion->structuredContent['message']);
         $bus->dispatch($completion, [new ReceivedStamp('run_control')]);

@@ -50,6 +50,7 @@ use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver;
 use Symfony\AI\Agent\Toolbox\ToolResult as SymfonyToolResult;
 use Symfony\AI\Platform\Contract\JsonSchema\Attribute\Schema;
 use Symfony\AI\Platform\Contract\JsonSchema\Factory;
+use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Result\ToolCall as SymfonyToolCall;
 use Symfony\Component\Clock\MockClock;
@@ -60,7 +61,7 @@ use Symfony\Component\Validator\ValidatorBuilder;
 
 final class ToolExecutorTest extends TestCase
 {
-    public function testMcpProgrammaticResultDoesNotReachCanonicalHistoryOrImageConversion(): void
+    public function testMcpStructuredContentStaysDataOutsideModelTextAndImageConversion(): void
     {
         $root = TestDirectoryIsolation::createOsTempDir('test-tool-image');
         try {
@@ -75,7 +76,7 @@ final class ToolExecutorTest extends TestCase
             $manager->expects($this->once())->method('callTool')->willReturn([
                 'content' => [['type' => 'text', 'text' => 'OK']],
                 'isError' => false,
-                'structuredContent' => (object) ['attachment_refs' => $refs, 'data' => str_repeat('x', 20 * 1024 * 1024)],
+                'structuredContent' => (object) ['attachment_refs' => $refs, 'data' => 'structured'],
             ]);
             $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
             $toolbox = $this->createMock(ToolboxInterface::class);
@@ -87,7 +88,6 @@ final class ToolExecutorTest extends TestCase
             ));
             $processor = $this->createMock(ToolResultProcessorInterface::class);
             $processor->expects($this->exactly(2))->method('process')->willReturnCallback(function (ToolResult $result) use ($refs): ToolResult {
-                $this->assertNull($result->programmaticResult);
                 $this->assertSame('view_image' === $result->toolName ? ['raw_result' => ['attachment_refs' => $refs]] : null, $result->details);
 
                 return $result;
@@ -99,15 +99,17 @@ final class ToolExecutorTest extends TestCase
                 $result = $executor->execute($call);
                 $this->assertFalse($result->isError);
                 $this->assertSame($result, $store->findByRunToolCall('run', $name));
-                $this->assertNull($result->programmaticResult);
-                $this->assertSame($isImage, \array_key_exists('raw_result', $result->details));
+                $this->assertSame($isImage ? null : ['attachment_refs' => $refs, 'data' => 'structured'], $result->structuredContent);
+                $this->assertSame($isImage, \array_key_exists('raw_result', $result->details ?? []));
                 $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall('run', 1, 'step', 1, $name, $name, $name, [], 0), $result);
-                $this->assertLessThan(1024, \strlen(json_encode($canonical->result, \JSON_THROW_ON_ERROR)));
                 $message = (new AgentMessageNormalizer())->toolMessage($canonical);
+                // Attachment-shaped structured data is script data, never an image part or model text.
+                $this->assertSame($result->structuredContent, $message->structuredContent);
                 $this->assertSame($isImage ? ['text', 'image_ref'] : ['text'], array_column($message->content, 'type'));
                 $this->assertSame('OK', $message->content[0]['text']);
                 $messages = (new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock()))->toMessageBag([$message])->getMessages();
                 $this->assertSame($isImage, array_any($messages, static fn ($message): bool => $message instanceof UserMessage && $message->hasImageContent()));
+                $this->assertSame(['OK'], array_values(array_map(static fn (ToolCallMessage $message): ?string => $message->asText(), array_filter($messages, static fn ($message): bool => $message instanceof ToolCallMessage))));
             }
         } finally {
             TestDirectoryIsolation::removeDirectory($root);
@@ -128,7 +130,7 @@ final class ToolExecutorTest extends TestCase
 
         $hint = 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.';
         $this->assertTrue($result->isError);
-        $this->assertSame(ConnectionException::class.": The HTTP session has expired.\nHint: ".$hint, $result->content[0]['text']);
+        $this->assertSame(ConnectionException::class.": The HTTP session has expired.\nHint: ".$hint."\nRetryable: yes", $result->content[0]['text']);
         $this->assertTrue($result->details['retryable']);
         $this->assertSame($hint, $result->details['hint']);
     }
@@ -460,8 +462,7 @@ final class ToolExecutorTest extends TestCase
         $this->assertIsArray($result->details);
         $this->assertSame('Try again with different input', $result->details['hint']);
         $this->assertFalse($result->details['retryable']);
-        $this->assertStringContainsString('Something went wrong', $result->content[0]['text']);
-        $this->assertStringContainsString('Try again with different input', $result->content[0]['text']);
+        $this->assertSame("Something went wrong\nHint: Try again with different input", $result->content[0]['text']);
     }
 
     public function testToolCallExceptionWithRetryableTrueProducesRetryableDetails(): void
@@ -485,7 +486,7 @@ final class ToolExecutorTest extends TestCase
         $this->assertTrue($result->isError);
         $this->assertTrue($result->details['retryable']);
         $this->assertNull($result->details['hint']);
-        $this->assertStringContainsString('Temporary failure', $result->content[0]['text']);
+        $this->assertSame("Temporary failure\nRetryable: yes", $result->content[0]['text']);
     }
 
     public function testRegularRuntimeExceptionStillProducesPlainErrorResult(): void
@@ -582,6 +583,7 @@ final class ToolExecutorTest extends TestCase
         $this->assertSame('Adjust the arguments', $result->details['hint']);
         $this->assertStringContainsString('Registry tool failed', $result->content[0]['text']);
         $this->assertStringContainsString(str_repeat('x', 700).' END', $result->content[0]['text'], 'Explicit tool output must retain the existing central output-cap contract.');
+        $this->assertStringEndsWith(" END\nHint: Adjust the arguments\nRetryable: yes", $result->content[0]['text']);
     }
 
     public function testStructuredErrorSurvivesCancellationAfterHandlerReturns(): void

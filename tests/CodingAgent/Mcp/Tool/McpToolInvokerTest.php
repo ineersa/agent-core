@@ -41,7 +41,24 @@ final class McpToolInvokerTest extends TestCase
         $this->assertSame('fixture_tool', $result->toolName);
         $this->assertSame($content, $result->content);
         $this->assertNull($result->details);
-        $this->assertSame([null], $result->programmaticResult);
+        $this->assertNull($result->structuredContent);
+    }
+
+    public function testContentOnlySuccessWithOutputSchemaIsTypedWithNullStructuredContent(): void
+    {
+        $manager = $this->createStub(McpConnectionManagerInterface::class);
+        $content = [['type' => 'text', 'text' => 'No records']];
+        $manager->method('callTool')->willReturn(['content' => $content, 'isError' => false]);
+        $accessor = new StackToolExecutionContextAccessor();
+        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $context = new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null);
+
+        $typed = $accessor->with($context, static fn () => $invoker->invoke('fixture', 'tool', [], ['type' => 'object']));
+        $this->assertInstanceOf(ToolResult::class, $typed);
+        $this->assertSame($content, $typed->content);
+        $this->assertNull($typed->structuredContent);
+
+        $this->assertSame('No records', $accessor->with($context, static fn () => $invoker->invoke('fixture', 'tool', [])));
     }
 
     public function testInvokePropagatesTokenBudgetAndMapsInterruption(): void

@@ -26,9 +26,8 @@ final readonly class AgentMessage
         public mixed $details = null,
         public bool $isError = false,
         public array $metadata = [],
-        /** @var array<string, mixed>|null */
         #[SerializedName('structuredContent')]
-        public ?array $structuredContent = null,
+        public mixed $structuredContent = null,
     ) {
     }
 
@@ -65,7 +64,7 @@ final readonly class AgentMessage
         }
 
         $structuredContent = $payload['structuredContent'] ?? null;
-        if (null !== $failure = ToolResultText::structuredFailure($structuredContent)) {
+        if (null !== $failure = ToolResultText::failureMessage($structuredContent)) {
             throw new \InvalidArgumentException('Invalid AgentMessage structuredContent: '.$failure);
         }
 

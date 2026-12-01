@@ -10,6 +10,8 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
+use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
@@ -22,20 +24,36 @@ final class CodeModeNestedToolExecutorTest extends TestCase
 {
     private const array CONTENT = [['type' => 'text', 'text' => 'presentation']];
 
-    public function testProgrammaticValuePreservesNullAndAttachmentShapedData(): void
+    #[DataProvider('structuredValues')]
+    public function testStructuredValueIsReturnedWhateverItsJsonShape(mixed $value): void
     {
-        foreach ([null, ['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]] as $value) {
-            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$value])));
+        foreach ([false, true] as $isError) {
+            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: $isError, structuredContent: $value)));
         }
     }
 
-    public function testStructuredResultIsReturnedAsNativeMap(): void
+    /** @return iterable<string, array{mixed}> */
+    public static function structuredValues(): iterable
     {
-        foreach ([[], ['value' => [null, false, 42]]] as $map) {
-            foreach ([false, true] as $isError) {
-                $this->assertSame($map, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: $isError, structuredContent: $map)));
-            }
-        }
+        yield 'empty map' => [[]];
+        yield 'map' => [['value' => [null, false, 42]]];
+        yield 'list' => [[1, 'two', ['three' => 3.0]]];
+        yield 'scalar' => [42];
+        yield 'string' => ['text-shaped value'];
+        yield 'attachment-shaped data' => [['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]];
+    }
+
+    public function testNullStructuredValueIsReturnedForToolWithOutputSchema(): void
+    {
+        $this->assertNull($this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT), outputSchema: []));
+    }
+
+    public function testToolWithoutOutputSchemaOrStructuredValueReturnsItsText(): void
+    {
+        $content = [['type' => 'text', 'text' => 'first'], ['type' => 'image_ref', 'path' => 'ignored'], ['type' => 'text', 'text' => 'second']];
+
+        $this->assertSame("first\nsecond", $this->execute(new ToolResult('nested-call', 'fixture', $content, ['raw_result' => null])));
+        $this->assertSame('', $this->execute(new ToolResult('nested-call', 'fixture', [])));
     }
 
     public function testNativeArrayIsNotInterpretedAsTypedResult(): void
@@ -54,20 +72,24 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         $this->execute($value);
     }
 
+    public function testDeclaredOutputSchemaDoesNotTurnAFailureIntoNull(): void
+    {
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('presentation');
+
+        $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true), ['type' => 'object']);
+    }
+
     /** @return iterable<string, array{ToolResult, string}> */
     public static function rejectedTypedResults(): iterable
     {
         $identityError = 'Typed tool result identity does not match its invocation.';
         yield 'wrong call id' => [new ToolResult('different-call', 'fixture', self::CONTENT), $identityError];
         yield 'wrong tool name' => [new ToolResult('nested-call', 'different-tool', self::CONTENT), $identityError];
-        yield 'missing programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT), 'Typed tool result has no programmatic value.'];
-        yield 'raw metadata is not a programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['raw_result' => null]), 'Typed tool result has no programmatic value.'];
-        yield 'empty programmatic slot' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: []), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'wrong programmatic slot key' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [1 => null]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'extra programmatic slot value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [null, 42]), 'Typed tool result has an invalid programmatic value slot.'];
-        yield 'reported error despite programmatic value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, programmaticResult: [42]), 'presentation'];
+        yield 'reported error without structured value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true), 'presentation'];
         yield 'no diagnostic' => [new ToolResult('nested-call', 'fixture', [], isError: true), 'Nested tool returned an error.'];
-        yield 'malformed content despite safe programmatic value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], programmaticResult: [42]), ToolResultText::FAILURE_MESSAGE];
+        yield 'malformed content despite safe structured value' => [new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => "\xFF"]], structuredContent: 42), ToolResultText::FAILURE_MESSAGE];
+        yield 'malformed structured value' => [new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: ["\xFF"]), ToolResultText::FAILURE_MESSAGE];
 
         $opaque = new class implements \JsonSerializable, \Stringable {
             public function jsonSerialize(): never
@@ -80,8 +102,8 @@ final class CodeModeNestedToolExecutorTest extends TestCase
                 throw new \LogicException('Opaque tool data must not be stringified.');
             }
         };
-        yield 'opaque programmatic data' => [new ToolResult('nested-call', 'fixture', self::CONTENT, programmaticResult: [$opaque]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
-        yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], programmaticResult: [42]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'opaque structured data' => [new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: [$opaque]), ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], structuredContent: 42), ToolResultText::INSPECTION_FAILURE_MESSAGE];
     }
 
     public function testExecutionExceptionPreservesOriginalDiagnostic(): void
@@ -91,8 +113,11 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         $this->execute(new \RuntimeException('Original handler diagnostic'));
     }
 
-    private function execute(mixed $value): mixed
+    /** @param array<string, mixed>|null $outputSchema */
+    private function execute(mixed $value, ?array $outputSchema = null): mixed
     {
+        $registry = $this->createStub(ToolRegistryInterface::class);
+        $registry->method('toolDefinition')->willReturn(new ToolDefinitionDTO('fixture', 'Fixture.', new \stdClass(), outputJsonSchema: $outputSchema));
         $toolbox = $this->createMock(ToolboxInterface::class);
         $toolbox->expects($this->once())->method('execute')->willReturnCallback(
             static fn (ToolCall $call): ToolboxResult => $value instanceof \Throwable
@@ -100,7 +125,7 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         );
         $executor = new CodeModeNestedToolExecutor(
             new StackToolExecutionContextAccessor(),
-            new ServiceLocator(['toolbox' => static fn () => $toolbox]),
+            new ServiceLocator(['toolbox' => static fn () => $toolbox, 'registry' => static fn () => $registry]),
         );
 
         return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken());

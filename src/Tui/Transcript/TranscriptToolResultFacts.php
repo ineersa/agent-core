@@ -33,20 +33,19 @@ final readonly class TranscriptToolResultFacts
     public function toolResultBodyText(TranscriptBlock $block): string
     {
         $map = $block->meta['structuredContent'] ?? null;
-        if (\is_array($map)) {
-            if (BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
-                $bash = $this->bashBody($map);
-                if (null !== $bash) {
-                    return $bash;
-                }
+        if (\is_array($map) && BashTool::NAME === ($block->meta['tool_name'] ?? null)) {
+            $bash = $this->bashBody($map);
+            if (null !== $bash) {
+                return $bash;
             }
-            $structured = [] === $map ? '{}' : trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
-            $text = $block->meta['result'] ?? '';
-
-            return \is_string($text) && '' !== $text ? $text."\n".$structured : $structured;
+        }
+        $result = $block->meta['result'] ?? null;
+        // Text renders the same result for the model; show structured content
+        // only for results that have no text.
+        if (null !== $map && !(\is_string($result) && '' !== $result)) {
+            return [] === $map ? '{}' : trim(Yaml::dump($map, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
         }
 
-        $result = $block->meta['result'] ?? null;
         if (\is_string($result) && '' !== $result) {
             return $this->compactSuccessfulEditWriteResultBody($block, $result);
         }

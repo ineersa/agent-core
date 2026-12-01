@@ -13,8 +13,12 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Platform\Message\ToolCallMessage;
+use Symfony\Component\Clock\NativeClock;
 
 final class RunStateReducerTest extends TestCase
 {
@@ -107,6 +111,29 @@ final class RunStateReducerTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Canonical record read failed.');
         $this->reducer()->replay(RunState::queued('streaming'), $events);
+    }
+
+    /**
+     * Results recorded by earlier versions carry only structured content. On
+     * resume the model still sees that value, as JSON text.
+     */
+    public function testContentLessResultsRecordedEarlierReachTheModelAsJson(): void
+    {
+        $bash = '{"state":"completed","output":"a/é\n","exit_code":0,"pid":7,"output_truncated":false,"output_path":null}';
+        $retrieve = '{"artifact_id":"agent_0123456789abcdef","mode":"metadata","status":"completed","ratio":1.0}';
+        $events = [];
+        foreach (['bash' => $bash, 'agent_retrieve' => $retrieve] as $tool => $json) {
+            $events[] = new RunEvent('run', \count($events) + 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, json_decode(\sprintf(
+                '{"tool_result":{"human_input_suspension":false,"run_id":"run","turn_no":1,"step_id":"step","attempt":1,"idempotency_key":"%1$s","tool_call_id":"%1$s","order_index":%2$d,"result":{"tool_name":"%1$s","content":[],"details":null,"structuredContent":%3$s},"is_error":false,"error":null,"pending_human_input":null}}',
+                $tool, \count($events), $json,
+            ), true, flags: \JSON_THROW_ON_ERROR));
+        }
+        $events[] = new RunEvent('run', 3, 1, RunEventTypeEnum::ToolBatchCommitted->value, []);
+        $state = $this->reducer()->replay(RunState::queued('run'), $events);
+
+        $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
+        $texts = array_map(static fn (ToolCallMessage $message): ?string => $message->asText(), $converter->toMessageBag($state->messages)->getMessages());
+        $this->assertSame([$bash, $retrieve], $texts);
     }
 
     public function testCommittedStructuredResultReplaysWithoutCopyingItIntoDetails(): void

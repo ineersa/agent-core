@@ -17,8 +17,10 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 /**
  * Post-execution output capping via the generic ModelNotification system.
  *
- * Applies the generic result budget after execution, including for producers
- * such as Bash that bound command output themselves. Determines the cap from tool arguments
+ * Applies the generic result budget to the model-facing text and the
+ * structured content after execution,
+ * including for producers such as Bash that bound their text and structured
+ * outcome themselves. Determines the cap from tool arguments
  * when a file-path argument is present, and when the output exceeds the
  * cap emits a generic ModelNotificationDTO with delivery=tool_result_replace.
  *
@@ -42,22 +44,30 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
         $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
         $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));
         $persist = $retain ? fn (callable $write): string => $this->payloads->saveAttachment($runId, \is_string($attachmentOwner) ? $attachmentOwner : $toolCall->toolCallId, $write) : null;
-        if (BashTool::NAME === $toolCall->toolName && [] === $result->content
-            && null !== $map = $this->outputCap->capBashOutcome($result->structuredContent, $result->isError, \is_string($runId) ? $runId : null, $persist)) {
-            return $map === $result->structuredContent ? $result : new ToolResult($result->toolCallId, $result->toolName, [], $result->details, $result->isError, structuredContent: $map);
-        }
-
-        $text = MessageContentText::join($result->content, textPartsOnly: true);
-        $text = $this->outputCap->outputForRetention($text, $result->structuredContent);
-        if ('' === $text) {
-            return $result;
-        }
-
         $path = $this->outputCap->resolveCapPath(
             $toolCall->toolName,
             $toolCall->arguments,
             $result->isError,
         );
+        // The model receives the text; the structured value is retained beside
+        // it. Cap when either does not fit, saving both. Bash bounds its text
+        // and outcome together.
+        $text = MessageContentText::join($result->content, textPartsOnly: true);
+        if (null !== $result->structuredContent
+            && (BashTool::NAME !== $toolCall->toolName || !$this->outputCap->isBoundedBashOutcome($result->structuredContent, $result->isError))) {
+            $structured = MessageContentText::structuredJson($result->structuredContent);
+            // The capped result drops both fields, so the saved output must
+            // hold both whenever either one is over budget.
+            if ('' === $text) {
+                $text = $structured;
+            } elseif (!$this->mirrors($text, $result->structuredContent)
+                && (!$this->outputCap->fits($structured, $path) || !$this->outputCap->fits($text, $path))) {
+                $text .= "\n".$structured;
+            }
+        }
+        if ('' === $text) {
+            return $result;
+        }
 
         $raw = \is_array($result->details) ? ($result->details['raw_result'] ?? null) : null;
         $captured = 'read' === $toolCall->toolName && \is_array($raw) ? ($raw['output_cap'] ?? null) : null;
@@ -153,6 +163,15 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             details: $safeDetails,
             isError: $isError,
         );
+    }
+
+    /**
+     * MCP servers commonly send their structured content again as JSON text.
+     * Saving both would store, and report the size of, the same value twice.
+     */
+    private function mirrors(string $text, mixed $structuredContent): bool
+    {
+        return json_validate($text) && json_decode($text, true) === $structuredContent;
     }
 
     /**
