@@ -108,12 +108,13 @@ final class RunPresentationProjector
                     $this->shells[RunState::standaloneShellToolCallId($payload['idempotency_key'])] = true;
                 }
                 $append = true === AgentCommandKindEnum::fromPayload($kind)?->appendsMessage();
-                if ($append) {
+                $passive = AgentCommandKindEnum::AppendMessage->value === $kind && true === ($payload['passive'] ?? false);
+                if ($append && !$passive) {
                     $this->status = RunStatus::Running;
                 } elseif ('cancel' === $kind) {
                     $this->status = RunStatus::Cancelling;
                 }
-                if ($append || 'cancel' === $kind) {
+                if (($append && !$passive) || 'cancel' === $kind) {
                     $this->questions = [];
                 }
                 if ('human_response' === $kind) {

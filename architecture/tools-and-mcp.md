@@ -157,15 +157,23 @@ code-mode broker validates wire arguments, dispatches those methods and normaliz
 their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
 store and restored by the PHP bootstrap, preserving nested object/list distinctions.
 
-`McpRunContextContributor` supplies scoped server summaries at the owner's safe
-pre-LLM boundary. `RunContextAppender` appends them using the existing canonical
-append-message event contract in the same transition as the next step. These are
-generated context, not mailbox submissions; they have no command receipt. They
-cannot trigger a turn independently. Initial summaries arrive when an opted-in
-catalog is available; subsequent changes or withdrawal append a replacement summary
-at the next boundary. The contributor compares the latest retained summary, so an
-unchanged catalog adds no message and recovery requires no separate cache. After
-compaction drops that context, the current summary is supplied again.
+`McpContextBuilder` builds host-marked `<mcp_servers>` snapshots at startup/child
+launch and after MCP initialization or explicit reconnect completes. Resume and
+`/reload` already reinitialize MCP. A cached catalog can supply the first request;
+fresh discovery remains asynchronous and delivers its context when ready.
+`McpContextDeliveryHandler` visits the owner and started children through existing
+ownership/recovery facilities, comparing retained and pending snapshots only at
+these lifecycle boundaries. Changes and withdrawals use the normal append-message
+mailbox with `passive: true`. Unchanged snapshots add nothing. There is no per-turn
+context contributor, summary reconstruction, history scan or parallel delivery queue.
+
+Passive append messages retain normal admission, receipts and safe-boundary
+consumption, but do not authorize another model turn, clear human waits, or announce
+human activity. The latest snapshot supersedes earlier ones. Compaction extracts
+that exact host-marked snapshot from anywhere in history and retains it with the
+other context channels; superseded snapshots reach neither summarization nor the
+retained tail. A user-typed XML tag is not host provenance. Forks rebuild discovery
+context from their final permissions rather than inheriting the parent's snapshot.
 
 The stable system message and earlier conversation messages are never rewritten by
 discovery. Appending changed context preserves their prefix; this is not a guarantee

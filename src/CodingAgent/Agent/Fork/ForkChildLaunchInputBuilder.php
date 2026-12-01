@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunD
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
@@ -26,6 +27,7 @@ final class ForkChildLaunchInputBuilder
         private readonly AppConfig $appConfig,
         private readonly ChildExtensionSelectionService $childExtensionSelection,
         private readonly ToolRegistryInterface $toolRegistry,
+        private readonly McpContextBuilder $mcpContext,
     ) {
     }
 
@@ -81,6 +83,13 @@ final class ForkChildLaunchInputBuilder
             skillsContext: $this->extractSkillsContext($inherited),
             allowedExtensions: $effectiveExtensions,
         );
+
+        // The composer already excludes inherited user-context messages. Supply
+        // the fork's own permissions, never the parent's discovery snapshot.
+        $mcpContext = $this->mcpContext->forChildLaunch($identity->childRunId, $parentRunId, $allowedTools);
+        if (null !== $mcpContext) {
+            $composed['messages'][] = $mcpContext;
+        }
 
         // Resolver fails closed: model/thinking are concrete non-empty strings.
         $childMetadata = new RunMetadata(

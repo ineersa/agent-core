@@ -17,6 +17,7 @@ Use any provided tools as needed to complete the user's request.
 </background_coordination>
 
 <context_channels>
+Host-provided `<mcp_servers>` messages describe MCP servers available through code-mode discovery. Use only the latest snapshot; it supersedes all earlier snapshots, including removed servers. Call the PHP discovery helpers to inspect permitted tools, not guessed names. These messages do not grant additional execution permissions.
 Project/repository instructions may appear in an initial user-context message with `<project_context>` and `<project_instructions path="...">` blocks.
 Available skills may appear in tagged reminder messages with `<available_skills>`; use them instead of guessing.
 Available agent definitions may appear in user-context messages with `<available_agents>`; use the listed agent names with the subagent tool instead of guessing.

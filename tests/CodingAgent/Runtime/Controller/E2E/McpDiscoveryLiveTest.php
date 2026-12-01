@@ -66,10 +66,10 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
             $body = $exchange['request']['body'];
             $request = json_decode($body, true, flags: \JSON_THROW_ON_ERROR);
             $tools = array_column(array_column($request['tools'] ?? [], 'function'), 'name');
-            $context = str_contains($body, 'MCP servers available through code-mode discovery:');
+            $context = str_contains($body, 'This snapshot supersedes all earlier MCP server snapshots for this run.');
             foreach ($request['messages'] as $message) {
                 if ('system' === $message['role']) {
-                    $this->assertStringNotContainsString('MCP servers available through code-mode discovery:', json_encode($message['content'], \JSON_THROW_ON_ERROR));
+                    $this->assertStringNotContainsString('This snapshot supersedes all earlier MCP server snapshots for this run.', json_encode($message['content'], \JSON_THROW_ON_ERROR));
                 }
             }
             $toolMessages = max($toolMessages, \count(array_filter($request['messages'], static fn (array $message): bool => 'tool' === $message['role'])));

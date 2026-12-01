@@ -7,9 +7,7 @@ namespace Ineersa\AgentCore\Tests\Application\Orchestrator;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
-use Ineersa\AgentCore\Application\Pipeline\RunContextAppender;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
-use Ineersa\AgentCore\Contract\RunContextContributorInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
@@ -26,38 +24,41 @@ use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
 final class AdvanceRunHandlerTest extends TestCase
 {
-    public function testContextAppendCommitsWithTheLlmStepAndRedeliveryDoesNotRepeatIt(): void
+    #[DataProvider('passiveIdleStates')]
+    public function testPassiveAppendDoesNotReviveIdleRun(RunStatus $status): void
     {
-        $prefix = new AgentMessage('system', [['type' => 'text', 'text' => 'Stable prefix']]);
-        $context = new AgentMessage('user-context', [['type' => 'text', 'text' => 'Current capabilities']]);
-        $contributor = $this->createMock(RunContextContributorInterface::class);
-        $contributor->expects($this->once())->method('contextMessage')->willReturn($context);
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
-            commandMailboxPolicy: new CommandMailboxPolicy(new InMemoryCommandStore()),
-            eventFactory: new EventFactory(),
-            tracer: new RunTracer(new NullLogger()),
-            preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender([$contributor]),
-        );
-        $state = RunStateBuilder::create('context-run')->withStatus(RunStatus::Running)->build()->with(['messages' => [$prefix]]);
-        $advance = AdvanceRunMessageBuilder::create('context-run')->withStepId('context-step')->withIdempotencyKey('context-advance')->build();
-        $result = $handler->handle($advance, $state);
-        $this->assertNotNull($result->nextState);
-        $this->assertSame([$prefix, $context], $result->nextState->messages);
-        $this->assertSame(['agent_command_applied', 'turn_advanced', 'history_position_set'], array_column($result->events, 'type'));
-        $this->assertArrayNotHasKey('idempotency_key', $result->events[0]->payload);
-        $this->assertSame([], $result->postCommitActions, 'Generated context has no mailbox receipt to finalize.');
-        $this->assertCount(1, $result->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $result->effects[0]);
-        $this->assertSame([$prefix, $context], $result->effects[0]->messages);
-        $duplicate = $handler->handle($advance, $result->nextState);
-        $this->assertSame([], $duplicate->events);
-        $this->assertSame([], $duplicate->effects);
+        $store = new InMemoryCommandStore();
+        $context = new AgentMessage('user-context', [['type' => 'text', 'text' => 'Available capabilities']]);
+        $store->enqueue(new PendingCommand('passive', CoreCommandKind::AppendMessage, 'snapshot', ['message' => $context->toArray(), 'passive' => true]));
+        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(), new CommandMailboxPolicy($store), new EventFactory(), new RunTracer(new NullLogger()), $this->createStub(PreLlmCompactionGuardInterface::class));
+        $state = RunStateBuilder::create('passive')->withStatus($status)->build();
+        if (RunStatus::WaitingHuman === $status) {
+            $state = $state->with(['pendingHumanInputRequests' => [PendingHumanInputRequestDTO::modelTurnFromInterruptPayload(['question_id' => 'question', 'prompt' => 'Choose', 'schema' => ['type' => 'string']])]]);
+        }
+        $result = $handler->handle(new AdvanceRun('passive', $state->turnNo, 'drain', 1, 'drain'), $state);
+        $this->assertSame($status, $result->nextState?->status);
+        $this->assertSame($state->pendingHumanInputRequests, $result->nextState?->pendingHumanInputRequests);
+        $this->assertEquals([$context], $result->nextState?->messages);
+        $this->assertSame([], $result->effects);
+        $this->assertSame(['agent_command_applied'], array_column($result->events, 'type'));
+        $this->assertTrue($result->events[0]->payload['passive']);
+        $stopStore = new InMemoryCommandStore();
+        $stopStore->enqueue(new PendingCommand('passive', CoreCommandKind::AppendMessage, 'snapshot', ['message' => $context->toArray(), 'passive' => true]));
+        $this->assertFalse((new CommandMailboxPolicy($stopStore))->applyPendingStopBoundaryCommands($state)->shouldContinue);
+    }
+
+    public static function passiveIdleStates(): iterable
+    {
+        yield 'completed' => [RunStatus::Completed];
+        yield 'failed' => [RunStatus::Failed];
+        yield 'cancelled' => [RunStatus::Cancelled];
+        yield 'waiting for human' => [RunStatus::WaitingHuman];
     }
 
     public function testHandleProducesTurnAdvanceEventAndLlmExecutionEffect(): void
@@ -71,7 +72,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-advance-handler-1')
@@ -123,7 +123,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
         $first = AdvanceRunMessageBuilder::create($runId)
             ->withTurnNo(2)
@@ -187,7 +186,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-cancel-advance')
@@ -246,7 +244,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-waiting-human-advance')
@@ -298,7 +295,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         // Initial state: turnNo=0 (as after StartRun)
@@ -342,7 +338,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-cancel-noop')
@@ -379,7 +374,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-pending-tools')
@@ -420,7 +414,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-mixed-tools')
@@ -464,7 +457,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-all-resolved')
@@ -527,7 +519,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-compact-completed')
@@ -616,7 +607,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-steer-completed')
@@ -663,7 +653,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-cancel-append-advance')
@@ -729,7 +718,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-post-cancel-append')
@@ -777,7 +765,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create('run-cancel-tools-pending')
@@ -821,7 +808,6 @@ final class AdvanceRunHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
 
         $state = RunStateBuilder::create($runId)

@@ -36,6 +36,7 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\SubagentExecutionServiceFactory;
@@ -175,6 +176,7 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
             'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
+            'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
             'clock' => new NativeClock(),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),

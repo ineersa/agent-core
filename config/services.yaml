@@ -64,9 +64,6 @@ services:
     Ineersa\AgentCore\Application\Pipeline\RunMessageHandler:
       tags: ['agent_core.run_message_handler']
 
-    Ineersa\AgentCore\Contract\RunContextContributorInterface:
-      tags: ['agent_core.run_context_contributor']
-
     Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface:
       tags: ['agent_core.coordination_action_validator']
 

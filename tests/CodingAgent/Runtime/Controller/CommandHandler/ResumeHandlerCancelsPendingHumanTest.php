@@ -25,6 +25,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationB
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\ResumeHandler;
@@ -181,6 +182,7 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             backgroundWork: self::getContainer()->get(BackgroundWorkSnapshotProvider::class),
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
+            mcpContext: self::getContainer()->get(McpContextBuilder::class),
         );
 
         $emitted = [];

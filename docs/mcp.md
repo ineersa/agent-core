@@ -161,4 +161,16 @@ The summary prefers a nonblank configured `description`, then a nonblank MCP `se
 
 The model receives this server summary, not the tool schemas. The fallback names are examples, not an exhaustive catalog.
 
+Availability is delivered as a durable `<mcp_servers>` context snapshot at startup
+when a catalog is already available, or when asynchronous MCP initialization
+completes. Resume, `/reload`, and `/mcp reconnect` check for changes at that lifecycle
+boundary and append a new snapshot only when needed. The latest snapshot replaces
+earlier availability information, including removed servers; it does not grant
+permissions. Delivery does not start an extra model turn or interrupt a human wait.
+
+Snapshots are appended at the conversation tail, not inserted into an existing
+system prefix. Compaction preserves only the latest host-provided snapshot verbatim
+with the other context channels. This minimizes MCP-related prefix changes; it
+does not guarantee provider cache reuse or prevent other reload context changes.
+
 Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).

@@ -27,7 +27,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         private EventFactory $eventFactory,
         private RunTracer $tracer,
         private PreLlmCompactionGuardInterface $preLlmCompactionGuard,
-        private RunContextAppender $contextAppender,
     ) {
     }
 
@@ -143,6 +142,7 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             $hasContinuation = false;
             foreach ($boundaryEventSpecs as $spec) {
                 if (RunEventTypeEnum::AgentCommandApplied->value === $spec['type']
+                    && true !== ($spec['payload']['passive'] ?? false)
                     && (\is_array($spec['payload']['message'] ?? null) || 'continue' === ($spec['payload']['kind'] ?? null))) {
                     $hasContinuation = true;
                     break;
@@ -226,16 +226,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         // so discarded-history turn numbers cannot collide with this next turn.
         $nextTurnNo = max($state->lastSeq, $preparedState->turnNo) + 1;
         $nextStepId = $message->stepId();
-
-        // Generated context is not external turn-opening provenance.
-        $applied = array_values(array_filter($boundaryEventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type']));
-        $inputMetadata = 1 === \count($applied) ? ($applied[0]['payload']['consumption_metadata'] ?? null) : null;
-
-        // Context producers append at this safe owner boundary. Their messages and
-        // replay events commit with the next step, never mutate a provider request.
-        $context = $this->contextAppender->append($preparedState);
-        $preparedState = $context->state;
-        array_push($boundaryEventSpecs, ...$context->eventSpecs);
 
         // Pre-LLM compaction guard: when the coding-agent-side policy
         // determines auto-compaction should run before the next LLM call,
@@ -327,6 +317,9 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         );
 
         $previousTurnNo = $preparedState->turnNo > 0 ? $preparedState->turnNo : null;
+        // Passive context neither opens a turn nor obscures its actual input provenance.
+        $applied = array_values(array_filter($boundaryEventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type'] && true !== ($spec['payload']['passive'] ?? false)));
+        $inputMetadata = 1 === \count($applied) ? ($applied[0]['payload']['consumption_metadata'] ?? null) : null;
 
         $eventSpecs = [
             ...$boundaryEventSpecs,

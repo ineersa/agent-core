@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
-use Ineersa\AgentCore\Application\Pipeline\RunContextAppender;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
@@ -55,6 +54,15 @@ use Psr\Log\NullLogger;
 
 final class ApplyCommandHandlerTest extends TestCase
 {
+    public function testMalformedPassiveModeIsRefusedInsteadOfStartingWork(): void
+    {
+        $handler = new ApplyCommandHandler(new InMemoryCommandStore(), new EventFactory(), new AgentMessageNormalizer(), new ToolBatchCollector(new TestToolBatchStore()), new NullLogger(), AttributeSerializerValidatorTestFactory::denormalizer());
+        $result = $handler->handle(new ApplyCommand('run', 0, 'invalid', 1, 'invalid', CoreCommandKind::AppendMessage, ['message' => ['role' => 'user', 'content' => []], 'passive' => 'false']), new RunState('run', RunStatus::Completed));
+        $this->assertSame(['agent_command_rejected'], array_column($result->events, 'type'));
+        $this->assertSame([], $result->effects);
+        $this->assertSame(RunStatus::Completed, $result->nextState?->status);
+    }
+
     public function testFollowUpAllowedAfterCancelledRun(): void
     {
         $commandStore = new InMemoryCommandStore();
@@ -708,7 +716,6 @@ final class ApplyCommandHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
         $drainResult = $advanceHandler->handle($commandBus->messages[0], $result->nextState);
         $this->assertSame(RunStatus::Running, $drainResult->nextState->status);

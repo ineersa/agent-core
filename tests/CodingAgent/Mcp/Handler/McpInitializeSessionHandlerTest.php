@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Mcp\Handler;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\DTO\DeliverMcpContextDTO;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
@@ -46,6 +48,7 @@ class McpInitializeSessionHandlerTest extends TestCase
     private TestLogger $logger;
     private TestMcpCatalogStore $catalogStore;
     private McpInitializeSessionHandler $handler;
+    private TestMessageBus $bus;
 
     protected function setUp(): void
     {
@@ -66,18 +69,31 @@ class McpInitializeSessionHandlerTest extends TestCase
         $connectionManager = $this->createStub(McpConnectionManagerInterface::class);
 
         $this->logger = new TestLogger();
+        $this->bus = new TestMessageBus();
         $this->handler = new McpInitializeSessionHandler(
             $configLoader,
             $connectionManager,
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->bus,
         );
     }
 
     protected function tearDown(): void
     {
         TestDirectoryIsolation::removeDirectory($this->projectDir);
+    }
+
+    public function testInitializationAndReconnectRequestLifecycleContextDelivery(): void
+    {
+        ($this->handler)(new McpInitializeSessionCommand('run'));
+        $this->handler->onRefreshCatalog(new McpRefreshCatalogCommand('run'));
+        $this->assertCount(2, $this->bus->messages);
+        foreach ($this->bus->messages as $message) {
+            $this->assertInstanceOf(DeliverMcpContextDTO::class, $message);
+            $this->assertSame('run', $message->runId());
+        }
     }
 
     public function testInitializeEmptyConfigLogsStructuredInfoAndWritesEmptyCatalog(): void
@@ -267,6 +283,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            new TestMessageBus(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -378,6 +395,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            new TestMessageBus(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -472,6 +490,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            new TestMessageBus(),
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -547,6 +566,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            new TestMessageBus(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -581,6 +601,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            new TestMessageBus(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(

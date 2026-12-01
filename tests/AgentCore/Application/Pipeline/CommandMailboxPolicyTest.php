@@ -15,7 +15,6 @@ use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\LlmStepResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
-use Ineersa\AgentCore\Application\Pipeline\RunContextAppender;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
@@ -490,7 +489,6 @@ final class CommandMailboxPolicyTest extends TestCase
                     eventFactory: new EventFactory(),
                     tracer: new RunTracer(new NullLogger()),
                     preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-                    contextAppender: new RunContextAppender(),
                 ),
                 new LlmStepResultHandler(
                     commandMailboxPolicy: $commandMailboxPolicy,

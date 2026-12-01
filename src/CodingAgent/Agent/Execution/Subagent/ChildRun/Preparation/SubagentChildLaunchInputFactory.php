@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
@@ -30,6 +31,7 @@ final class SubagentChildLaunchInputFactory
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
+        private readonly McpContextBuilder $mcpContext,
     ) {
     }
 
@@ -78,6 +80,11 @@ final class SubagentChildLaunchInputFactory
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
         );
+
+        $mcpContext = $this->mcpContext->forChildLaunch($identity->childRunId, $identity->parentRunId, $allowedTools);
+        if (null !== $mcpContext) {
+            $prompt['messages'][] = $mcpContext;
+        }
 
         // Pin the effective child model at launch from explicit override or
         // the exact parent execution model that produced the tool call.

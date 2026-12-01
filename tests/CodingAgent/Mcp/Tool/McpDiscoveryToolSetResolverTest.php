@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -39,7 +38,7 @@ final class McpDiscoveryToolSetResolverTest extends IsolatedKernelTestCase
 
             return 'denied' === $ref ? $denied : $allowed;
         });
-        $resolver = new McpDiscoveryToolSetResolver($inner, $container->get(McpDiscoveryService::class));
+        $resolver = new McpDiscoveryToolSetResolver($inner, $registrar);
         foreach ([null, '', 'no-catalog'] as $run) {
             $this->assertSame($allowed, $resolver->resolve('allowed', 3, $run));
         }

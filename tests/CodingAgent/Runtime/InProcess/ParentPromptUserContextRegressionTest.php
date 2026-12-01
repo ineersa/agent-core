@@ -15,6 +15,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\StartRun;
@@ -27,6 +28,16 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestSerializerFactory;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -57,6 +68,35 @@ use Symfony\Component\Uid\Uuid;
 final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKernelTestCase
 {
     private ParentRegressionCapturingRunner $pipelineRunner;
+
+    public function testCachedMcpSnapshotReachesFirstProviderRequestAtTheTail(): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('cached MCP');
+        $container->get(McpToolCatalogStoreInterface::class)->write($run, new McpToolCatalogDTO(runId: $run, servers: [
+            'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED,
+                tools: [new McpToolDefinitionDTO('fixture_echo', 'fixture', 'echo', 'Echo', [])], description: 'Fixture capability', discovery: 'codemode'),
+        ]));
+        $resolver = $this->createMock(ToolSetResolverInterface::class);
+        $resolver->expects($this->never())->method('resolve');
+        $registry = $this->createStub(ToolRegistryInterface::class);
+        $registry->method('activeToolNames')->willReturn(['code_mode', 'fixture_echo']);
+        $container->set(McpContextBuilder::class, new McpContextBuilder($resolver, $container->get(McpDiscoveryService::class), $container->get(McpToolRegistrar::class), $registry, $container->get(McpConfigLoader::class), $container->get(McpServerToolAvailability::class)));
+        $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Use the fixture', $run));
+        $canonical = $this->pipelineRunner->lastStartInput->messages;
+        $last = $canonical[array_key_last($canonical)];
+        $this->assertTrue(McpContextBuilder::isSnapshot($last));
+        $this->assertSame('user', $canonical[\count($canonical) - 2]->role);
+        $this->assertStringContainsString('Fixture capability', PromptContractTestSupport::messageText($last));
+        $this->assertStringNotContainsString('Fixture capability', PromptContractTestSupport::messageText($canonical[0]));
+        $capture = ProviderBoundaryCaptureSupport::create($container->get(ToolboxInterface::class));
+        $capture->captureForRun($run, $canonical);
+        $provider = $capture->capturedProviderMessages();
+        $this->assertStringContainsString('Fixture capability', $provider[array_key_last($provider)]['text']);
+        $started = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $run);
+        $this->assertNotNull($started);
+        PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
+    }
 
     public function testParentStartRunPreservesMessageOrderAndProviderRepresentation(): void
     {

@@ -455,11 +455,10 @@ final class RuntimeEventMapper
         $p = $runEvent->payload;
         $kind = (string) ($p['kind'] ?? '');
 
-        // Owner-generated context has no mailbox command identity. It belongs
-        // in model history, not the human transcript or activity notifications.
+        // Passive context belongs in model history, not human activity or
+        // notifications that could make an idle/waiting UI appear active.
         if (AgentCommandKindEnum::AppendMessage->value === $kind
-            && !isset($p['idempotency_key'])
-            && 'user-context' === ($p['message']['role'] ?? null)) {
+            && true === ($p['passive'] ?? false)) {
             return null;
         }
 
@@ -567,7 +566,8 @@ final class RuntimeEventMapper
         // Automatic traffic remains in the mailbox, not the human steering
         // display. Read only host provenance, never the message role or text.
         $metadata = $p['message']['metadata'] ?? [];
-        if (\is_array($p['agent_communication'] ?? null)
+        if (true === ($p['passive'] ?? false)
+            || \is_array($p['agent_communication'] ?? null)
             || \is_array($p['background_completion'] ?? null)
             || (\is_array($metadata) && (
                 \is_array($metadata['agent_communication'] ?? null)

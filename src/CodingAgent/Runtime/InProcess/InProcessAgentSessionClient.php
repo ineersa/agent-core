@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -89,6 +90,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly BackgroundWorkSnapshotProvider $backgroundWork,
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
+        private readonly McpContextBuilder $mcpContext,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
@@ -487,6 +489,13 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             toolsScope: null !== $metadata ? $metadata->toolsScope : null,
             contextWindow: null !== $metadata ? $metadata->contextWindow : null,
         );
+
+        // A previously initialized catalog can be supplied on the first request.
+        // Fresh asynchronous discovery publishes its snapshot on completion.
+        $mcpContext = $this->mcpContext->forParentLaunch($sessionId);
+        if (null !== $mcpContext) {
+            $messages[] = $mcpContext;
+        }
 
         $input = new StartRunInput(
             systemPrompt: '',

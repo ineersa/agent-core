@@ -7,7 +7,6 @@ namespace Ineersa\AgentCore\Tests\Application\Pipeline;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
-use Ineersa\AgentCore\Application\Pipeline\RunContextAppender;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
@@ -72,7 +71,6 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
         $result = $handler->handle(
             new AdvanceRun($runId, 0, 'adv-1', 1, 'ik-1'),
@@ -218,7 +216,6 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $guard,
-            contextAppender: new RunContextAppender(),
         );
         $state = new RunState(runId: 'run-auto-compact', status: RunStatus::Running);
         $advance = new AdvanceRun('run-auto-compact', 0, 'advance-1', 1, 'advance-key-1');
@@ -266,7 +263,6 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
-            contextAppender: new RunContextAppender(),
         );
         $result = $handler->handle(new AdvanceRun($runId, 0, 'adv-missing', 1, 'ik-missing'), $state);
 

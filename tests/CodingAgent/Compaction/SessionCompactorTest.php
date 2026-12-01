@@ -101,6 +101,23 @@ final class SessionCompactorTest extends TestCase
 
     // ── prepare(): skip reasons ──────────────────────────────────────
 
+    public function testOnlyLatestHostMcpSnapshotSurvivesCompactionVerbatim(): void
+    {
+        $old = new AgentMessage('user-context', [['type' => 'text', 'text' => '<mcp_servers>obsolete</mcp_servers>']], metadata: ['source' => 'mcp_servers', 'system_reminder' => true]);
+        $latest = new AgentMessage('user-context', [['type' => 'text', 'text' => '<mcp_servers>current</mcp_servers>']], metadata: ['source' => 'mcp_servers', 'system_reminder' => true]);
+        $typed = $this->makeMessage('user', '<mcp_servers>typed, not host context</mcp_servers>');
+        $messages = [$this->makeMessage('system', 'Stable prefix'), ...$this->makeLongConversation(30)];
+        array_splice($messages, 4, 0, [$old, $typed]);
+        array_splice($messages, 20, 0, [$latest]);
+        $result = $this->compactor->prepare($messages, $this->settings);
+        $this->assertTrue($result->isReady());
+        $this->assertSame($latest, $result->retainedTailMessages[1]);
+        $this->assertNotContains($old, $result->retainedTailMessages);
+        $this->assertNotContains($old, $result->messagesToSummarize);
+        $this->assertNotContains($latest, $result->messagesToSummarize);
+        $this->assertContains($typed, $result->messagesToSummarize);
+    }
+
     /**
      * Thesis: prepare() returns TooFewMessages skip reason for 0 or 1 message.
      */

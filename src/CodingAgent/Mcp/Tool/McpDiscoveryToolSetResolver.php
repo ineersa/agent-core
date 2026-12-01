@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 
 final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInterface
 {
-    public function __construct(private ToolSetResolverInterface $inner, private McpDiscoveryService $discovery)
+    public function __construct(private ToolSetResolverInterface $inner, private McpToolRegistrar $registrar)
     {
     }
 
@@ -27,10 +27,13 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
         }
 
         $hidden = [];
-        foreach ($this->discovery->availableServers($active, $runId) as $server) {
+        [$catalog, $owned] = $this->registrar->registeredCatalog($runId);
+        foreach ($catalog->servers ?? [] as $server) {
             if ('codemode' === $server->discovery) {
                 foreach ($server->tools as $tool) {
-                    $hidden[] = $tool->hatfieldName;
+                    if (isset($owned[$tool->hatfieldName])) {
+                        $hidden[] = $tool->hatfieldName;
+                    }
                 }
             }
         }
