@@ -43,6 +43,7 @@ final readonly class AgentPromptBuilder
         string $agentsMd,
         string $skillsContext = '',
         ?array $allowedExtensions = null,
+        string $mcpContext = '',
     ): array {
         $systemPrompt = $this->buildSystemPrompt(
             definition: $definition,
@@ -56,6 +57,7 @@ final readonly class AgentPromptBuilder
             systemPrompt: $systemPrompt,
             agentsMd: $agentsMd,
             skillsContext: $skillsContext,
+            mcpContext: $mcpContext,
         );
 
         return [
@@ -101,6 +103,7 @@ final readonly class AgentPromptBuilder
         string $systemPrompt,
         string $agentsMd,
         string $skillsContext,
+        string $mcpContext,
     ): array {
         $messages = [];
 
@@ -134,6 +137,10 @@ final readonly class AgentPromptBuilder
                 ]],
                 metadata: ['source' => 'skills_context'],
             );
+        }
+
+        if ('' !== $mcpContext) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }
 
         $messages[] = new AgentMessage(

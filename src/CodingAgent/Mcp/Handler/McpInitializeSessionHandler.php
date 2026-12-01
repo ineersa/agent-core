@@ -10,13 +10,11 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
-use Ineersa\CodingAgent\Mcp\DTO\DeliverMcpContextDTO;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * Handles MCP lifecycle commands on agent.command.bus.
@@ -53,7 +51,6 @@ final class McpInitializeSessionHandler
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly LoggerInterface $logger,
         private readonly McpToolCatalogBuilder $catalogBuilder,
-        private readonly MessageBusInterface $commandBus,
     ) {
     }
 
@@ -161,7 +158,6 @@ final class McpInitializeSessionHandler
                 'error_message' => $this->sanitizeErrorMsg($e),
             ]);
         }
-        $this->commandBus->dispatch(new DeliverMcpContextDTO($message->runId));
     }
 
     /**
@@ -254,7 +250,6 @@ final class McpInitializeSessionHandler
                 'error_message' => $this->sanitizeErrorMsg($e),
             ]);
         }
-        $this->commandBus->dispatch(new DeliverMcpContextDTO($message->runId));
     }
 
     /**

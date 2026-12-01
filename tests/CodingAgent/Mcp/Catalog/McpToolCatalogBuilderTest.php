@@ -31,7 +31,7 @@ final class McpToolCatalogBuilderTest extends TestCase
     {
         $config = new McpConfigDTO([
             'first' => new McpServerDefinitionDTO(name: 'first'),
-            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: 'codemode'),
+            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: 'codemode', description: 'Reads fixture data'),
             'broken' => new McpServerDefinitionDTO(name: 'broken'),
         ]);
 
@@ -120,11 +120,11 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame('a_b_tool', $this->logger->records[1]['context']['hatfield_name']);
     }
 
-    public function testDescriptionPrecedenceAndHash(): void
+    public function testConfiguredDescriptionAndHashIgnoreProtocolDescription(): void
     {
         $results = ['fixture' => self::connected('stdio', [['name' => 'read']]) + ['description' => ' Protocol summary ']];
         $hashes = [];
-        foreach ([[null, 'Protocol summary'], [" \t", 'Protocol summary'], [' Configured summary ', 'Configured summary']] as [$description, $expected]) {
+        foreach ([[null, null], [" \t", null], [' Configured summary ', 'Configured summary']] as [$description, $expected]) {
             $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', description: $description)]);
             $hash = $this->builder->computeConfigHash($config);
             $hashes[] = $hash;
@@ -144,6 +144,10 @@ final class McpToolCatalogBuilderTest extends TestCase
 
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['a' => $a, 'b' => $b])));
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['b' => $b, 'a' => $a])));
+        $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
+            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', discovery: 'codemode'),
+            'b' => $b,
+        ])));
         $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
             'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', excludeTools: ['x']),
             'b' => $b,

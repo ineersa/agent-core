@@ -16,20 +16,6 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 
 final class RuntimeEventMapperTest extends TestCase
 {
-    public function testPassiveContextDoesNotAnnounceHumanActivity(): void
-    {
-        $serializer = AttributeSerializerValidatorTestFactory::serializer();
-        $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
-        $payload = ['kind' => 'append_message', 'passive' => true, 'message' => [
-            'role' => 'user-context', 'content' => [['type' => 'text', 'text' => 'Scoped capabilities']],
-        ]];
-        $this->assertNull($mapper->toRuntimeEvent(new RunEvent('run', 4, 1, RunEventTypeEnum::AgentCommandApplied->value, $payload)));
-        $this->assertNull($mapper->toRuntimeEvent(new RunEvent('run', 3, 1, RunEventTypeEnum::AgentCommandQueued->value, $payload)));
-        $payload['idempotency_key'] = 'external-command';
-        $payload['passive'] = false;
-        $this->assertSame(RuntimeEventTypeEnum::UserMessageSubmitted->value, $mapper->toRuntimeEvent(new RunEvent('run', 5, 1, RunEventTypeEnum::AgentCommandApplied->value, $payload))?->type);
-    }
-
     public function testToolExecutionEndCarriesModelFacingTextPartsJoinedWithNewlines(): void
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();

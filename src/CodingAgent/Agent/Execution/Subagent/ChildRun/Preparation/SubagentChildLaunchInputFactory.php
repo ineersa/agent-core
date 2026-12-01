@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
 final class SubagentChildLaunchInputFactory
@@ -71,6 +72,8 @@ final class SubagentChildLaunchInputFactory
         $allowedTools = $this->filterToolsByExtensions($allowedTools, $effectiveExtensions);
 
         $resolvedLaunchContext = $this->resolveChildLaunchContext($identity, $definition, $launchContext);
+        /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
+        $mcpTools = $mcp['tools'] ?? [];
         $prompt = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,
@@ -79,12 +82,8 @@ final class SubagentChildLaunchInputFactory
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
-
-        $mcpContext = $this->mcpContext->forChildLaunch($identity->childRunId, $identity->parentRunId, $allowedTools);
-        if (null !== $mcpContext) {
-            $prompt['messages'][] = $mcpContext;
-        }
 
         // Pin the effective child model at launch from explicit override or
         // the exact parent execution model that produced the tool call.

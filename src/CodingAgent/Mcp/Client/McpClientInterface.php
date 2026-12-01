@@ -35,11 +35,8 @@ interface McpClientInterface
     public function disconnect(): void;
 
     /**
-     * Server description advertised by the MCP protocol, if available.
+     * Whether the client still has a usable initialized connection.
      */
-    public function serverDescription(): ?string;
-
-    /** Whether the client still has a usable initialized connection. */
     public function isConnected(): bool;
 
     /**

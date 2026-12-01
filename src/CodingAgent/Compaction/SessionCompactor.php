@@ -8,7 +8,6 @@ use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\CodingAgent\Config\CompactionConfig;
-use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 
 /**
  * Compaction orchestration, summarization prompt construction, and
@@ -85,34 +84,19 @@ final class SessionCompactor
         // message list for prompt-cache locality.
         $prologueCount = 0;
         $prologue = [];
-        $mcpSnapshot = null;
-        foreach ($messages as $message) {
-            if (McpContextBuilder::isSnapshot($message)) {
-                $mcpSnapshot = $message;
-            }
-        }
         $totalMessages = \count($messages);
         for ($i = 0; $i < $totalMessages; ++$i) {
             $role = $messages[$i]->role;
             if ('system' === $role || 'user-context' === $role) {
-                if (!McpContextBuilder::isSnapshot($messages[$i])) {
-                    $prologue[] = $messages[$i];
-                }
+                $prologue[] = $messages[$i];
                 ++$prologueCount;
             } else {
                 break;
             }
         }
 
-        // MCP snapshots arrive at the tail without rewriting a cached prefix.
-        // Compaction protects the latest host snapshot wherever it arrived;
-        // superseded snapshots must not reach the summarizer or retained tail.
-        if (null !== $mcpSnapshot) {
-            $prologue[] = $mcpSnapshot;
-        }
-        $body = array_filter(\array_slice($messages, $prologueCount, preserve_keys: true), static fn (AgentMessage $message): bool => !McpContextBuilder::isSnapshot($message));
-        $bodyIndices = array_keys($body);
-        $body = array_values($body);
+        // Compactable body starts after the prologue.
+        $body = \array_slice($messages, $prologueCount);
         $bodyCount = \count($body);
 
         // Nothing to compact with 0 or 1 body messages.
@@ -154,8 +138,9 @@ final class SessionCompactor
         $retainedBodyTail = \array_slice($body, $safeBoundary);
         $retainedTail = [...$prologue, ...$retainedBodyTail];
 
-        // Retain the original history index even when snapshots were extracted.
-        $globalFirstRetainedIndex = $bodyIndices[$safeBoundary] ?? $totalMessages;
+        // firstRetainedIndex is the global index (prologue offset + body cut)
+        // pointing to the first non-prologue message in the retained tail.
+        $globalFirstRetainedIndex = $prologueCount + $safeBoundary;
 
         $priorSummaryPresent = $this->detectPriorCompactSummary($messagesToSummarize);
 

@@ -142,7 +142,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             $hasContinuation = false;
             foreach ($boundaryEventSpecs as $spec) {
                 if (RunEventTypeEnum::AgentCommandApplied->value === $spec['type']
-                    && true !== ($spec['payload']['passive'] ?? false)
                     && (\is_array($spec['payload']['message'] ?? null) || 'continue' === ($spec['payload']['kind'] ?? null))) {
                     $hasContinuation = true;
                     break;
@@ -317,8 +316,8 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         );
 
         $previousTurnNo = $preparedState->turnNo > 0 ? $preparedState->turnNo : null;
-        // Passive context neither opens a turn nor obscures its actual input provenance.
-        $applied = array_values(array_filter($boundaryEventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type'] && true !== ($spec['payload']['passive'] ?? false)));
+        // Only a single applied command can supply unambiguous turn-opening provenance.
+        $applied = array_values(array_filter($boundaryEventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type']));
         $inputMetadata = 1 === \count($applied) ? ($applied[0]['payload']['consumption_metadata'] ?? null) : null;
 
         $eventSpecs = [

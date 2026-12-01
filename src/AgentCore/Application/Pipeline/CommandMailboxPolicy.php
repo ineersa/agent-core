@@ -112,7 +112,6 @@ final readonly class CommandMailboxPolicy
                 // can reconstruct user message transcript blocks.
                 $messageArray = $hydratedMessage->toArray();
                 $text = self::extractMessageText($messageArray);
-                $passive = CoreCommandKind::AppendMessage === $pendingCommand->kind && true === ($pendingCommand->payload['passive'] ?? false);
 
                 $eventSpecs[] = [
                     'type' => RunEventTypeEnum::AgentCommandApplied->value,
@@ -121,12 +120,11 @@ final readonly class CommandMailboxPolicy
                         'idempotency_key' => $pendingCommand->idempotencyKey,
                         'message' => $messageArray,
                         'text' => $text,
-                        ...($passive ? ['passive' => true] : []),
                         ...([] === $metadata ? [] : ['consumption_metadata' => $metadata]),
                     ],
                 ];
 
-                if (CommandApplicationBoundary::StopBoundary === $boundary && !$passive) {
+                if (CommandApplicationBoundary::StopBoundary === $boundary) {
                     $shouldContinue = true;
                 }
 

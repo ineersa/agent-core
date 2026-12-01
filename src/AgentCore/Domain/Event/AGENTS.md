@@ -20,11 +20,6 @@ Ordering constraints are enforced at each event write/commit call site. Example:
 
 `ToolCallAcknowledged` resolves a caller wait without claiming physical execution ended. Its payload uses the existing tool-result codec.
 
-`AgentCommandApplied` for `append_message` may carry `passive: true`. Such messages
-append context without changing lifecycle status, clearing human requests, or
-authorizing continuation. They retain ordinary mailbox command identities and
-receipts; queued events also preserve the passive flag.
-
 ## Maintenance
 
 `ContextRefreshed` records generated instruction messages on session attach. Replay

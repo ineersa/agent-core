@@ -157,30 +157,27 @@ code-mode broker validates wire arguments, dispatches those methods and normaliz
 their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
 store and restored by the PHP bootstrap, preserving nested object/list distinctions.
 
-`McpContextBuilder` builds host-marked `<mcp_servers>` snapshots at startup/child
-launch and after MCP initialization or explicit reconnect completes. Resume and
-`/reload` already reinitialize MCP. A cached catalog can supply the first request;
-fresh discovery remains asynchronous and delivers its context when ready.
-`McpContextDeliveryHandler` visits the owner and started children through existing
-ownership/recovery facilities, comparing retained and pending snapshots only at
-these lifecycle boundaries. Changes and withdrawals use the normal append-message
-mailbox with `passive: true`. Unchanged snapshots add nothing. There is no per-turn
-context contributor, summary reconstruction, history scan or parallel delivery queue.
+`McpContextBuilder` reads configuration, not a live catalog. It renders eligible
+codemode server aliases with their configured descriptions, or `use describeServer()`
+when no description is configured. The parent uses global server availability;
+children/forks use their final MCP scope and code-mode permission. Shared runtime
+name mapping avoids inventing a second namespace format. Ambiguous scoped names
+cannot establish a server grant and are omitted rather than guessed.
 
-Passive append messages retain normal admission, receipts and safe-boundary
-consumption, but do not authorize another model turn, clear human waits, or announce
-human activity. The latest snapshot supersedes earlier ones. Compaction extracts
-that exact host-marked snapshot from anywhere in history and retains it with the
-other context channels; superseded snapshots reach neither summarization nor the
-retained tail. A user-typed XML tag is not host provenance. Forks rebuild discovery
-context from their final permissions rather than inheriting the parent's snapshot.
+The channel is ordinary generated user-context in the prologue alongside skills
+and agents. Session attach/resume and `/reload` rebuild it through the existing
+`ContextRefreshed` / `GeneratedContext::replace()` path. Compaction retains it as
+part of the existing prologue. No asynchronous context message, mailbox mode,
+per-turn contribution, withdrawal, special compaction extraction or child replay
+is involved. MCP connection readiness is independent of the configured listing;
+reconnect updates the live catalog, while `/reload` refreshes generated guidance.
+Invalid MCP configuration is logged as optional-context degradation, not a launch
+failure. Protocol server descriptions are not propagated into context or catalogs.
 
-The stable system message and earlier conversation messages are never rewritten by
-discovery. Appending changed context preserves their prefix; this is not a guarantee
-of provider cache hits (tool declarations and provider shaping also affect caching).
-Broker discovery requests use the invocation's final allowlist and catalog snapshot,
-intersected with successfully registered MCP names. Catalog refresh never activates
-model declarations or changes the nested tool execution path.
+Changing generated context on resume/reload has the ordinary prefix-cache cost;
+there is no separate cache guarantee. Broker discovery requests still use the
+invocation's final allowlist and registered catalog snapshot. Context never grants
+permissions, activates declarations or changes the nested execution path.
 
 The registrar owns the catalog snapshot for each toolset resolution. It reads
 the invoking run's catalog once and, only when absent, reads its parent's catalog.

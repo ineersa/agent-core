@@ -4,92 +4,71 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Context;
 
-use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolNameMapper;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
-use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Psr\Log\LoggerInterface;
 
-/** Builds snapshots only at MCP lifecycle and child-launch boundaries. */
+/** Configuration-derived generated context; never connects, registers tools or reads a catalog. */
 final readonly class McpContextBuilder
 {
-    public const string SOURCE = 'mcp_servers';
-
     public function __construct(
-        private ToolSetResolverInterface $toolSets,
-        private McpDiscoveryService $discovery,
-        private McpToolRegistrar $registrar,
-        private ToolRegistryInterface $registry,
         private McpConfigLoader $config,
-        private McpServerToolAvailability $availability,
+        private CodeModeConfig $codeMode,
+        private LoggerInterface $logger,
     ) {
     }
 
-    public function forRun(string $runId): ?AgentMessage
+    /** @param list<string>|null $allowedMcpTools Final scoped MCP names; null is the parent's global scope. */
+    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true): string
     {
-        return $this->build($this->toolSets->resolve('registered', runId: $runId), $runId);
-    }
-
-    public function forParentLaunch(string $runId): ?AgentMessage
-    {
-        // No operational relationship or run_started policy exists yet. Reuse
-        // the main-run availability policy with the known parent launch scope.
-        $this->registrar->registerUsingCatalogFrom($runId, $runId);
-        [$catalog] = $this->registrar->registeredCatalog($runId);
-        if (null === $catalog) {
-            return null;
+        if (!$this->codeMode->enabled || !$codeModeAllowed) {
+            return '';
         }
-        $tools = array_values(array_diff($this->registry->activeToolNames(), $this->availability->specificRuntimeToolNames($catalog, $this->config->load())));
+        try {
+            $servers = $this->config->load()->servers;
+        } catch (\RuntimeException $exception) {
+            // MCP is optional. Its normal initialization still reports the config
+            // error; generating instructions must not turn it into a launch failure.
+            $this->logger->warning('MCP generated context unavailable: {error}', [
+                'component' => 'mcp', 'event_type' => 'context.unavailable',
+                'run_id' => null, 'session_id' => null,
+                'error' => $exception->getMessage(), 'exception' => $exception,
+            ]);
 
-        return $this->build(new ActiveToolSet($tools, $tools), $runId);
-    }
-
-    /** @param list<string> $allowedTools Final launch permissions, before run_started exists. */
-    public function forChildLaunch(string $runId, string $parentRunId, array $allowedTools): ?AgentMessage
-    {
-        $this->registrar->registerUsingCatalogFrom($runId, $runId, $parentRunId);
-        $tools = array_values(array_intersect($allowedTools, $this->registry->activeToolNames()));
-
-        return $this->build(new ActiveToolSet($tools, $tools), $runId);
-    }
-
-    public static function isSnapshot(AgentMessage $message): bool
-    {
-        return 'user-context' === $message->role
-            && self::SOURCE === ($message->metadata['source'] ?? null)
-            && true === ($message->metadata['system_reminder'] ?? false);
-    }
-
-    public static function withdrawal(): AgentMessage
-    {
-        return self::message('No MCP servers currently require code-mode discovery in this run.');
-    }
-
-    private function build(ActiveToolSet $active, string $runId): ?AgentMessage
-    {
-        if (!\in_array(CodeModeTool::NAME, $active->toolNames, true)
-            || !\in_array(CodeModeTool::NAME, $active->allowListNames, true)) {
-            return null;
+            return '';
         }
-        $descriptions = [];
-        foreach ($this->discovery->availableServers($active, $runId) as $server) {
-            if ('codemode' === $server->discovery) {
-                $descriptions[] = $server->serverName.': '.$server->description;
+
+        $permitted = [];
+        if (null !== $allowedMcpTools) {
+            foreach ($allowedMcpTools as $tool) {
+                $matches = [];
+                foreach ($servers as $alias => $server) {
+                    if (str_starts_with($tool, McpToolNameMapper::serverPrefix($alias))) {
+                        $matches[] = $alias;
+                    }
+                }
+                // Runtime names alone cannot disambiguate overlapping/sanitized
+                // aliases. Do not advertise another server on a guessed grant.
+                if (1 === \count($matches)) {
+                    $permitted[$matches[0]] = true;
+                }
             }
         }
 
-        return [] === $descriptions ? null : self::message(implode("\n", $descriptions));
-    }
+        $lines = [];
+        foreach ($servers as $alias => $server) {
+            if ('codemode' !== $server->discovery || !$server->enabled) {
+                continue;
+            }
+            if (null === $allowedMcpTools ? McpServerAvailabilityEnum::All !== $server->availability : !isset($permitted[$alias])) {
+                continue;
+            }
+            $description = trim($server->description ?? '');
+            $lines[] = $alias.': '.('' !== $description ? $description : 'use describeServer()');
+        }
 
-    private static function message(string $description): AgentMessage
-    {
-        $text = "<mcp_servers>\nThis snapshot supersedes all earlier MCP server snapshots for this run. It describes discovery availability, not additional execution permissions.\n"
-            .$description."\nCall searchTools(), describeTool(), and describeServer() directly as PHP functions; invoke selected tools with tool(name, arguments).\n</mcp_servers>";
-
-        return new AgentMessage('user-context', [['type' => 'text', 'text' => $text]], metadata: ['source' => self::SOURCE, 'system_reminder' => true]);
+        return [] === $lines ? '' : "<mcp_servers>\n".implode("\n", $lines)."\n</mcp_servers>";
     }
 }

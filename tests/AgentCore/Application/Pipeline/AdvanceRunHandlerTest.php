@@ -24,43 +24,11 @@ use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
 final class AdvanceRunHandlerTest extends TestCase
 {
-    #[DataProvider('passiveIdleStates')]
-    public function testPassiveAppendDoesNotReviveIdleRun(RunStatus $status): void
-    {
-        $store = new InMemoryCommandStore();
-        $context = new AgentMessage('user-context', [['type' => 'text', 'text' => 'Available capabilities']]);
-        $store->enqueue(new PendingCommand('passive', CoreCommandKind::AppendMessage, 'snapshot', ['message' => $context->toArray(), 'passive' => true]));
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(), new CommandMailboxPolicy($store), new EventFactory(), new RunTracer(new NullLogger()), $this->createStub(PreLlmCompactionGuardInterface::class));
-        $state = RunStateBuilder::create('passive')->withStatus($status)->build();
-        if (RunStatus::WaitingHuman === $status) {
-            $state = $state->with(['pendingHumanInputRequests' => [PendingHumanInputRequestDTO::modelTurnFromInterruptPayload(['question_id' => 'question', 'prompt' => 'Choose', 'schema' => ['type' => 'string']])]]);
-        }
-        $result = $handler->handle(new AdvanceRun('passive', $state->turnNo, 'drain', 1, 'drain'), $state);
-        $this->assertSame($status, $result->nextState?->status);
-        $this->assertSame($state->pendingHumanInputRequests, $result->nextState?->pendingHumanInputRequests);
-        $this->assertEquals([$context], $result->nextState?->messages);
-        $this->assertSame([], $result->effects);
-        $this->assertSame(['agent_command_applied'], array_column($result->events, 'type'));
-        $this->assertTrue($result->events[0]->payload['passive']);
-        $stopStore = new InMemoryCommandStore();
-        $stopStore->enqueue(new PendingCommand('passive', CoreCommandKind::AppendMessage, 'snapshot', ['message' => $context->toArray(), 'passive' => true]));
-        $this->assertFalse((new CommandMailboxPolicy($stopStore))->applyPendingStopBoundaryCommands($state)->shouldContinue);
-    }
-
-    public static function passiveIdleStates(): iterable
-    {
-        yield 'completed' => [RunStatus::Completed];
-        yield 'failed' => [RunStatus::Failed];
-        yield 'cancelled' => [RunStatus::Cancelled];
-        yield 'waiting for human' => [RunStatus::WaitingHuman];
-    }
-
     public function testHandleProducesTurnAdvanceEventAndLlmExecutionEffect(): void
     {
         $commandStore = new InMemoryCommandStore();

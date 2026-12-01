@@ -30,6 +30,7 @@ final readonly class ForkChildMessageComposer
         string $agentsMd,
         string $skillsContext,
         ?array $allowedExtensions = null,
+        string $mcpContext = '',
     ): array {
         $systemMessageText = $this->buildSystemMessageText($allowedToolNames, $allowedExtensions);
         $messages = [];
@@ -40,6 +41,7 @@ final readonly class ForkChildMessageComposer
         foreach ([
             ['text' => $agentsMd, 'source' => 'agents_context'],
             ['text' => $skillsContext, 'source' => 'skills_context'],
+            ['text' => $mcpContext, 'source' => 'mcp_servers'],
         ] as $channel) {
             $body = trim($channel['text']);
             if ('' === $body) {

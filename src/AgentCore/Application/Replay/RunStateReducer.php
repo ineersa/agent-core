@@ -307,10 +307,6 @@ final readonly class RunStateReducer
                 }
             }
 
-            if (AgentCommandKindEnum::AppendMessage->value === $kind && true === ($payload['passive'] ?? false)) {
-                return $state;
-            }
-
             return $state->with([
                 'status' => RunStatus::Running,
                 'errorMessage' => null,

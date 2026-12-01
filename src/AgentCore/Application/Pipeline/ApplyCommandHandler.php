@@ -88,11 +88,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->rejectCommand($state, $message, \sprintf('Unknown command kind "%s".', $message->kind));
         }
 
-        if (\array_key_exists('passive', $message->payload)
-            && (CoreCommandKind::AppendMessage !== $message->kind || !\is_bool($message->payload['passive']))) {
-            return $this->rejectCommand($state, $message, 'passive must be a boolean on an append_message command.');
-        }
-
         $capacityRejection = $this->mailboxCapacityRejection($runId, $message->kind);
         if (null !== $capacityRejection) {
             return $this->rejectCommand(
@@ -170,7 +165,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
                 // user.message_queued for immediate TUI pending feedback (mirrors
                 // CommandMailboxPolicy including message on agent_command_applied).
                 'message' => $message->payload['message'] ?? null,
-                ...(true === ($message->payload['passive'] ?? false) ? ['passive' => true] : []),
             ],
         );
 
@@ -380,7 +374,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
                 'kind' => $message->kind,
                 'idempotency_key' => $message->idempotencyKey(),
                 'message' => $message->payload['message'] ?? null,
-                ...(true === ($message->payload['passive'] ?? false) ? ['passive' => true] : []),
             ],
         );
 

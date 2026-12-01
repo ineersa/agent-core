@@ -430,6 +430,11 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             );
         }
 
+        $mcpContext = $this->mcpContext->build();
+        if ('' !== $mcpContext) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
+        }
+
         return $messages;
     }
 
@@ -489,13 +494,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             toolsScope: null !== $metadata ? $metadata->toolsScope : null,
             contextWindow: null !== $metadata ? $metadata->contextWindow : null,
         );
-
-        // A previously initialized catalog can be supplied on the first request.
-        // Fresh asynchronous discovery publishes its snapshot on completion.
-        $mcpContext = $this->mcpContext->forParentLaunch($sessionId);
-        if (null !== $mcpContext) {
-            $messages[] = $mcpContext;
-        }
 
         $input = new StartRunInput(
             systemPrompt: '',

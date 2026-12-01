@@ -118,7 +118,6 @@ class McpConnectionManagerTest extends TestCase
 
         $this->assertArrayHasKey('fixture', $results, 'Fixture server should appear in discovery results');
         $this->assertSame('connected', $results['fixture']['status'], 'Fixture server should connect successfully');
-        $this->assertSame('Echoes or reverses fixture text.', $results['fixture']['description']);
         $this->assertSame('stdio', $results['fixture']['transport']);
 
         $tools = $results['fixture']['tools'];

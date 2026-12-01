@@ -450,17 +450,10 @@ final class RuntimeEventMapper
      * cancel → cancellation.requested,
      * everything else → status.updated.
      */
-    private function onAgentCommandApplied(RunEvent $runEvent): ?RuntimeEvent
+    private function onAgentCommandApplied(RunEvent $runEvent): RuntimeEvent
     {
         $p = $runEvent->payload;
         $kind = (string) ($p['kind'] ?? '');
-
-        // Passive context belongs in model history, not human activity or
-        // notifications that could make an idle/waiting UI appear active.
-        if (AgentCommandKindEnum::AppendMessage->value === $kind
-            && true === ($p['passive'] ?? false)) {
-            return null;
-        }
 
         if ('human_response' === $kind) {
             return new RuntimeEvent(
@@ -566,8 +559,7 @@ final class RuntimeEventMapper
         // Automatic traffic remains in the mailbox, not the human steering
         // display. Read only host provenance, never the message role or text.
         $metadata = $p['message']['metadata'] ?? [];
-        if (true === ($p['passive'] ?? false)
-            || \is_array($p['agent_communication'] ?? null)
+        if (\is_array($p['agent_communication'] ?? null)
             || \is_array($p['background_completion'] ?? null)
             || (\is_array($metadata) && (
                 \is_array($metadata['agent_communication'] ?? null)

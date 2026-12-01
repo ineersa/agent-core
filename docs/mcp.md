@@ -67,7 +67,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
 | `discovery` | `direct` or `codemode` when code mode is permitted | `direct` |
-| `description` | Optional server summary (string or null) | Server-advertised summary or permitted tool names |
+| `description` | Optional configured server introduction (string or null) | Alias plus `use describeServer()` in generated context |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the
@@ -157,20 +157,21 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 
 In a server entry in `.hatfield/mcp.json`, set `"discovery": "codemode"` to omit that server's individual tool declarations when the invoking agent can use `code_mode`. The default is `"direct"`. If code mode is disabled or outside the agent's tool scope, the server's permitted tools are declared directly. This setting does not grant or revoke tool permissions.
 
-The summary prefers a nonblank configured `description`, then a nonblank MCP `serverInfo.description`, then up to ten permitted tool names. Omitted, null, or blank values fall through. If catalog filtering drops tools or the agent has only partial access, neither broad description is shown; the fallback lists only permitted names.
+The `<mcp_servers>` generated context comes from configuration, without waiting for
+servers to connect. Each permitted codemode server appears as its alias and
+configured `description`; omitted, null or blank descriptions produce the alias
+plus `use describeServer()`. There is no protocol-description or tool-name fallback
+in this initial listing, and no new description length cap.
 
-The model receives this server summary, not the tool schemas. The fallback names are examples, not an exhaustive catalog.
+The channel sits alongside skills and agents before the conversation. Resume and
+`/reload` replace it through the normal generated-context refresh, including removed
+servers. Compaction preserves it with the other prologue messages. `/mcp reconnect`
+refreshes live tools; use `/reload` to refresh configuration-derived guidance.
+Ordinary context-refresh cache behavior applies; no cache-hit guarantee is made.
 
-Availability is delivered as a durable `<mcp_servers>` context snapshot at startup
-when a catalog is already available, or when asynchronous MCP initialization
-completes. Resume, `/reload`, and `/mcp reconnect` check for changes at that lifecycle
-boundary and append a new snapshot only when needed. The latest snapshot replaces
-earlier availability information, including removed servers; it does not grant
-permissions. Delivery does not start an extra model turn or interrupt a human wait.
-
-Snapshots are appended at the conversation tail, not inserted into an existing
-system prefix. Compaction preserves only the latest host-provided snapshot verbatim
-with the other context channels. This minimizes MCP-related prefix changes; it
-does not guarantee provider cache reuse or prevent other reload context changes.
+The listing is not a connection-readiness guarantee or a permission grant. Discovery
+helpers inspect the current permitted catalog. `describeServer()` still returns
+scoped metadata and bounded tool summaries; broad configured descriptions are
+suppressed there when catalog filtering or tool-level scope excludes capabilities.
 
 Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).
