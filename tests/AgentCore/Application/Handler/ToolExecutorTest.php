@@ -130,7 +130,7 @@ final class ToolExecutorTest extends TestCase
 
         $hint = 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.';
         $this->assertTrue($result->isError);
-        $this->assertSame(ConnectionException::class.": The HTTP session has expired.\nHint: ".$hint, $result->content[0]['text']);
+        $this->assertSame(ConnectionException::class.": The HTTP session has expired.\nHint: ".$hint."\nRetryable: yes", $result->content[0]['text']);
         $this->assertTrue($result->details['retryable']);
         $this->assertSame($hint, $result->details['hint']);
     }
