@@ -7,13 +7,13 @@ namespace Ineersa\CodingAgent\Tool\CodeMode;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 
 /**
- * Formats code_mode stdout/stderr for model-facing diagnostics.
+ * Prepares code_mode streams and formats early-exit diagnostics.
  *
  * Warning duplication and Xdebug stacks are prevented at process start
  * (display_errors=0, xdebug.mode=off, log_errors=1). This helper only
- * normalizes script/bootstrap paths and renders labeled stream sections.
- * Byte-safe capture persists oversized raw streams before formatting. Ordinary
- * OutputCap still applies character limits to the combined result text.
+ * normalizes script/bootstrap paths and labels streams for early-exit messages.
+ * Successful calls retain the prepared streams as structured report data.
+ * Byte-safe capture persists oversized raw streams before result capping.
  *
  * @internal
  */
@@ -34,28 +34,6 @@ final class CodeModeDiagnostics
             'stdout' => $stdout,
             'stderr' => $stderr,
         ], static fn (string $chunk): bool => '' !== $chunk);
-    }
-
-    /**
-     * @param array{stdout?: string, stderr?: string} $diagnostics
-     */
-    public static function renderBlock(array $diagnostics): string
-    {
-        $sections = [];
-        $stdout = trim((string) ($diagnostics['stdout'] ?? ''));
-        $stderr = trim((string) ($diagnostics['stderr'] ?? ''));
-        if ('' !== $stdout) {
-            $sections[] = "stdout:\n".$stdout;
-        }
-        if ('' !== $stderr) {
-            $sections[] = "stderr:\n".$stderr;
-        }
-
-        if ([] === $sections) {
-            return '';
-        }
-
-        return "code_mode diagnostics\n".implode("\n\n", $sections);
     }
 
     /**

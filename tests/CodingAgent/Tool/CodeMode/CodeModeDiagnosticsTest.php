@@ -29,20 +29,6 @@ final class CodeModeDiagnosticsTest extends TestCase
         $this->assertStringNotContainsString('/tmp/', $normalized);
     }
 
-    public function testRenderBlockKeepsLabeledStreamsWithoutSeparateTruncation(): void
-    {
-        $stdout = str_repeat('A', 4000);
-        $stderr = str_repeat('B', 4000);
-        $block = CodeModeDiagnostics::renderBlock([
-            'stdout' => $stdout,
-            'stderr' => $stderr,
-        ]);
-
-        $expected = "code_mode diagnostics\nstdout:\n".$stdout."\n\nstderr:\n".$stderr;
-        $this->assertSame($expected, $block);
-        $this->assertStringNotContainsString('diagnostics truncated', $block);
-    }
-
     public function testAppendToMessageKeepsExitPathDiagnosticsWithoutSeparateTruncation(): void
     {
         $message = 'Code-mode PHP subprocess exited without returning a value (exit code 0).';
