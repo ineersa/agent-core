@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 
 final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInterface
@@ -29,7 +30,7 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
         $hidden = [];
         [$catalog, $owned] = $this->registrar->registeredCatalog($runId);
         foreach ($catalog->servers ?? [] as $server) {
-            if ('codemode' === $server->discovery) {
+            if (McpServerDiscoveryEnum::CodeMode === $server->discovery) {
                 foreach ($server->tools as $tool) {
                     if (isset($owned[$tool->hatfieldName])) {
                         $hidden[] = $tool->hatfieldName;

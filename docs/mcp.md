@@ -163,6 +163,12 @@ configured `description`; omitted, null or blank descriptions produce the alias
 plus `use describeServer()`. There is no protocol-description or tool-name fallback
 in this initial listing, and no new description length cap.
 
+Parent tool filters also apply to the listing. Excluding `code_mode` removes the
+discovery channel; an explicit `--tools` list must permit an MCP-owned tool for a
+server to appear. With only `--tools-excluded`, affected MCP namespaces are omitted
+conservatively because configuration alone cannot prove another tool is available.
+These rules do not change execution permissions or wait for a catalog.
+
 The channel sits alongside skills and agents before the conversation. Resume and
 `/reload` replace it through the normal generated-context refresh, including removed
 servers. Compaction preserves it with the other prologue messages. `/mcp reconnect`

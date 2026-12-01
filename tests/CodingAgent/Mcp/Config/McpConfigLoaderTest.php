@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Mcp\Config;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -79,8 +80,8 @@ JSON;
 
         $this->assertSame(McpServerAvailabilityEnum::Specific, $config->servers['global']->availability);
         $this->assertSame(McpServerAvailabilityEnum::All, $config->servers['plain']->availability);
-        $this->assertSame('codemode', $config->servers['global']->discovery);
-        $this->assertSame('direct', $config->servers['plain']->discovery);
+        $this->assertSame(McpServerDiscoveryEnum::CodeMode, $config->servers['global']->discovery);
+        $this->assertSame(McpServerDiscoveryEnum::Direct, $config->servers['plain']->discovery);
     }
 
     public function testReloadReadsUpdatedDescription(): void

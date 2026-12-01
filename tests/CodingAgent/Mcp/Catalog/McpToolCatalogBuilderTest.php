@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -31,7 +32,7 @@ final class McpToolCatalogBuilderTest extends TestCase
     {
         $config = new McpConfigDTO([
             'first' => new McpServerDefinitionDTO(name: 'first'),
-            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: 'codemode', description: 'Reads fixture data'),
+            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: McpServerDiscoveryEnum::CodeMode, description: 'Reads fixture data'),
             'broken' => new McpServerDefinitionDTO(name: 'broken'),
         ]);
 
@@ -145,7 +146,7 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['a' => $a, 'b' => $b])));
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['b' => $b, 'a' => $a])));
         $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
-            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', discovery: 'codemode'),
+            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', discovery: McpServerDiscoveryEnum::CodeMode),
             'b' => $b,
         ])));
         $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([

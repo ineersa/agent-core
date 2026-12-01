@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Catalog;
 
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -59,7 +60,7 @@ final class McpToolCatalogBuilder
                     tools: $tools,
                     // Configured descriptions can mention tools omitted by catalog policy.
                     description: '' !== $description && \count($tools) === \count($result['tools']) ? $description : null,
-                    discovery: $config->servers[$serverName]->discovery ?? 'direct',
+                    discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                 );
             } else {
                 // Failed server — record with no tools and diagnostic-safe error
@@ -68,7 +69,7 @@ final class McpToolCatalogBuilder
                     transport: $result['transport'],
                     status: McpServerCatalogStatusEnum::FAILED,
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
-                    discovery: $config->servers[$serverName]->discovery ?? 'direct',
+                    discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                     tools: [],
                 );
             }
@@ -112,7 +113,7 @@ final class McpToolCatalogBuilder
                 'startupTimeoutMs' => $server->startupTimeoutMs,
                 'excludeTools' => $server->excludeTools,
                 'description' => trim($server->description ?? ''),
-                'discovery' => $server->discovery,
+                'discovery' => $server->discovery->value,
                 // Include keys only (not values) for change detection
                 // on env/headers — values are hashed separately.
                 'envKeys' => array_keys($server->env),

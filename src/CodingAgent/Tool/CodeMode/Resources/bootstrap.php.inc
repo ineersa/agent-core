@@ -93,19 +93,25 @@ if (!\function_exists('notify_owner')) {
     }
 }
 
-function searchTools(string $query, ?string $server = null, int $limit = 20): array
-{
-    return hatfield_code_mode_broker_call('search_tools', 'searchTools', ['query' => $query, 'server' => $server, 'limit' => $limit]);
+if (!\function_exists('searchTools')) {
+    function searchTools(string $query, ?string $server = null, int $limit = 20): array
+    {
+        return hatfield_code_mode_broker_call('search_tools', 'searchTools', ['query' => $query, 'server' => $server, 'limit' => $limit]);
+    }
 }
 
-function describeTool(string $name): array
-{
-    return hatfield_code_mode_broker_call('describe_tool', 'describeTool', ['name' => $name]);
+if (!\function_exists('describeTool')) {
+    function describeTool(string $name): array
+    {
+        return hatfield_code_mode_broker_call('describe_tool', 'describeTool', ['name' => $name]);
+    }
 }
 
-function describeServer(string $server, int $limit = 20): array
-{
-    return hatfield_code_mode_broker_call('describe_server', 'describeServer', ['server' => $server, 'limit' => $limit]);
+if (!\function_exists('describeServer')) {
+    function describeServer(string $server, int $limit = 20): array
+    {
+        return hatfield_code_mode_broker_call('describe_server', 'describeServer', ['server' => $server, 'limit' => $limit]);
+    }
 }
 
 if (!\function_exists('tool')) {

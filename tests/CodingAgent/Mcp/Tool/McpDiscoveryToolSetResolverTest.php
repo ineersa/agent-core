@@ -11,6 +11,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -25,7 +26,7 @@ final class McpDiscoveryToolSetResolverTest extends IsolatedKernelTestCase
             'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
                 new McpToolDefinitionDTO('fixture_allowed', 'fixture', 'allowed', '', []),
                 new McpToolDefinitionDTO('fixture_denied', 'fixture', 'denied', '', []),
-            ], discovery: 'codemode'),
+            ], discovery: McpServerDiscoveryEnum::CodeMode),
         ]));
         $allowed = new ActiveToolSet(['code_mode', 'fixture_allowed'], ['code_mode', 'fixture_allowed'], ['fixture_allowed' => 'parallel'], ['fixture_allowed' => 5]);
         $denied = new ActiveToolSet($allowed->toolNames, ['fixture_allowed']);

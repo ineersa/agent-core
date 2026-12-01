@@ -103,6 +103,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\RoutableMessageBus;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Messenger\Worker;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
@@ -628,6 +629,17 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $supervisor->shutdownUntil(microtime(true) + 5.0);
             $tasks->workspace->close();
         }
+    }
+
+    public function testBootstrapPreservesPreviouslyDefinedDiscoveryHelpers(): void
+    {
+        $bootstrap = \dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc';
+        $script = 'function searchTools() { return "search"; } function describeTool() { return "tool"; } function describeServer() { return "server"; } '
+            .'require '.var_export($bootstrap, true).'; echo json_encode([searchTools(), describeTool(), describeServer()]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('["search","tool","server"]', $process->getOutput());
     }
 
     public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void

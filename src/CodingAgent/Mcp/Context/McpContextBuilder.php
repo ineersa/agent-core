@@ -8,6 +8,11 @@ use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolNameMapper;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
 
 /** Configuration-derived generated context; never connects, registers tools or reads a catalog. */
@@ -17,6 +22,8 @@ final readonly class McpContextBuilder
         private McpConfigLoader $config,
         private CodeModeConfig $codeMode,
         private LoggerInterface $logger,
+        private ToolFilterRuntimeConfig $toolFilters,
+        private ToolRegistryInterface $registry,
     ) {
     }
 
@@ -25,6 +32,25 @@ final readonly class McpContextBuilder
     {
         if (!$this->codeMode->enabled || !$codeModeAllowed) {
             return '';
+        }
+        $parentScope = null === $allowedMcpTools;
+        if ($parentScope) {
+            // Read the existing runtime filters, not catalog readiness. Native
+            // code_mode must actually be available, not just globally enabled.
+            if (null === $this->registry->toolDefinition(CodeModeTool::NAME)) {
+                return '';
+            }
+            if ('' !== $this->toolFilters->tools) {
+                // Explicit CLI allowlists are validated against registered tools.
+                // Only MCP-owned entries can establish a server grant; a native
+                // tool with a matching namespace must never advertise an MCP.
+                $allowedMcpTools = [];
+                foreach ($this->registry->activeToolDefinitions() as $tool) {
+                    if ($tool->handler instanceof McpToolHandler) {
+                        $allowedMcpTools[] = $tool->name;
+                    }
+                }
+            }
         }
         try {
             $servers = $this->config->load()->servers;
@@ -59,11 +85,24 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            if ('codemode' !== $server->discovery || !$server->enabled) {
+            if (McpServerDiscoveryEnum::CodeMode !== $server->discovery || !$server->enabled) {
                 continue;
             }
-            if (null === $allowedMcpTools ? McpServerAvailabilityEnum::All !== $server->availability : !isset($permitted[$alias])) {
+            if ($parentScope && McpServerAvailabilityEnum::All !== $server->availability) {
                 continue;
+            }
+            if (null !== $allowedMcpTools && !isset($permitted[$alias])) {
+                continue;
+            }
+            // With only a denylist and no catalog, we cannot prove that an
+            // affected server retains another permitted tool. Omit its summary
+            // conservatively; actual discovery/execution permissions are unchanged.
+            if ($parentScope && null === $allowedMcpTools) {
+                foreach (ToolFilterRuntimeConfig::parseToolNameList($this->toolFilters->toolsExcluded) as $excluded) {
+                    if (str_starts_with($excluded, McpToolNameMapper::serverPrefix($alias))) {
+                        continue 2;
+                    }
+                }
             }
             $description = trim($server->description ?? '');
             $lines[] = $alias.': '.('' !== $description ? $description : 'use describeServer()');

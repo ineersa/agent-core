@@ -18,6 +18,8 @@ use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
@@ -124,6 +126,10 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         file_put_contents($path, json_encode(['mcpServers' => $servers], \JSON_THROW_ON_ERROR));
         $loader = TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->directory, $this->directory), $this->directory);
 
-        return new McpContextBuilder($loader, new CodeModeConfig($enabled), $logger ?? new TestLogger());
+        $filters = new ToolFilterRuntimeConfig(new CodeModeConfig($enabled));
+        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        $filters->applyToRegistry($registry);
+
+        return new McpContextBuilder($loader, new CodeModeConfig($enabled), $logger ?? new TestLogger(), $filters, $registry);
     }
 }

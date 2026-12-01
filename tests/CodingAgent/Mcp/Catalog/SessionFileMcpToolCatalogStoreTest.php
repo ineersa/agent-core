@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
 
@@ -94,6 +95,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
                 transport: 'stdio',
                 status: McpServerCatalogStatusEnum::CONNECTED,
                 tools: $tools,
+                discovery: McpServerDiscoveryEnum::CodeMode,
             ),
             'github' => new McpServerCatalogEntryDTO(
                 serverName: 'github',
@@ -128,6 +130,8 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         $this->assertArrayHasKey('filesystem', $read->servers);
         $this->assertSame(McpServerCatalogStatusEnum::CONNECTED, $read->servers['filesystem']->status);
         $this->assertSame('stdio', $read->servers['filesystem']->transport);
+        $this->assertSame(McpServerDiscoveryEnum::CodeMode, $read->servers['filesystem']->discovery);
+        $this->assertSame('codemode', $read->servers['filesystem']->toArray()['discovery']);
         $this->assertCount(2, $read->servers['filesystem']->tools);
         $this->assertSame('filesystem_read_file', $read->servers['filesystem']->tools[0]->hatfieldName);
         $this->assertSame('read_file', $read->servers['filesystem']->tools[0]->mcpName);
@@ -143,6 +147,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         // Verify failed server
         $this->assertArrayHasKey('github', $read->servers);
         $this->assertSame(McpServerCatalogStatusEnum::FAILED, $read->servers['github']->status);
+        $this->assertSame(McpServerDiscoveryEnum::Direct, $read->servers['github']->discovery);
         $this->assertSame('Connection refused', $read->servers['github']->errorMessage);
         $this->assertCount(0, $read->servers['github']->tools);
     }

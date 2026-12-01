@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Catalog;
 
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
+
 /**
  * Catalog entry for a single MCP server.
  *
@@ -26,7 +28,7 @@ final readonly class McpServerCatalogEntryDTO
         public ?string $errorMessage = null,
         public array $tools = [],
         public ?string $description = null,
-        public string $discovery = 'direct',
+        public McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct,
     ) {
     }
 
@@ -43,7 +45,7 @@ final readonly class McpServerCatalogEntryDTO
             'status' => $this->status->value,
             'errorMessage' => $this->errorMessage,
             'description' => $this->description,
-            'discovery' => $this->discovery,
+            'discovery' => $this->discovery->value,
             'tools' => array_map(static fn (McpToolDefinitionDTO $t) => $t->toArray(), $this->tools),
         ];
     }
@@ -76,7 +78,7 @@ final readonly class McpServerCatalogEntryDTO
                 : null,
             tools: $tools,
             description: \is_string($data['description'] ?? null) ? $data['description'] : null,
-            discovery: 'codemode' === ($data['discovery'] ?? null) ? 'codemode' : 'direct',
+            discovery: McpServerDiscoveryEnum::from($data['discovery'] ?? McpServerDiscoveryEnum::Direct->value),
         );
     }
 }
