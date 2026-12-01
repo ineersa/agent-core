@@ -2188,4 +2188,14 @@ final class TranscriptProjectorTest extends TestCase
             payload: $payload,
         );
     }
+    public function testStructuredOnlyResultIsNotHiddenBehindACompletionLabel(): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'tc_s', 'tool_name' => 'task_list']);
+        $this->accept('tool_execution.completed', ['tool_call_id' => 'tc_s', 'structuredContent' => ['tasks' => [['number' => 1]]]]);
+
+        $result = array_values(array_filter($this->projector->blocks(), static fn ($block): bool => 'tool_result_tc_s' === $block->id))[0];
+        $this->assertArrayNotHasKey('result', $result->meta);
+        $this->assertSame(['tasks' => [['number' => 1]]], $result->meta['structuredContent']);
+    }
+
 }

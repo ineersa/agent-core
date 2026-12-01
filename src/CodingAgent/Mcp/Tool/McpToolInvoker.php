@@ -75,7 +75,10 @@ final readonly class McpToolInvoker
 
         try {
             $text = $this->resultMapper->map($rawResult);
-            if (!\array_key_exists('structuredContent', $rawResult)) {
+            $structured = \array_key_exists('structuredContent', $rawResult);
+            // A tool with an output schema always answers as a typed result, so
+            // a content-only success reaches scripts as null, not as text.
+            if (!$structured && null === $outputSchema) {
                 return $text;
             }
 
@@ -83,7 +86,7 @@ final readonly class McpToolInvoker
                 toolCallId: $context->toolCallId(),
                 toolName: $context->toolName(),
                 content: [['type' => 'text', 'text' => $text]],
-                structuredContent: $this->resultMapper->mapStructuredContent($rawResult['structuredContent'], $outputSchema),
+                structuredContent: $structured ? $this->resultMapper->mapStructuredContent($rawResult['structuredContent'], $outputSchema) : null,
             );
         } catch (ToolCallException $e) {
             // MCP isError or mapping failure — already a ToolCallException.

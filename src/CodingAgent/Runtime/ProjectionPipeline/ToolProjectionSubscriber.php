@@ -280,7 +280,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
                     $result = $prior;
                 }
             }
-            if ('' === $result && null !== $existing) {
+            // A structured-only result is the body; a completion label would
+            // read as tool text and hide it.
+            if ('' === $result && null !== $existing && null === ($p['structuredContent'] ?? null)) {
                 $prior = $existing->text;
                 if ('Running…' === $prior || str_starts_with($prior, 'Running…')) {
                     $toolName = (string) ($existing->meta['tool_name'] ?? '');

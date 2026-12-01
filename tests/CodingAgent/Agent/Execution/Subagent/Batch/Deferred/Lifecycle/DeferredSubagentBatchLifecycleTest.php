@@ -1486,10 +1486,12 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertSame($map, $state->messages[0]->structuredContent);
         $this->assertSame($completion->content, $state->messages[0]->content);
         $this->assertArrayNotHasKey('structuredContent', $state->messages[0]->details);
-        $cap = new OutputCap(new OutputCapConfig(docCap: 160), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
+        $cap = new OutputCap(new OutputCapConfig(docCap: 320), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class));
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $this->assertSame($state->messages, $hook->transformContext($state->messages, null, $correlation->runId));
         $this->assertSame('handoff_history', $map['mode']);
+        // The model reads only the text, so it must name the exact handoff.
+        $this->assertStringContainsString('artifact_id='.$map['artifact_id'].' mode=handoff_history handoff_id='.$map['handoff_id'], $completion->content[0]['text']);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $this->assertStringContainsString($diagnostic, $registry->readHandoffHistoryEntry($correlation->runId, $map['artifact_id'], $map['handoff_id']));
     }

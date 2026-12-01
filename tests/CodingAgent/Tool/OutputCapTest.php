@@ -617,6 +617,14 @@ final class OutputCapTest extends TestCase
             $this->assertStringContainsString(str_repeat('s', 80), (string) file_get_contents($saved));
         }
 
+        // Oversized text beside a small structured value: the capped result
+        // drops both, so the saved output must still hold the structured value.
+        $processed = $processor->process(new ToolResult('structured-cap', 'fixture', [['type' => 'text', 'text' => str_repeat('t', 80)]], structuredContent: ['record_id' => 'abc']), $call);
+        $this->assertNull($processed->structuredContent);
+        $saved = (string) file_get_contents($processed->details['model_notifications'][0]['metadata']['saved_path']);
+        $this->assertStringContainsString(str_repeat('t', 80), $saved);
+        $this->assertStringContainsString('{"record_id":"abc"}', $saved);
+
         // The late hook measures what the model reads: text, not the structured value beside it.
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $message = new AgentMessage('tool', $text, toolCallId: 'structured-cap', toolName: 'fixture', structuredContent: ['payload' => str_repeat('s', 80)]);

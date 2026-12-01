@@ -56,8 +56,12 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
         if (null !== $result->structuredContent
             && (BashTool::NAME !== $toolCall->toolName || !$this->outputCap->isBoundedBashOutcome($result->structuredContent, $result->isError))) {
             $structured = MessageContentText::structuredJson($result->structuredContent);
-            if ('' === $text || !$this->outputCap->fits($structured, $path)) {
-                $text = '' === $text ? $structured : $text."\n".$structured;
+            // The capped result drops both fields, so the saved output must
+            // hold both whenever either one is over budget.
+            if ('' === $text) {
+                $text = $structured;
+            } elseif (!$this->outputCap->fits($structured, $path) || !$this->outputCap->fits($text, $path)) {
+                $text .= "\n".$structured;
             }
         }
         if ('' === $text) {
