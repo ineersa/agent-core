@@ -56,6 +56,7 @@ final class ExtensionManager
         private readonly LoggerInterface $logger,
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly SettingsPathResolver $pathResolver,
+        private readonly ExtensionInstallationLocks $locks,
     ) {
     }
 
@@ -97,18 +98,7 @@ final class ExtensionManager
             return $this->diagnosticsFromOutcomes();
         }
 
-        $this->loaded = true;
-        $this->loadOutcomes = [];
-        $this->tuiExtensions = [];
-        $enabled = $this->getEnabledClasses();
-
-        if ([] === $enabled) {
-            return [];
-        }
-
-        $this->loadAutoloaders();
-
-        return $this->loadEach($enabled);
+        return $this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->loadInstalledExtensions(...));
     }
 
     /**
@@ -119,6 +109,28 @@ final class ExtensionManager
      * installs packages to discard cached misses and restore host/project/user priority.
      */
     public function loadAutoloaders(): void
+    {
+        $this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->registerAutoloaders(...));
+    }
+
+    /** @return list<string> */
+    private function loadInstalledExtensions(): array
+    {
+        $this->loaded = true;
+        $this->loadOutcomes = [];
+        $this->tuiExtensions = [];
+        $enabled = $this->getEnabledClasses();
+
+        if ([] === $enabled) {
+            return [];
+        }
+
+        $this->registerAutoloaders();
+
+        return $this->loadEach($enabled);
+    }
+
+    private function registerAutoloaders(): void
     {
         $autoloadPaths = array_filter($this->extensionAutoloadPaths(), is_file(...));
         $registered = ClassLoader::getRegisteredLoaders();
@@ -191,23 +203,24 @@ final class ExtensionManager
     private function extensionAutoloadPaths(): array
     {
         $paths = [];
-        $seen = [];
-
-        $project = rtrim($this->config->cwd, '/').'/.hatfield/extensions/vendor/autoload.php';
-        $resolvedProject = $this->resolveExistingPath($project) ?? $project;
-        $paths[] = $resolvedProject;
-        $seen[$resolvedProject] = true;
-
-        $homeDir = $this->pathResolver->getHomeDir();
-        if ('' !== $homeDir) {
-            $user = rtrim($homeDir, '/').'/.hatfield/extensions/vendor/autoload.php';
-            $resolvedUser = $this->resolveExistingPath($user) ?? $user;
-            if (!isset($seen[$resolvedUser])) {
-                $paths[] = $resolvedUser;
-            }
+        foreach ($this->extensionRoots() as $root) {
+            $path = $root.'/vendor/autoload.php';
+            $paths[] = $this->resolveExistingPath($path) ?? $path;
         }
 
-        return $paths;
+        return array_values(array_unique($paths));
+    }
+
+    /** @return list<string> */
+    private function extensionRoots(): array
+    {
+        $roots = [rtrim($this->config->cwd, '/').'/.hatfield/extensions'];
+        $homeDir = $this->pathResolver->getHomeDir();
+        if ('' !== $homeDir) {
+            $roots[] = rtrim($homeDir, '/').'/.hatfield/extensions';
+        }
+
+        return $roots;
     }
 
     private function resolveExistingPath(string $path): ?string

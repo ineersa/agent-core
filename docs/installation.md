@@ -113,48 +113,38 @@ resolves updates only for installed packages marked `hatfield-extension` or
 declaring `extra.hatfield.extension`, allowing their dependencies to update within
 the installation's existing Composer constraints. This includes optional
 extensions not currently enabled. No application-level Composer installation or
-settings are changed, and constraints are never broadened automatically.
+settings are changed. Explicit pins are preserved. When an update is available,
+Hatfield may replace a legacy installer-generated `^0.0.x` requirement with `*`.
 
-When changes are available, the terminal shows each package's installed and
-proposed versions/references, including dependency additions/removals, the scope
-and physical path, the proposed lockfile hash, and the exact install commands and
-environment. **Yes** applies those lockfiles and installs their resolved versions;
-it does not resolve another, potentially different set after consent. **No** (the
-default) leaves package files and lockfiles unchanged and starts with the installed
-versions. Up-to-date installations do not ask for consent. Existing development
-dependency installation mode is preserved.
+Available updates install automatically without asking for approval. Hatfield
+installs the resolved versions from the planned lockfile without resolving again,
+and preserves whether development dependencies were installed. Set
+`extensions.auto_update: false` (see [settings](settings.md)) to skip checking
+and updating.
 
-Resolution uses disposable manifests/lockfiles outside the installations, with
-the original working directories so relative repositories keep working. Composer
-scripts and plugins are disabled during both checking and installation. Network
-access and Composer cache writes may occur during checks, but installed packages,
-installation manifests and lockfiles are not changed before consent.
+Resolution uses disposable manifests and lockfiles outside the installations,
+with the original working directories so relative repositories keep working.
+Composer scripts and plugins are disabled during both checking and installation.
+Checks can use the network and write to Composer's cache, but do not change the
+installation. Local Composer credentials in `auth.json` are copied privately
+for resolution, then the copy is removed without changing the original.
 
-Local Composer credentials in an installation's `auth.json` remain available
-during resolution through a private temporary copy (`0700` directory, `0600`
-file). The copy is removed on normal completion or failure, the original stays
-unchanged, and credentials are not included in the preview.
+A resolution failure or stale plan warns with the underlying error and starts
+with the installed versions. An installation failure stops startup: Composer
+may have made partial changes, so inspect and repair the named installation
+before retrying. Hatfield does not roll back a partial install automatically.
 
-The installation must have a lockfile and effective Composer `config.lock=true`;
-otherwise an install could resolve unapproved versions. Escaping internal
-manifest/lock/vendor symlinks are also refused, rather than updating another
-application through them.
+Startup waits up to 60 seconds for active Hatfield automatic installations before
+loading extensions, even when automatic updates are off. A lock timeout stops
+startup. This coordination applies across projects sharing a user installation;
+it does not protect already-running sessions' later lazy loads or coordinate with
+external Composer commands.
 
-Any check/resolution or approved-update failure displays the error and **stops
-startup**. If an installation changed since the preview, restart and review a new
-plan. A failed install can be partial: inspect and repair the named Composer root
-before retrying; Hatfield does not claim an automatic rollback or silently start
-with mixed code. Another Hatfield startup already checking the same installation
-also causes a reported failure instead of concurrent updates. This coordination
-uses a shared per-user lock directory, including across different source checkouts
-and PHAR installations.
-
-The gate runs before extension classes, the TUI session, controllers and consumers
-start. Headless/controller commands, workers, child runs and `--no-interaction`
-invocations never check, prompt or update. Same-process `/reload` does not check
-again because PHP cannot replace already-declared classes; exit and launch a new
-Hatfield process to check again. Use the Extensions tab in `hatfield setup` to install and configure
-packages. It does not implicitly upgrade installed packages.
+Headless/controller commands, workers, child runs and `--no-interaction`
+invocations do not check for updates. Same-process `/reload` does not check again
+because PHP cannot replace already-declared extension classes. The Extensions tab
+in `hatfield setup` installs and configures packages, but does not implicitly
+upgrade them.
 
 ## Troubleshoot installation
 

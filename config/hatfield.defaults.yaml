@@ -211,6 +211,8 @@ tools:
 # enabled.
 #
 extensions:
+    # Automatically check and install extension updates before interactive session startup.
+    auto_update: true
     # Extension classes enabled for the parent session.
     enabled:
         - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension

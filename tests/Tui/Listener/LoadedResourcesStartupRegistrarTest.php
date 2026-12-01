@@ -26,6 +26,7 @@ use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
+use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
@@ -195,6 +196,7 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
                 logger: new NullLogger(),
                 eventDispatcher: new EventDispatcher(),
                 pathResolver: new SettingsPathResolver($this->tmpDir, $this->tmpDir.'/home'),
+                locks: ExtensionUpdateFixture::locks(),
             ),
         );
     }

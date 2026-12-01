@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Support;
 
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Extension\ExtensionInstallationLocks;
 use Ineersa\CodingAgent\Extension\ExtensionPackageInstaller;
 use Ineersa\CodingAgent\Extension\ExtensionUpdateService;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Lock\LockFactory;
@@ -42,12 +45,17 @@ final class ExtensionUpdateFixture
         }
     }
 
-    public function service(SerializerInterface $serializer, ValidatorInterface $validator, ?LockFactory $locks = null): ExtensionUpdateService
+    public function service(SerializerInterface $serializer, ValidatorInterface $validator, ?LockFactory $locks = null, ?ClockInterface $clock = null): ExtensionUpdateService
     {
         return new ExtensionUpdateService(
             new ExtensionPackageInstaller(new SettingsPathResolver($this->directory, $this->directory.'/home'), $this->filesystem),
-            $this->filesystem, $serializer, $validator, $locks ?? new LockFactory(new InMemoryStore()), $this->directory.'/cache',
+            $this->filesystem, $serializer, $validator, self::locks($locks, $clock), $this->directory.'/cache',
         );
+    }
+
+    public static function locks(?LockFactory $locks = null, ?ClockInterface $clock = null): ExtensionInstallationLocks
+    {
+        return new ExtensionInstallationLocks($locks ?? new LockFactory(new InMemoryStore()), $clock ?? new MonotonicClock());
     }
 
     public function project(): string

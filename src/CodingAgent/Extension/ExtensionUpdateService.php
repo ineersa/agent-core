@@ -8,19 +8,18 @@ use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Extension\DTO\ExtensionComposerLockDTO;
 use Ineersa\CodingAgent\Extension\DTO\ExtensionComposerPackageDTO;
 use Ineersa\CodingAgent\Extension\DTO\ExtensionUpdatePlanDTO;
+use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateCheckException;
 use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
-/** Resolve outside the installations, then install only the approved manifests and lockfiles. */
+/** Resolve outside the installations, then install only the resolved manifests and lockfiles. */
 final class ExtensionUpdateService
 {
     private const array FLAGS = ['--no-interaction', '--no-ansi', '--no-plugins', '--no-scripts'];
@@ -28,15 +27,12 @@ final class ExtensionUpdateService
     /** @var list<string> */
     private array $workspaces = [];
 
-    /** @var list<LockInterface> */
-    private array $locks = [];
-
     public function __construct(
         private readonly ExtensionPackageInstaller $installer,
         private readonly Filesystem $filesystem,
         private readonly SerializerInterface $serializer,
         private readonly ValidatorInterface $validator,
-        private readonly LockFactory $lockFactory,
+        private readonly ExtensionInstallationLocks $locks,
         #[Autowire('%kernel.cache_dir%')] private readonly string $cacheDirectory,
     ) {
     }
@@ -54,16 +50,12 @@ final class ExtensionUpdateService
                 }
                 $seen[$root] = true;
                 $this->assertInstallationBoundary($root);
+                $state = $this->stateHash($root);
                 $installed = $this->installer->packages($layer, $cwd);
                 $targets = array_keys(array_filter($installed, static fn (array $package): bool => 'hatfield-extension' === ($package['type'] ?? null) || isset($package['extra']['hatfield']['extension'])));
                 if ([] === $targets) {
                     continue;
                 }
-                $lock = $this->lockFactory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
-                if (!$lock->acquire()) {
-                    throw new ExtensionUpdateException('Another Hatfield startup is checking or updating '.$root);
-                }
-                $this->locks[] = $lock;
                 $aliases = [];
                 $scopes = [];
                 foreach ([SettingsLayerEnum::User, SettingsLayerEnum::Project] as $aliasLayer) {
@@ -73,7 +65,7 @@ final class ExtensionUpdateService
                         $scopes[] = $aliasLayer->value;
                     }
                 }
-                $plan = $this->prepareScope(implode('/', $scopes), $root, $targets, $aliases);
+                $plan = $this->prepareScope(implode('/', $scopes), $root, $targets, $aliases, $state);
                 if (null !== $plan) {
                     $plans[] = $plan;
                 }
@@ -81,52 +73,43 @@ final class ExtensionUpdateService
 
             return $plans;
         } catch (\Throwable $e) {
-            $this->cleanup();
-            throw new ExtensionUpdateException('Extension update check failed: '.$e->getMessage(), previous: $e);
+            try {
+                $this->cleanup();
+            } catch (\Throwable $cleanupError) {
+                throw new ExtensionUpdateException($e->getMessage()."\nCould not clean the extension update workspace: ".$cleanupError->getMessage(), previous: $e);
+            }
+            throw new ExtensionUpdateCheckException('Extension update check failed: '.$e->getMessage(), previous: $e);
         }
     }
 
     /** @param list<ExtensionUpdatePlanDTO> $plans */
     public function apply(array $plans): void
     {
-        // Validate every scope before touching any one of them. Recheck each
-        // immediately before installation too; other Composer invocations do
-        // not necessarily participate in Hatfield's cooperative startup locks.
-        foreach ($plans as $plan) {
-            $this->assertUnchanged($plan);
-        }
-        foreach ($plans as $plan) {
-            $this->assertUnchanged($plan);
-            $process = new Process($plan->installCommand, $plan->root, self::environment($plan->root), timeout: 300);
+        $roots = array_map(static fn (ExtensionUpdatePlanDTO $plan): string => $plan->root, $plans);
+        $this->locks->run($roots, exclusive: true, operation: function () use ($plans): void {
+            // Validate every scope under its lock before writing to any of them.
             try {
-                $this->filesystem->dumpFile($plan->root.'/composer.json', $plan->manifestContents);
-                $this->filesystem->dumpFile($plan->root.'/composer.lock', $plan->lockContents);
-                $process->mustRun();
-                if (file_get_contents($plan->root.'/composer.json') !== $plan->manifestContents
-                    || file_get_contents($plan->root.'/composer.lock') !== $plan->lockContents
-                    || $this->versions($this->readInstalled($plan->root)) !== $this->versions($this->readLock($plan->root.'/composer.lock', $plan->devMode))
-                ) {
-                    throw new ExtensionUpdateException('Installed packages or Composer files do not match the approved plan in '.$plan->root);
+                foreach ($plans as $plan) {
+                    $this->assertUnchanged($plan);
                 }
             } catch (\Throwable $e) {
-                // A failed Composer install may be partial. Do not roll back a
-                // lockfile alone, claim success, or start with mixed code.
-                throw new ExtensionUpdateException('Extension update failed in '.$plan->root.'. Startup stopped; inspect/repair this installation before retrying. '.$e->getMessage(), previous: $e);
+                throw new ExtensionUpdateCheckException('Extension update check failed: '.$e->getMessage(), previous: $e);
             }
-        }
+            foreach ($plans as $index => $plan) {
+                // Recheck later scopes after earlier installs. External Composer
+                // commands do not necessarily participate in Hatfield’s locks.
+                if (0 !== $index) {
+                    $this->assertUnchanged($plan);
+                }
+                $this->install($plan);
+            }
+        });
     }
 
     public function cleanup(): void
     {
-        try {
-            $this->filesystem->remove($this->workspaces);
-        } finally {
-            $this->workspaces = [];
-            foreach ($this->locks as $lock) {
-                $lock->release();
-            }
-            $this->locks = [];
-        }
+        $this->filesystem->remove($this->workspaces);
+        $this->workspaces = [];
     }
 
     /** @return array<string, string> */
@@ -135,11 +118,31 @@ final class ExtensionUpdateService
         return ['COMPOSER' => $root.'/composer.json', 'COMPOSER_VENDOR_DIR' => $root.'/vendor', 'COMPOSER_BIN_DIR' => $root.'/vendor/bin', 'COMPOSER_NO_DEV' => '0'];
     }
 
+    private function install(ExtensionUpdatePlanDTO $plan): void
+    {
+        $process = new Process($plan->installCommand, $plan->root, self::environment($plan->root), timeout: 300);
+        try {
+            $this->filesystem->dumpFile($plan->root.'/composer.json', $plan->manifestContents);
+            $this->filesystem->dumpFile($plan->root.'/composer.lock', $plan->lockContents);
+            $process->mustRun();
+            if (file_get_contents($plan->root.'/composer.json') !== $plan->manifestContents
+                || file_get_contents($plan->root.'/composer.lock') !== $plan->lockContents
+                || $this->versions($this->readInstalled($plan->root)) !== $this->versions($this->readLock($plan->root.'/composer.lock', $plan->devMode))
+            ) {
+                throw new ExtensionUpdateException('Installed packages or Composer files do not match the resolved plan in '.$plan->root);
+            }
+        } catch (\Throwable $e) {
+            // A failed Composer install may be partial. Do not roll back a
+            // lockfile alone, claim success, or start with mixed code.
+            throw new ExtensionUpdateException('Extension update failed in '.$plan->root.'. Startup stopped; inspect/repair this installation before retrying. '.$e->getMessage(), previous: $e);
+        }
+    }
+
     /**
      * @param list<string> $targets
      * @param list<string> $aliases
      */
-    private function prepareScope(string $scope, string $root, array $targets, array $aliases): ?ExtensionUpdatePlanDTO
+    private function prepareScope(string $scope, string $root, array $targets, array $aliases, string $state): ?ExtensionUpdatePlanDTO
     {
         if (!is_file($root.'/composer.json') || !is_file($root.'/composer.lock')) {
             throw new ExtensionUpdateException('Installed extensions require composer.json and composer.lock in '.$root);
@@ -149,7 +152,6 @@ final class ExtensionUpdateService
             throw new ExtensionUpdateException('Composer executable was not found on PATH.');
         }
         $this->assertLockEnabled($composer, $root);
-        $state = $this->stateHash($root);
         $devMode = $this->readMetadata($root.'/vendor/composer/installed.json')->dev;
         $flags = [...($devMode ? [] : ['--no-dev']), ...self::FLAGS];
         $workspace = $this->cacheDirectory.'/extension-update-plans/'.Uuid::v7();
@@ -170,7 +172,7 @@ final class ExtensionUpdateService
             $requirement = $requirements->{$target} ?? null;
             // Only repair the narrow default generated by the old installer.
             // Explicit pins, development/path constraints and library requirements
-            // retain their meaning; even this repair stays private until approval.
+            // retain their meaning; even this repair stays private until installation.
             if (\is_string($requirement) && 1 === preg_match('/^\^0\.0\.\d+$/D', $requirement)) {
                 $requirements->{$target} = '*';
                 $requirementChanges[] = ['package' => $target, 'current' => $requirement, 'target' => '*'];
@@ -198,7 +200,7 @@ final class ExtensionUpdateService
         );
         $process->mustRun();
         if ($this->stateHash($root) !== $state) {
-            throw new ExtensionUpdateException('Installation changed while resolving '.$root.'; restart to review a fresh plan.');
+            throw new ExtensionUpdateException('Installation changed while resolving '.$root.'; restart to resolve a fresh plan.');
         }
         $current = $this->versions($this->readInstalled($root));
         $proposed = $this->versions($this->readLock($workspace.'/composer.lock', $devMode));
@@ -233,11 +235,11 @@ final class ExtensionUpdateService
         $this->assertInstallationBoundary($plan->root);
         foreach ($plan->aliases as $alias) {
             if (realpath($alias) !== $plan->root) {
-                throw new ExtensionUpdateException('Extension scope path changed after the preview: '.$alias);
+                throw new ExtensionUpdateException('Extension scope path changed after planning: '.$alias);
             }
         }
         if (realpath($plan->root) !== $plan->root || $this->stateHash($plan->root) !== $plan->stateHash) {
-            throw new ExtensionUpdateException('Extension installation changed after the preview in '.$plan->root.'; no update was started for this scope. Restart to review a fresh plan.');
+            throw new ExtensionUpdateException('Extension installation changed after planning in '.$plan->root.'; no update was started for this scope. Restart to resolve a fresh plan.');
         }
         $this->assertLockEnabled($plan->installCommand[0], $plan->root);
     }
@@ -245,12 +247,12 @@ final class ExtensionUpdateService
     private function assertLockEnabled(string $composer, string $root): void
     {
         // config.lock=false makes Composer install resolve again despite the
-        // approved lock. Ask Composer for effective config (including global
+        // resolved lock. Ask Composer for effective config (including global
         // config), rather than assuming the installation manifest is sufficient.
         $process = new Process([$composer, 'config', 'lock', '--no-plugins', '--no-interaction', '--no-ansi'], $root, self::environment($root), timeout: 30);
         $process->mustRun();
         if ('true' !== trim($process->getOutput())) {
-            throw new ExtensionUpdateException('Composer lockfiles must be enabled to apply an approved update plan in '.$root);
+            throw new ExtensionUpdateException('Composer lockfiles must be enabled to apply an resolved update plan in '.$root);
         }
     }
 

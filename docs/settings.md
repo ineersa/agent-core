@@ -293,6 +293,13 @@ SQLite files are neither opened nor deleted by the thin client.
 
 ## `.hatfield/` policy
 
+`extensions.auto_update` defaults to `true`: an interactive session checks and
+installs available extension updates automatically before loading extensions.
+Turn it off in **Settings → Preferences → Extensions** in `hatfield setup`, or
+set `extensions.auto_update: false` in user or project settings. This skips the
+update check, but startup still waits for any active Hatfield automatic install.
+See [extension updates](installation.md#extension-updates-at-interactive-startup) for details.
+
 Open the Extensions tab in `hatfield setup` to install and configure extensions.
 `extensions.enabled` replaces the inherited list when set. In project
 `.hatfield/settings.yaml`, use `extensions.project_extensions` to add classes to

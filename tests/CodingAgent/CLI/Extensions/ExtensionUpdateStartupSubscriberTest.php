@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI\Extensions;
 
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\CLI\Extensions\ExtensionUpdateStartupSubscriber;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ExtensionsConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateException;
 use Ineersa\CodingAgent\Extension\ExtensionUpdateService;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -22,7 +23,6 @@ use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Process\Process;
 
 // Process isolation is semantic, not synchronization: the startup-once marker
 // and PHP's declared extension classes deliberately survive kernel /reload.
@@ -32,10 +32,12 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
     private ExtensionUpdateFixture $fixture;
     private ExtensionUpdateService $updates;
     private AppConfig $config;
+    private TestLogger $logger;
     private string|false $sessionEnvironment;
 
     protected function setUp(): void
     {
+        $this->logger = new TestLogger();
         $this->fixture = new ExtensionUpdateFixture();
         $this->updates = $this->fixture->service(...AttributeSerializerValidatorTestFactory::create());
         $this->config = new AppConfig(tui: new TuiConfig(theme: 'test'), logging: new LoggingConfig(), cwd: $this->fixture->project());
@@ -51,39 +53,34 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    public function testYesCompletesBeforeExtensionLoadingAndReloadNeverHotReplacesClasses(): void
+    public function testAutomaticUpdateCompletesBeforeExtensionLoadingAndReloadNeverHotReplacesClasses(): void
     {
         $this->fixture->seed(dependency: true);
         $this->fixture->writePackage('project', '1.1.0', '^1.1');
         $this->fixture->writeDependency('project', '1.1.0');
         $loaded = false;
-        $output = $this->dispatch("yes\n", afterGate: function () use (&$loaded): void {
+        $output = $this->dispatch('', afterGate: function () use (&$loaded): void {
             require $this->fixture->root('project').'/vendor/autoload.php';
             self::assertSame('1.1.0', \constant('HatfieldUpdateFixture\\Version::VALUE'));
             $loaded = true;
         });
         $this->assertTrue($loaded);
-        foreach (['test/update-extension', 'test/update-dependency', '1.0.0', '1.1.0', 'composer.lock SHA256', 'install', '--no-plugins', '--no-scripts', $this->fixture->root('project')] as $text) {
-            $this->assertStringContainsString($text, $output);
-        }
-        $command = new Process([$this->fixture->composer, '--working-dir='.$this->fixture->root('project'), 'install', '--no-dev', '--no-interaction', '--no-ansi', '--no-plugins', '--no-scripts']);
-        $this->assertStringContainsString($command->getCommandLine(), $output);
-        foreach (ExtensionUpdateService::environment($this->fixture->root('project')) as $name => $value) {
-            $this->assertStringContainsString($name.'='.escapeshellarg($value), $output);
-        }
+        $this->assertStringContainsString('Extension updates completed', $output);
+        $this->assertStringNotContainsString('Apply exactly', $output);
         $this->fixture->writePackage('project', '1.2.0', '^1.1');
         $this->assertSame('', $this->dispatch(''));
         $this->assertSame('1.1.0', $this->fixture->loadedVersion());
     }
 
     #[RunInSeparateProcess]
-    public function testNoLeavesAllPackagesAndLockfilesUntouchedBeforeContinuing(): void
+    public function testDisabledLeavesAllPackagesAndLockfilesUntouchedBeforeContinuing(): void
     {
         $this->fixture->seed('home');
         $this->fixture->seed('project');
         $this->fixture->writeAuthentication();
         $this->fixture->writePackage('home', '1.1.0');
         $this->fixture->writePackage('project', '1.2.0');
+        $this->config = new AppConfig(tui: new TuiConfig(theme: 'test'), logging: new LoggingConfig(), extensions: new ExtensionsConfig(autoUpdate: false), cwd: $this->fixture->project());
         $beforeHome = $this->fixture->snapshot('home');
         $beforeProject = $this->fixture->snapshot();
         $continued = false;
@@ -91,11 +88,7 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $this->assertTrue($continued);
         $this->assertSame($beforeHome, $this->fixture->snapshot('home'));
         $this->assertSame($beforeProject, $this->fixture->snapshot());
-        $this->assertStringContainsString('Updates declined', $output);
-        $this->assertStringContainsString('User extensions', $output);
-        $this->assertStringContainsString('Project extensions', $output);
-        $this->assertStringNotContainsString('fixture-user', $output);
-        $this->assertStringNotContainsString('fixture-password', $output);
+        $this->assertSame('', $output);
         $this->assertSame([], glob($this->fixture->directory.'/cache/extension-update-plans/*', \GLOB_ONLYDIR));
     }
 
@@ -109,31 +102,20 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    public function testLegacyRequirementRepairIsDisplayedAndDecliningPreservesBothFiles(): void
-    {
-        $this->fixture->seed(version: '0.0.43', requirement: '^0.0.43');
-        $this->fixture->writePackage('project', '0.0.54');
-        $before = $this->fixture->snapshot();
-        $output = $this->dispatch("no\n");
-        foreach (['Direct extension requirement', '^0.0.43', '*', '0.0.54', 'composer.json SHA256', 'composer.lock SHA256', 'Updates declined'] as $text) {
-            $this->assertStringContainsString($text, $output);
-        }
-        $this->assertSame($before, $this->fixture->snapshot());
-    }
-
-    #[RunInSeparateProcess]
-    public function testCheckFailureStopsLowerPriorityLoaderAndSessionStartup(): void
+    public function testCheckFailureWarnsAndContinuesWithInstalledPackages(): void
     {
         $this->fixture->seed();
         $this->fixture->writePackage('project', '2.0.0');
         $continued = false;
-        try {
-            $this->expectException(ExtensionUpdateException::class);
-            $this->expectExceptionMessage('check failed');
-            $this->dispatch("yes\n", afterGate: static function () use (&$continued): void { $continued = true; });
-        } finally {
-            $this->assertFalse($continued);
-        }
+        $output = $this->dispatch('', afterGate: function () use (&$continued): void {
+            $continued = true;
+            self::assertSame('1.0.0', $this->fixture->loadedVersion());
+        });
+        $this->assertTrue($continued);
+        $this->assertStringContainsString('check failed', $output);
+        $this->assertStringContainsString('could not be resolved', $output);
+        $this->assertSame('warning', $this->logger->records[0]['level']);
+        $this->assertStringContainsString('could not be resolved', $this->logger->records[0]['context']['exception']->getMessage());
     }
 
     // The eligible positive control consumes the process-wide startup-once marker.
@@ -153,9 +135,7 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $this->assertSame('', $this->dispatch(''));
 
         putenv('HATFIELD_SESSION_ID');
-        $this->expectException(ExtensionUpdateException::class);
-        $this->expectExceptionMessage('Composer path escapes the extension installation');
-        $this->dispatch('');
+        $this->assertStringContainsString('Composer path escapes the extension installation', $this->dispatch(''));
     }
 
     /** @param array<string, bool> $options */
@@ -172,7 +152,7 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $input->setStream($stream);
         $output = new BufferedOutput();
         $events = new EventDispatcher();
-        $events->addSubscriber(new ExtensionUpdateStartupSubscriber($this->updates, $this->config));
+        $events->addSubscriber(new ExtensionUpdateStartupSubscriber($this->updates, $this->config, $this->logger));
         if (null !== $afterGate) {
             // Same priority as the existing ExtensionLoaderSubscriber. Loading
             // before the gate would retain 1.0.0 even after Composer installs 1.1.0.

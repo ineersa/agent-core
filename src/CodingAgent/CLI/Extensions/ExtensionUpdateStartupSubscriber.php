@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\CLI\Extensions;
 
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateCheckException;
 use Ineersa\CodingAgent\Extension\ExtensionUpdateService;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
-use Symfony\Component\Process\Process;
 
-/** Own the consent gate before ExtensionLoaderSubscriber declares any extension code. */
+/** Update installed extensions before ExtensionLoaderSubscriber declares any extension code. */
 final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
 {
     // /reload rebuilds the kernel in the same PHP process. Its old extension
@@ -20,7 +22,7 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
     // Do not use environment state: that would leak this decision into workers.
     private static bool $checked = false;
 
-    public function __construct(private readonly ExtensionUpdateService $updates, private readonly AppConfig $config)
+    public function __construct(private readonly ExtensionUpdateService $updates, private readonly AppConfig $config, private readonly LoggerInterface $logger)
     {
     }
 
@@ -34,7 +36,7 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
         $input = $event->getInput();
         $sessionId = getenv('HATFIELD_SESSION_ID');
         $ownedWorker = false !== $sessionId && '' !== $sessionId;
-        if (self::$checked || 'agent' !== $event->getCommand()?->getName() || !$input->isInteractive()
+        if (self::$checked || !$this->config->extensions->autoUpdate || 'agent' !== $event->getCommand()?->getName() || !$input->isInteractive()
             || true === $input->getOption('headless') || true === $input->getOption('controller')
             || $ownedWorker
         ) {
@@ -44,40 +46,32 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
         $io->text('Checking installed extension updates before session startup…');
         try {
             $plans = $this->updates->prepare($this->config->cwd);
+            $this->updates->cleanup();
             if ([] !== $plans) {
+                $this->updates->apply($plans);
                 foreach ($plans as $plan) {
-                    $io->section(ucfirst($plan->scope).' extensions: '.$plan->root);
-                    $io->table(['Package (including dependencies)', 'Installed', 'Proposed'], array_map(
+                    $io->section(ucfirst($plan->scope).' extensions updated: '.$plan->root);
+                    $io->table(['Package (including dependencies)', 'Previous', 'Installed'], array_map(
                         static fn (array $change): array => [$change['package'], $change['current'], $change['target']],
                         $plan->changes,
                     ));
                     if ([] !== $plan->requirementChanges) {
-                        $io->table(['Direct extension requirement', 'Current', 'Proposed'], array_map(
+                        $io->table(['Direct extension requirement', 'Previous', 'Installed'], array_map(
                             static fn (array $change): array => [$change['package'], $change['current'], $change['target']],
                             $plan->requirementChanges,
                         ));
                     }
-                    $io->text('Apply proposed composer.json SHA256 '.hash('sha256', $plan->manifestContents));
-                    $io->text('Apply proposed composer.lock SHA256 '.hash('sha256', $plan->lockContents).', then run:');
-                    $environment = [];
-                    foreach (ExtensionUpdateService::environment($plan->root) as $name => $value) {
-                        $environment[] = $name.'='.escapeshellarg($value);
-                    }
-                    $io->writeln(implode(' ', $environment).' '.(new Process($plan->installCommand))->getCommandLine(), SymfonyStyle::OUTPUT_RAW);
                 }
-                $io->note('Project-local packages take precedence over user-wide packages. Declining leaves both installations unchanged. Composer scripts and plugins are disabled.');
-                if ($io->confirm('Apply exactly these extension updates before starting the session?', false)) {
-                    $this->updates->apply($plans);
-                    $io->success('Approved extension updates completed. Starting with the updated autoloaders.');
-                } else {
-                    $io->text('Updates declined; continuing with the installed versions.');
-                }
+                $io->success('Extension updates completed.');
             }
-            self::$checked = true;
-        } finally {
-            // An exception propagates through Console and prevents the lower
-            // priority extension loader and command/session from running.
-            $this->updates->cleanup();
+        } catch (ExtensionUpdateCheckException $e) {
+            $io->warning(OutputFormatter::escape($e->getMessage())."\nContinuing with installed extensions.");
+            $this->logger->warning('Extension update check failed; continuing with installed extensions', [
+                'component' => 'extension_update',
+                'event_type' => 'extension_update_check_failed',
+                'exception' => $e,
+            ]);
         }
+        self::$checked = true;
     }
 }
