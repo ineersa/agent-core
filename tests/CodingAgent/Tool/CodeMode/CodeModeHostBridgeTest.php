@@ -153,6 +153,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $memory = $this->offlineMemory($tasks->workspace->root);
             $bridge->registerTool(OmToolRegistrationFactory::search($memory));
             $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            $bridge->registerTool(new ToolRegistrationDTO('typed_null', 'Return a declared structured null.', ['type' => 'object'], new class implements ExtensionToolHandlerInterface {
+                public function __invoke(array $arguments): ToolResponseDTO
+                {
+                    return new ToolResponseDTO(content: [['type' => 'text', 'text' => 'nothing stored']]);
+                }
+            }, outputSchema: ['type' => 'null']));
             $bridge->registerTool(new ToolRegistrationDTO('native_response', 'Exercise registered DTO results.', [
                 'type' => 'object', 'properties' => ['kind' => ['type' => 'string']], 'required' => ['kind'],
             ], new class implements ExtensionToolHandlerInterface {
@@ -383,9 +389,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 };
                 $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
                 $expect('native_response', ['kind' => 'text'], "one\ntwo");
-                $expect('native_response', ['kind' => 'mixed'], [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]);
+                $expect('native_response', ['kind' => 'mixed'], 'caption');
                 $expect('native_response', ['kind' => 'empty'], '');
                 $expect('native_response', ['kind' => 'map'], []);
+                $expect('typed_null', [], null);
                 foreach (['error' => 'actual content diagnostic', 'exception' => 'actual execution diagnostic'] as $kind => $diagnostic) {
                     try {
                         tool('native_response', ['kind' => $kind]);
@@ -433,7 +440,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(21, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(22, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -446,7 +453,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $jobs = iterator_to_array($scheduler->jobs($runId), false);
             $bashJob = $jobs[1];
             $bashApi->expects($this->once())->method('notifyOwner')->with($this->callback(static fn ($notice) => $notice->runId === $runId
-                && str_contains($notice->text, '"output":"scheduled","exit_code":7')));
+                && str_contains($notice->text, "Command failed with exit code 7.\n\nOutput:\nscheduled")));
             $scheduler->handle($bashApi, $bashJob->payload, 'scheduled-bash-occurrence', null);
 
             $direct = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'direct-task', 'read_task', ['task' => '7']));

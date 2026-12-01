@@ -549,13 +549,14 @@ final class AgentMessageConverter
                 ? $message->details['arguments']
                 : [];
 
-            if (null !== $message->structuredContent) {
-                $structuredText = $this->stringify((object) $message->structuredContent);
-                $textContent = '' === $textContent ? $structuredText : $textContent."\n".$structuredText;
-            }
-            $content = '' !== $textContent
-                ? $textContent
-                : $this->stringify($message->details ?? ['is_error' => $message->isError]);
+            // The model receives content only. Structured content is for scripts;
+            // it becomes JSON text only when a result has no content, which is
+            // how content-less results recorded by earlier versions resume.
+            $content = match (true) {
+                '' !== $textContent => $textContent,
+                null !== $message->structuredContent => MessageContentText::structuredJson($message->structuredContent),
+                default => $this->stringify($message->details ?? ['is_error' => $message->isError]),
+            };
 
             $messages[] = Message::ofToolCall(new ToolCall($toolCallId, $toolName, $arguments), $content);
         }

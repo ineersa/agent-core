@@ -135,6 +135,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
             timeoutSeconds: $tool->timeoutSeconds,
             extensionOwnerClass: ExtensionRegistrationContext::currentOwnerClass(),
             mainOnly: $tool->mainOnly,
+            outputJsonSchema: $tool->outputSchema,
         );
     }
 

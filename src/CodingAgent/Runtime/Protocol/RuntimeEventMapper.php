@@ -356,7 +356,7 @@ final class RuntimeEventMapper
 
         $structuredContent = $typedResult->result['structuredContent'] ?? null;
         if (true === ($typedResult->result['details']['backgrounded'] ?? false)
-            || (!$isError && BashTool::NAME === ($typedResult->result['tool_name'] ?? null) && 'backgrounded' === ($structuredContent['state'] ?? null))) {
+            || (!$isError && BashTool::NAME === ($typedResult->result['tool_name'] ?? null) && \is_array($structuredContent) && 'backgrounded' === ($structuredContent['state'] ?? null))) {
             $payload['backgrounded'] = true;
         }
 

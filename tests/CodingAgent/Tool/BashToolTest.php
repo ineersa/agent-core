@@ -196,7 +196,9 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertStringContainsString("\nPID: ", $result->content[0]['text']);
             $this->assertStringContainsString('Inspect the retained log with read.', $result->content[0]['text']);
         } else {
-            $this->assertSame([], $result->content);
+            // The model text is the plain pre-structured rendering; the TUI renders the outcome map.
+            $this->assertCount(1, $result->content);
+            $isError ? $this->assertStringStartsWith($text, $result->content[0]['text']) : $this->assertSame($text, $result->content[0]['text']);
             $this->assertSame('completed', $result->structuredContent['state']);
         }
         $records = $this->recordsForSession($this->sessionId);
@@ -309,7 +311,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $result = $exception->getMessage();
         }
 
-        $this->assertStringContainsString('timed out', $result);
+        $this->assertStringStartsWith("Command timed out after 1 seconds.\n\nPartial output:\n", $result);
         $this->assertStringContainsString('partial', $result);
         $this->assertStringNotContainsString('should-not-see', $result);
 
@@ -491,6 +493,8 @@ final class BashToolTest extends IsolatedKernelTestCase
             $result = $executor->execute($call);
             $this->assertFalse($result->isError, 'Later cancellation must not rewrite a successful background acknowledgment.');
             $this->assertSame('backgrounded', $result->structuredContent['state']);
+            $pid = $result->structuredContent['pid'];
+            $this->assertSame("Command moved to background.\nPID: {$pid}\n\nYou will be notified when the process finishes. Use bg_status log pid={$pid} to inspect output or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
 
             $records = $this->recordsForSession($this->sessionId);
             $this->assertCount(1, $records);
@@ -603,6 +607,8 @@ final class BashToolTest extends IsolatedKernelTestCase
 
         $map = $result->structuredContent;
         $this->assertTrue($map['output_truncated']);
+        $this->assertMatchesRegularExpression('/^\[Bash retained log: \d+ bytes; inspect the retained log with read\.\]\n'.preg_quote($map['output_path'], '/').'\n\n/', $result->content[0]['text']);
+        $this->assertStringContainsString('end-of-output', $result->content[0]['text']);
         $this->assertStringContainsString('discarded 1141 bytes', $map['output']);
         $this->assertStringContainsString('end-of-output', $map['output']);
         $this->assertFileExists($map['output_path']);
@@ -634,14 +640,14 @@ final class BashToolTest extends IsolatedKernelTestCase
     #[TestWith(['printf hello; printf error >&2', 'helloerror', 0])]
     #[TestWith(["printf 'token=synthetic-credential-shaped-value'; exit 7", 'token=synthetic-credential-shaped-value', 7])]
     #[TestWith([':', '', 0])]
-    public function testCanonicalCompletedOutcomeHasOnlyStructuredContent(string $command, string $output, int $exit): void
+    public function testCompletedOutcomeHasPlainModelTextAndStructuredOutcome(string $command, string $output, int $exit): void
     {
         $this->createManager();
         $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
         $this->assertInstanceOf(ToolResult::class, $result);
-        $this->assertSame([], $result->content);
+        $text = 0 === $exit ? $output : "Command failed with exit code {$exit}.\n\nOutput:\n".$output;
+        $this->assertSame([['type' => 'text', 'text' => $text]], $result->content);
         $this->assertNull($result->details);
-        $this->assertNull($result->programmaticResult);
         $this->assertSame(0 !== $exit, $result->isError);
         $this->assertSame([
             'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
@@ -653,7 +659,12 @@ final class BashToolTest extends IsolatedKernelTestCase
         ]);
         $this->assertCount(1, $messages);
         $this->assertInstanceOf(ToolCallMessage::class, $messages[0]);
-        $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
+        if ('' === $text) {
+            // Without text, the model receives the structured outcome as JSON.
+            $this->assertSame($result->structuredContent, json_decode($messages[0]->asText() ?? '', true, flags: \JSON_THROW_ON_ERROR));
+        } else {
+            $this->assertSame($text, $messages[0]->asText());
+        }
     }
 
     #[TestWith([':', '', false])]
@@ -668,8 +679,10 @@ final class BashToolTest extends IsolatedKernelTestCase
         $path = $result->structuredContent['output_path'];
         if ($truncated) {
             $this->assertSame(str_repeat('0', 60), file_get_contents($path));
+            $this->assertStringStartsWith("[Output capped: 60 chars (~15 tokens) > 5-char cap]\nSaved full output: {$path}\n", $result->content[0]['text']);
         } else {
             $this->assertNull($path);
+            $this->assertSame('', $result->content[0]['text']);
         }
     }
 
@@ -702,6 +715,9 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertLessThan(1024, \strlen($map['output']));
         $this->assertFileExists($map['output_path']);
         $this->assertSame($totalBytes, filesize($map['output_path']));
+        $this->assertStringStartsWith($readBound < $totalBytes
+            ? "[Bash output truncated: {$totalBytes} bytes > {$readBound}-byte read bound]\nFull output saved for inspection:\n{$map['output_path']}\n"
+            : "[Output capped: {$totalBytes} chars (~5250 tokens) > 20000-char cap]\nSaved full output: {$map['output_path']}\n", $result->content[0]['text']);
 
         $call = ToolCallBuilder::create($result->toolCallId)->withToolName('bash')->withRunId($this->sessionId)->build();
         $this->assertSame($result, self::getContainer()->get(OutputCapToolResultProcessor::class)->process($result, $call));

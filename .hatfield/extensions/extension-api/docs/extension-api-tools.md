@@ -26,6 +26,15 @@ $api->registerTool(new ToolRegistrationDTO(
 ));
 ```
 
+`outputSchema` is an optional JSON Schema for the tool's `structuredContent`, the
+value a code-mode script receives from `tool()`. The model reads `content`; the
+schema is appended to the tool description it sees. With a declared schema,
+`tool()` returns `structuredContent` as-is, including `null`. Without one, it
+returns `structuredContent` when present, otherwise the tool's text. A tool that
+can return a structured `null` must declare a schema for scripts to receive
+`null` rather than text. The host does not validate native extension results
+against the schema.
+
 Handlers implement one of:
 
 | Interface | Method |
@@ -36,15 +45,18 @@ Handlers implement one of:
 `ToolInvocationContextDTO` carries `runId`, optional `cancellationToken`
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
-handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its optional
-`structuredContent` is a string-keyed map: `null` is absent; `[]` is a present empty
-map. Keep independent presentation text in `content`, not a serialized copy.
-Legacy return forms (including strings and arrays) remain supported. Output capping
-happens after execution. Registered calls expose the map separately on
-`ToolInvocationResultDTO::structuredContent`. Code-mode `tool()` returns the map
-as-is, including when `isError` is true. Without a map, a successful typed result
-returns newline-joined text, the intact block list if any block is non-text, or
-`''` for empty content. Content-only errors and execution exceptions still throw.
+handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is
+what the model reads. Its optional `structuredContent` is any JSON value (a map, a
+list, or a scalar) for scripts and extensions: `null` is absent; `[]` is a present
+empty value. The model receives `structuredContent` as JSON only when `content` has
+no text, so keep model-facing text in `content`, not a serialized copy. Legacy
+return forms (including strings and arrays) remain supported. Output capping
+happens after execution and covers both fields. Registered calls expose the value
+separately on `ToolInvocationResultDTO::structuredContent`. Code-mode `tool()`
+returns a present value as-is, including when `isError` is true, and returns
+`null` when the tool declares an `outputSchema`. Otherwise a successful typed
+result returns its newline-joined text parts, or `''` for no text. Error results without structured content and execution exceptions still
+throw.
 
 ## Hook interfaces
 
@@ -99,8 +111,8 @@ Rewrite and result hooks receive the flat provider-visible argument map (typed b
 `ToolResultDecisionDTO::keep()` or `ToolResultDecisionDTO::replace(?bool $isError,
 ?array $content, ?array $details)`; later hooks see the replaced values. A throwing
 result hook is logged and skipped. The context exposes the canonical
-`structuredContent` separately from `content` and `details`: `null` means absent,
-and `[]` means a present empty map. Replacing `content` clears the map for later
+`structuredContent` (any JSON value) separately from `content` and `details`:
+`null` means absent, and `[]` means a present empty value. Replacing `content` clears the map for later
 hooks, without changing the live result.
 
 **Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`

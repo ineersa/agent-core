@@ -161,7 +161,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(
                 deferredId: $lifecycleId,
-                content: $fork ? [['type' => 'text', 'text' => $presentation]] : [],
+                content: [['type' => 'text', 'text' => $presentation]],
                 details: $errorEnvelope['details'] ?? null,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,

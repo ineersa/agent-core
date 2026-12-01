@@ -569,11 +569,16 @@ final class OutputCapTest extends TestCase
         $this->assertSame($inline['output'], file_get_contents($replayed->structuredContent['output_path']));
         $this->assertSame($replayed, $lower->transformContext([$replayed], null, 'test-run')[0]);
         $big = [...$empty, 'output' => str_repeat('z', 80)];
-        $processed = $processor->process(new ToolResult('bash-cap', 'bash', [], structuredContent: $big), $call);
-        $this->assertSame(str_repeat('z', 50), $processed->structuredContent['output']);
-        $reference = $processed->structuredContent['output_path'];
+        // Bash bounds its own outcome; an unbounded one is an ordinary oversized result.
+        $processed = $processor->process(new ToolResult('bash-cap', 'bash', [['type' => 'text', 'text' => 'text']], structuredContent: $big), $call);
+        $this->assertNull($processed->structuredContent);
+        $this->assertSame([['type' => 'text', 'text' => 'bash completed']], $processed->content);
+        $legacy = $cap->capBashOutcome($big, false, 'test-run');
+        $this->assertNotNull($legacy);
+        $this->assertSame(str_repeat('z', 50), $legacy['output']);
+        $reference = $legacy['output_path'];
         $this->assertSame($big['output'], file_get_contents($reference));
-        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $processed->structuredContent);
+        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $legacy);
         $this->assertSame($capped, $hook->transformContext([$capped], null, 'test-run')[0]);
         $recapped = $lower->transformContext([$capped], null, 'test-run')[0];
         $this->assertSame($reference, $recapped->structuredContent['output_path']);
@@ -589,6 +594,33 @@ final class OutputCapTest extends TestCase
             $invalid = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: $name, structuredContent: $map);
             $this->assertNull($hook->transformContext([$invalid], null, 'test-run')[0]->structuredContent);
         }
+    }
+
+    public function testStructuredContentCountsTowardTheBudgetBesideModelText(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
+        $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
+        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $call = new ToolCall('structured-cap', 'fixture', [], 0, runId: 'test-run');
+        $text = [['type' => 'text', 'text' => 'summary']];
+
+        foreach ([[$text, ['k' => 'v']], [[], ['k' => 'v']], [[], [1, 2.0]]] as [$content, $value]) {
+            $small = new ToolResult('structured-cap', 'fixture', $content, structuredContent: $value);
+            $this->assertSame($small, $processor->process($small, $call));
+        }
+        foreach ([$text, []] as $content) {
+            $value = ['payload' => str_repeat('s', 80)];
+            $processed = $processor->process(new ToolResult('structured-cap', 'fixture', $content, structuredContent: $value), $call);
+            $this->assertNull($processed->structuredContent, 'An oversized structured value must not persist inline.');
+            $this->assertSame([['type' => 'text', 'text' => 'fixture completed']], $processed->content);
+            $saved = $processed->details['model_notifications'][0]['metadata']['saved_path'];
+            $this->assertStringContainsString(str_repeat('s', 80), (string) file_get_contents($saved));
+        }
+
+        // The late hook measures what the model reads: text, not the structured value beside it.
+        $hook = new OutputCapLlmTransformHook($cap, $serializer);
+        $message = new AgentMessage('tool', $text, toolCallId: 'structured-cap', toolName: 'fixture', structuredContent: ['payload' => str_repeat('s', 80)]);
+        $this->assertSame($message, $hook->transformContext([$message], null, 'test-run')[0]);
     }
 
     public function testPrimaryAndLateHookAgreeOnDocClassification(): void

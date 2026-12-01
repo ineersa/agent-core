@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Tool;
 
+use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
@@ -46,7 +47,9 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
                 throw new ToolCallException('agent_retrieve requires a valid parent run ID.', retryable: false);
             }
 
-            return new ToolResult($context->toolCallId(), $context->toolName(), [], structuredContent: $this->retrievalService->retrieve($parentRunId, $arguments));
+            $retrieval = $this->retrievalService->retrieve($parentRunId, $arguments);
+
+            return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => Toon::encode($retrieval)]], structuredContent: $retrieval);
         });
     }
 

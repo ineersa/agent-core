@@ -83,7 +83,7 @@ final readonly class McpToolInvoker
                 toolCallId: $context->toolCallId(),
                 toolName: $context->toolName(),
                 content: [['type' => 'text', 'text' => $text]],
-                programmaticResult: [$this->resultMapper->mapStructuredContent($rawResult['structuredContent'], $outputSchema)],
+                structuredContent: $this->resultMapper->mapStructuredContent($rawResult['structuredContent'], $outputSchema),
             );
         } catch (ToolCallException $e) {
             // MCP isError or mapping failure — already a ToolCallException.

@@ -389,7 +389,7 @@ HTML;
         }
         $text = $this->extractTextFromContentBlocks($contentBlocks);
         if (null !== $message->structuredContent) {
-            $map = self::encodePrettyJson((object) $message->structuredContent);
+            $map = self::encodePrettyJson([] === $message->structuredContent ? new \stdClass() : $message->structuredContent);
             $text = '' === $text ? $map : $text."\n".$map;
         }
         $cssRole = self::escapeHtml($role);

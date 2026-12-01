@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Domain\Message;
 
-/** Joins the non-empty string `text` of message content parts with newlines. */
+/** Model-facing text of message content parts. */
 final class MessageContentText
 {
     /**
@@ -28,5 +28,16 @@ final class MessageContentText
         }
 
         return implode("\n", $parts);
+    }
+
+    /**
+     * Model-facing JSON text for a structured tool value. An empty array is the
+     * empty map that structured results have always encoded as an object.
+     */
+    public static function structuredJson(mixed $value): string
+    {
+        return [] === $value
+            ? '{}'
+            : json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR);
     }
 }

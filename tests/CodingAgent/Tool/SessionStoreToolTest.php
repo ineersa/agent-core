@@ -126,7 +126,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
                 ['content' => $result->content, 'details' => $result->details], $result->isError));
             $this->assertSame($value, json_decode($message->content[0]['text'], true, flags: \JSON_THROW_ON_ERROR));
             $this->assertArrayNotHasKey('raw_result', (array) $result->details);
-            $this->assertNull($result->programmaticResult);
+            $this->assertSame($value, $result->structuredContent);
             $this->assertSame($value, $this->call($id, 'load', ['key' => "\0key"]));
         }
     }
@@ -187,7 +187,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $tool = new SessionStoreTool($sessions, $container->get(RunRelationshipReaderInterface::class), $contexts, new ToolRuntime($contexts), $container->get(ValidatorInterface::class), new Filesystem());
         $context = new ToolContext($id, 2, 'resumed', 'session_store', $this->createStub(CancellationTokenInterface::class), null);
         $result = $contexts->with($context, static fn () => $tool(['action' => 'load', 'key' => 'work']));
-        $this->assertSame([['pending' => 2]], $result->programmaticResult);
+        $this->assertSame(['pending' => 2], $result->structuredContent);
     }
 
     private function createSession(): string

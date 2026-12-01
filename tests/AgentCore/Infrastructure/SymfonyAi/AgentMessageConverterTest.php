@@ -89,15 +89,35 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         yield 'escaped tool details' => [true];
     }
 
-    public function testNativeMapAppearsOnceAndEmptyMapRemainsAnObject(): void
+    /**
+     * @param list<array{type: string, text: string}> $content
+     */
+    #[DataProvider('modelTexts')]
+    public function testModelReceivesContentOrStructuredJsonButNeverDetails(array $content, mixed $structured, bool $isError, string $expected): void
     {
-        foreach ([[[], '{}'], [['value' => [null, true]], '{"value":[null,true]}']] as [$value, $json]) {
-            $message = new AgentMessage('tool', [['type' => 'text', 'text' => 'summary']], toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], structuredContent: $value);
-            $roundTrip = AgentMessage::fromPayload($message->toArray());
-            $this->assertSame($value, $roundTrip->structuredContent);
-            $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];
-            $this->assertSame("summary\n".$json, $converted->asText());
-        }
+        $message = new AgentMessage('tool', $content, toolCallId: 'call', toolName: 'fixture', details: ['private' => 'not sent'], isError: $isError, structuredContent: $structured);
+        $roundTrip = AgentMessage::fromPayload($message->toArray());
+        $this->assertSame($structured, $roundTrip->structuredContent);
+        $converted = $this->converter->toMessageBagForTarget([$roundTrip], 'target')->getMessages()[0];
+        $this->assertInstanceOf(ToolCallMessage::class, $converted);
+        $this->assertSame($expected, $converted->asText());
+    }
+
+    public static function modelTexts(): iterable
+    {
+        $text = static fn (string $text): array => [['type' => 'text', 'text' => $text]];
+        yield 'text only' => [$text('summary'), null, false, 'summary'];
+        yield 'text with structured map' => [$text('summary'), ['value' => [null, true]], false, 'summary'];
+        yield 'text with empty structured map' => [$text('summary'), [], false, 'summary'];
+        yield 'structured map only' => [[], ['path' => 'a/b', 'name' => 'é', 'ratio' => 1.0], false, '{"path":"a/b","name":"é","ratio":1.0}'];
+        yield 'empty structured map only' => [[], [], false, '{}'];
+        yield 'structured list only' => [[], [1, 'two', 3.0], false, '[1,"two",3.0]'];
+        yield 'structured scalar only' => [[], 2.0, false, '2.0'];
+        yield 'structured string only' => [[], 'a/é', false, '"a/é"'];
+        yield 'error with hint and retryability' => [
+            $text("Tool failed\nHint: Try again later.\nRetryable: yes"), null, true,
+            "Tool failed\nHint: Try again later.\nRetryable: yes",
+        ];
     }
 
     public function testDetailsAndMetadataCountTowardRetentionWithoutChangingOutput(): void

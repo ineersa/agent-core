@@ -59,19 +59,27 @@ nested-tool deadline. Maintainer diagnostics are described in the repository's
 
 ## Bash results and timeouts
 
-A completed Bash call reports `state: completed`, combined stdout and stderr in
-`output`, an integer `exit_code` and `pid`, and `output_truncated` plus
-`output_path`. When output is capped, `output` is a bounded preview and
-`output_path` points to the retained command log; inspect it with a bounded
-`read`. Otherwise `output_truncated` is false and `output_path` is null. A
-nonzero command exit still reports these fields and is marked unsuccessful. Uncapped command output is
-returned verbatim for both zero and nonzero exits: tool execution exceptions,
-not command output, use diagnostic sanitization. Avoid printing secrets. The
-model cap applies only to the `output` field, not bounded Bash metadata. The
-code-mode reply limit still applies to the full serialized reply.
-An accepted background call reports only `state: backgrounded` and `pid`;
-completion is notified separately. Supervision failures, cancellation and
-timeouts retain their diagnostics instead of reporting a completed command.
+The model receives Bash results as plain text. A successful command returns its
+combined stdout and stderr. A nonzero exit returns `Command failed with exit code
+N.` followed by the output and is marked unsuccessful. Capped output returns a
+notice naming the retained command log and a bounded tail; inspect the log with
+a bounded `read`. Uncapped command output is returned verbatim for both zero and
+nonzero exits: tool execution exceptions, not command output, use diagnostic
+sanitization. Avoid printing secrets.
+
+The same result carries a structured outcome for scripts and the TUI:
+`state: completed`, `output`, an integer `exit_code` and `pid`, and
+`output_truncated` plus `output_path`. When output is capped, `output` is a
+bounded preview and `output_path` points to the retained command log; otherwise
+`output_truncated` is false and `output_path` is null. The output cap bounds both
+the model text and the `output` field. The code-mode reply limit still applies
+to the full serialized reply.
+
+An accepted background call tells the model the PID and how to inspect or stop
+the process with `bg_status`, and reports `state: backgrounded` and `pid` as its
+structured outcome; completion is notified separately. Supervision failures,
+cancellation and timeouts retain their diagnostics instead of reporting a
+completed command.
 
 Foreground Bash uses its configured default when `timeout` is omitted, capped
 by any configured maximum. Once backgrounded, Bash honors an explicit timeout
@@ -99,6 +107,10 @@ Broker delivery can repeat a nested tool request. Individual tools own idempoten
 `tool()` preserves native tool values: strings stay strings (even if they look
 like JSON), and scalars and arrays keep their types. A status field inside a
 successful value is data, not an exception.
+
+For a tool result, `tool()` returns its structured content when the tool supplies
+any, or when the tool declares an output schema (then `null` is returned as
+`null`). Otherwise it returns the tool's text, joined from its text parts.
 
 For MCP tools, `tool()` returns explicitly supplied structured content (including
 `null`); if it is absent, `tool()` returns MCP text. The output schema shown in a
@@ -175,25 +187,35 @@ rules determine when the owner sees the notice and whether it is forwarded.
 
 ### Structured tool results
 
-Task-workflow tools, `memory_search`, `recall`, and `agent_retrieve` return
-native maps from `tool()`. Read their fields directly; do not decode JSON or TOON.
-For example, `return tool('read_task', ['task' => '711'])['task']['title'];`.
-The canonical response carries `structuredContent`, not an encoded text block
-or a duplicate value in `details`. Registered extension invocations expose the
-same field; MCP bridges return it as MCP `structuredContent`.
+A tool result has three audiences. Its `content` is what the model reads. Its
+`details` hold UI and log data and are never sent to the model. Its
+`structuredContent` is any JSON value for scripts and extensions: a map, a list,
+or a scalar. A result with no text reaches the model as the JSON of its
+structured content, so results recorded by earlier versions resume unchanged.
 
-`tool()` returns a valid structured map as data even when the tool marks the
-outcome as an error. For example, an ambiguous `recall` result can carry candidate
-IDs for a retry. Execution exceptions and content-only error results still throw
-with the original diagnostic. For extension `ToolResponseDTO` without a map,
-`tool()` returns joined text for text-only content, the original block list for
-mixed or non-text content, and `''` for no content. A present empty map takes
+Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
+structured content, and `tool()` returns it as native PHP data. Read fields
+directly; do not decode JSON or TOON. For example,
+`return tool('read_task', ['task' => '711'])['task']['title'];`.
+Registered extension invocations expose the same field; MCP bridges return it as
+MCP `structuredContent`.
+
+`tool()` returns structured content as data even when the tool marks the outcome
+as an error. For example, an ambiguous `recall` result can carry candidate IDs
+for a retry, and a failed Bash command still returns its exit code. Execution
+exceptions and error results without structured content still throw with the
+original diagnostic. An extension `ToolResponseDTO` without structured content
+returns its joined text, or `''` for no content. A present empty map takes
 precedence over content.
 
-The TUI renders structured fields directly. Provider adapters serialize the
-value only when their wire protocol requires text. Existing output caps still
-apply: an oversized direct result can become a retained-output notice rather
-than retaining a second uncapped inline value.
+Tool failures reach the model as the original diagnostic. When the tool supplies
+a hint, a `Hint:` line follows; when the failure is retryable, a
+`Retryable: yes` line follows that. Both are also kept as typed `hint` and
+`retryable` fields in the result details.
+
+Existing output caps still apply to both the text and the structured content: an
+oversized result can become a retained-output notice rather than retaining a
+second uncapped inline value.
 
 ### Trust and unsupported operations
 

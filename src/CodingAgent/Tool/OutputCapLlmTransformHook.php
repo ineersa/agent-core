@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\TransformContextHookInterface;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
@@ -59,6 +60,8 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             return $message;
         }
 
+        // Bash results recorded without model-facing text reach the model as
+        // their structured JSON. Keep that fallback within the output budget.
         if (BashTool::NAME === $message->toolName && [] === $message->content
             && null !== $map = $this->outputCap->capBashOutcome($message->structuredContent, $message->isError, $runId)) {
             return $map === $message->structuredContent ? $message : new AgentMessage(
@@ -112,7 +115,12 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             }
         }
 
-        $combinedText = $this->outputCap->outputForRetention(implode("\n", $textParts), $message->structuredContent);
+        // Measure what the model receives: content text, or structured JSON
+        // only when there is no text (see AgentMessageConverter).
+        $combinedText = implode("\n", $textParts);
+        if ('' === $combinedText && null !== $message->structuredContent) {
+            $combinedText = MessageContentText::structuredJson($message->structuredContent);
+        }
 
         // If there is no text content but details exists, the converter
         // will fall back to stringifying details (buildToolMessages).

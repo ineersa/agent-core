@@ -40,7 +40,7 @@ final class McpToolInvokerTest extends TestCase
         $this->assertSame('fixture_tool', $result->toolName);
         $this->assertSame($content, $result->content);
         $this->assertNull($result->details);
-        $this->assertSame([null], $result->programmaticResult);
+        $this->assertNull($result->structuredContent);
     }
 
     public function testInvokePropagatesTokenBudgetAndMapsInterruption(): void

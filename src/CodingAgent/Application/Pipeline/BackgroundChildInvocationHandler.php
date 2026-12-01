@@ -70,7 +70,7 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
         $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive as a follow-up.';
         $fork = ChildLaunchToolName::FORK === $correlation->toolName;
         $identity = \sprintf('%s (agent_id: %s, run_id: %s)', $child->agentName, $child->artifactId, $child->childRunId);
-        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, $fork ? [['type' => 'text', 'text' => $message."\n".$identity]] : [], ['backgrounded' => true], structuredContent: $fork ? null : [
+        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => $message."\n".$identity]], ['backgrounded' => true], structuredContent: $fork ? null : [
             'artifact_id' => $child->artifactId,
             'agent_run_id' => $child->childRunId,
             'status' => 'backgrounded',

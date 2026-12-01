@@ -929,6 +929,7 @@ services:
     arguments:
       $toolboxLocator: !service_locator
         toolbox: '@Ineersa\CodingAgent\Tool\RegistryBackedToolbox'
+        registry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
 
   # CodingAgent ToolSetResolver — bridges ToolRegistry to AgentCore resolver seam.
   # The inner resolver (CodingAgentToolSetResolver) is wrapped by

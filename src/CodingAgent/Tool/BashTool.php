@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\LogTailResult;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeCancellationToken;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Psr\Log\LoggerInterface;
@@ -276,36 +277,14 @@ final class BashTool implements HatfieldToolProviderInterface
                 return 'Bash output exceeds the code-mode reply size limit. Retained log: '.$path;
             }
 
-            if ($result->totalBytes >= BashLogWriter::PREFIX) {
-                $path = $scoped ? $logPath : $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
-
-                return \sprintf(
-                    "[Bash retained log: %d bytes; inspect the retained log with read.]\n%s\n\n%s",
-                    $result->totalBytes,
-                    $path,
-                    mb_strcut($result->content, -768, null, 'UTF-8'),
-                );
-            }
-            if (!$result->truncated) {
+            if (!$result->truncated && $result->totalBytes < BashLogWriter::PREFIX) {
                 return $result->content;
             }
+            $path = $result->totalBytes >= BashLogWriter::PREFIX && $scoped
+                ? $logPath
+                : $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
 
-            $savedPath = $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
-
-            // Keep this notice well under the generic OutputCap default so the
-            // central processor does not re-cap it or copy the temporary sidecar.
-            return \sprintf(
-                "[Bash output truncated: %d bytes > %d-byte read bound]\n".
-                "Full output saved for inspection:\n%s\n".
-                "\n".
-                "Next: inspect a bounded byte window as hexadecimal, e.g.\n".
-                "  read path=%s offset=0 limit=64\n".
-                'or use an explicit character window with a text encoding if you need readable text.',
-                $result->totalBytes,
-                $this->config->logTailChars,
-                $savedPath,
-                $savedPath,
-            );
+            return $this->truncatedOutputText($result, $path, $this->config->logTailChars);
         } catch (MalformedToolResultException|ToolCallException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
@@ -395,13 +374,18 @@ final class BashTool implements HatfieldToolProviderInterface
                 'output_truncated' => false,
                 'output_path' => null,
             ];
-            // Model caps apply to command output only. The nested toolbox
-            // instead uses a transport budget that includes envelope overhead.
+            $render = static fn (string $output): string => 0 === $exitCode
+                ? $output
+                : \sprintf("Command failed with exit code %d.\n\nOutput:\n%s", $exitCode, $output);
+            $text = $tail->content;
+            // Model caps apply to the model-facing text, which bounds the
+            // structured output too. The nested toolbox instead uses a
+            // transport budget that includes envelope overhead.
             $truncated = $tail->truncated || $tail->totalBytes >= BashLogWriter::PREFIX;
             if (!$truncated) {
                 $truncated = $programmatic
                     ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
-                    : !$this->outputCap->fitsDefaultOutput($tail->content);
+                    : !$this->outputCap->fitsDefaultOutput($render($tail->content));
             }
             if ($truncated) {
                 $map['output_truncated'] = true;
@@ -412,9 +396,10 @@ final class BashTool implements HatfieldToolProviderInterface
                 if (!$programmatic) {
                     $map['output'] = $this->outputCap->defaultOutputTail($map['output']);
                 }
+                $text = $this->truncatedOutputText($tail, $map['output_path'], $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars);
             }
 
-            return $this->outcome($map, 0 !== $exitCode);
+            return $this->outcome($map, $render($text), 0 !== $exitCode);
         } catch (MalformedToolResultException|ToolCallException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
@@ -476,14 +461,57 @@ final class BashTool implements HatfieldToolProviderInterface
         throw new ToolCallException($renderError($output), retryable: false);
     }
 
-    private function backgroundAcknowledgment(int $pid): ToolResult
+    /**
+     * Model-facing notice for output that does not fit inline. Keep it well
+     * under the generic OutputCap default so the central processor does not
+     * re-cap it or copy the retained log.
+     */
+    private function truncatedOutputText(LogTailResult $tail, string $path, int $readBound): string
     {
-        return $this->outcome(['state' => 'backgrounded', 'pid' => $pid]);
+        if ($tail->totalBytes >= BashLogWriter::PREFIX) {
+            return \sprintf(
+                "[Bash retained log: %d bytes; inspect the retained log with read.]\n%s\n\n%s",
+                $tail->totalBytes,
+                $path,
+                mb_strcut($tail->content, -768, null, 'UTF-8'),
+            );
+        }
+        if (!$tail->truncated) {
+            // The read fit, but the output exceeds the model cap.
+            return $this->outputCap->cappedNotice($tail->content, $path);
+        }
+
+        return \sprintf(
+            "[Bash output truncated: %d bytes > %d-byte read bound]\n".
+            "Full output saved for inspection:\n%s\n".
+            "\n".
+            "Next: inspect a bounded byte window as hexadecimal, e.g.\n".
+            "  read path=%s offset=0 limit=64\n".
+            'or use an explicit character window with a text encoding if you need readable text.',
+            $tail->totalBytes,
+            $readBound,
+            $path,
+            $path,
+        );
     }
 
-    /** @param array<string, mixed> $map */
-    private function outcome(array $map, bool $isError = false): ToolResult
+    private function backgroundAcknowledgment(int $pid): ToolResult
     {
-        return new ToolResult($this->contextAccessor->current()?->toolCallId() ?? '', self::NAME, [], isError: $isError, structuredContent: $map);
+        return $this->outcome(['state' => 'backgrounded', 'pid' => $pid], \sprintf(
+            "Command moved to background.\nPID: %d\n\nYou will be notified when the process finishes. Use bg_status log pid=%d to inspect output or bg_status stop pid=%d to stop it.",
+            $pid,
+            $pid,
+            $pid,
+        ));
+    }
+
+    /**
+     * The text is for the model; the structured outcome is for scripts and the TUI.
+     *
+     * @param array<string, mixed> $map
+     */
+    private function outcome(array $map, string $text, bool $isError = false): ToolResult
+    {
+        return new ToolResult($this->contextAccessor->current()?->toolCallId() ?? '', self::NAME, [['type' => 'text', 'text' => $text]], isError: $isError, structuredContent: $map);
     }
 }

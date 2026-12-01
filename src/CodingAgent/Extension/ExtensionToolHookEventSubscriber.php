@@ -441,9 +441,8 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     /**
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>             $details
-     * @param array<string, mixed>|null        $structuredContent
      */
-    private function runResultHooks(ToolCall $toolCall, bool $isError, array $content, array $details, ?array $structuredContent = null): void
+    private function runResultHooks(ToolCall $toolCall, bool $isError, array $content, array $details, mixed $structuredContent = null): void
     {
         $currentIsError = $isError;
         $currentDetails = $details;
@@ -554,9 +553,8 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     /**
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>             $details
-     * @param array<string, mixed>|null        $structuredContent
      */
-    private function toolResultContext(ToolCall $toolCall, bool $isError, array $content, array $details, ?array $structuredContent): ToolResultContextDTO
+    private function toolResultContext(ToolCall $toolCall, bool $isError, array $content, array $details, mixed $structuredContent): ToolResultContextDTO
     {
         $current = $this->contextAccessor?->current();
 

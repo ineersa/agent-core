@@ -134,6 +134,9 @@ final class ToolExecutor implements ToolExecutorInterface
                 if (null !== $exception->hint()) {
                     $message .= "\nHint: ".DiagnosticMessageSanitizer::redact($exception->hint());
                 }
+                if ($exception->retryable()) {
+                    $message .= "\nRetryable: yes";
+                }
                 $details = [
                     'error_type' => ToolCallException::class,
                     'retryable' => $exception->retryable(),
@@ -520,21 +523,12 @@ final class ToolExecutor implements ToolExecutorInterface
             }
             $failure = ToolResultText::failureMessage($rawResult->content)
                 ?? ToolResultText::failureMessage($rawResult->details)
-                ?? ToolResultText::structuredFailure($rawResult->structuredContent);
+                ?? ToolResultText::failureMessage($rawResult->structuredContent);
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
 
-            // Only nested tool calls can consume programmatic data. Do not expose
-            // it to result processors, execution storage, or canonical messages.
-            return null === $rawResult->programmaticResult ? $rawResult : new ToolResult(
-                $rawResult->toolCallId,
-                $rawResult->toolName,
-                $rawResult->content,
-                $rawResult->details,
-                $rawResult->isError,
-                structuredContent: $rawResult->structuredContent,
-            );
+            return $rawResult;
         }
 
         if ($rawResult instanceof ToolExecutionHumanInputSuspension) {

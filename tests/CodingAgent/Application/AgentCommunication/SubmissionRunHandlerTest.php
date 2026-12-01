@@ -92,7 +92,7 @@ final class SubmissionRunHandlerTest extends IsolatedKernelTestCase
         $completion = $duplicate->postCommitEffects[0]->completion;
         Assert::assertInstanceOf(CompleteDeferredToolCall::class, $completion);
         Assert::assertSame('source_accepted', $completion->structuredContent['status']);
-        Assert::assertSame([], $completion->content);
+        Assert::assertSame([['type' => 'text', 'text' => 'Submission persisted at source. This does not confirm receiver delivery or attention.']], $completion->content);
         Assert::assertNull($completion->details);
         Assert::assertStringContainsString('does not confirm receiver delivery or attention', $completion->structuredContent['message']);
     }
