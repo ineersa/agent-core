@@ -79,7 +79,7 @@ final class ExtensionInstallationLocksTest extends TestCase
         try {
             $this->expectException(ExtensionUpdateException::class);
             $this->expectExceptionMessage('Timed out waiting for the extension installation lock in '.$b);
-            $locks->run([$b, $a], exclusive: false, operation: static fn () => self::fail('Loading must not run on timeout.'));
+            $locks->run([$b, $a], exclusive: false, operation: fn () => $this->fail('Loading must not run on timeout.'));
         } finally {
             $this->assertSame($start + 60, $clock->now()->getTimestamp());
             $this->assertTrue($probe->acquire(), 'Timeout must release the previously acquired root.');
