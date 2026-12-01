@@ -255,7 +255,7 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
         if (null !== $definition->outputJsonSchema) {
             $schema = (new JsonEncode())->encode((object) $definition->outputJsonSchema, JsonEncoder::FORMAT);
             $description .= "\n\nOutput schema (applies only when structured content is supplied): ".$schema
-                ."\nIn code mode, the original JSON is validated before objects become associative PHP arrays. If structured content is absent, tool() returns text.";
+                ."\nIn code mode, tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.";
         }
 
         if (null !== $definition->parametersJsonSchema) {

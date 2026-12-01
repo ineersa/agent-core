@@ -72,6 +72,14 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         $this->execute($value);
     }
 
+    public function testDeclaredOutputSchemaDoesNotTurnAFailureIntoNull(): void
+    {
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('presentation');
+
+        $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true), ['type' => 'object']);
+    }
+
     /** @return iterable<string, array{ToolResult, string}> */
     public static function rejectedTypedResults(): iterable
     {

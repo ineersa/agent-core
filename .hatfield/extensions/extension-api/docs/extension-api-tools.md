@@ -54,7 +54,8 @@ return forms (including strings and arrays) remain supported. Output capping
 happens after execution and covers both fields. Registered calls expose the value
 separately on `ToolInvocationResultDTO::structuredContent`. Code-mode `tool()`
 returns a present value as-is, including when `isError` is true, and returns
-`null` when the tool declares an `outputSchema`. Otherwise a successful typed
+`null` for a successful result without a value when the tool declares an
+`outputSchema`. Otherwise a successful typed
 result returns its newline-joined text parts, or `''` for no text. Error results without structured content and execution exceptions still
 throw.
 

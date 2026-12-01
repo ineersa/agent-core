@@ -148,9 +148,9 @@ budget, whichever applies to the invocation. Retained references point to native
 command logs, not serialized results.
 
 `CodeModeNestedToolExecutor::returnsStructuredContent()` is the single rule that
-chooses a typed result's script value: structured content when the tool declares
-an output schema (a `null` included) or the value is present, otherwise the
-tool's text.
+chooses a typed result's script value: structured content when the value is
+present, or when the tool declares an output schema and the call succeeded (a
+declared `null` stays `null`); otherwise the tool's text.
 
 ## Scheduling
 

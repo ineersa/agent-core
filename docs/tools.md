@@ -109,11 +109,13 @@ like JSON), and scalars and arrays keep their types. A status field inside a
 successful value is data, not an exception.
 
 For a tool result, `tool()` returns its structured content when the tool supplies
-any, or when the tool declares an output schema (then `null` is returned as
-`null`). Otherwise it returns the tool's text, joined from its text parts.
+any, or when the tool declares an output schema and the call succeeds (then
+`null` is returned as `null`). Otherwise it returns the tool's text, joined from
+its text parts.
 
-For MCP tools, `tool()` returns explicitly supplied structured content (including
-`null`); if it is absent, `tool()` returns MCP text. The output schema shown in a
+The same rule applies to MCP tools: one that declares an output schema returns
+its structured content (`null` when the server supplies none), and one without a
+schema returns structured content when supplied and MCP text otherwise. The output schema shown in a
 tool's description applies only to structured content, not to fallback text.
 Hatfield validates the original JSON against the declared schema, if any, before
 converting objects to associative PHP arrays. For example, read a returned object

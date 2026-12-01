@@ -99,12 +99,14 @@ final readonly class CodeModeNestedToolExecutor
 
     /**
      * The single rule choosing a typed result's script value: its structured
-     * content when the tool declares an output schema (null included) or the
-     * value is present, otherwise the tool's text.
+     * content when the value is present, or when the tool declares an output
+     * schema and succeeded (so a declared null stays null); otherwise the
+     * tool's text. A failure without structured content keeps its diagnostic.
      */
     private function returnsStructuredContent(string $name, ToolResult $result): bool
     {
-        return null !== $result->structuredContent || null !== $this->registry()->toolDefinition($name)?->outputJsonSchema;
+        return null !== $result->structuredContent
+            || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);
     }
 
     private function registry(): ToolRegistryInterface
