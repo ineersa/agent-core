@@ -32,6 +32,7 @@ use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Mcp\Client\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -113,6 +114,25 @@ final class ToolExecutorTest extends TestCase
         } finally {
             TestDirectoryIsolation::removeDirectory($root);
         }
+    }
+
+    public function testMcpExpiredSessionFailureShowsRecoveryHintToModel(): void
+    {
+        $accessor = new StackToolExecutionContextAccessor();
+        $manager = $this->createStub(McpConnectionManagerInterface::class);
+        $manager->method('callTool')->willThrowException(new ConnectionException('The HTTP session has expired.'));
+        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('execute')->willReturnCallback(static fn (SymfonyToolCall $call): SymfonyToolResult => new SymfonyToolResult($call, $invoker->invoke('fixture', 'report', [])));
+        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+
+        $result = $executor->execute(ToolCallBuilder::create('call-mcp-expired')->withToolName('fixture_report')->withRunId('run')->build());
+
+        $hint = 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.';
+        $this->assertTrue($result->isError);
+        $this->assertSame(ConnectionException::class.": The HTTP session has expired.\nHint: ".$hint, $result->content[0]['text']);
+        $this->assertTrue($result->details['retryable']);
+        $this->assertSame($hint, $result->details['hint']);
     }
 
     public function testMalformedProcessorExceptionIsRememberedWithoutRepeatingExecution(): void

@@ -1244,6 +1244,21 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertTrue($block->meta['is_error']);
     }
 
+    public function testToolExecutionFailedKeepsRecoveryHintVisible(): void
+    {
+        $error = "Mcp\\Client\\Exception\\ConnectionException: The HTTP session has expired.\nHint: If the operation is safe to repeat, retry the MCP tool call after the connection recovers.";
+        $this->accept('tool_execution.started', [
+            'tool_call_id' => 'tc_mcp', 'tool_name' => 'fixture_report',
+        ]);
+        $this->accept('tool_execution.failed', [
+            'tool_call_id' => 'tc_mcp', 'result' => $error,
+        ]);
+
+        $block = $this->projector->blocks()[0];
+        $this->assertSame($error, $block->text);
+        $this->assertTrue($block->meta['is_error']);
+    }
+
     public function testToolExecutionCancelledMarksAsCancelled(): void
     {
         $this->accept('tool_execution.started', [

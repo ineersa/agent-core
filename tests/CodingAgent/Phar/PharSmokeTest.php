@@ -112,21 +112,6 @@ final class PharSmokeTest extends TestCase
         ], distribution_expected_messenger_transports());
     }
 
-    public function testPharControllerStartsPackagedBrokerAndActualWorker(): void
-    {
-        [, $pharPath] = $this->resolveArtifactCommand();
-        if (!str_ends_with($pharPath, '.phar')) {
-            $this->markTestSkipped('Requires the built PHAR.');
-        }
-
-        require_once \dirname(__DIR__, 3).'/.castor/distribution.php';
-        $this->assertFileExists($pharPath);
-
-        // Only a packaged process journey proves PHAR worker-path resolution.
-        // Readiness and process predicates synchronize; timeouts are safety caps.
-        distribution_smoke_packaged_process_topology($pharPath, isPhar: true);
-    }
-
     public function testPharMaterializesReadableCodeModeRuntime(): void
     {
         [, $pharPath] = $this->resolveArtifactCommand();

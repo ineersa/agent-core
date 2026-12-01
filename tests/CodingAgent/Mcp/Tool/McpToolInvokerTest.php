@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Mcp\Client\Exception\ConnectionException;
 use Mcp\Client\Exception\RequestException;
 use Mcp\Schema\JsonRpc\Error;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -123,19 +124,30 @@ final class McpToolInvokerTest extends TestCase
         $this->assertSame(7, $manager->timeoutSeconds);
     }
 
-    #[DataProvider('remoteRequestErrors')]
-    public function testRemoteRequestErrorRemainsRetryable(string $message): void
+    public function testExpiredSessionIsRetryableWithRecoveryHint(): void
     {
-        $error = RequestException::fromError(Error::forInvalidRequest($message, 1));
+        $error = new ConnectionException('The HTTP session has expired.');
         $manager = $this->createStub(McpConnectionManagerInterface::class);
         $manager->method('callTool')->willThrowException($error);
-        $this->assertActionableFailure($manager, 'tool.invoke_failed', RequestException::class.': '.$message, $error, retryable: true);
+        $this->assertActionableFailure($manager, 'tool.invoke_failed', ConnectionException::class.': The HTTP session has expired.', $error, retryable: true);
+    }
+
+    #[DataProvider('remoteRequestErrors')]
+    public function testRemoteRequestErrorDoesNotRecommendConnectionRecovery(RequestException $error, string $message): void
+    {
+        $manager = $this->createStub(McpConnectionManagerInterface::class);
+        $manager->method('callTool')->willThrowException($error);
+        $this->assertActionableFailure($manager, 'tool.invoke_failed', RequestException::class.': '.$message, $error);
     }
 
     public static function remoteRequestErrors(): iterable
     {
-        yield 'established HTTP 503 represented as an SDK request error' => ['Server answered with HTTP 503 Service Unavailable.'];
-        yield 'remote JSON-RPC invalid request' => ['Invalid request.'];
+        yield 'invalid request' => [RequestException::fromError(Error::forInvalidRequest('Invalid request.', 1)), 'Invalid request.'];
+        yield 'invalid params' => [RequestException::fromError(Error::forInvalidParams('Invalid parameters.', 1)), 'Invalid parameters.'];
+        yield 'generic wrapper message keeps server error' => [
+            new RequestException('Request failed', error: Error::forInvalidParams('Unknown field "q".', 1)),
+            'Request failed: Unknown field "q".',
+        ];
     }
 
     public function testRequestExceptionDoesNotMakeWrappedProgrammingErrorRetryable(): void
@@ -217,7 +229,7 @@ final class McpToolInvokerTest extends TestCase
         } catch (ToolCallException $e) {
             $this->assertStringStartsWith($message, $e->getMessage());
             $this->assertSame($retryable, $e->retryable());
-            $this->assertNull($e->hint());
+            $this->assertSame($retryable ? 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.' : null, $e->hint());
             $cause = $e->getPrevious();
             if (null !== $original) {
                 $this->assertSame($original, $cause);

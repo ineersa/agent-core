@@ -118,13 +118,19 @@ final readonly class McpToolInvoker
         }
         $retryable = 'tool.invoke_failed' === $event && ($origin instanceof TransportExceptionInterface
             || $origin instanceof ConnectionException
-            || $origin instanceof RequestException
             || $origin instanceof McpClientConnectionException
             || $origin instanceof McpClientInvocationException);
 
+        $diagnostic = $origin instanceof RequestException ? $origin->getError()?->message : null;
+        $message = $origin->getMessage();
+        if (null !== $diagnostic && !str_contains($message, $diagnostic)) {
+            $message .= ': '.$diagnostic;
+        }
+
         return new ToolCallException(
-            error: DiagnosticMessageSanitizer::sanitize($origin::class.': '.$origin->getMessage()),
+            error: DiagnosticMessageSanitizer::sanitize($origin::class.': '.$message),
             retryable: $retryable,
+            hint: $retryable ? 'If the operation is safe to repeat, retry the MCP tool call after the connection recovers.' : null,
             previous: $exception,
         );
     }
