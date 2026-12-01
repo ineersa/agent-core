@@ -36,6 +36,7 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -204,6 +205,7 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
+            'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
             'forkLaunchInputBuilder' => self::getContainer()->get(ForkChildLaunchInputBuilder::class),

@@ -21,6 +21,43 @@ final class CodeModeValueCodecTest extends TestCase
         $this->assertSame(['a' => 1], CodeModeValueCodec::assertEncodable(['a' => 1], 'value'));
     }
 
+    public function testOptInPreservesJsonObjectsAndKeepsDefaultClosed(): void
+    {
+        $value = [(object) ['0' => [new \stdClass(), []]]];
+        $this->assertSame('[{"0":[{},[]]}]', CodeModeValueCodec::encodeJson($value, 'value'));
+        $this->assertSame('[{"0":[{},[]]}]', CodeModeValueCodec::scriptResult($value));
+        foreach ([['plain' => 42], 'plain', 42, null, true, []] as $plain) {
+            $this->assertSame($plain, CodeModeValueCodec::scriptResult($plain));
+        }
+        $this->expectExceptionMessage('value contains an unsupported IPC value.');
+        CodeModeValueCodec::assertEncodable($value, 'value');
+    }
+
+    public function testOptInRejectsUnsafeObjectsAndText(): void
+    {
+        $cycle = new \stdClass();
+        $cycle->self = $cycle;
+        $hook = new class extends \stdClass implements \JsonSerializable {
+            public function jsonSerialize(): mixed
+            {
+                throw new \LogicException('Serialization hook must not be invoked.');
+            }
+        };
+        foreach ([
+            [$cycle, 'Tool call failed: its result could not be safely inspected.'],
+            [(object) ["bad\x80" => 1], CodeModeValueCodec::MALFORMED_MESSAGE],
+            [(object) ['good' => "bad\x80"], CodeModeValueCodec::MALFORMED_MESSAGE],
+            [$hook, 'value contains an unsupported IPC value.'],
+        ] as [$value, $expected]) {
+            try {
+                CodeModeValueCodec::encodeJson($value, 'value');
+                $this->fail('Unsafe value was accepted.');
+            } catch (\RuntimeException $error) {
+                $this->assertSame($expected, $error->getMessage());
+            }
+        }
+    }
+
     public function testRejectsCyclicArraysBeforeHanging(): void
     {
         $cycle = [];

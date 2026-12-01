@@ -6,14 +6,23 @@ namespace Ineersa\CodingAgent\Tests\Support;
 
 use Symfony\AI\Platform\Test\Replay\CassetteHttpClient;
 use Symfony\AI\Platform\Test\Replay\HttpCassette;
+use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 /** Selects one cassette per scenario; Symfony owns request verification and replay. */
 final class ProviderCassetteHttpClientFactory
 {
-    public static function forTestContainer(?string $draftCassette): CassetteHttpClient
+    public static function forTestContainer(?string $draftCassette, ?string $mcpCapture = null): CassetteHttpClient
     {
+        if (null !== $mcpCapture && '' !== $mcpCapture) {
+            $home = getenv('HOME');
+            if (false === $home || $home !== realpath($home) || !str_starts_with(basename($home), 'test-mcp-live-') || $mcpCapture !== $home.'/mcp-provider.json' || is_link($mcpCapture)) {
+                throw new \RuntimeException('Live MCP capture requires an isolated controller fixture home.');
+            }
+
+            return new CassetteHttpClient(new HttpCassette($mcpCapture), HttpClient::create(['max_redirects' => 0]), record: true);
+        }
         if (null === $draftCassette || '' === $draftCassette) {
             return self::offline();
         }

@@ -7,6 +7,10 @@ namespace Ineersa\CodingAgent\Tests\Castor;
 use Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventReader;
+use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
+use Ineersa\CodingAgent\Mcp\DTO\McpToolSummaryDTO;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Tests\Extension\InMemoryExtensionApiBridge;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
@@ -92,6 +96,10 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
         yield 'validator contract' => [LibrarianResponseDTO::class, 'contract_version', true];
         yield 'serializer text' => [LibrarianResponseDTO::class, 'text', true];
         yield 'validator status' => [LibrarianResponseDTO::class, 'status', true];
+        yield 'MCP server reply' => [McpServerDescriptionDTO::class, 'server', true];
+        yield 'MCP tool reply' => [McpToolDescriptionDTO::class, 'inputSchema', true];
+        yield 'MCP search reply' => [McpToolSearchResultDTO::class, 'matches', true];
+        yield 'MCP nested summary' => [McpToolSummaryDTO::class, 'server', true];
         yield 'unrelated internal DTO' => [BashProcessRecordDTO::class, 'status', false];
     }
 }

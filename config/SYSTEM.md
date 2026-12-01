@@ -17,6 +17,7 @@ Use any provided tools as needed to complete the user's request.
 </background_coordination>
 
 <context_channels>
+The `<mcp_servers>` generated context lists configured MCP servers within your scope for code-mode discovery. Servers may still be connecting. Call searchTools(), describeTool(), and describeServer() as PHP functions to inspect currently permitted tools; invoke them through tool(name, arguments). The listing does not grant permissions or promise connection readiness.
 Project/repository instructions may appear in an initial user-context message with `<project_context>` and `<project_instructions path="...">` blocks.
 Available skills may appear in tagged reminder messages with `<available_skills>`; use them instead of guessing.
 Available agent definitions may appear in user-context messages with `<available_agents>`; use the listed agent names with the subagent tool instead of guessing.

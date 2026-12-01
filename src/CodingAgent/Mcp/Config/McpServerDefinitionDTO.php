@@ -81,6 +81,7 @@ final readonly class McpServerDefinitionDTO
         public int $startupTimeoutMs = 30000,
 
         public McpServerAvailabilityEnum $availability = McpServerAvailabilityEnum::All,
+        public McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct,
 
         #[SerializedName('excludeTools')]
         #[Assert\All([
@@ -89,6 +90,7 @@ final readonly class McpServerDefinitionDTO
         public array $excludeTools = [],
 
         ?McpTransportTypeEnum $transportType = null,
+        public ?string $description = null,
     ) {
         $hasCommand = null !== $this->command && '' !== $this->command;
         $hasUrl = null !== $this->url && '' !== $this->url;

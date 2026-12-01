@@ -103,6 +103,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\RoutableMessageBus;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Messenger\Worker;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
@@ -173,7 +174,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('fixture_echo', 'fixture', 'echo', 'Echo fixture text', [
                         'type' => 'object', 'properties' => ['text' => ['type' => 'string']], 'required' => ['text'],
-                    ], outputSchema: ['type' => 'object']),
+                    ], outputSchema: ['type' => 'object', 'properties' => ['value' => ['type' => 'string']], 'examples' => [new \stdClass(), [], (object) ['0' => (object) ['nested' => true]]]]),
+                    new McpToolDefinitionDTO('fixture_empty', 'fixture', 'empty', 'Empty schema', [], outputSchema: []),
+                    new McpToolDefinitionDTO('fixture_numeric', 'fixture', 'numeric', 'Numeric schema keys', [], outputSchema: ['0' => true]),
+                ]),
+                'denied' => new McpServerCatalogEntryDTO('denied', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
+                    new McpToolDefinitionDTO('denied_echo', 'denied', 'echo', 'Private fixture', []),
                 ]),
             ]));
             $registry = $container->get(ToolRegistry::class);
@@ -192,7 +198,13 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $shutdownReady = $this->tmpDir.'/shutdown-ready';
             $shutdownRelease = $this->tmpDir.'/shutdown-release';
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
-            $script = 'try { $mcp = tool("fixture_echo", ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
+            $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
+                .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 3) { throw new LogicException("Incorrect MCP metadata"); }'
+                .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
+                .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
+                .' if ($refuse("unknown_operation", []) !== "Invalid code-mode call request.") { throw new LogicException("Unknown discovery operation was not rejected"); }'
+                .' foreach ([["describe_tool","name","denied_echo","MCP tool not available."],["describe_server","server","denied","MCP server not available."]] as [$op,$key,$denied,$expected]) { if ($refuse($op,[$key=>$denied]) !== $expected || $refuse($op,[$key=>"missing"]) !== $expected) { throw new LogicException("Discovery disclosed permission state"); } }'
+                .' try { $mcp = tool($definition["name"], ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
                 .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
                 .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
                 .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
@@ -221,7 +233,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             );
             $execution = $container->get('agent.execution.bus');
             $bus = new RoutableMessageBus(new ServiceLocator(['agent.execution.bus' => static fn () => $execution]), $execution);
-            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus): array {
+            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $container, $runId, $outcome): array {
                 $events = new EventDispatcher();
                 $handled = [];
                 $worker = new Worker($receivers + ['code_mode_requests' => $newTransport()], $bus, $events, messageExecutionStrategy: new FiberMessageExecutionStrategy($bus, 1));
@@ -243,11 +255,18 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     }
                 });
                 $worker->run(['fetch_size' => 1, 'sleep' => 0]);
-                $this->assertCount($count, $handled);
+                if (\count($handled) !== $count) {
+                    $payloads = $container->get(SessionToolPayloadStore::class);
+                    $reference = $payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId));
+                    $this->fail(null === $reference ? 'Missing expected broker requests and terminal result.' : ($payloads->read($reference)->result['error'] ?? 'Missing expected broker requests.'));
+                }
 
                 return $handled;
             };
-            [, $mcpRequest, $invalidRequest, , , $outerRequest] = $consume(6);
+            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest, 17 => $outerRequest] = $consume(18);
+            $this->assertSame('search_tools', $search->operation);
+            $this->assertSame('describe_tool', $describe->operation);
+            $this->assertSame('describe_server', $server->operation);
             $this->assertSame('fixture_echo', $mcpRequest->name);
             $this->assertSame(['text' => 'cold worker fixture'], $mcpRequest->arguments);
             $this->assertSame('read', $invalidRequest->name);
@@ -414,7 +433,11 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
                 }
                 if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
-                return 42;
+                if (json_encode(describeTool('fixture_empty')['outputSchema'], JSON_THROW_ON_ERROR) !== '{}' ||
+                    json_encode(describeTool('fixture_numeric')['outputSchema'], JSON_THROW_ON_ERROR) !== '{"0":true}') {
+                    throw new LogicException('Schema root object was converted into a list');
+                }
+                return describeTool("fixture_echo");
                 PHP;
             $api = $this->createMock(ExtensionApiInterface::class);
             $api->method('getCwd')->willReturn($this->isolatedCwd());
@@ -427,13 +450,14 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             [$job] = iterator_to_array($scheduler->jobs($runId), false);
             $api->expects($this->once())->method('notifyOwner')->with($this->callback(static fn ($notice) => $notice->runId === $runId
                 && 'schedule:scheduled-occurrence' === $notice->identity
-                && 'Scheduled code_mode result ['.$job->payload['id']."]:\n42" === trim($notice->text)
+                && str_starts_with($notice->text, 'Scheduled code_mode result ['.$job->payload['id']."]:\n")
+                && str_contains($notice->text, '"outputSchema":{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}')
                 && !$notice->interrupted));
             $replies = $container->get(CodeModeStandaloneRepliesService::class);
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(21, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(24, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -607,6 +631,26 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testBootstrapPreservesPreviouslyDefinedDiscoveryHelpers(): void
+    {
+        $bootstrap = \dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc';
+        $script = 'function searchTools() { return "search"; } function describeTool() { return "tool"; } function describeServer() { return "server"; } '
+            .'require '.var_export($bootstrap, true).'; echo json_encode([searchTools(), describeTool(), describeServer()]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('["search","tool","server"]', $process->getOutput());
+    }
+
+    public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void
+    {
+        $tool = self::getContainer()->get(CodeModeTool::class);
+        $guidance = implode(' ', $tool->definition()->promptGuidelines);
+        $this->assertStringContainsString("PHP functions, never tool('searchTools'", $guidance);
+        $this->assertStringContainsString('searchTools("metrics", "server_alias", 3)["matches"]', $guidance);
+        $this->assertStringContainsString('exact selected tool and full schema', $guidance);
+    }
+
     public function testRefusesMissingSessionInvocation(): void
     {
         $tool = self::getContainer()->get(CodeModeTool::class);
@@ -622,6 +666,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             throw new \LogicException('Expected a disposable, empty MCP fixture destination.');
         }
         (new Filesystem())->dumpFile($directory.'/mcp.json', json_encode(['mcpServers' => [
+            'denied' => ['command' => \PHP_BINARY, 'availability' => 'specific'],
             'fixture' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../../Mcp/Fixtures/stdio-echo-server.php']],
         ]], \JSON_THROW_ON_ERROR));
     }

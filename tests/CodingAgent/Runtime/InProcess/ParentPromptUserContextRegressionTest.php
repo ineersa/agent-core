@@ -27,6 +27,11 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestSerializerFactory;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Application\Message\AttachRun;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -34,7 +39,9 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PromptContractTestSupport;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -57,6 +64,80 @@ use Symfony\Component\Uid\Uuid;
 final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKernelTestCase
 {
     private ParentRegressionCapturingRunner $pipelineRunner;
+
+    #[DataProvider('parentFilters')]
+    public function testConfiguredMcpChannelReachesFirstProviderRequestWithoutACatalog(string $allowed, string $excluded, bool $visible): void
+    {
+        $container = self::getContainer();
+        $bus = new TestMessageBus();
+        $container->set('agent.command.bus', $bus);
+        $filters = new ToolFilterRuntimeConfig(new CodeModeConfig(true));
+        $container->set(ToolFilterRuntimeConfig::class, $filters);
+        $registry = $container->get(ToolRegistryInterface::class);
+        foreach (['fixture', 'specialist'] as $server) {
+            if (str_contains($allowed.','.$excluded, $server.'_read')) {
+                $registry->addDynamicTool(name: $server.'_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: $container->get(McpToolHandlerFactory::class)->create($server, 'read'));
+            }
+        }
+        $filters->applyFromCli($allowed, $excluded, $registry);
+        TestDirectoryIsolation::createHatfieldTree($this->isolatedCwd());
+        $path = $this->isolatedCwd().'/.hatfield/mcp.json';
+        $this->assertSame($this->isolatedCwd().'/.hatfield', realpath(\dirname($path)));
+        $this->assertFalse(is_link($path));
+        file_put_contents($path, json_encode(['mcpServers' => [
+            'fixture' => ['command' => 'not-launched', 'discovery' => 'codemode', 'description' => 'Fixture capability'],
+            'specialist' => ['command' => 'not-launched', 'discovery' => 'codemode', 'availability' => 'specific', 'description' => 'Private capability'],
+        ]], \JSON_THROW_ON_ERROR));
+        $container->set(McpContextBuilder::class, new McpContextBuilder($container->get(McpConfigLoader::class), new CodeModeConfig(true), new NullLogger(), $filters, $container->get(ToolRegistryInterface::class)));
+        $run = $container->get(HatfieldSessionStore::class)->createSession('configured MCP');
+        $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Use the fixture', $run));
+        $canonical = $this->pipelineRunner->lastStartInput->messages;
+        $hasContext = static fn (array $messages): bool => [] !== array_filter($messages, static fn (AgentMessage $message): bool => 'mcp_servers' === ($message->metadata['source'] ?? null));
+        $this->assertSame($visible, $hasContext($canonical));
+        $this->assertStringNotContainsString('Private capability', json_encode($canonical, \JSON_THROW_ON_ERROR));
+        $container->get(InProcessAgentSessionClient::class)->attach($run);
+        $attachments = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AttachRun));
+        $this->assertCount(1, $attachments);
+        $this->assertSame($visible, $hasContext($attachments[0]->messages));
+        if (!$visible) {
+            $this->assertStringNotContainsString('Fixture capability', json_encode($canonical, \JSON_THROW_ON_ERROR));
+
+            return;
+        }
+        $context = $canonical[\count($canonical) - 2];
+        $this->assertSame('mcp_servers', $context->metadata['source']);
+        $this->assertSame('user-context', $context->role);
+        $this->assertSame('user', $canonical[array_key_last($canonical)]->role);
+        $this->assertStringContainsString('fixture: Fixture capability', PromptContractTestSupport::messageText($context));
+        $this->assertStringNotContainsString('Fixture capability', PromptContractTestSupport::messageText($canonical[0]));
+        $capture = ProviderBoundaryCaptureSupport::create($container->get(ToolboxInterface::class));
+        $capture->captureForRun($run, $canonical);
+        $provider = $capture->capturedProviderMessages();
+        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - 2]['text']);
+        $started = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $run);
+        $this->assertNotNull($started);
+        PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
+
+        // A later attach must rebuild from current filters, not keep the launch grant.
+        $filters->applyFromCli('read,code_mode', '', $registry);
+        $container->get(InProcessAgentSessionClient::class)->attach($run);
+        $attachments = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AttachRun));
+        $this->assertCount(2, $attachments);
+        $this->assertFalse($hasContext($attachments[1]->messages));
+    }
+
+    public static function parentFilters(): iterable
+    {
+        yield 'unrestricted' => ['', '', true];
+        yield 'native only' => ['read,code_mode', '', false];
+        yield 'code mode excluded' => ['', 'code_mode', false];
+        yield 'code mode not allowlisted' => ['read', '', false];
+        yield 'unrelated exclusion' => ['', 'bash', true];
+        yield 'permitted MCP allowlist' => ['code_mode,fixture_read', '', true];
+        yield 'MCP denylist' => ['', 'fixture_read', false];
+        yield 'MCP exclusion wins' => ['code_mode,fixture_read', 'fixture_read', false];
+        yield 'parent cannot grant specific server' => ['code_mode,specialist_read', '', false];
+    }
 
     public function testParentStartRunPreservesMessageOrderAndProviderRepresentation(): void
     {

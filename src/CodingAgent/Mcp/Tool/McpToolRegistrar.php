@@ -47,6 +47,8 @@ final class McpToolRegistrar
      * stay stable across unchanged LLM steps.
      */
     private ?string $catalogFingerprint = null;
+    private ?McpToolCatalogDTO $registeredCatalog = null;
+    private ?string $registeredRunId = null;
 
     public function __construct(
         private readonly McpToolCatalogStoreInterface $catalogStore,
@@ -54,6 +56,12 @@ final class McpToolRegistrar
         private readonly McpToolHandlerFactory $handlerFactory,
         private readonly LoggerInterface $logger,
     ) {
+    }
+
+    /** @return array{?McpToolCatalogDTO, array<string, true>} */
+    public function registeredCatalog(string $runId): array
+    {
+        return $this->registeredRunId === $runId ? [$this->registeredCatalog, $this->ownedNames] : [null, []];
     }
 
     /**
@@ -79,12 +87,17 @@ final class McpToolRegistrar
      * with structured diagnostics — empty catch blocks are forbidden
      * per AGENTS.md.
      */
-    public function registerUsingCatalogFrom(string $runId, string $catalogRunId): void
+    public function registerUsingCatalogFrom(string $runId, string $catalogRunId, ?string $fallbackRunId = null): void
     {
         // Read the catalog first: the fingerprint must cover both the
         // catalog run id and the effective content so switching runs or
         // catalogs can never reuse a stale snapshot.
+        $this->registeredRunId = null;
         $catalog = $this->catalogStore->read($catalogRunId);
+        if (null === $catalog && null !== $fallbackRunId) {
+            $catalogRunId = $fallbackRunId;
+            $catalog = $this->catalogStore->read($catalogRunId);
+        }
         $fingerprint = $this->fingerprintFor($catalogRunId, $catalog);
 
         // Idempotent no-op: this exact catalog state was already
@@ -92,6 +105,9 @@ final class McpToolRegistrar
         // McpToolHandler objects and the registry revision stable instead
         // of removing and re-creating every owned tool on every LLM step.
         if ($fingerprint === $this->catalogFingerprint) {
+            $this->registeredCatalog = $catalog;
+            $this->registeredRunId = $runId;
+
             return;
         }
 
@@ -110,7 +126,17 @@ final class McpToolRegistrar
         }
 
         $this->registerFromCatalog($catalog, $runId);
+        $this->registeredCatalog = $catalog;
+        $this->registeredRunId = $runId;
         $this->catalogFingerprint = $fingerprint;
+    }
+
+    public function clearRegistration(): void
+    {
+        $this->registeredRunId = null;
+        $this->registeredCatalog = null;
+        $this->catalogFingerprint = null;
+        $this->removeOwnedTools();
     }
 
     /**

@@ -148,3 +148,46 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [MCP manager](../src/CodingAgent/Mcp/Client/McpConnectionManager.php),
 [MCP shutdown](../src/CodingAgent/Mcp/Messenger/McpWorkerShutdownSubscriber.php),
 [Messenger routes](../config/packages/messenger.yaml).
+
+Code-mode discovery projects provider-visible names only after main/child permission
+resolution. `McpDiscoveryToolSetResolver` only selects declarations; `ActiveToolSet`
+carries no prompt text. `McpDiscoveryService` exposes typed search, tool-description
+and server-description methods over one permission-scoped catalog view. The existing
+code-mode broker validates wire arguments, dispatches those methods and normalizes
+their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
+store and restored by the PHP bootstrap, preserving nested object/list distinctions.
+
+`McpContextBuilder` reads configuration, not a live catalog. It renders eligible
+codemode server aliases with their configured descriptions, or `use describeServer()`
+when no description is configured. The parent uses global server availability and
+the existing runtime tool filters: code mode must be visible in the registry, and
+an explicit allowlist must contain an active MCP-owned tool for the server. Without
+an allowlist, a denylist touching a server namespace conservatively suppresses its
+introduction: config alone cannot prove that another permitted tool remains. No
+catalog is loaded or connection initiated to make this decision.
+Children/forks use their final MCP scope and code-mode permission. Shared runtime
+name mapping avoids inventing a second namespace format. Ambiguous scoped names
+cannot establish a server grant and are omitted rather than guessed.
+
+The channel is ordinary generated user-context in the prologue alongside skills
+and agents. Session attach/resume and `/reload` rebuild it through the existing
+`ContextRefreshed` / `GeneratedContext::replace()` path. Compaction retains it as
+part of the existing prologue. No asynchronous context message, mailbox mode,
+per-turn contribution, withdrawal, special compaction extraction or child replay
+is involved. MCP connection readiness is independent of the configured listing;
+reconnect updates the live catalog, while `/reload` refreshes generated guidance.
+Invalid MCP configuration is logged as optional-context degradation, not a launch
+failure. Protocol server descriptions are not propagated into context or catalogs.
+
+Changing generated context on resume/reload has the ordinary prefix-cache cost;
+there is no separate cache guarantee. Broker discovery requests still use the
+invocation's final allowlist and registered catalog snapshot. Context never grants
+permissions, activates declarations or changes the nested execution path.
+
+The registrar owns the catalog snapshot for each toolset resolution. It reads
+the invoking run's catalog once and, only when absent, reads its parent's catalog.
+Parent availability filters against the registered snapshot using current server
+configuration. Child scope intersects the resulting toolset with the stored
+launch policy; it does not resolve selectors again. Declaration projection and
+code-mode metadata use the same registered snapshot and final allowlist. Failed
+registration clears MCP-owned entries before the resolver delegates.

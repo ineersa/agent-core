@@ -12,12 +12,18 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpCatalogRegisteringToolSetResolver;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver;
+use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
+use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
 
@@ -28,6 +34,49 @@ use PHPUnit\Framework\TestCase;
  */
 final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 {
+    public function testPublicationCannotChangeAvailabilityOfRegisteredSnapshot(): void
+    {
+        $run = 'snapshot-run';
+        $registry = new ToolRegistry();
+        $a = new McpToolCatalogDTO(runId: $run, servers: [
+            'websearch' => new McpServerCatalogEntryDTO('websearch', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
+                new McpToolDefinitionDTO('websearch_search', 'websearch', 'search', 'specific tool', []),
+            ]),
+        ]);
+        $b = new McpToolCatalogDTO(runId: $run);
+        $store = $this->createStub(McpToolCatalogStoreInterface::class);
+        $store->method('read')->willReturnOnConsecutiveCalls($a, $b, $b, $b);
+        $logger = new TestLogger();
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), $logger);
+        $relationship = $this->metadataReader($run);
+        $base = new CodingAgentToolSetResolver($registry);
+        $parent = new McpParentAvailabilityToolSetResolver($base, $relationship, $registrar,
+            TestMcpConfigLoaderFactory::smokeLoader(), new McpServerToolAvailability());
+        $resolver = new McpCatalogRegisteringToolSetResolver($parent, $registrar, $relationship, $logger);
+        $active = $resolver->resolve('registered', runId: $run);
+        $this->assertSame([], $active->allowListNames);
+        $this->assertSame([], $active->toolNames);
+        $discovery = new McpDiscoveryService($registrar);
+        $this->assertSame([], $discovery->searchTools($active, $run, 'search')->matches);
+        $this->assertFalse($discovery->searchTools($active, $run, 'search')->truncated);
+        // The tool is registered in A, but neither lookup may reveal it to main.
+        foreach ([
+            static fn () => $discovery->describeTool($active, $run, 'websearch_search'),
+            static fn () => $discovery->describeServer($active, $run, 'websearch'),
+        ] as $describe) {
+            try {
+                $describe();
+                $this->fail('Specific-only metadata must remain unavailable before refresh.');
+            } catch (McpDiscoveryNotAvailableException $error) {
+                $this->assertStringContainsString('not available', $error->getMessage());
+            }
+        }
+        $this->assertSame([], $resolver->resolve('registered', runId: $run)->allowListNames);
+        $this->assertSame([], $registry->activeToolNames());
+        $this->expectException(McpDiscoveryNotAvailableException::class);
+        $discovery->describeTool($active, $run, 'websearch_search');
+    }
+
     public function testRegistersMcpToolsBeforeDelegateResolve(): void
     {
         $registry = new ToolRegistry();
@@ -70,7 +119,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $store = $this->makeStore(['run-xyz' => $catalog]);
         $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
-        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), $store, new TestLogger());
+        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), new TestLogger());
         $result = $wrapper->resolve('toolset:run:run-xyz:turn:1', turnNo: 1, runId: 'run-xyz');
 
         $this->assertContains('srv_calc', $result->toolNames, 'MCP tool should be in resolved toolNames');
@@ -111,7 +160,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $store = $this->makeStore([]);
         $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
-        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('unused'), $store, new TestLogger());
+        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('unused'), new TestLogger());
         // null runId — registration should be skipped
         $result = $wrapper->resolve('toolset:run:unknown:turn:1');
 
@@ -140,7 +189,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         // Store has no catalog — read returns null
         $store = $this->makeStore([]);
         $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
-        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('no-catalog'), $store, new TestLogger());
+        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('no-catalog'), new TestLogger());
         $result = $wrapper->resolve('toolset:run:no-catalog:turn:1', turnNo: 1, runId: 'no-catalog');
 
         $this->assertSame([], $result->toolNames);
@@ -197,7 +246,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $logger = new TestLogger();
         $registrar = new McpToolRegistrar($failingStore, $registry, $this->makeHandlerFactory(), $logger);
-        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-fail'), $failingStore, $logger);
+        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-fail'), $logger);
 
         // Must not throw — returns inner resolver result
         $result = $wrapper->resolve('toolset:failure:turn:1', turnNo: 1, runId: 'run-fail');
@@ -246,7 +295,6 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
             $inner,
             $registrar,
             $this->metadataReaderForChild('child-run', 'parent-run'),
-            $store,
             new TestLogger(),
         );
         $result = $wrapper->resolve('toolset:run:child-run:turn:1', turnNo: 1, runId: 'child-run');
@@ -280,7 +328,6 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
             $inner,
             $registrar,
             $this->metadataReaderForChild('child-run', 'parent-run'),
-            $store,
             new TestLogger(),
         );
         $result = $wrapper->resolve('toolset:run:child-run:turn:1', turnNo: 1, runId: 'child-run');
@@ -332,7 +379,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $store = $this->makeStore(['run-xyz' => $catalog]);
         $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
-        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), $store, new TestLogger());
+        $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), new TestLogger());
 
         // Two LLM steps with an unchanged catalog: the resolver must not
         // churn the registered handler object.
