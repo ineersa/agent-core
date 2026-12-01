@@ -45,11 +45,11 @@ final class ExtensionUpdateFixture
         }
     }
 
-    public function service(SerializerInterface $serializer, ValidatorInterface $validator, ?LockFactory $locks = null, ?ClockInterface $clock = null): ExtensionUpdateService
+    public function service(SerializerInterface $serializer, ValidatorInterface $validator, ?LockFactory $locks = null, ?ClockInterface $clock = null, ?Filesystem $filesystem = null): ExtensionUpdateService
     {
         return new ExtensionUpdateService(
             new ExtensionPackageInstaller(new SettingsPathResolver($this->directory, $this->directory.'/home'), $this->filesystem),
-            $this->filesystem, $serializer, $validator, self::locks($locks, $clock), $this->directory.'/cache',
+            $filesystem ?? $this->filesystem, $serializer, $validator, self::locks($locks, $clock), $this->directory.'/cache',
         );
     }
 

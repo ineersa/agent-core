@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionUpdateService;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -23,6 +24,7 @@ use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Filesystem\Filesystem;
 
 // Process isolation is semantic, not synchronization: the startup-once marker
 // and PHP's declared extension classes deliberately survive kernel /reload.
@@ -93,7 +95,7 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    public function testUpToDateDoesNotAskForConsent(): void
+    public function testUpToDateDoesNotInstallOrPrompt(): void
     {
         $this->fixture->seed();
         $output = $this->dispatch('');
@@ -116,6 +118,53 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $this->assertStringContainsString('could not be resolved', $output);
         $this->assertSame('warning', $this->logger->records[0]['level']);
         $this->assertStringContainsString('could not be resolved', $this->logger->records[0]['context']['exception']->getMessage());
+    }
+
+    #[RunInSeparateProcess]
+    public function testDisabledOwningStartupDoesNotEnableUpdatesOnSameProcessReload(): void
+    {
+        $this->fixture->seed();
+        $this->fixture->writePackage('project', '1.1.0');
+        $enabled = $this->config;
+        $this->config = new AppConfig(tui: new TuiConfig(theme: 'test'), logging: new LoggingConfig(), extensions: new ExtensionsConfig(autoUpdate: false), cwd: $this->fixture->project());
+        $this->assertSame('', $this->dispatch(''));
+        $this->config = $enabled;
+        $this->assertSame('', $this->dispatch(''));
+        $this->assertSame('1.0.0', $this->fixture->loadedVersion());
+    }
+
+    public static function cleanupCases(): iterable
+    {
+        yield 'successful resolution' => ['1.1.0', false];
+        yield 'failed resolution' => ['2.0.0', true];
+    }
+
+    #[RunInSeparateProcess]
+    #[DataProvider('cleanupCases')]
+    public function testWorkspaceCleanupFailureWarnsAndContinuesWithoutInstalling(string $available, bool $resolutionFailed): void
+    {
+        $this->fixture->seed();
+        $this->fixture->writePackage('project', $available);
+        [$serializer, $validator] = AttributeSerializerValidatorTestFactory::create();
+        $filesystem = $this->createPartialMock(Filesystem::class, ['remove']);
+        $filesystem->expects($this->once())->method('remove')->willThrowException(new \RuntimeException('fixture cleanup denied'));
+        $this->updates = $this->fixture->service($serializer, $validator, filesystem: $filesystem);
+        $before = $this->fixture->snapshot();
+        $continued = false;
+        try {
+            $output = $this->dispatch('', afterGate: static function () use (&$continued): void { $continued = true; });
+            $this->assertTrue($continued);
+            $this->assertSame($before, $this->fixture->snapshot());
+            $workspace = glob($this->fixture->directory.'/cache/extension-update-plans/*', \GLOB_ONLYDIR)[0];
+            $log = $this->logger->records[0];
+            $this->assertSame('warning', $log['level']);
+            foreach ([$workspace, 'fixture cleanup denied', ...($resolutionFailed ? ['could not be resolved'] : [])] as $message) {
+                $this->assertStringContainsString((string) preg_replace('/\s+/', '', $message), (string) preg_replace('/\s+/', '', $output));
+                $this->assertStringContainsString($message, $log['context']['exception']->getMessage());
+            }
+        } finally {
+            $this->updates = $this->fixture->service($serializer, $validator);
+        }
     }
 
     // The eligible positive control consumes the process-wide startup-once marker.

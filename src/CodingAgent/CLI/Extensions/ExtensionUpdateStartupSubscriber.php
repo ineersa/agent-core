@@ -36,12 +36,17 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
         $input = $event->getInput();
         $sessionId = getenv('HATFIELD_SESSION_ID');
         $ownedWorker = false !== $sessionId && '' !== $sessionId;
-        if (self::$checked || !$this->config->extensions->autoUpdate || 'agent' !== $event->getCommand()?->getName() || !$input->isInteractive()
+        if (self::$checked || 'agent' !== $event->getCommand()?->getName() || !$input->isInteractive()
             || true === $input->getOption('headless') || true === $input->getOption('controller')
             || $ownedWorker
         ) {
             return;
         }
+        self::$checked = true;
+        if (!$this->config->extensions->autoUpdate) {
+            return;
+        }
+
         $io = new SymfonyStyle($input, $event->getOutput());
         $io->text('Checking installed extension updates before session startup…');
         try {
@@ -72,6 +77,5 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
                 'exception' => $e,
             ]);
         }
-        self::$checked = true;
     }
 }

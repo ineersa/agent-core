@@ -26,6 +26,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
 use Monolog\Level;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -215,6 +216,42 @@ PHP;
 
         $this->assertCount(1, $bridge->getRegistrations());
         $this->assertSame('sample_tool', $bridge->getRegistrations()[0]->name);
+    }
+
+    public static function autoloadRedirects(): iterable
+    {
+        yield 'autoload.php link' => [false];
+        yield 'vendor link' => [true];
+    }
+
+    #[DataProvider('autoloadRedirects')]
+    public function testEscapingAutoloadersAreDiagnosedAndWholeRootAliasesStillLoad(bool $linkVendor): void
+    {
+        $outside = $this->extensionsDir.'/outside';
+        mkdir($outside);
+        $outsideAutoload = $outside.'/autoload.php';
+        file_put_contents($outsideAutoload, '<?php throw new \\RuntimeException("Escaping autoloader ran");');
+        if ($linkVendor) {
+            rmdir(\dirname($this->autoloadPath));
+            symlink($outside, \dirname($this->autoloadPath));
+        } else {
+            symlink($outsideAutoload, $this->autoloadPath);
+        }
+        $userAlias = $this->extensionsDir.'/home/.hatfield/extensions';
+        mkdir(\dirname($userAlias), 0755, true);
+        $actualUserRoot = $this->extensionsDir.'/shared';
+        mkdir($actualUserRoot.'/vendor', 0755, true);
+        $userAutoload = $actualUserRoot.'/vendor/autoload.php';
+        file_put_contents($userAutoload, '<?php // valid autoloader under a whole-root alias');
+        symlink($actualUserRoot, $userAlias);
+        $config = $this->createAppConfig($this->extensionsDir, ['Example\\MissingExtension']);
+        $manager = new ExtensionManager($config, new InMemoryExtensionApiBridge(), new NullLogger(), new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
+        $diagnostics = $manager->loadExtensions();
+        $this->assertStringContainsString('Composer autoload path escapes the extension installation', implode("\n", $diagnostics));
+        $this->assertStringContainsString($outsideAutoload, implode("\n", $diagnostics));
+        $this->assertContains($userAutoload, get_included_files());
+        $this->assertNotContains($outsideAutoload, get_included_files());
+        $this->assertSame($diagnostics, $manager->loadExtensions());
     }
 
     public function testLoadExtensionsSkipsMissingClass(): void

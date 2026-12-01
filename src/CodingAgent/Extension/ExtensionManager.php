@@ -15,6 +15,7 @@ use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Discovers and loads enabled Hatfield extensions at startup.
@@ -47,6 +48,9 @@ final class ExtensionManager
 
     /** @var list<TuiExtensionInterface> */
     private array $tuiExtensions = [];
+
+    /** @var list<string> */
+    private array $autoloadDiagnostics = [];
 
     private bool $loaded = false;
 
@@ -95,7 +99,7 @@ final class ExtensionManager
         // callers must not re-register tools/hooks or wipe load outcomes that
         // ChildExtensionSelectionService uses for fail-closed validation.
         if ($this->loaded) {
-            return $this->diagnosticsFromOutcomes();
+            return [...$this->autoloadDiagnostics, ...$this->diagnosticsFromOutcomes()];
         }
 
         return $this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->loadInstalledExtensions(...));
@@ -110,7 +114,9 @@ final class ExtensionManager
      */
     public function loadAutoloaders(): void
     {
-        $this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->registerAutoloaders(...));
+        foreach ($this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->registerAutoloaders(...)) as $diagnostic) {
+            $this->logger->warning($diagnostic, ['component' => 'extension_manager', 'event_type' => 'extension_autoload_path_rejected']);
+        }
     }
 
     /** @return list<string> */
@@ -125,14 +131,31 @@ final class ExtensionManager
             return [];
         }
 
-        $this->registerAutoloaders();
+        $this->autoloadDiagnostics = $this->registerAutoloaders();
 
-        return $this->loadEach($enabled);
+        return [...$this->autoloadDiagnostics, ...$this->loadEach($enabled)];
     }
 
-    private function registerAutoloaders(): void
+    /** @return list<string> */
+    private function registerAutoloaders(): array
     {
-        $autoloadPaths = array_filter($this->extensionAutoloadPaths(), is_file(...));
+        $diagnostics = [];
+        $autoloadPaths = [];
+        foreach ($this->extensionRoots() as $root) {
+            $path = $root.'/vendor/autoload.php';
+            $installedRoot = realpath($root);
+            $autoload = realpath($path);
+            if (false === $installedRoot || false === $autoload || !is_file($autoload)) {
+                continue;
+            }
+            // Whole-root aliases use the same lock; escaping vendor/autoload
+            // paths would instead read a different installation under that lock.
+            if (!Path::isBasePath($installedRoot, $autoload)) {
+                $diagnostics[] = 'Composer autoload path escapes the extension installation: '.$path.' resolves to '.$autoload.' (root: '.$installedRoot.').';
+                continue;
+            }
+            $autoloadPaths[$autoload] = $autoload;
+        }
         $registered = ClassLoader::getRegisteredLoaders();
         // Remove both roots before registering either one: a project installed
         // during setup must still precede an already-loaded user root.
@@ -169,6 +192,8 @@ final class ExtensionManager
             $loader->addClassMap(require $vendor.'/composer/autoload_classmap.php');
             $loader->register(false);
         }
+
+        return $diagnostics;
     }
 
     /**
@@ -197,20 +222,6 @@ final class ExtensionManager
         return array_values(array_filter($this->config->extensions->enabledClasses(), \is_string(...)));
     }
 
-    /**
-     * @return list<string>
-     */
-    private function extensionAutoloadPaths(): array
-    {
-        $paths = [];
-        foreach ($this->extensionRoots() as $root) {
-            $path = $root.'/vendor/autoload.php';
-            $paths[] = $this->resolveExistingPath($path) ?? $path;
-        }
-
-        return array_values(array_unique($paths));
-    }
-
     /** @return list<string> */
     private function extensionRoots(): array
     {
@@ -221,13 +232,6 @@ final class ExtensionManager
         }
 
         return $roots;
-    }
-
-    private function resolveExistingPath(string $path): ?string
-    {
-        $resolved = realpath($path);
-
-        return false === $resolved ? null : $resolved;
     }
 
     /**
