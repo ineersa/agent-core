@@ -1,7 +1,7 @@
 ---
 name: task-workflow
 description: Set up task workflow for this project, or plan, implement, validate, and deliver work tracked in GitHub issues.
-version: 2.4.2
+version: 2.5.0
 ---
 
 # Task workflow
@@ -31,6 +31,11 @@ capability probe. Setup must not create, migrate or merge real tasks. Report ver
 readiness, exact blockers and unrun checks; initialization is not a lifecycle test.
 
 ## Plan
+
+For a lead assigning or observing another repository, pass its absolute checkout
+path as `project` to `create_task`, `read_task` or `task_list`. The worker in that
+project owns transitions and edits; `move_task` and `update_task` reject `project`.
+Target settings and recovery records are read only; no target hooks run.
 
 Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
 Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.

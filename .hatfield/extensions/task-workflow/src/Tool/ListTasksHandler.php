@@ -6,6 +6,7 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tool;
 
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
+use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\GitHubTaskStore;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\TaskStatusEnum;
@@ -14,7 +15,7 @@ use Ineersa\HatfieldExt\TaskWorkflow\Worktree\WorkspaceStateStore;
 
 final readonly class ListTasksHandler implements ContextualExtensionToolHandlerInterface
 {
-    public function __construct(private GitHubTaskStore $store, private WorkspaceStateStore $states, private TaskWorkflowSettings $settings)
+    public function __construct(private GitHubTaskStore $store, private WorkspaceStateStore $states, private TaskWorkflowSettings $settings, private TaskProjectResolver $projects)
     {
     }
 
@@ -23,8 +24,12 @@ final readonly class ListTasksHandler implements ContextualExtensionToolHandlerI
     {
         $input = TaskInputMapper::map($arguments, 'list');
         $control = InvocationControl::fromContext($context);
+        $target = null === $input->project ? null : $this->projects->resolve($input->project, control: $control);
+        $store = $target?->store ?? $this->store;
+        $states = $target?->states ?? $this->states;
+        $settings = $target?->settings ?? $this->settings;
         $statuses = null === $input->status ? [TaskStatusEnum::TODO, TaskStatusEnum::IN_PROGRESS, TaskStatusEnum::CODE_REVIEW] : [TaskStatusEnum::fromMixed($input->status)];
-        $tasks = $this->store->list($statuses, $input->page, $input->perPage, $control);
+        $tasks = $store->list($statuses, $input->page, $input->perPage, $control);
         $rows = array_map(static fn ($task): array => [
             'number' => $task->number, 'url' => $task->url, 'title' => $task->title,
             'status' => $task->status->value ?? null, 'state' => $task->state,
@@ -32,7 +37,7 @@ final readonly class ListTasksHandler implements ContextualExtensionToolHandlerI
         ], $tasks);
         // Local unfinished work is independent of a remotely edited terminal field.
         // Keep it separately bounded; listing never runs hooks or removes resources.
-        $records = $this->states->records($this->settings->repository);
+        $records = $states->records($settings->repository);
         $pending = [];
         foreach ($records as $record) {
             if (null !== ($record['pending_operation'] ?? null) || true === ($record['setup_attempted'] ?? false)) {

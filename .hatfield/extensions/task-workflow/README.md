@@ -12,6 +12,16 @@ common directory are shared by worktrees, not a task store.
 
 ## Project setup
 
+A lead can pass `project: /absolute/path/to/checkout` to `create_task`, `read_task`
+or `task_list` to assign or observe work in another repository (both hosts). A
+path inside a checkout or linked worktree resolves to its primary checkout and
+that checkout's own `.hatfield/settings.yaml`, not the caller's repository settings.
+Reads include available local recovery records without locking or writing them.
+Only read-only Git discovery runs there: no hooks, setup, mutating Git or worktree
+creation. Create remains lock-free and changes GitHub only. `move_task` and
+`update_task` reject `project`; transitions and edits belong to its worker session.
+Omit `project` for unchanged local behavior.
+
 After installing/enabling the extension, ask **“set up task workflow”** or follow
 the steps below. The bundled skill works before repository configuration; task
 tools/commands require loaded configuration. Setup must not create, migrate,

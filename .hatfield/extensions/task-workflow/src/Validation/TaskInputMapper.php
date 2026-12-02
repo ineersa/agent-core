@@ -21,16 +21,16 @@ final class TaskInputMapper
     public static function map(array $arguments, string $operation): TaskInputDTO
     {
         $allowed = match ($operation) {
-            'create' => ['title', 'body'],
-            'read' => ['task', 'artifact'],
+            'create' => ['title', 'body', 'project'],
+            'read' => ['task', 'artifact', 'project'],
             'update' => ['task', 'title', 'body', 'comment', 'artifact'],
-            'list' => ['status', 'page', 'perPage'],
+            'list' => ['status', 'page', 'perPage', 'project'],
             'move' => ['task', 'to', 'from', 'adopt', 'pr', 'branch', 'acceptedHead', 'prTitle', 'prBody'],
             default => throw new TaskInputException([['path' => '', 'message' => 'Unknown task operation.']]),
         };
         $extra = array_diff(array_keys($arguments), $allowed);
         if ([] !== $extra) {
-            throw new TaskInputException(array_map(static fn (string $key): array => ['path' => $key, 'message' => 'Unsupported task argument.'], array_values($extra)));
+            throw new TaskInputException(array_map(static fn (string $key): array => ['path' => $key, 'message' => 'project' === $key ? 'Transitions and edits belong to a session working in that project.' : 'Unsupported task argument.'], array_values($extra)));
         }
         $serializer = new Serializer([new ObjectNormalizer(
             classMetadataFactory: new ClassMetadataFactory(new AttributeLoader()),
@@ -43,6 +43,9 @@ final class TaskInputMapper
         }
         $errors = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator()->validate($input, null, [$operation]);
         $result = [];
+        if (null !== $input->project && !is_dir($input->project)) {
+            $result[] = ['path' => 'project', 'message' => 'Project must be an existing directory.'];
+        }
         foreach ($errors as $error) {
             $result[] = ['path' => $error->getPropertyPath(), 'message' => (string) $error->getMessage()];
         }

@@ -7,6 +7,7 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tool;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskTransitionException;
+use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\GitHubTaskStore;
 use Ineersa\HatfieldExt\TaskWorkflow\Validation\TaskInputMapper;
@@ -14,7 +15,7 @@ use Ineersa\HatfieldExt\TaskWorkflow\Worktree\WorkspaceStateStore;
 
 final readonly class ReadTaskHandler implements ContextualExtensionToolHandlerInterface
 {
-    public function __construct(private GitHubTaskStore $store, private WorkspaceStateStore $states, private TaskWorkflowSettings $settings)
+    public function __construct(private GitHubTaskStore $store, private WorkspaceStateStore $states, private TaskWorkflowSettings $settings, private TaskProjectResolver $projects)
     {
     }
 
@@ -23,10 +24,14 @@ final readonly class ReadTaskHandler implements ContextualExtensionToolHandlerIn
     {
         $input = TaskInputMapper::map($arguments, 'read');
         $control = InvocationControl::fromContext($context);
-        $task = $this->store->read($input->task, $control);
-        $result = ['task' => $task, 'relationships' => array_map(get_object_vars(...), $this->store->relationships($task->number, $control)), 'local_workspace' => $this->states->load($this->settings->repository, $task->number)];
+        $target = null === $input->project ? null : $this->projects->resolve($input->project, $input->task, $control);
+        $store = $target?->store ?? $this->store;
+        $states = $target?->states ?? $this->states;
+        $settings = $target?->settings ?? $this->settings;
+        $task = $store->read($input->task, $control);
+        $result = ['task' => $task, 'relationships' => array_map(get_object_vars(...), $store->relationships($task->number, $control)), 'local_workspace' => $states->load($settings->repository, $task->number)];
         if (null !== $input->artifact) {
-            $result['artifact'] = $this->store->artifact($task->number, self::artifactNumber($input->artifact, $task->url), $control);
+            $result['artifact'] = $store->artifact($task->number, self::artifactNumber($input->artifact, $task->url), $control);
         }
 
         return ToolResult::structured($result);

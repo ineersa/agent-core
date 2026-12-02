@@ -10,6 +10,31 @@ use PHPUnit\Framework\TestCase;
 
 final class TaskInputMapperTest extends TestCase
 {
+    public function testProjectCannotBeUsedForTransitionsOrEdits(): void
+    {
+        foreach (['move', 'update'] as $operation) {
+            try {
+                TaskInputMapper::map(['project' => '/target'], $operation);
+                $this->fail('Expected refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertSame('project', $exception->errors[0]['path']);
+                $this->assertStringContainsString('session working in that project', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testProjectMustBeAnAbsoluteExistingDirectory(): void
+    {
+        foreach (['.', '', '/nonexistent-hatfield-project-path', 42] as $project) {
+            try {
+                TaskInputMapper::map(['project' => $project], 'list');
+                $this->fail('Expected refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertNotEmpty($exception->errors);
+            }
+        }
+    }
+
     public function testMapsSupportedInputsWithoutRewritingMarkdown(): void
     {
         $body = "# Free Markdown\n\n$(not shell)\n";

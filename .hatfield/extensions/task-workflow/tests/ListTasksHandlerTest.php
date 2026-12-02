@@ -5,12 +5,26 @@ declare(strict_types=1);
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
+use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
+use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\CrossProjectFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tool\ListTasksHandler;
 use PHPUnit\Framework\TestCase;
 
 final class ListTasksHandlerTest extends TestCase
 {
+    public function testListsTargetWithoutLocalWrites(): void
+    {
+        $fixture = new CrossProjectFixture();
+        try {
+            $result = (new ListTasksHandler($fixture->localStore, $fixture->localStates, $fixture->localSettings, $fixture->resolver))(['project' => $fixture->target->workspace->root], new ToolInvocationContextDTO(runId: 'test'));
+            $this->assertSame('https://github.com/acme/project/issues/7', $result->structuredContent['tasks'][0]['url']);
+            $this->assertDirectoryDoesNotExist($fixture->target->workspace->root.'/.git/hatfield');
+        } finally {
+            $fixture->close();
+        }
+    }
+
     public function testClosedActiveIssueAndTerminalLocalLeftoversRemainVisibleWithoutHooks(): void
     {
         $fixture = new TransitionFixture();
@@ -19,7 +33,7 @@ final class ListTasksHandlerTest extends TestCase
             $fixture->issueState = 'closed';
             $fixture->states->initialize('acme/project', 99, 'https://github.com/acme/project/issues/99', '', '');
             $fixture->states->beginCleanup('acme/project', 99, 'cancel');
-            $result = (new ListTasksHandler($fixture->store, $fixture->states, $fixture->settings))(['status' => 'CODE-REVIEW'], new ToolInvocationContextDTO(runId: 'test'));
+            $result = (new ListTasksHandler($fixture->store, $fixture->states, $fixture->settings, new TaskProjectResolver($fixture, $fixture->workspace->root)))(['status' => 'CODE-REVIEW'], new ToolInvocationContextDTO(runId: 'test'));
             $decoded = $result->structuredContent;
             $this->assertArrayNotHasKey('message', $decoded);
             $this->assertSame('CODE-REVIEW', $decoded['tasks'][0]['status']);
