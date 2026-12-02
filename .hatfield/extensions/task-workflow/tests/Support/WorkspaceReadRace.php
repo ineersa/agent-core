@@ -8,7 +8,7 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Worktree;
 // between load()'s successful stat and open, without timing or production seams.
 function is_file(string $path): bool
 {
-    $exists = \is_file($path);
+    $exists = is_file($path);
     if ($exists && $path === ($GLOBALS['taskWorkflowOwnedRacePath'] ?? null)) {
         unset($GLOBALS['taskWorkflowOwnedRacePath']);
         unlink($path);
