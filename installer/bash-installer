@@ -333,7 +333,14 @@ output "  [*] Candidate smoke ok: ${SMOKE_OUT}" "success"
 output "\nInstall" "heading"
 mkdir -p "${install_dir}"
 dest="${install_dir}/${HATFIELD_EXECUTABLE}"
-# Atomic replace: write temp name in install dir then mv only after smoke+checksum.
+# Immutable version files keep lazy PHAR reads on the original bytes.
+versions="${install_dir}/.hatfield-versions"
+if [[ -L "${versions}" ]]; then
+  output "ERROR: refusing symlinked version directory: ${versions}" "error"
+  exit 1
+fi
+mkdir -p "${versions}"
+artifact="${versions}/${actual_hash}"
 INSTALL_TMP="${install_dir}/.hatfield-install.$$"
 cp "${tmp_bin}" "${INSTALL_TMP}"
 chmod +x "${INSTALL_TMP}"
@@ -343,8 +350,36 @@ if ! version_smoke "${INSTALL_TMP}" \
   "  [ ] ERROR: install-dir temp --version invalid; previous install left unchanged"; then
   exit 1
 fi
-# Candidate + same-dir INSTALL_TMP already checksum/version-smoked.
-# Final fallible/semantic step is atomic mv; exit status is mv status only.
-# Cleanup trap safely no-ops on the moved-away INSTALL_TMP path.
+# Publish without ever overwriting an existing artifact inode (including reinstall).
+if [[ -e "${artifact}" || -L "${artifact}" ]]; then
+  if [[ -L "${artifact}" ]] || ! cmp -s "${INSTALL_TMP}" "${artifact}"; then
+    output "ERROR: immutable artifact differs or is a symlink: ${artifact}" "error"
+    exit 1
+  fi
+else
+  if ! ln "${INSTALL_TMP}" "${artifact}"; then
+    # A concurrent publisher may have won. Never accept a different file.
+    if [[ -L "${artifact}" ]] || ! cmp -s "${INSTALL_TMP}" "${artifact}"; then
+      output "ERROR: immutable artifact publication failed (see original ln error above): ${artifact}" "error"
+      exit 1
+    fi
+  fi
+fi
+rm -f "${INSTALL_TMP}"
+# Record the immediately previous target before switching. Same-version reinstall
+# leaves previous unchanged. Older direct-path launches are unsupported; a start
+# spanning two installs is not protected by current/previous retention.
+previous="$(readlink "${dest}" 2>/dev/null || true)"
+target=".hatfield-versions/${actual_hash}"
+if [[ "${previous}" =~ ^\.hatfield-versions/[a-f0-9]{64}$ && "${previous}" != "${target}" ]]; then
+  ln -s "${previous##*/}" "${INSTALL_TMP}"
+  mv -f "${INSTALL_TMP}" "${versions}/previous"
+fi
+ln -s "${target}" "${INSTALL_TMP}"
 output "Installing to ${dest}..."
 mv -f "${INSTALL_TMP}" "${dest}"
+# Maintenance is off the session startup path. Report the original command error,
+# but do not turn a successfully published install into a failed installation.
+if ! "${dest}" cache:installed:cleanup --install-dir="${install_dir}"; then
+  output "WARNING: installed successfully, but installed-artifact cleanup failed (see error above)." "error"
+fi

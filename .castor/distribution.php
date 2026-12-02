@@ -1591,13 +1591,28 @@ function package_local(
         $build->remove();
     }
 
-    echo "Installed {$destination}. Restart running Hatfield sessions to use the new binary.\n";
+    echo "Installed {$destination}. Existing versioned sessions keep their artifact; restart pre-versioned sessions.\n";
     if (null !== $backup) {
-        echo "Previous binary backed up to {$backup}.\n";
+        echo "Previous version retained at {$backup}.\n";
+    }
+    distribution_cleanup_installed($destination);
+}
+
+/** Maintenance failure must not invalidate an already published installation. */
+function distribution_cleanup_installed(string $destination): void
+{
+    try {
+        $cleanup = new Process([$destination, 'cache:installed:cleanup', '--install-dir='.dirname($destination)]);
+        $cleanup->mustRun(static function (string $type, string $buffer): void {
+            echo $buffer;
+        });
+    } catch (Throwable $exception) {
+        // Intentional post-install degradation: preserve the original error.
+        echo "WARNING: installed successfully, but installed-artifact cleanup failed: ".$exception->getMessage()."\n";
     }
 }
 
-/** Publish a checked artifact without overwriting the installed inode. */
+/** Publish immutable code and switch the stable symlink, retaining its previous target. */
 function distribution_install_local_binary(string $artifact, string $destination): ?string
 {
     if (!is_file($artifact) || !is_executable($artifact)) {
@@ -1607,28 +1622,48 @@ function distribution_install_local_binary(string $artifact, string $destination
     $filesystem = new Filesystem();
     $dir = dirname($destination);
     $filesystem->mkdir($dir);
+    if ((file_exists($destination) || is_link($destination)) && !is_file($destination)) {
+        throw new RuntimeException('Cannot back up non-file install destination: '.$destination);
+    }
+    $versions = $dir.'/.hatfield-versions';
+    if (is_link($versions)) {
+        throw new RuntimeException('Refusing symlinked version directory: '.$versions);
+    }
+    $filesystem->mkdir($versions);
+    $hash = hash_file('sha256', $artifact);
+    $version = $versions.'/'.$hash;
     $staged = $filesystem->tempnam($dir, '.hatfield-', '.tmp');
-    $backup = null;
-    $installed = false;
+    $previous = is_link($destination) ? readlink($destination) : false;
     try {
         $filesystem->copy($artifact, $staged, true);
         $filesystem->chmod($staged, 0755);
-        if (file_exists($destination) || is_link($destination)) {
-            if (!is_file($destination)) {
-                throw new RuntimeException('Cannot back up non-file install destination: '.$destination);
+        if (file_exists($version) || is_link($version)) {
+            if (is_link($version) || hash_file('sha256', $version) !== $hash) {
+                throw new RuntimeException('Immutable artifact differs or is a symlink: '.$version);
             }
-            $backup = $filesystem->tempnam($dir, 'hatfield-', '.bak');
-            $filesystem->copy($destination, $backup, true);
+        } else {
+            // Filesystem::hardlink removes existing targets; POSIX link is deliberately
+            // no-clobber so concurrent publication cannot mutate a running artifact.
+            if (!@link($staged, $version)) {
+                $error = error_get_last()['message'] ?? 'link() failed';
+                clearstatcache(true, $version);
+                if (is_link($version) || !is_file($version) || hash_file('sha256', $version) !== $hash) {
+                    throw new RuntimeException($error.'; unable to publish immutable artifact: '.$version);
+                }
+            }
         }
+        $filesystem->remove($staged);
+        $target = '.hatfield-versions/'.$hash;
+        if (false !== $previous && preg_match('#^\.hatfield-versions/[a-f0-9]{64}$#D', $previous) && $previous !== $target) {
+            $filesystem->symlink(basename($previous), $staged);
+            $filesystem->rename($staged, $versions.'/previous', true);
+        }
+        $filesystem->symlink($target, $staged);
         $filesystem->rename($staged, $destination, true);
-        $installed = true;
 
-        return $backup;
+        return is_link($versions.'/previous') ? realpath($versions.'/previous') ?: null : null;
     } finally {
         $filesystem->remove($staged);
-        if (!$installed && null !== $backup) {
-            $filesystem->remove($backup);
-        }
     }
 }
 

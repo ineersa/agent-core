@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent;
 
+use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpKernel\Bundle\BundleInterface;
 use Symfony\Component\HttpKernel\Kernel as BaseKernel;
+use Symfony\Component\Lock\SharedLockInterface;
 
 class Kernel extends BaseKernel
 {
@@ -21,6 +23,8 @@ class Kernel extends BaseKernel
     // (see getCacheDir()). Project sessions/settings/logs stay here.
     private const string HATFIELD_CACHE_DIR = '.hatfield/cache';
     private const string HATFIELD_LOG_DIR = '.hatfield/logs';
+    /** @var array<string, SharedLockInterface> Process lifetime, including kernel reloads. */
+    private static array $installedCacheLocks = [];
 
     /**
      * @return iterable<BundleInterface>
@@ -150,52 +154,12 @@ class Kernel extends BaseKernel
 
         $pathHash = hash('sha256', $canonicalPath);
         $identity = $contentHash.'-'.$pathHash;
-        $dir = $this->resolveInstalledCacheRoot().'/'.$this->environment.'/'.$identity;
-        $this->ensureDirectory($dir, 'installed artifact cache');
+        $cache = new InstalledArtifactCache();
+        $root = $cache->root();
+        $dir = $root.'/'.$this->environment.'/'.$identity;
+        self::$installedCacheLocks[$dir] ??= $cache->acquireCache($root, $this->environment, $identity);
 
         return $dir;
-    }
-
-    /**
-     * Root for installed-artifact compiled containers.
-     *
-     * Precedence:
-     *   1. HATFIELD_CACHE_DIR (authoritative root; relative → runtime cwd)
-     *   2. $XDG_CACHE_HOME/hatfield (absolute XDG only)
-     *   3. $HOME/.cache/hatfield (absolute HOME only)
-     *
-     * Never falls back to the project working directory.
-     */
-    private function resolveInstalledCacheRoot(): string
-    {
-        $override = getenv('HATFIELD_CACHE_DIR');
-        if (false !== $override && '' !== $override) {
-            if (str_starts_with($override, '/')) {
-                return rtrim($override, '/');
-            }
-
-            return rtrim($this->getRuntimeDir().'/'.$override, '/');
-        }
-
-        $xdg = getenv('XDG_CACHE_HOME');
-        if (false !== $xdg && '' !== $xdg) {
-            if (!str_starts_with($xdg, '/')) {
-                throw new \RuntimeException(\sprintf('XDG_CACHE_HOME must be an absolute path for installed Hatfield cache resolution, got "%s". Set an absolute XDG_CACHE_HOME, absolute HOME, or HATFIELD_CACHE_DIR.', $xdg));
-            }
-
-            return rtrim($xdg, '/').'/hatfield';
-        }
-
-        $home = getenv('HOME');
-        if (false !== $home && '' !== $home) {
-            if (!str_starts_with($home, '/')) {
-                throw new \RuntimeException(\sprintf('HOME must be an absolute path for installed Hatfield cache resolution, got "%s". Set an absolute HOME, absolute XDG_CACHE_HOME, or HATFIELD_CACHE_DIR.', $home));
-            }
-
-            return rtrim($home, '/').'/.cache/hatfield';
-        }
-
-        throw new \RuntimeException('Unable to determine installed Hatfield cache root: neither XDG_CACHE_HOME nor HOME is a non-empty absolute path. Set HATFIELD_CACHE_DIR, XDG_CACHE_HOME, or HOME.');
     }
 
     /**
@@ -239,20 +203,5 @@ class Kernel extends BaseKernel
         }
 
         return $this->getRuntimeDir().'/'.$default;
-    }
-
-    private function ensureDirectory(string $dir, string $label): void
-    {
-        if (is_dir($dir)) {
-            if (!is_writable($dir)) {
-                throw new \RuntimeException(\sprintf('Hatfield %s directory "%s" exists but is not writable.', $label, $dir));
-            }
-
-            return;
-        }
-
-        if (!@mkdir($dir, 0775, true) && !is_dir($dir)) {
-            throw new \RuntimeException(\sprintf('Unable to create Hatfield %s directory "%s". Check permissions or set HATFIELD_CACHE_DIR to a writable absolute path.', $label, $dir));
-        }
     }
 }

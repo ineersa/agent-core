@@ -34,12 +34,40 @@ final class PackageLocalTest extends TestCase
                 $this->assertSame('first binary', stream_get_contents($previous));
                 $this->assertSame('second binary', file_get_contents($destination));
                 $this->assertTrue(is_executable($destination));
-                $this->assertSame([], glob($work.'/bin/.hatfield-*'));
+                $this->assertTrue(is_link($destination));
+                $this->assertSame([$work.'/bin/.hatfield-versions'], glob($work.'/bin/.hatfield-*'));
+                $this->assertSame($backup, distribution_install_local_binary($artifact, $destination));
+                $this->assertSame($backup, realpath($work.'/bin/.hatfield-versions/previous'));
             } finally {
                 fclose($previous);
             }
         } finally {
             TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
+    public function testCleanupFailureReportsOriginalErrorWithoutFailingInstall(): void
+    {
+        require_once ProjectDir::get().'/.castor/distribution.php';
+        $root = TestDirectoryIsolation::createProjectTempDir('package-cleanup');
+        try {
+            $this->assertSame($root, realpath($root));
+            $artifact = $root.'/hatfield';
+            file_put_contents($artifact, "#!/bin/sh\nprintf '%s\\n' \"\$@\"\necho 'original cleanup failure' >&2\nexit 7\n");
+            chmod($artifact, 0755);
+            ob_start();
+            try {
+                distribution_cleanup_installed($artifact);
+                $output = ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+            $this->assertStringContainsString('cache:installed:cleanup', $output);
+            $this->assertStringContainsString('--install-dir='.$root, $output);
+            $this->assertStringContainsString('original cleanup failure', $output);
+            $this->assertStringContainsString('installed successfully', $output);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($root);
         }
     }
 

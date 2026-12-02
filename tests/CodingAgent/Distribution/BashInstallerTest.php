@@ -51,6 +51,18 @@ final class BashInstallerTest extends TestCase
             $this->assertFileExists($installDir.'/hatfield');
             $this->assertTrue(is_executable($installDir.'/hatfield'));
             $this->assertNoInstallTemps($installDir);
+            $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
+            $firstPhysical = realpath($installDir.'/hatfield');
+            $payload .= "// second build\n";
+            file_put_contents($fixture.'/'.$asset, $payload);
+            $secondHash = hash_file('sha256', $fixture.'/'.$asset);
+            file_put_contents($fixture.'/SHA256SUMS', $secondHash.'  '.$asset."\n");
+            $process->mustRun();
+            clearstatcache(true);
+            $this->assertSame('.hatfield-versions/'.$secondHash, readlink($installDir.'/hatfield'));
+            $this->assertSame($firstPhysical, realpath($installDir.'/.hatfield-versions/previous'));
+            $process->mustRun();
+            $this->assertSame($firstPhysical, realpath($installDir.'/.hatfield-versions/previous'), 'Same-version reinstall must preserve previous');
         } finally {
             $this->stopServer($server);
             TestDirectoryIsolation::removeDirectory($fixture);
@@ -229,11 +241,16 @@ final class BashInstallerTest extends TestCase
 
             $asset = 'hatfield.phar';
             // Fixture records smoke env for both candidate and install-dir smokes.
-            // It is not a real Hatfield PHAR — only --version is exercised.
+            // Cleanup deliberately fails: publication must remain successful and
+            // the real error must survive beside the installer's warning.
             $payload = <<<'PHP'
 #!/usr/bin/env php
 <?php
 declare(strict_types=1);
+if (($argv[1] ?? '') === 'cache:installed:cleanup') {
+    fwrite(STDERR, "fixture cleanup refused: exact original error\n");
+    exit(7);
+}
 $log = getenv('HATFIELD_SMOKE_PROOF_LOG');
 if (is_string($log) && '' !== $log) {
     $row = [
@@ -277,6 +294,8 @@ PHP;
             $this->assertNoInstallTemps($installDir);
 
             $this->assertFileExists($proofLog);
+            $this->assertStringContainsString('fixture cleanup refused: exact original error', $process->getErrorOutput());
+            $this->assertStringContainsString('installed successfully, but installed-artifact cleanup failed', $process->getOutput());
             $lines = array_values(array_filter(explode("\n", trim((string) file_get_contents($proofLog)))));
             $this->assertCount(2, $lines, 'Both candidate and install-dir smokes must record env');
 

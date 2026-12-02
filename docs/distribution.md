@@ -67,9 +67,10 @@ the current checkout, then install it as `~/.local/bin/hatfield`. Use
 `castor package:local --install-dir=/path/to/bin` to install elsewhere. The task
 uses the same supported hosts, [static build toolchain](static-packaging.md),
 and smoke checks as `distribution:build-static`. After those checks pass, it
-backs up any previous binary to a unique `hatfield-*.bak` in the install
-directory and atomically replaces the executable. Restart Hatfield sessions
-to use the new binary; the task does not stop or restart them.
+publishes an immutable artifact in `.hatfield-versions/` next to the command and
+atomically switches the `hatfield` symlink. Existing versioned sessions keep
+their original code; new sessions use the new version. The task does not stop
+or restart sessions. See the first-install migration requirement below.
 
 | Variable | Meaning |
 |---|---|
@@ -158,10 +159,68 @@ Run the installer again to upgrade or reinstall. It performs these steps:
 - Resolves GitHub release assets for the requested version (`latest` or explicit tag).
 - Downloads the asset plus `SHA256SUMS`, verifies the checksum, then **smokes** the
   candidate (`--version`) in an isolated temp HOME/cache/log tree.
-- Installs with atomic replace into `--install-dir` (default `~/.local/bin`).
+- Publishes `.hatfield-versions/<sha256>` inside `--install-dir` (default
+  `~/.local/bin`), then atomically switches `hatfield` to that immutable file.
 - Failures must not replace a previous good install.
 - Re-running for the same or newer version is the supported upgrade/reinstall path
   (download → verify → smoke → atomic install).
+- After successful publication, both installers run `cache:installed:cleanup`.
+  A cleanup failure prints its original error and a warning; the install remains
+  successful. No cleanup runs on ordinary session startup.
+
+### Coexistence, cleanup and first-install migration
+
+The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
+`.hatfield-versions/previous` remembers the immediately preceding target;
+same-version reinstall preserves it. PHAR resolution and subprocess launches use
+the physical immutable path, not the stable command. This prevents late class
+loads from reading a different archive after an upgrade. Atomic replacement of
+the archive itself is **not** sufficient: PHAR reads members lazily by pathname.
+
+Each upgraded process holds Symfony shared locks for its installed cache identity
+and immutable artifact for its lifetime. Cache identities remain
+`<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
+Artifact locks live in the install directory, independent of cache overrides;
+cache locks live outside removable identities. Lock files are retained to avoid
+splitting lock ownership across different inodes.
+
+Cleanup removes every cache identity for which it can immediately acquire an
+exclusive lock, including the existing backlog. There is no age/count retention
+or timer. A version used again recreates its cache after acquiring its shared
+lock. Older version files are also removed when unheld, except the current and
+immediately previous targets. Unknown install files and symlinked deletion paths
+are never removed. Cleanup only operates within the resolved cache root and the
+install directory's `.hatfield-versions` directory.
+
+**Limits:** current/previous retention covers a process starting before it can
+acquire its lock across one install, not a start spanning two installs. Launching
+an older artifact directly by its own path is unsupported; use `hatfield`.
+**One-time migration:** sessions started before this locking/versioned-install
+change must be restarted after the first installation. They have no lifetime
+locks. First cleanup treats their cache identities as unheld; an old session
+running from another path may lose its cache once. Pre-lock sessions are not
+protected by this cleanup policy.
+
+To repeat cleanup manually (for example after an installer warning):
+
+```bash
+hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin"
+```
+
+Without `--install-dir`, the command only reclaims caches. It honors the same
+`HATFIELD_CACHE_DIR`, `XDG_CACHE_HOME`, and `HOME` precedence as installed sessions.
+Installers clean the invoking user's selected cache root, not other users' or
+explicitly different cache roots.
+
+### Uninstall
+
+Exit all Hatfield sessions first. Remove the `hatfield` symlink and its sibling
+`.hatfield-versions` directory from the chosen install directory. Older
+`hatfield-*.bak` files from pre-versioned local installs are not managed by the
+collector; remove those manually if no longer needed. To remove compiled caches,
+remove the selected installed cache root (`$XDG_CACHE_HOME/hatfield` or
+`$HOME/.cache/hatfield` by default). Project/user settings and session history are
+separate and are not removed by uninstalling the command.
 
 ### Installer troubleshooting
 
