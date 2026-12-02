@@ -257,6 +257,11 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
                 return null;
             }
 
+            public function getSessionEventsPath(): ?string
+            {
+                return null;
+            }
+
             public function getBackgroundSnapshot(): BackgroundSnapshotDTO
             {
                 return new BackgroundSnapshotDTO('', null, null);

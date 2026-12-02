@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Runtime\Controller\ConsumerStdoutSourceInterface;
 use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
 use Ineersa\CodingAgent\Runtime\Protocol\JsonlCodec;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -154,10 +155,11 @@ final class ConsumerStdoutPollerTest extends TestCase
         ));
     }
 
-    public function testPreservesLargeCanonicalEventAcrossPipeSplitsBeyondFormer64KiBCap(): void
+    /** @param array<string, mixed> $payload */
+    #[DataProvider('largeEvents')]
+    public function testPreservesLargeEventsAcrossPipeSplitsBeyond64KiB(string $type, int $seq, array $payload): void
     {
-        $text = str_repeat('A', 70_000);
-        $large = $this->line('assistant.message_completed', ['text' => $text], seq: 12);
+        $large = $this->line($type, $payload, seq: $seq);
         $this->assertGreaterThan(65_536, \strlen($large));
 
         $prefix = substr($large, 0, 50_000);
@@ -207,12 +209,23 @@ final class ConsumerStdoutPollerTest extends TestCase
             'turn.started',
             'tool_execution.started',
             'tool_execution.completed',
-            'assistant.message_completed',
+            $type,
             'turn.completed',
         ], array_map(static fn (RuntimeEvent $event): string => $event->type, $events));
-        $this->assertSame(12, $events[3]->seq);
-        $this->assertSame($text, $events[3]->payload['text']);
+        $this->assertSame($seq, $events[3]->seq);
+        $this->assertSame($payload, $events[3]->payload);
         $this->assertSame(13, $events[4]->seq);
+    }
+
+    /** @return iterable<string, array{string, int, array<string, mixed>}> */
+    public static function largeEvents(): iterable
+    {
+        $text = str_repeat('A', 70_000);
+        yield 'canonical assistant message' => ['assistant.message_completed', 12, ['text' => $text]];
+        yield 'transient child approval' => ['child_execution.input_observed', 0, [
+            'child_run_id' => 'child', 'child_sequence' => 2, 'phase' => 'permission',
+            'request_id' => hash('sha256', 'request'), 'tool_name' => 'test_tool', 'arguments' => ['text' => $text],
+        ]];
     }
 
     /** @param array<string, mixed> $payload */

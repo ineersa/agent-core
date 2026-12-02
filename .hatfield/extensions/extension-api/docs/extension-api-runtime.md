@@ -95,7 +95,9 @@ substitute for missing public APIs.
 
 `session()` returns a `SessionContextInterface` for the session selected in the
 interactive process: `getSessionId()` (empty when none is selected),
-`getSessionDisplayTitle()` (canonical picker title or `null`), and
+`getSessionDisplayTitle()` (canonical picker title or `null`),
+`getSessionEventsPath()` (absolute canonical `events.jsonl` path, or `null` when
+no session is selected), and
 `getBackgroundSnapshot()`. The snapshot has separate counts of nonterminal owned
 subagents and background scripts, and the pending schedules (`ScheduleDTO`: ID,
 interval label, recurrence flag and nullable next run time; no tools, arguments,
@@ -126,24 +128,25 @@ a timer, not from inside a listener.
 To observe the selected session, implement Symfony's `EventSubscriberInterface`
 on the extension class and subscribe to the data-only classes in
 `Session\Event`. The host attaches the subscriber when it loads the extension.
-CodingAgent dispatches these events only in the interactive process, from the
-live event stream of the selected session's main run:
+CodingAgent dispatches these events only in the interactive process, from live
+runtime observations and local interactive actions for the selected session:
 
 | Event | When |
 |---|---|
 | `SessionSelectedEvent` | A new or resumed session is selected, or a draft obtains its session ID. A new run in the selected session does not select again. |
-| `SessionClosingEvent` | Final graceful interactive quit of the selected session. Not for drafts, switches, reloads or abrupt exits. |
+| `SessionClosingEvent` | A known end of the selected session: `reason` is `'graceful'` for normal quit or `'failure'` for a handled fatal failure; `lastError` is nullable and carries the fatal diagnostic when supplied. Not for draft, switch or reload. Signals or abrupt process exits may send no close event; detect those outside the app. |
 | `SessionTitleChangedEvent` | The selected session's display title changed outside a turn, e.g. by `/rename`. Carries the new title. |
+| `UserPromptSubmittedEvent` | A locally accepted chat prompt (`sessionId`, `text`), published before runtime dispatch or queuing. Includes the prompt given on the command line at startup; a launcher’s initial prompt is indistinguishable from the user’s. Excludes injected messages, replay, commands and input answers. Delivery to the model is not guaranteed. |
 | `TurnStartedEvent` | A main turn started; internal model or tool steps of one response also start turns. `trigger` is `schedule` for scheduled work. |
-| `TurnCompletedEvent` / `TurnFailedEvent` / `TurnCancelledEvent` | The main run completed, or a main turn or run failed or was cancelled. |
+| `TurnCompletedEvent` / `TurnFailedEvent` / `TurnCancelledEvent` | The main run completed, or a main turn or run failed or was cancelled. `TurnFailedEvent::errorMessage` is the nullable canonical user-facing `AgentEnd.error` diagnostic, passed through without further rewriting. It may already be redacted, control-normalized, and length-capped upstream; it is not necessarily raw provider text. |
 | `AssistantMessageCompletedEvent` | A main assistant message completed. `text` is its full visible text, with separate text blocks joined by a blank line; empty for tool-only messages. |
 | `ToolStartedEvent` / `ToolFinishedEvent` | A main tool execution started, or completed, failed, was cancelled or acknowledged. Tool inputs and results are not included. |
-| `InputRequestedEvent` / `InputResolvedEvent` | A question or approval of the main run, or of the child named by `childRunId`, is pending or resolved. Match them by `requestId`. |
+| `InputRequestedEvent` / `InputResolvedEvent` | A question or approval of the main run, or of the child named by `childRunId`, is pending or resolved. Match them by `requestId`. The request has nullable `toolName` and `arguments` for approvals or `question` and `options` for questions, when known. Options are ordered `{label: string, description: string}` records; boolean confirmations expose Yes and No. |
 | `ChildExecutionStartedEvent` / `ChildExecutionEndedEvent` | A child run owned by the session started or ended. `sequence` is the child-local order. |
 | `BackgroundJobStartedEvent` / `BackgroundJobEndedEvent` | A background job owned by the session (native owner `ownerRunId`) started or ended, also while the session is idle. |
 
-Each event carries the session ID; main-run events also carry the canonical
-sequence. Bootstrap history, streaming deltas and other sessions are never
+Each event carries the session ID; canonical main-run events also carry the
+event sequence. Bootstrap history, streaming deltas and other sessions are never
 dispatched. A terminal main event does not prove that background work settled.
 
 Listeners run synchronously on the interactive event loop: only record state,
