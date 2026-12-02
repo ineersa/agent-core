@@ -24,6 +24,7 @@ use Ineersa\Tui\Completion\McpServerCompletionProvider;
 use Ineersa\Tui\Listener\CompletionListener;
 use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
+use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -161,6 +162,11 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $harness->sendInput("\r");
         $this->assertStringContainsString('Cannot reconnect MCP while a run is active', $harness->plainScreenText());
         $this->assertSame([], $requests->getArrayCopy());
+        foreach (['auth', 'logout'] as $action) {
+            $refusal = $router->route('/mcp '.$action.' oauth');
+            $this->assertInstanceOf(TranscriptMessage::class, $refusal);
+            $this->assertStringContainsString('while a run is active', $refusal->text);
+        }
         $state->activity = RunActivityStateEnum::Idle;
         $harness->sendInput("\r");
         $this->assertSame([['mcp-virtual', 'bad']], $requests->getArrayCopy());
@@ -178,7 +184,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $this->assertStringContainsString('Enter for details', $harness->plainScreenText());
         $harness->sendInput("\x1b[B");
         $harness->sendInput("\r");
-        $this->assertStringContainsString('browser — http — Not initialized', $harness->plainScreenText());
+        $this->assertStringContainsString('"browser" — http — Not initialized', $harness->plainScreenText());
         $harness->sendInput("\x1b");
         $harness->sendInput("\x1b");
         $this->assertStringNotContainsString('Enter for details', $harness->plainScreenText());
@@ -203,7 +209,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         file_put_contents($this->projectRoot.'/.hatfield/mcp.json', '{broken');
         $router->route('/mcp');
         $this->assertStringContainsString('Failed to load MCP config', $harness->plainScreenText());
-        $harness->sendInput("\x1b");
+        $context->lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionEnded);
         $this->assertStringNotContainsString('Failed to load MCP config', $harness->plainScreenText());
         $harness->stopInputLoop();
     }

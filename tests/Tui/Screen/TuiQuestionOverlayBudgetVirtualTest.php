@@ -520,8 +520,8 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
     private function visiblePlain(VirtualTuiHarness $harness, int $rows): string
     {
         $tui = $harness->tui();
-        $root = (new \ReflectionProperty($tui, 'root'))->getValue($tui);
-        $renderer = (new \ReflectionProperty($tui, 'renderer'))->getValue($tui);
+        $root = (new \ReflectionProperty(Tui::class, 'root'))->getValue($tui);
+        $renderer = (new \ReflectionProperty(Tui::class, 'renderer'))->getValue($tui);
         $frame = $renderer->renderFrame($root, $harness->terminal()->getColumns(), $rows)->toArray();
         $plainLines = array_map(
             static fn (string $line): string => preg_replace('/\x1b\[[0-9;]*m/', '', $line) ?? $line,

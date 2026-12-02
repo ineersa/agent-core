@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\CommandParser;
@@ -26,6 +27,8 @@ use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
+use Ineersa\Tui\Picker\McpAuthProcess;
+use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Picker\SessionPickerController;
@@ -80,6 +83,8 @@ final class TuiSessionCompositionFactory
         private readonly RuntimeQuestionEventHandler $runtimeQuestionEventHandler,
         private readonly QuestionOverlayPromptRenderer $questionPromptRenderer,
         private readonly McpStatusSnapshotProvider $mcpStatusProvider,
+        private readonly McpCredentialActions $mcpCredentials,
+        private readonly RuntimeProcessConfig $runtimeProcess,
     ) {
     }
 
@@ -176,7 +181,7 @@ final class TuiSessionCompositionFactory
         );
 
         $mcpReconnect = new McpReconnectAction($this->mcpStatusProvider, $client, $state, $this->logger);
-        $mcpPicker = new McpPickerController($tui, $screen, $state, $this->mcpStatusProvider, $mcpReconnect, $this->logger);
+        $mcpPicker = new McpPickerController($tui, $screen, $state, $this->mcpStatusProvider, $mcpReconnect, $this->mcpCredentials, new McpAuthProcess($this->runtimeProcess), $this->logger);
 
         return new TuiSessionServices(
             switch: $switch,

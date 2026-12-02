@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Listener;
 
 use Ineersa\Tui\Command\BuiltInSlashCommands;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
+use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 
 /**
  * Registers the /mcp slash command.
@@ -22,5 +23,10 @@ final class McpCommandRegistrar implements TuiListenerRegistrar
         $services = $context->sessionServices;
         $services->commandRegistry->bind('mcp', new McpCommandHandler($services->mcpPicker, $services->mcpReconnect));
         $context->ticks->add($services->mcpPicker->tick(...));
+        $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $event) use ($services): void {
+            if (TuiSessionLifecycleEventTypeEnum::SessionEnded === $event) {
+                $services->mcpPicker->close();
+            }
+        });
     }
 }

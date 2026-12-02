@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptPreviewsConfig;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
+use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
@@ -32,9 +33,11 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Application\TuiSessionCompositionFactory;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
@@ -45,6 +48,7 @@ use Ineersa\Tui\Listener\ReloadCommandHandler;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Listener\TickPollListener;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
+use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Question\QuestionOverlayPromptRenderer;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
@@ -110,6 +114,10 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                 public function register(TuiRuntimeContext $context): void
                 {
                     $tui = $context->tui;
+                    Assert::assertInstanceOf(SessionTui::class, $tui);
+                    $cleanup = new \ReflectionProperty(SessionTui::class, 'removeSensitiveOverlay')->getValue($tui);
+                    Assert::assertInstanceOf(\Closure::class, $cleanup);
+                    Assert::assertSame($context->sessionServices->mcpPicker, new \ReflectionFunction($cleanup)->getClosureThis());
                     $ended = &$this->ended;
                     $this->initialPreviewState[] = $context->state->transcriptDisplayState->previewableBlocksExpanded;
                     $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $type) use (&$ended): void {
@@ -307,6 +315,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             runtimeQuestionEventHandler: new RuntimeQuestionEventHandler(),
             questionPromptRenderer: new QuestionOverlayPromptRenderer(),
             mcpStatusProvider: new McpStatusSnapshotProvider($this->createStub(McpToolCatalogStoreInterface::class), TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__)),
+            mcpCredentials: new McpCredentialActions(TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__), new McpCredentialStorage(new SettingsPathResolver(__DIR__, __DIR__), new Filesystem())),
+            runtimeProcess: TestProcessRuntime::source(),
         );
         $themeRegistry = new ThemeRegistry(
             $appConfig,

@@ -221,5 +221,13 @@ HTTP requests are bounded by the server timeouts.
 
 The SDK store writes owner-only credential files below `~/.hatfield/mcp-auth/`
 keyed by a hash of the server name and URL. Logout deletes only the selected
-file; SDK lock files are retained. The catalog and TUI carry the status and a
-sanitized diagnostic, never credentials or the browser authorization URL.
+file; SDK lock files are retained. The catalog contains status and sanitized
+diagnostics, not credentials or the browser authorization URL. The TUI displays
+the URL only as a transient fallback during interactive authorization.
+
+The MCP picker owns one credential-operation subprocess slot per TUI session.
+Ticks poll the machine output; cancellation requests termination, escalates on
+a later tick if necessary, and retains ownership until exit. Orderly session
+end reaps the child. Forced parent death cannot guarantee cleanup: the SDK
+callback timeout starts only when it begins waiting for the browser, and a
+child waiting on the credential lock has no owner deadline.

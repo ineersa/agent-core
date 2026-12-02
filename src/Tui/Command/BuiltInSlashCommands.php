@@ -95,8 +95,8 @@ final class BuiltInSlashCommands
             ),
             new CommandMetadata(
                 name: 'mcp',
-                description: 'Manage MCP servers; reconnect one server or all servers',
-                usage: '/mcp [reconnect [server]]',
+                description: 'Manage MCP servers: reconnect, authenticate, or clear credentials',
+                usage: '/mcp [reconnect [server] | auth <server> | logout <server>]',
                 acceptsArguments: true,
             ),
             new CommandMetadata(

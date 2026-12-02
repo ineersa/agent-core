@@ -6,21 +6,26 @@ namespace Ineersa\Tui\Tests\Listener;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Listener\McpCommandHandler;
+use Ineersa\Tui\Picker\McpAuthProcess;
+use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Invalid /mcp subcommands show usage; valid routing is exercised by the virtual TUI.
@@ -82,7 +87,7 @@ final class McpCommandHandlerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: $state->sessionId);
 
         $reconnect = new McpReconnectAction($provider, $client, $state, new TestLogger());
-        $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, $reconnect);
+        $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, $reconnect, new McpCredentialActions(TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->projectRoot, $this->homeDir), $this->projectRoot), new McpCredentialStorage(new SettingsPathResolver($this->projectRoot, $this->homeDir), new Filesystem())), new McpAuthProcess(TestProcessRuntime::source()));
 
         return new McpCommandHandler($picker, $reconnect);
     }

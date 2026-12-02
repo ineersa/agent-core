@@ -177,7 +177,7 @@ final readonly class InteractiveMode
             );
 
             // ── Build screen and mount widget tree ──
-            $tui = new Tui();
+            $tui = new SessionTui();
             $screen = new ChatScreen(
                 $theme,
                 $state->sessionId,
@@ -192,6 +192,7 @@ final readonly class InteractiveMode
             // switch service, and parent/child transcript projectors — nothing
             // is reused from the previous iteration.
             $services = $this->compositionFactory->create($tui, $screen, $state, $client);
+            $tui->setSensitiveOverlayCleanup($services->mcpPicker->hideAuthorizationUrl(...));
 
             // Resume mounts only a restoring notice. The owner's sealed transfer
             // replaces it atomically through the tick poller after validation.

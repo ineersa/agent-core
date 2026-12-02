@@ -57,7 +57,7 @@ final class McpAuthCommandTest extends TestCase
                     $callback = stream_socket_client('tcp://127.0.0.1:'.$callbackPort, timeout: 1);
                     self::assertIsResource($callback);
                     $query = ['state' => $params['state']] + ($callbackError
-                        ? ['error' => 'access_denied', 'error_description' => 'Fixture provider refused consent']
+                        ? ['error' => 'access_denied', 'error_description' => 'Fixture provider refused consent: '.$message.' '.urlencode($message)]
                         : ['code' => $code]);
                     fwrite($callback, 'GET /callback?'.http_build_query($query)." HTTP/1.1\r\n\r\n");
                 });
@@ -71,7 +71,8 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertSame(1, $auth('oauth', $output, true));
                 $this->assertIsResource($callback);
                 fclose($callback);
-                $this->assertStringContainsString('Fixture provider refused consent', implode("\n", $messages));
+                $this->assertStringContainsString('Fixture provider refused consent: <redacted> <redacted>', end($messages));
+                $this->assertStringNotContainsString('%2Fauthorize%3F', json_encode($logger->records, \JSON_THROW_ON_ERROR));
                 $definition = $loader->load()->servers['oauth'];
                 $this->assertTrue($storage->exists($definition));
                 $beforeHandoff = stream_get_contents($stderr);
@@ -89,6 +90,33 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertStringContainsString('Provider rejected <redacted>', implode("\n", $messages));
                 $this->assertStringNotContainsString('echoed-code', implode("\n", $messages));
                 $this->assertStringNotContainsString('echoed-code', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+                $machine = $this->createStub(OutputInterface::class);
+                $events = [];
+                $machine->method('writeln')->willReturnCallback(static function (string $line) use (&$events): void {
+                    $events[] = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                });
+                $this->assertSame(1, $auth('missing', $machine, true, true));
+                $this->assertSame(1, $auth('local', $machine, true, true));
+                $this->assertSame(1, $auth('wrong-issuer', $machine, true, true));
+                $this->assertSame(0, $auth('public', $machine, true, true));
+                $this->assertSame([false, false, false, true], array_column($events, 'success'));
+                $this->assertSame(['result', 'result', 'result', 'result'], array_column($events, 'type'));
+                $this->assertStringContainsString('Unknown or disabled', $events[0]['message']);
+                $this->assertStringContainsString('must use HTTP', $events[1]['message']);
+                $this->assertStringContainsString('wrong-issuer.test', $events[2]['message']);
+                $events = [];
+                $occupied = stream_socket_server('tcp://127.0.0.1:'.$callbackPort);
+                $this->assertIsResource($occupied);
+                try {
+                    $this->assertSame(1, $auth('oauth', $machine, true, true));
+                } finally {
+                    fclose($occupied);
+                }
+                $this->assertSame(['authorization_url', 'result'], array_column($events, 'type'));
+                $this->assertStringContainsString('/authorize?', $events[0]['url']);
+                $this->assertFalse($events[1]['success']);
+                $this->assertStringContainsString('Could not listen', $events[1]['message']);
+
                 $code = 'fixture-code';
                 $this->assertSame(0, $auth('oauth', $output, true));
                 $this->assertIsResource($callback);
