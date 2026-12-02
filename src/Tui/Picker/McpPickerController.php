@@ -33,6 +33,7 @@ final class McpPickerController
     private ?string $feedback = null;
     private ?TextWidget $header = null;
     private ?string $pendingServer = null;
+    private bool $sensitiveFrameRequested = false;
     private bool $clearing = false;
 
     public function __construct(
@@ -114,11 +115,13 @@ final class McpPickerController
 
     public function hideAuthorizationUrl(): bool
     {
-        if (null === $this->authProcess->url || !$this->overlay->isOpen()) {
+        if (!$this->sensitiveFrameRequested) {
             return false;
         }
+        $this->sensitiveFrameRequested = false;
         $this->overlay->close();
         $this->header = null;
+        $this->tui->requestRender();
 
         return true;
     }
@@ -133,35 +136,7 @@ final class McpPickerController
     public function tick(): null
     {
         if (null !== $this->pendingServer) {
-            $priorUrl = $this->authProcess->url;
-            try {
-                $result = $this->authProcess->poll();
-            } catch (\Throwable $error) {
-                $this->cancelAuthentication();
-                $result = ['success' => false, 'message' => $this->reportFailure($error)];
-            }
-            if (null !== $result) {
-                if ($result['missingResult'] ?? false) {
-                    $this->logger->warning('MCP credential child exited without a result', [
-                        'component' => 'mcp', 'event_type' => 'oauth.child_missing_result',
-                        'run_id' => $this->state->sessionId, 'session_id' => $this->state->sessionId,
-                        'error_message' => $result['message'],
-                    ]);
-                }
-                $name = $this->pendingServer;
-                $this->pendingServer = null;
-                $this->feedback = $result['message'];
-                if ($result['success'] && null !== $name) {
-                    $this->feedback .= ' '.($this->reconnect)($name)->text;
-                }
-                $this->snapshot = $this->buildSnapshot();
-                if (!\in_array($this->serverName, array_column($this->snapshot->servers, 'name'), true) || null !== $this->snapshot->catalogError) {
-                    $this->screen->setTransientStatus('mcp', $this->display(McpOAuthDiagnostic::sanitize($this->feedback)));
-                }
-                $this->show();
-            } elseif ($priorUrl !== $this->authProcess->url) {
-                $this->show();
-            }
+            $this->pollOperation();
 
             return null;
         }
@@ -268,6 +243,7 @@ final class McpPickerController
         if (null !== $this->pendingServer) {
             $heading = ($this->clearing ? 'Clearing credentials for MCP server ' : 'Authenticating MCP server ').$this->label($this->pendingServer).' (Esc to cancel)';
             if (null !== $this->authProcess->url) {
+                $this->sensitiveFrameRequested = true;
                 $heading .= "\nIf the browser did not open, visit: ".$this->display($this->authProcess->url);
             }
             $items = [['value' => 'cancel', 'label' => $this->clearing ? 'Cancel clearing credentials' : 'Cancel authentication']];
@@ -339,18 +315,66 @@ final class McpPickerController
         return $heading;
     }
 
+    /** @phpstan-impure Reads the child process state, which can change between calls. */
+    private function pollOperation(bool $completedOnly = false): bool
+    {
+        $priorUrl = $this->authProcess->url;
+        try {
+            $result = $completedOnly ? $this->authProcess->pollCompleted() : $this->authProcess->poll();
+        } catch (\Throwable $error) {
+            try {
+                $this->authProcess->requestCancellation();
+            } catch (\Throwable $signalError) {
+                $this->reportFailure($signalError);
+            }
+            $result = ['success' => false, 'message' => $this->reportFailure($error)];
+        }
+        if (null !== $result) {
+            if ($result['missingResult'] ?? false) {
+                $this->logger->warning('MCP credential child exited without a result', [
+                    'component' => 'mcp', 'event_type' => 'oauth.child_missing_result',
+                    'run_id' => $this->state->sessionId, 'session_id' => $this->state->sessionId,
+                    'error_message' => $result['message'],
+                ]);
+            }
+            $name = $this->pendingServer;
+            $this->pendingServer = null;
+            $this->feedback = $result['message'];
+            if ($result['success'] && null !== $name) {
+                $this->feedback .= ' '.($this->reconnect)($name)->text;
+            }
+            $this->snapshot = $this->buildSnapshot();
+            if (!\in_array($this->serverName, array_column($this->snapshot->servers, 'name'), true) || null !== $this->snapshot->catalogError) {
+                $this->screen->setTransientStatus('mcp', $this->display(McpOAuthDiagnostic::sanitize($this->feedback)));
+            }
+            $this->show();
+        } elseif ($priorUrl !== $this->authProcess->url) {
+            $this->show();
+        }
+
+        return null !== $result;
+    }
+
     private function cancelFromOverlay(): void
     {
+        if ($this->pollOperation(completedOnly: true)) {
+            return;
+        }
         $name = $this->pendingServer;
-        $this->pendingServer = null;
         try {
             $this->authProcess->requestCancellation();
         } catch (\Throwable $error) {
-            $this->feedback = $this->reportFailure($error);
+            $failure = $this->reportFailure($error);
+            if ($this->pollOperation(completedOnly: true)) {
+                return;
+            }
+            $this->pendingServer = null;
+            $this->feedback = $failure;
             $this->show();
 
             return;
         }
+        $this->pendingServer = null;
         $this->feedback = ($this->clearing ? 'MCP credential clearing cancelled for ' : 'MCP authentication cancelled for ').$this->label($name ?? '').'.';
         $this->show();
     }

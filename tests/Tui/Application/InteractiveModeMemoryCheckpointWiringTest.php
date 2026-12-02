@@ -37,6 +37,7 @@ use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Application\TuiSessionCompositionFactory;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
@@ -113,6 +114,10 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                 public function register(TuiRuntimeContext $context): void
                 {
                     $tui = $context->tui;
+                    Assert::assertInstanceOf(SessionTui::class, $tui);
+                    $cleanup = new \ReflectionProperty(SessionTui::class, 'removeSensitiveOverlay')->getValue($tui);
+                    Assert::assertInstanceOf(\Closure::class, $cleanup);
+                    Assert::assertSame($context->sessionServices->mcpPicker, new \ReflectionFunction($cleanup)->getClosureThis());
                     $ended = &$this->ended;
                     $this->initialPreviewState[] = $context->state->transcriptDisplayState->previewableBlocksExpanded;
                     $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $type) use (&$ended): void {

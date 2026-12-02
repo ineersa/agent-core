@@ -20,6 +20,7 @@ final class McpOAuthDiagnostic
 
     public function observeAuthorizationUrl(string $url): void
     {
+        $this->observe($url);
         $endpoint = explode('?', $url, 2)[0];
         $this->authorizationEndpoints[$endpoint.'?'] = true;
     }

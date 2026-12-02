@@ -201,10 +201,14 @@ during an active run. Successful operations request a reconnect for that server
 when reconnect is allowed; a public endpoint can stay connected after clearing.
 
 The authorization overlay always shows a fallback URL once the provider supplies
-one. It is not kept in the transcript or session history. Press Esc or select
+one. Hatfield does not retain it in the transcript or session history. A wrapped
+URL may remain in native terminal scrollback after a resize while pending;
+it is no longer useful after the authorization attempt ends. Press Esc or select
 **Cancel authentication** to stop a pending login. Normal exit, reload, and
-session switch also stop it. If the parent is forcibly killed, the child can
-remain until its own interactive timeout.
+session switch also stop it. After a forced parent kill there is no owner deadline. Once the browser callback
+wait starts, the child has its own interactive timeout. Before that wait, or
+during logout, a child blocked on the credential lock can remain until the lock
+is released.
 
 `hatfield mcp:auth --machine-output <server>` writes JSON Lines to stdout:
 an `{"type":"authorization_url","url":"…"}` event when a browser login is needed,

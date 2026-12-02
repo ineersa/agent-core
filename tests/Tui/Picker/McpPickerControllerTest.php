@@ -22,11 +22,14 @@ use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Listener\McpCommandHandler;
+use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
+use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
+use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Mcp\Client\Auth\ClientRegistration;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -43,6 +46,8 @@ use Symfony\Component\Tui\Terminal\ScreenBuffer;
 #[CoversClass(McpPickerController::class)]
 final class McpPickerControllerTest extends TestCase
 {
+    use TuiRuntimeContextBuilderTrait;
+
     private string $projectRoot;
     private string $homeDir;
 
@@ -218,8 +223,12 @@ final class McpPickerControllerTest extends TestCase
     #[TestWith(['ignore TERM'])]
     #[TestWith(['session cleanup'])]
     #[TestWith(['normal quit'])]
+    #[TestWith(['escape then quit'])]
+    #[TestWith(['malformed'])]
+    #[TestWith(['oversized'])]
     #[TestWith(['success'])]
     #[TestWith(['failure'])]
+    #[TestWith(['nonzero success event'])]
     public function testPendingOverlayUsesTransientUrlAndHandlesChildTermination(string $outcome): void
     {
         if (\function_exists('posix_geteuid') && 0 === posix_geteuid()) {
@@ -240,9 +249,10 @@ final class McpPickerControllerTest extends TestCase
             .'if ($argv[3] === "ignore TERM") {pcntl_signal(SIGTERM, SIG_IGN);}'
             .'echo $argv[2], PHP_EOL; fwrite($socket, "ready\\n");'
             .'stream_set_timeout($socket, 3); $mode = trim((string) fgets($socket));'
+            .'if ($mode === "malformed" || $mode === "oversized") {echo ($mode === "malformed" ? "not-json" : str_repeat("X", 65537)), PHP_EOL; fwrite($socket, "written\\n"); fgets($socket);}'
             .'if ($argv[3] === "ignore TERM") {fwrite($socket, "survived\\n");}'
-            .'if ($mode === "success") {echo json_encode(["type" => "result", "success" => true, "message" => "Authenticated MCP server: browser"]), PHP_EOL; exit(0);}'
-            .'if ($mode === "failure") {echo json_encode(["type" => "result", "success" => false, "message" => "Provider refused consent: code=fixture-secret"]), PHP_EOL; exit(1);}';
+            .'if ($mode === "success" || $mode === "nonzero success event") {echo json_encode(["type" => "result", "success" => true, "message" => "Authenticated MCP server: browser"]), PHP_EOL; exit($mode === "success" ? 0 : 1);}'
+            .'if ($mode === "failure") {echo json_encode(["type" => "result", "success" => false, "message" => "Provider refused consent: code=fixture-secret https://example.test/login?state=transient-fixture"]), PHP_EOL; exit(1);}';
         $locator = $this->createStub(AppExecutableLocator::class);
         $locator->method('command')->willReturn([\PHP_BINARY, '-r', $script, '--', 'tcp://'.$endpoint, json_encode(['type' => 'authorization_url', 'url' => $url], \JSON_THROW_ON_ERROR), $outcome]);
         $process = new McpAuthProcess(new RuntimeProcessConfig($locator, $this->projectRoot));
@@ -285,7 +295,26 @@ final class McpPickerControllerTest extends TestCase
                     $harness->sendInput("\x1b");
                     $this->assertStringContainsString('MCP authentication cancelled', $harness->plainScreenText());
                     $picker->tick(); // A later tick escalates cancellation without waiting.
-                } elseif ('normal quit' === $outcome) {
+                } elseif (\in_array($outcome, ['malformed', 'oversized'], true)) {
+                    fwrite($peer, $outcome."\n");
+                    if ('oversized' === $outcome) {
+                        $child = new \ReflectionProperty(McpAuthProcess::class, 'child')->getValue($process);
+                        $this->assertInstanceOf(Process::class, $child);
+                        $child->setTimeout(3);
+                        $bytes = 0;
+                        $this->assertTrue($child->waitUntil(static function (string $type, string $data) use (&$bytes): bool {
+                            return Process::OUT === $type && ($bytes += \strlen($data)) >= 65538;
+                        }));
+                    }
+                    $this->assertSame("written\n", fgets($peer));
+                    $picker->tick();
+                    $this->assertStringContainsString('malformed' === $outcome ? 'invalid machine event' : 'oversized output', $harness->plainScreenText());
+                    $this->assertInstanceOf(Process::class, new \ReflectionProperty(McpAuthProcess::class, 'child')->getValue($process));
+                    $picker->tick();
+                } elseif (\in_array($outcome, ['normal quit', 'escape then quit'], true)) {
+                    if ('escape then quit' === $outcome) {
+                        $harness->terminal()->simulateInput("\x1b");
+                    }
                     $tui = $harness->tui();
                     $this->assertInstanceOf(SessionTui::class, $tui);
                     $tui->setSensitiveOverlayCleanup($picker->hideAuthorizationUrl(...));
@@ -296,7 +325,11 @@ final class McpPickerControllerTest extends TestCase
                     $this->assertStringNotContainsString($url, $buffer->getScreen());
                     $picker->close();
                 } elseif ('session cleanup' === $outcome) {
-                    $picker->close();
+                    $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state, client: $client, mcpPicker: $picker);
+                    $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())->withState($state)->withSessionServices($services)->build();
+                    new McpCommandRegistrar()->register($context);
+                    $context->lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionEnded);
+                    $this->assertNull(new \ReflectionProperty(McpAuthProcess::class, 'child')->getValue($process));
                     $this->assertStringNotContainsString('Authenticating MCP server', $harness->plainScreenText());
                 } else {
                     fwrite($peer, $outcome."\n");
@@ -306,11 +339,14 @@ final class McpPickerControllerTest extends TestCase
                     $this->assertInstanceOf(Process::class, $child);
                     $child->setTimeout(3);
                     $this->assertSame('success' === $outcome ? 0 : 1, $child->wait());
-                    $picker->tick();
+                    // No tick: Esc on a completed child must apply its result.
+                    $harness->terminal()->simulateInput("\x1b");
                     $text = $harness->plainScreenText();
                     if ('success' === $outcome) {
                         $this->assertStringContainsString('Authenticated MCP server: browser', $text);
                         $this->assertStringContainsString('Sent reconnect request', $text);
+                    } elseif ('nonzero success event' === $outcome) {
+                        $this->assertStringContainsString('exit code: 1. Authenticated MCP server: browser', $text);
                     } else {
                         $this->assertStringContainsString('Provider refused consent: code=<redacted>', $text);
                         $this->assertStringNotContainsString('fixture-secret', $text);

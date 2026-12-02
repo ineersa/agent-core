@@ -57,7 +57,7 @@ final class McpAuthCommandTest extends TestCase
                     $callback = stream_socket_client('tcp://127.0.0.1:'.$callbackPort, timeout: 1);
                     self::assertIsResource($callback);
                     $query = ['state' => $params['state']] + ($callbackError
-                        ? ['error' => 'access_denied', 'error_description' => 'Fixture provider refused consent']
+                        ? ['error' => 'access_denied', 'error_description' => 'Fixture provider refused consent: '.$message.' '.urlencode($message)]
                         : ['code' => $code]);
                     fwrite($callback, 'GET /callback?'.http_build_query($query)." HTTP/1.1\r\n\r\n");
                 });
@@ -71,7 +71,8 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertSame(1, $auth('oauth', $output, true));
                 $this->assertIsResource($callback);
                 fclose($callback);
-                $this->assertStringContainsString('Fixture provider refused consent', implode("\n", $messages));
+                $this->assertStringContainsString('Fixture provider refused consent: <redacted> <redacted>', end($messages));
+                $this->assertStringNotContainsString('%2Fauthorize%3F', json_encode($logger->records, \JSON_THROW_ON_ERROR));
                 $definition = $loader->load()->servers['oauth'];
                 $this->assertTrue($storage->exists($definition));
                 $beforeHandoff = stream_get_contents($stderr);

@@ -98,6 +98,7 @@ trait TuiSessionServicesFactoryTrait
         ?SubmissionRouter $submissionRouter = null,
         ?PromptHistory $promptHistory = null,
         ?McpStatusSnapshotProvider $mcpStatusProvider = null,
+        ?McpPickerController $mcpPicker = null,
     ): TuiSessionServices {
         \assert($this instanceof TestCase,
             'TuiSessionServicesFactoryTrait can only be used in PHPUnit TestCase classes');
@@ -196,7 +197,7 @@ trait TuiSessionServicesFactoryTrait
             parentEventApplier: $parentApplier,
             parentPoller: $parentPoller,
             childPoller: $childPoller,
-            mcpPicker: new McpPickerController($tui, $screen, $state, $mcpStatusProvider, $mcpReconnect, new McpCredentialActions(TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__), new McpCredentialStorage(new SettingsPathResolver(__DIR__, __DIR__), new Filesystem())), new McpAuthProcess(TestProcessRuntime::source())),
+            mcpPicker: $mcpPicker ?? new McpPickerController($tui, $screen, $state, $mcpStatusProvider, $mcpReconnect, new McpCredentialActions(TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__), new McpCredentialStorage(new SettingsPathResolver(__DIR__, __DIR__), new Filesystem())), new McpAuthProcess(TestProcessRuntime::source())),
             mcpReconnect: $mcpReconnect,
         );
     }

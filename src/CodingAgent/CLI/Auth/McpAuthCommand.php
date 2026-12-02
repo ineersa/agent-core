@@ -36,6 +36,7 @@ final readonly class McpAuthCommand
     ): int {
         $label = McpOAuthDiagnostic::terminalText($server);
         $definition = null;
+        $diagnostic = new McpOAuthDiagnostic();
         try {
             $definition = $this->config->load()->servers[$server] ?? null;
             if (null === $definition) {
@@ -49,11 +50,12 @@ final readonly class McpAuthCommand
                 return Command::FAILURE;
             }
 
+            $diagnostic->observe($definition->oauth?->clientSecret);
             $emitUrl = static fn (string $url) => self::event($output, ['type' => 'authorization_url', 'url' => $url]);
             $handler = new McpObservedAuthorizationHandler(new LoopbackAuthorizationHandler(
                 openBrowser: $noBrowser ? ($machineOutput ? static function (): void {} : static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW)) : null,
                 timeout: McpSdkClientFactory::INTERACTIVE_TIMEOUT_SECONDS,
-            ), new McpOAuthDiagnostic(), $machineOutput ? $emitUrl : null);
+            ), $diagnostic, $machineOutput ? $emitUrl : null);
             $client = $this->clients->create($definition, $handler);
             try {
                 $client->connect();
@@ -62,7 +64,7 @@ final readonly class McpAuthCommand
                 $client->disconnect();
             }
         } catch (\Throwable $e) {
-            $message = McpOAuthDiagnostic::sanitize($e->getMessage(), $definition);
+            $message = $diagnostic->redact($e->getMessage());
             $this->logger->warning('MCP authorization failed', ['component' => 'mcp', 'event_type' => 'oauth.authorization_failed', 'error_class' => $e::class, 'error_message' => $message]);
             self::result($output, $machineOutput, false, McpOAuthDiagnostic::terminalText($message));
 
