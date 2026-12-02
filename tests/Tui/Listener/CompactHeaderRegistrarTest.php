@@ -73,12 +73,14 @@ final class CompactHeaderRegistrarTest extends TestCase
     {
         $harness = new VirtualTuiHarness(sessionId: 'throws-reg');
         $state = new TuiSessionState('throws-reg');
+        $state->subagentLiveView->active = true;
+        $logger = new TestLogger();
 
         $provider = new CompactHeaderSnapshotProvider(
             $this->promptCatalog(),
-            $this->skillDiscovery(),
+            $this->skillDiscovery(cwd: ''),
             $this->agentDiscovery(),
-            new McpStatusSnapshotProvider($this->throwingMcpStore(), $this->mcpConfigLoader()),
+            new McpStatusSnapshotProvider($this->mcpStore(), $this->mcpConfigLoader()),
         );
 
         $context = $this->buildTuiContext()
@@ -87,26 +89,31 @@ final class CompactHeaderRegistrarTest extends TestCase
             ->withScreen($harness->screen())
             ->build();
 
-        (new CompactHeaderRegistrar($provider, new NullLogger()))->register($context);
+        (new CompactHeaderRegistrar($provider, $logger))->register($context);
+        $state->subagentLiveView->active = false;
         $context->ticks->dispatch(new TickEvent());
 
         // Snapshot must stay unset (hidden) when the provider throws.
         $harness->render();
         $this->assertStringNotContainsString('reg-skill', $harness->plainScreenText());
+        $this->assertCount(1, $logger->records);
+        $this->assertSame('Compact header snapshot failed', $logger->records[0]['message']);
+        $this->assertSame('CWD is not configured. Ensure AppConfig::$cwd is set.', $logger->records[0]['context']['exception']->getMessage());
     }
 
     #[Test]
-    public function preSeedsPinnedWidgetOnRegisterRegardlessOfResume(): void
+    public function preSeedsPinnedWidgetOnResumeEvenWhenMcpCatalogReadFails(): void
     {
         $harness = new VirtualTuiHarness(sessionId: 'compact-reg');
         $state = new TuiSessionState('compact-reg');
         $state->resuming = true;
+        $logger = new TestLogger();
 
         $provider = new CompactHeaderSnapshotProvider(
             $this->promptCatalog(),
             $this->skillDiscovery(),
             $this->agentDiscovery(),
-            new McpStatusSnapshotProvider($this->mcpStore(), $this->mcpConfigLoader()),
+            new McpStatusSnapshotProvider($this->throwingMcpStore(), $this->mcpConfigLoader(), $logger),
         );
 
         $context = $this->buildTuiContext()
@@ -119,6 +126,9 @@ final class CompactHeaderRegistrarTest extends TestCase
 
         $harness->render();
         $this->assertStringContainsString('reg-skill', $harness->plainScreenText());
+        $this->assertCount(1, $logger->records);
+        $this->assertSame('catalog.status_read_failed', $logger->records[0]['context']['event_type']);
+        $this->assertSame('MCP catalog could not be read.', $logger->records[0]['context']['error_message']);
     }
 
     #[Test]
@@ -166,7 +176,7 @@ final class CompactHeaderRegistrarTest extends TestCase
         );
     }
 
-    private function skillDiscovery(): SkillDiscovery
+    private function skillDiscovery(?string $cwd = null): SkillDiscovery
     {
         mkdir($this->tmpDir.'/.agents/skills/reg-skill', 0777, true);
         file_put_contents(
@@ -177,7 +187,7 @@ final class CompactHeaderRegistrarTest extends TestCase
         return new SkillDiscovery(
             config: new SkillsConfig(),
             pathResolver: new SettingsPathResolver($this->tmpDir, $this->tmpDir),
-            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default', themePaths: []), logging: new LoggingConfig(), cwd: $this->tmpDir),
+            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default', themePaths: []), logging: new LoggingConfig(), cwd: $cwd ?? $this->tmpDir),
             extractor: new MarkdownFrontmatterExtractor(),
             resources: new AppResourceLocator($this->tmpDir),
             filesystem: new Filesystem(),
@@ -216,7 +226,7 @@ final class CompactHeaderRegistrarTest extends TestCase
     private function throwingMcpStore(): McpToolCatalogStoreInterface
     {
         $store = $this->createStub(McpToolCatalogStoreInterface::class);
-        $store->method('read')->willThrowException(new \RuntimeException('MCP catalog run ID must not be empty.'));
+        $store->method('read')->willThrowException(new \RuntimeException('MCP catalog could not be read.'));
 
         return $store;
     }
