@@ -25,6 +25,8 @@ const sequence = n => Number.isSafeInteger(n) && n > 0;
 const count = n => n === null || Number.isInteger(n) && n >= 0 && n <= 1024;
 const hash = n => typeof n === 'string' && /^[\da-f]{64}$/.test(n);
 const entries = (map, max, validate) => object(map) && Object.keys(map).length <= max && Object.entries(map).every(([key, value]) => hash(key) && validate(value));
+const validWaits = waits => entries(waits, 16, n => sequence(Math.abs(n)) && typeof n === 'number');
+const validTools = tools => entries(tools, 32, t => object(t) && id(t.name) && (t.wait === null || sequence(t.wait)) && (t.fingerprint === null || hash(t.fingerprint)));
 
 function read(path) {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -38,6 +40,7 @@ function read(path) {
         if (object(s) && !Object.hasOwn(s, 'schedules')) Object.assign(s, { schedules: {}, wakeup: null });
         if (!object(s) || !id(s.session) || !sequence(s.sequence) || !sequence(s.epoch) || s.epoch > s.sequence ||
             (s.capabilitiesReported !== undefined && typeof s.capabilitiesReported !== 'boolean') ||
+            (s.snapshotReported !== undefined && typeof s.snapshotReported !== 'boolean') ||
             (s.scheduleInventoryKnown !== undefined && typeof s.scheduleInventoryKnown !== 'boolean') ||
             (s.transcriptReported !== undefined && (!text(s.transcriptReported, 4096) || !s.transcriptReported.startsWith('/') || s.transcriptReported.includes('\0'))) ||
             (s.transcriptPath !== undefined && (!text(s.transcriptPath, 4096) || !s.transcriptPath.startsWith('/') || s.transcriptPath.includes('\0'))) ||
@@ -49,8 +52,8 @@ function read(path) {
                 (s.turn.response === undefined || text(s.turn.response, 1000))) ||
             !validSchedules(s) ||
             !(s.title === null || text(s.title, 1024)) ||
-            !entries(s.waits, 16, n => sequence(Math.abs(n)) && typeof n === 'number') ||
-            !entries(s.tools, 32, t => object(t) && id(t.name) && (t.wait === null || sequence(t.wait)) && (t.fingerprint === null || hash(t.fingerprint))) ||
+            !validWaits(s.waits) || !validTools(s.tools) ||
+            (s.childInputs !== undefined && !entries(s.childInputs, 16, child => object(child) && validWaits(child.waits) && validTools(child.tools))) ||
             !(s.agents === null || entries(s.agents, 1024, n => n === true || n === 'delivering'))) throw new Error('invalid state');
         return s;
     } finally { closeSync(fd); }
@@ -78,7 +81,7 @@ function clearMarkerBefore(marker, time) {
     if (stat.isFile() && stat.mtimeMs < time) unlinkSync(marker);
 }
 
-export async function withState(directory, launch, start, deadline, callback) {
+export async function withState(directory, launch, start, deadline, callback, wait = true) {
     const { default: { lock: acquire } } = await import('proper-lockfile');
     const waitDeadline = Math.min(deadline, performance.now() + 5000);
     const path = join(directory, `node-${launch.name}.json`);
@@ -96,7 +99,7 @@ export async function withState(directory, launch, start, deadline, callback) {
     const releasePending = trackStart ? await lock(acquire, pending) : null;
     try {
         if (trackStart && !releasePending) mark();
-        const release = performance.now() < deadline ? await lock(acquire, join(directory, `node-${launch.name}-state`), stateRetries) : null;
+        const release = performance.now() < deadline ? await lock(acquire, join(directory, `node-${launch.name}-state`), wait ? stateRetries : { retries: 0 }) : null;
         if (!release) {
             if (trackStart) mark();
             diagnostic('hook_lock_unavailable');
@@ -116,7 +119,7 @@ export async function withState(directory, launch, start, deadline, callback) {
                     // cap includes every admitted instance before any socket I/O.
                     const remaining = Math.max(0, Math.min(waitDeadline, deadline) - performance.now());
                     const admission = await lock(acquire, join(directory, 'node-claude-managed-admission'), {
-                        ...stateRetries, retries: Math.floor(remaining / stateRetries.minTimeout),
+                        ...stateRetries, retries: wait ? Math.floor(remaining / stateRetries.minTimeout) : 0,
                     });
                     if (!admission) {
                         diagnostic('hook_lock_unavailable');

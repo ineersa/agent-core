@@ -305,7 +305,13 @@ final class MailTools
         }
         $reply = $this->request($body, $cancellation);
         if (true !== $reply->ok || !\is_string($reply->worker)) {
-            return self::refusal($reply);
+            $guidance = 'read' === $type ? match ($reply->error) {
+                'invalid' => 'The read options or cursor are invalid. Restart the read without a cursor.',
+                'rate-limited' => 'Another worker read is active. Wait for it to finish, then retry.',
+                default => null,
+            } : null;
+
+            return self::refusal($reply, guidance: $guidance);
         }
         $name = $reply->worker;
         if ('read' === $type) {
@@ -328,10 +334,10 @@ final class MailTools
         return new ToolResponseDTO([['type' => 'text', 'text' => $text]], ['worker' => $name]);
     }
 
-    private static function refusal(MailFrameDTO $reply, string $fallback = 'The request was refused.'): ToolResponseDTO
+    private static function refusal(MailFrameDTO $reply, string $fallback = 'The request was refused.', ?string $guidance = null): ToolResponseDTO
     {
         $error = $reply->error;
-        $message = null === $error ? $fallback : (MailErrorCodeEnum::tryFrom($error)?->description() ?? $fallback).' Hatfield 360 error: '.$error;
+        $message = null === $error ? $fallback : ($guidance ?? MailErrorCodeEnum::tryFrom($error)?->description() ?? $fallback).' Hatfield 360 error: '.$error;
 
         return new ToolResponseDTO([['type' => 'text', 'text' => $message]], isError: true);
     }

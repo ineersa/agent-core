@@ -146,12 +146,16 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertSame('/tmp/claude-1.jsonl', $saved['transcriptReported']);
             $switch = '44444444-4444-4444-8444-111111111111';
             $nextSwitch = '44444444-4444-4444-8444-222222222222';
-            $outgoing = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionEnd', 'reason' => 'resume', 'prompt_id' => $switch];
+            $outgoing = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionEnd', 'reason' => 'resume', 'prompt_id' => $switch, 'transcript_path' => '/tmp/moved/claude-1.jsonl'];
             $incoming = ['session_id' => 'claude-2', 'hook_event_name' => 'SessionStart', 'source' => 'resume', 'prompt_id' => $switch];
             $this->assertQuietHook($environment, $incoming);
             $this->assertQuietHook($environment, array_replace($outgoing, ['session_id' => 'other']));
             $ended = $this->exchange($server, $this->launch($environment, $outgoing));
             $this->assertSame('session.ended', $ended['kind']);
+            $this->assertContains('/tmp/moved/claude-1.jsonl', array_column($this->workerReports, 'path'));
+            foreach ($this->workerReports as $report) {
+                $this->assertLessThan($ended['sequence'], $report['sequence'], 'Metadata must precede the closing frame.');
+            }
             $this->assertSame($first['sessionEpoch'], $ended['sessionEpoch']);
             $this->assertQuietHook($environment, array_replace($incoming, ['prompt_id' => $nextSwitch]));
             $this->assertQuietHook($environment, array_replace($incoming, ['source' => 'clear']));
@@ -495,7 +499,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertQuietHook($environment, $oldEmpty + $session);
             $state = json_decode(file_get_contents($directory.'/node-claude-status-'.$environment['H360_STATUS_LAUNCH_ID'].'.json'), true, flags: \JSON_THROW_ON_ERROR);
             $this->assertTrue($state['agentsUncertain']);
-            $this->assertSame($newer['sequence'] + 1, $state['sequence'], 'The turn-ended report reserves the next sequence.');
+            $this->assertSame($newer['sequence'], $state['sequence'], 'The detailed turn report precedes the terminal snapshot.');
             $this->assertSame(1, $state['scripts'], 'Ignored hooks do not mutate newer accepted registry fields.');
 
             $third = ['prompt_id' => '55555555-5555-4555-8555-555555555553'];
@@ -511,6 +515,26 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertQuietHook($environment, $third + $stop + ['background_tasks' => []] + $session);
         } finally {
             $server->close();
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testAbsentEndpointDoesNotWaitForTheStateLock(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+        $launch = '44444444-4444-4444-8444-444444444444';
+        $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => $launch, 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+        try {
+            $release = $this->holdLock($directory.'/node-claude-status-'.$launch.'-state');
+            $process = $this->launch($environment, ['session_id' => 'offline', 'hook_event_name' => 'SessionStart', 'source' => 'startup']);
+            // The lock remains held until the hook has exited, so completion is
+            // proof of non-waiting behavior, not a race against lock release.
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->assertStringContainsString('hook_lock_unavailable', $process->getErrorOutput());
+        } finally {
+            if (isset($release)) {
+                $release();
+            }
             TestDirectoryIsolation::removeDirectory($directory);
         }
     }
@@ -537,7 +561,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $first = $this->exchange($server, $this->launch($environment, $agent + ['hook_event_name' => 'SubagentStart']), reply: null);
             $this->assertSame('session.snapshot', $first['kind']);
             $this->assertSame(1, $first['sessionEpoch']);
-            $this->assertSame(7, $first['sequence']);
+            $this->assertSame(3, $first['sequence']);
             $this->assertSame(['worker.capabilities', 'session.transcript'], array_column($this->workerReports, 'kind'), 'Unacknowledged metadata recovers with later observations.');
             $this->assertSame('working', $first['turn']['status']);
             $this->assertSame(1, $first['activeSubagents']);
@@ -600,7 +624,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $end = $this->exchange($server, $this->launch($environment, $prompt + $stop));
             $this->assertSame('completed', $end['turn']['status']);
             $this->assertSame('Done.', $end['turn']['response'], 'Only the final message is reported, and only in the turn.');
-            $this->assertSame($child['sequence'] + 1, $end['sequence']);
+            $this->assertSame($child['sequence'] + 2, $end['sequence'], 'The rich completion report precedes the terminal snapshot.');
             $this->assertArrayNotHasKey('last_assistant_message', $end);
             $this->assertSame(1, $end['activeSubagents']);
             $this->assertQuietHook($environment, $prompt + $stop);
@@ -863,7 +887,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $release();
             unset($release);
             $agent = $this->exchange($server, $waiting);
-            $this->assertSame($stop['sequence'] + 2, $agent['sequence']);
+            $this->assertSame($stop['sequence'] + 1, $agent['sequence']);
             $this->assertSame(1, $agent['activeSubagents']);
         } finally {
             if (isset($release)) {

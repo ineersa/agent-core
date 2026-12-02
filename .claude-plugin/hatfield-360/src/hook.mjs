@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { existsSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { object } from './attention.mjs';
 import { launch } from './launch.mjs';
@@ -47,7 +48,8 @@ async function report() {
         return false;
     }
     const titleStarted = performance.now();
-    const title = notify ? null : startTitleLookup(hook);
+    const endpointAvailable = existsSync(endpoint);
+    const title = notify || !endpointAvailable ? null : startTitleLookup(hook);
     return withState(dirname(endpoint), context, hook.hook_event_name === 'SubagentStart', deadline, async (previous, save, pendingStart) => {
         let state, kind, fields, registrySampled = false;
         const before = previous ? structuredClone(previous) : null;
@@ -61,13 +63,14 @@ async function report() {
             const result = observe(previous, hook, context.secret);
             if (!result) return false;
             ({ state, kind, registrySampled } = result);
-            if (result.refreshTitle) state.title = await titleFor(title, titleStarted, deadline - (context.managed ? 500 : 250)) ?? state.title;
+            if (endpointAvailable && result.refreshTitle) state.title = await titleFor(title, titleStarted, deadline - (context.managed ? 500 : 250)) ?? state.title;
             fields = kind === 'session.snapshot' ? snapshot(state) : { reason: hook.reason ?? null, error: state.lastError ?? null };
         }
         const reports = notify ? [] : workerEvents(before, state, hook, fields);
         // Reserve sequence and commit provider observations before I/O. A lost
         // acknowledgement is not permission to replay or reuse the sequence.
         if (!await save(state)) return false;
+        if (!endpointAvailable) { diagnostic('status_endpoint_absent'); return false; }
         const credential = await context.authorize(deadline);
         if (!credential) { diagnostic('hook_reporting_unavailable'); return false; }
         // Authorization can yield while a child announces its pending start.
@@ -75,12 +78,14 @@ async function report() {
         if (fields.turn?.status === 'completed' && fields.activeSubagents === 0 && await pendingStart(sampledBefore)) fields.activeSubagents = null;
         for (const report of reports) if (report.kind === 'turn.ended') report.fields.pendingWork = pendingWork(state, hook, fields);
         // A closing epoch cannot accept metadata after session.ended.
-        const frames = kind === 'session.ended' ? [...reports, { kind, fields }] : [{ kind, fields }, ...reports];
+        const terminal = kind === 'session.ended' || state.snapshotReported === true && ['completed', 'failed', 'cancelled'].includes(fields.turn?.status);
+        const frames = terminal ? [...reports, { kind, fields }] : [{ kind, fields }, ...reports];
         let sent = true;
         for (const [index, report] of frames.entries()) {
             if (index > 0) ++state.sequence;
             if (!await save(state)) return false;
             const accepted = await send(endpoint, credential, state, report.kind, report.fields, deadline);
+            if (accepted && report.kind === 'session.snapshot') state.snapshotReported = true;
             if (accepted && report.kind === 'worker.capabilities') state.capabilitiesReported = true;
             if (accepted && report.kind === 'session.transcript') state.transcriptReported = report.fields.path;
             if (accepted && !await save(state)) return false;
@@ -88,7 +93,7 @@ async function report() {
         }
         if (!sent) diagnostic('hook_reporting_unavailable');
         return sent;
-    });
+    }, endpointAvailable);
 }
 
 try {

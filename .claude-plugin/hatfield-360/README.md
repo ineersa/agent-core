@@ -20,6 +20,8 @@ until acknowledged, without replaying historical prompts or turn events.
 - Permission requests include the tool name and JSON arguments; AskUserQuestion
   includes its question/options arguments. Matching tool terminal hooks resolve
   those waits. Elicitation carries its message and ElicitationResult resolves it.
+  Known children have separate input occurrences (up to 16 child input scopes),
+  without replacing the main turn; a child end clears its outstanding inputs.
   Ambiguous permission correlations cannot be reported reliably. Notification
   text alone is not a reliable request identity or resolution and is not inferred
   as one.
@@ -171,8 +173,9 @@ results, as recorded with Claude Code 2.1.331:
   is removed when it runs. A wakeup run that finishes without scheduling
   another wakeup ends the loop.
 
-Only keyed hashes of prompts are stored, and only the label, recurrence and
-next time are sent; prompts and cron fields stay private. Hooks never see a
+Schedule tracking stores keyed prompt hashes; schedule snapshots send only the
+label, recurrence and next time. Separate worker prompt/input events can contain
+scheduled prompt text and tool arguments, as described above. Hooks never see a
 missed run or a recurring job's expiry, so expired jobs and one-shot jobs a day
 overdue are dropped on the next hook. A clear or resume starts an empty list
 until the next `CronList`. Snapshots include `schedules` only while the list is
@@ -184,6 +187,8 @@ socket directory. A competing hook has a five-second lock contention window,
 within the shared 7000 ms reporter budget. Input is limited to 1 MiB. Reading
 stdin and each socket exchange are capped at 250 ms within that same budget,
 including any registration retry.
+If the socket path is absent, optional title lookup, contended lock waits and
+network delivery are skipped; uncontended local observations are still saved.
 If a subagent start times out, subsequent snapshots conservatively report an unknown
 subagent count only for that admitted owner instance. A completed snapshot also
 reports an unknown count if a start has announced itself but is still waiting for
@@ -198,8 +203,10 @@ The reporter rejects reuse of recorded boundary prompt IDs, and fails closed on
 further switches after 128 boundaries in one launch. A missing or out-of-order
 boundary does not authorize a switch. Foreground hooks still require the current
 session and prompt; Esc is not inferred.
-State stores no credentials, prompts or results. Hook failures do not interrupt
-Claude; caught input/state exceptions log only a fixed diagnostic code to stderr.
+State stores no credentials or raw prompts, but retains the bounded reply tail,
+last observed provider error and transcript path. Hook failures do not interrupt
+Claude; diagnostics retain error classes and real messages, except JSON parser
+errors, which log only their class to avoid private input excerpts.
 
 ### Linux managed Claude launches
 

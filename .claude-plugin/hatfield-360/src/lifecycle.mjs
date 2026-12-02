@@ -39,6 +39,7 @@ function observeChild(state, hook) {
         else state.agents[key] = true;
     } else {
         if (state.agents[key] !== true) return false;
+        if (state.childInputs) delete state.childInputs[key];
         if (state.turn && state.turn.status !== 'working') {
             // After the main response stopped, Claude wakes with a new prompt to handle
             // this child's result: the work continues until that response settles.
@@ -82,7 +83,17 @@ export function observe(previous, hook, secret) {
     } else if (state?.session !== session || state.ended) return null;
     else if (childEvents.includes(event)) {
         if (!observeChild(state, hook)) return null;
-    } else if (hook.agent_id != null) return null;
+    } else if (hook.agent_id != null) {
+        const key = id(hook.agent_id) ? digest(hook.agent_id) : null;
+        if (key === null || state.agents?.[key] !== true) return null;
+        state.childInputs ??= {};
+        if (!state.childInputs[key] && Object.keys(state.childInputs).length >= 16) return null;
+        const child = state.childInputs[key] ?? { waits: {}, tools: {} };
+        if (!observeAttention(child, hook, sequence, secret)) return null;
+        state.childInputs[key] = child;
+        state.sequence = sequence;
+        return { state, kind, refreshTitle, registrySampled };
+    }
     else if (event === 'SessionEnd') {
         if (switches.includes(hook.reason)) {
             if (!uuid(prompt) || state.boundaries.includes(prompt.toLowerCase()) || state.boundaries.length >= 128) return null;

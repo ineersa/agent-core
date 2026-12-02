@@ -46,9 +46,11 @@ final class Hatfield360WorkerEventsTest extends TestCase
                 assert.equal(pendingWork({}, {background_tasks: [{id: 'job', type, status: 'running'}]}, empty), true);
             }
             assert.equal(workerEvents(state, state, {hook_event_name: 'Stop'}, {})[0].fields.response, null);
+            assert.deepEqual(workerEvents(state, structuredClone(state), {hook_event_name: 'UserPromptSubmit', prompt: '\ud800'}, {}), []);
             const prompt_id = '44444444-4444-4444-8444-555555555555';
             const base = {session_id: 's', prompt_id};
             let active = observe(null, {session_id: 's', hook_event_name: 'SessionStart', source: 'startup'}, 'secret').state;
+            active.capabilitiesReported = true;
             active = observe(active, {...base, hook_event_name: 'UserPromptSubmit'}, 'secret').state;
             for (const [tool_name, tool_input, tool_response] of [['CronList', {}, {jobs: []}], ['Write', {content: 'x'.repeat(20000)}, {}]]) {
                 const tool = {...base, tool_name, tool_input, tool_use_id: tool_name};
@@ -61,6 +63,23 @@ final class Hatfield360WorkerEventsTest extends TestCase
                 assert.deepEqual(active.tools, {});
                 assert.equal(workerEvents(before, active, hook, {}).some(event => event.kind === 'input.resolved'), true);
             }
+            for (const agent_id of ['child-a', 'child-b']) {
+                active = observe(active, {...base, agent_id, hook_event_name: 'SubagentStart'}, 'secret').state;
+                const tool = {session_id: 's', agent_id, tool_name: 'AskUserQuestion', tool_use_id: 'same-tool', tool_input: {questions: ['Which?']}};
+                const before = structuredClone(active);
+                const hook = {...tool, hook_event_name: 'PreToolUse'};
+                active = observe(active, hook, 'secret').state;
+                reports = workerEvents(before, active, hook, {});
+                assert.equal(reports[0].kind, 'input.requested');
+                assert.equal(reports[0].fields.tool, 'AskUserQuestion');
+                assert.equal(active.turn.id, prompt_id);
+            }
+            const beforeChildEnd = structuredClone(active);
+            const end = {...base, agent_id: 'child-a', hook_event_name: 'SubagentStop'};
+            active = observe(active, end, 'secret').state;
+            assert.equal(workerEvents(beforeChildEnd, active, end, {})[0].kind, 'input.resolved');
+            assert.equal(Object.keys(active.childInputs).length, 1);
+            assert.equal(observe(active, {...base, agent_id: 'child-a', hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'late'}, 'secret'), null);
             JS;
         $process = new Process(['node', '--input-type=module', '-e', $script], ProjectDir::get(), ['HATFIELD_SESSION_ID' => false], timeout: 10);
         $this->assertSame(0, $process->run(), $process->getErrorOutput());

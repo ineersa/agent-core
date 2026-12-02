@@ -180,6 +180,12 @@ final class MailToolsTest extends TestCase
             $missing->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
             self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($missing, $deadline));
             $missing->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"worker\":\"heron\"}\n");
+            foreach (['invalid', 'rate-limited'] as $error) {
+                $socket = $this->accept($deadline, receive: false);
+                $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+                $this->nextRequest($socket, $deadline);
+                $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => false, 'error' => $error], \JSON_THROW_ON_ERROR)."\n");
+            }
         });
         $api = new InMemoryExtensionApiBridge();
         (new MailTools($api, new NullLogger()))->register();
@@ -202,6 +208,12 @@ final class MailToolsTest extends TestCase
             $this->fail('A successful result without reading must be refused.');
         } catch (MailRefusedException $exception) {
             $this->assertSame('Hatfield 360 read result is missing reading.', $exception->getMessage());
+        }
+        foreach (['invalid' => 'without a cursor', 'rate-limited' => 'Wait for it to finish'] as $error => $guidance) {
+            $result = $tools['read_worker']($arguments, $context);
+            $this->assertTrue($result->isError);
+            $this->assertStringContainsString($error, $result->content[0]['text']);
+            $this->assertStringContainsString($guidance, $result->content[0]['text']);
         }
         $peer->await($deadline);
     }

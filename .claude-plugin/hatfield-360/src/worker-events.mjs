@@ -1,4 +1,5 @@
 import { object } from './attention.mjs';
+import { diagnostic } from './state.mjs';
 
 export const capabilities = ['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript'];
 
@@ -10,8 +11,10 @@ export function boundedText(value) {
 
 function waits(state) {
     const result = new Map();
-    for (const start of Object.values(state?.waits ?? {})) if (start > 0) result.set(String(start), { inputType: 'external-input', tool: null });
-    for (const tool of Object.values(state?.tools ?? {})) if (tool.wait !== null) result.set(String(tool.wait), { inputType: tool.name === 'AskUserQuestion' ? 'question' : 'permission', tool: tool.name });
+    for (const scope of [state, ...Object.values(state?.childInputs ?? {})]) {
+        for (const start of Object.values(scope?.waits ?? {})) if (start > 0) result.set(String(start), { inputType: 'external-input', tool: null });
+        for (const tool of Object.values(scope?.tools ?? {})) if (tool.wait !== null) result.set(String(tool.wait), { inputType: tool.name === 'AskUserQuestion' ? 'question' : 'permission', tool: tool.name });
+    }
     return result;
 }
 
@@ -39,7 +42,9 @@ export function workerEvents(previous, state, hook, fields) {
         // This hook also receives schedules, background returns and cross-session
         // messages. The app excludes its own deliveries; no text heuristic can
         // prove that a remaining prompt was typed by a person.
-        add('prompt.submitted', { origin: 'unknown', text: boundedText(hook.prompt) });
+        const text = boundedText(hook.prompt);
+        if (text !== null) add('prompt.submitted', { origin: 'unknown', text });
+        else diagnostic('prompt_text_unrepresentable');
     }
     const before = waits(previous);
     const after = waits(state);
@@ -49,7 +54,7 @@ export function workerEvents(previous, state, hook, fields) {
     }
     // Only matching terminal hooks resolve an input wait. Stop/session-end is
     // not proof that a user answered or dismissed it.
-    if (['PostToolUse', 'PostToolUseFailure', 'ElicitationResult'].includes(hook.hook_event_name)) {
+    if (['PostToolUse', 'PostToolUseFailure', 'ElicitationResult', 'SubagentStop'].includes(hook.hook_event_name)) {
         for (const requestId of before.keys()) if (!after.has(requestId)) add('input.resolved', { requestId });
     }
     if (['Stop', 'StopFailure'].includes(hook.hook_event_name)) {

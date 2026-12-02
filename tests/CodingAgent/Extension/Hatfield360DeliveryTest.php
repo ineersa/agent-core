@@ -176,15 +176,24 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertSame('missing-session', $missing['sessionId']);
             $this->assertNull($missing['title']);
 
+            $events->publish(new RuntimeEvent(Event::TurnStarted->value, 'missing-session', 1));
+            $events->publish(new RuntimeEvent(Event::RunCancelled->value, 'missing-session', 2));
             $closing = async(static fn () => $events->close());
-            $end = $this->acceptFrame($server);
+            $closingFrames = [];
+            do {
+                $end = $this->acceptFrame($server, includeWorker: true);
+                $closingFrames[] = $end;
+            } while ('session.ended' !== $end['kind']);
             $closing->await(new TimeoutCancellation(2));
+            $turnReports = array_values(array_filter($closingFrames, static fn (array $frame): bool => 'turn.ended' === $frame['kind']));
+            $this->assertCount(1, $turnReports, 'Closing must drain an already queued turn report.');
+            $this->assertSame('cancelled', $turnReports[0]['reason']);
             $this->assertSame('session.ended', $end['kind']);
             $this->assertNull($end['reason']);
             $this->assertNull($end['error']);
             $this->assertSame($missing['sessionId'], $end['sessionId']);
             $this->assertSame($missing['sessionEpoch'], $end['sessionEpoch']);
-            $this->assertSame($missing['sequence'] + 2, $end['sequence'], 'Capabilities reserve a sequence before closing.');
+            $this->assertGreaterThan($turnReports[0]['sequence'], $end['sequence']);
         } finally {
             if (isset($server)) {
                 $server->close();

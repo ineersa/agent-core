@@ -36,6 +36,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\InputRequestedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\InputRequestTypeEnum;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\InputResolvedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionTitleChangedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCancelledEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
@@ -395,6 +396,30 @@ final class Hatfield360ExtensionTest extends TestCase
         $this->assertNull($events['turn.ended']['cancelledBy']);
         $this->assertArrayNotHasKey('prompt.submitted', $events);
         $this->assertArrayNotHasKey('session.transcript', $events);
+    }
+
+    public function testTerminalWorkerReportsPrecedeEstablishedSnapshotsAndPreserveUnavailableReplies(): void
+    {
+        foreach (['failed', 'cancelled', 'completed'] as $reason) {
+            $this->children = null;
+            $this->jobs = 'cancelled' === $reason ? 1 : null;
+            $extension = $this->extension();
+            (new \ReflectionProperty($extension, 'snapshotConfirmed'))->setValue($extension, true);
+            $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+            $extension->onAssistantMessageCompleted(new AssistantMessageCompletedEvent('42', 2, 'completed' === $reason ? '' : 'partial reply'));
+            match ($reason) {
+                'failed' => $extension->onTurnFailed(new TurnFailedEvent('42', 3)),
+                'cancelled' => $extension->onTurnCancelled(new TurnCancelledEvent('42', 3)),
+                default => $extension->onTurnCompleted(new TurnCompletedEvent('42', 3)),
+            };
+            $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+            $this->assertSame(['worker.capabilities', 'turn.ended', 'session.snapshot'], array_column(\array_slice($pending, -3), 0));
+            $ended = $pending[\count($pending) - 2][4];
+            $this->assertSame($reason, $ended['reason']);
+            $this->assertSame('cancelled' === $reason ? true : null, $ended['pendingWork']);
+            $this->assertSame('completed' === $reason ? null : ['text' => 'partial reply', 'totalLength' => 13, 'truncated' => false], $ended['response']);
+            $this->assertNull($ended['error']);
+        }
     }
 
     public function testChildWorkerWaitsHaveDistinctOccurrenceIdsAndRejectLateRequests(): void
