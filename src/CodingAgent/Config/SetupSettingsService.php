@@ -42,7 +42,7 @@ final readonly class SetupSettingsService
         /** @var array<string, mixed> $defaults */
         $defaults = Yaml::parseFile($path);
         $help = $this->descriptions->extract($path, $defaults);
-        unset($defaults['ai']['providers'], $defaults['extensions']);
+        unset($defaults['ai']['providers'], $defaults['extensions']['enabled'], $defaults['extensions']['settings']);
         $groups = [];
         $walk = static function (array $data, string $prefix) use (&$walk, &$groups, $help): void {
             foreach ($data as $key => $value) {

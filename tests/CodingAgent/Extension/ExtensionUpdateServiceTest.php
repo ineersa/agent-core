@@ -6,9 +6,11 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateException;
+use Ineersa\CodingAgent\Extension\ExtensionInstallationLocks;
 use Ineersa\CodingAgent\Extension\ExtensionUpdateService;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Process\Process;
@@ -34,7 +36,7 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
-    public function testRealComposerPlansDependenciesReadOnlyAndInstallsOnlyTheApprovedLock(): void
+    public function testRealComposerPlansDependenciesReadOnlyAndInstallsOnlyTheResolvedLock(): void
     {
         $this->fixture->seed(dependency: true);
         $before = $this->fixture->snapshot();
@@ -50,8 +52,8 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         }
         $this->assertSame($before, $this->fixture->snapshot());
         $this->assertFalse(class_exists('HatfieldUpdateFixture\\Version', false));
-        // A newer candidate appears after the preview. Installation must use
-        // the approved lock, not silently resolve and install this new version.
+        // A newer candidate appears after planning. Installation must use
+        // the resolved lock, not silently resolve and install this new version.
         $newer = $this->fixture->directory.'/project/packages/newer';
         $this->fixture->filesystem->mirror($this->fixture->directory.'/project/packages/ext', $newer);
         $this->fixture->filesystem->dumpFile($newer.'/composer.json', str_replace('1.1.0', '1.2.0', file_get_contents($newer.'/composer.json')));
@@ -94,7 +96,7 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $this->assertDirectoryDoesNotExist($workspace);
     }
 
-    public function testLegacyRequirementIsRepairedOnlyInTheApprovedManifestAndLock(): void
+    public function testLegacyRequirementIsRepairedOnlyInTheResolvedManifestAndLock(): void
     {
         $this->fixture->seed(dependency: true, version: '0.0.43', requirement: '^0.0.43');
         $path = $this->fixture->root('project').'/composer.json';
@@ -218,7 +220,7 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $this->assertSame('1.1.0', $this->fixture->loadedVersion());
     }
 
-    public function testChangedInstallationAbortsBeforeAnyLockOrPackageWrites(): void
+    public function testChangedInstallationAbortsBeforeInstallationWrites(): void
     {
         $this->fixture->seed();
         $this->fixture->writePackage('project', '1.1.0');
@@ -227,7 +229,7 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $this->fixture->filesystem->appendToFile($plans[0]->root.'/composer.json', "\n");
         try {
             $this->expectException(ExtensionUpdateException::class);
-            $this->expectExceptionMessage('changed after the preview');
+            $this->expectExceptionMessage('changed after planning');
             $this->service->apply($plans);
         } finally {
             $this->assertSame($before['composer.lock'], file_get_contents($plans[0]->root.'/composer.lock'));
@@ -290,7 +292,7 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $this->assertTrue($installed['dev']);
     }
 
-    public function testDisabledComposerLockingCannotSilentlyResolveAgainAfterConsent(): void
+    public function testDisabledComposerLockingCannotSilentlyResolveAgainFromAResolvedPlan(): void
     {
         $this->fixture->seed();
         $path = $this->fixture->root('project').'/composer.json';
@@ -352,25 +354,44 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $first = $container->get('test.hatfield.extension_update.service');
         $this->assertInstanceOf(ExtensionUpdateService::class, $first);
         $home = $container->get(SettingsPathResolver::class)->getHomeDir();
-        $second = $this->fixture->service(
-            $container->get(SerializerInterface::class), $container->get(ValidatorInterface::class),
-            new LockFactory(new FlockStore($home.'/.hatfield/tmp/extension-update-locks')),
-        );
-        $before = $this->fixture->snapshot();
+        $factory = new LockFactory(new FlockStore($home.'/.hatfield/tmp/extension-update-locks'));
+        $writer = $factory->createLock('hatfield-extension-update-'.hash('sha256', $this->fixture->root('project')), ttl: null);
+        $this->assertCount(1, $first->prepare($this->fixture->project()));
         try {
-            $this->assertCount(1, $first->prepare($this->fixture->project()));
-            $this->expectException(ExtensionUpdateException::class);
-            $this->expectExceptionMessage('Another Hatfield startup');
-            $second->prepare($this->fixture->project());
+            $this->assertTrue($writer->acquire(), 'Discovery must not retain an installation lock.');
+            $writer->release();
+            $locks = $container->get('test.hatfield.extension_installation_locks');
+            $this->assertInstanceOf(ExtensionInstallationLocks::class, $locks);
+            $locks->run([$this->fixture->root('project')], exclusive: false, operation: function () use ($writer): void {
+                $this->assertFalse($writer->acquire(), 'Loading must still hold the shared lock.');
+            });
+            $this->assertTrue($writer->acquire(), 'Loading must release the lock.');
         } finally {
+            $writer->release();
             $first->cleanup();
-            $second->cleanup();
+        }
+    }
+
+    public function testApplyRequiresExclusiveLockBeforeInstallationWrites(): void
+    {
+        $this->fixture->seed();
+        $this->fixture->writePackage('project', '1.1.0');
+        $factory = new LockFactory(new FlockStore($this->fixture->directory.'/locks'));
+        $root = $this->fixture->root('project');
+        $reader = $factory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
+        $container = self::getContainer();
+        $this->service = $this->fixture->service($container->get(SerializerInterface::class), $container->get(ValidatorInterface::class), $factory, new MockClock());
+        $plans = $this->service->prepare($this->fixture->project());
+        $this->assertCount(1, $plans);
+        $before = $this->fixture->snapshot();
+        $this->assertTrue($reader->acquireRead());
+        try {
+            $this->expectException(ExtensionUpdateException::class);
+            $this->expectExceptionMessage('Timed out waiting for the extension installation lock in '.$root);
+            $this->service->apply($plans);
+        } finally {
+            $reader->release();
             $this->assertSame($before, $this->fixture->snapshot());
-            try {
-                $this->assertCount(1, $second->prepare($this->fixture->project()), 'Releasing the owning startup must allow a new startup.');
-            } finally {
-                $second->cleanup();
-            }
         }
     }
 }

@@ -15,6 +15,7 @@ use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Discovers and loads enabled Hatfield extensions at startup.
@@ -48,6 +49,9 @@ final class ExtensionManager
     /** @var list<TuiExtensionInterface> */
     private array $tuiExtensions = [];
 
+    /** @var list<string> */
+    private array $autoloadDiagnostics = [];
+
     private bool $loaded = false;
 
     public function __construct(
@@ -56,6 +60,7 @@ final class ExtensionManager
         private readonly LoggerInterface $logger,
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly SettingsPathResolver $pathResolver,
+        private readonly ExtensionInstallationLocks $locks,
     ) {
     }
 
@@ -94,21 +99,10 @@ final class ExtensionManager
         // callers must not re-register tools/hooks or wipe load outcomes that
         // ChildExtensionSelectionService uses for fail-closed validation.
         if ($this->loaded) {
-            return $this->diagnosticsFromOutcomes();
+            return [...$this->autoloadDiagnostics, ...$this->diagnosticsFromOutcomes()];
         }
 
-        $this->loaded = true;
-        $this->loadOutcomes = [];
-        $this->tuiExtensions = [];
-        $enabled = $this->getEnabledClasses();
-
-        if ([] === $enabled) {
-            return [];
-        }
-
-        $this->loadAutoloaders();
-
-        return $this->loadEach($enabled);
+        return $this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->loadInstalledExtensions(...));
     }
 
     /**
@@ -120,7 +114,60 @@ final class ExtensionManager
      */
     public function loadAutoloaders(): void
     {
-        $autoloadPaths = array_filter($this->extensionAutoloadPaths(), is_file(...));
+        foreach ($this->locks->run($this->extensionRoots(), exclusive: false, operation: $this->registerAutoloaders(...)) as $diagnostic) {
+            $this->logger->warning($diagnostic, ['component' => 'extension_manager', 'event_type' => 'extension_autoload_path_rejected']);
+        }
+    }
+
+    /** @return list<string> */
+    private function loadInstalledExtensions(): array
+    {
+        $this->loaded = true;
+        $this->loadOutcomes = [];
+        $this->tuiExtensions = [];
+        $enabled = $this->getEnabledClasses();
+
+        if ([] === $enabled) {
+            return [];
+        }
+
+        $this->autoloadDiagnostics = $this->registerAutoloaders();
+
+        return [...$this->autoloadDiagnostics, ...$this->loadEach($enabled)];
+    }
+
+    /** @return list<string> */
+    private function registerAutoloaders(): array
+    {
+        $diagnostics = [];
+        $autoloadPaths = [];
+        foreach ($this->extensionRoots() as $root) {
+            $path = $root.'/vendor/autoload.php';
+            $installedRoot = realpath($root);
+            $autoload = realpath($path);
+            if (false === $installedRoot || false === $autoload || !is_file($autoload)) {
+                continue;
+            }
+            // Whole-root aliases use the same lock. Check both Composer's normal
+            // bootstrap and the maps used when Hatfield rebuilds a loader.
+            $composer = \dirname($autoload).'/composer';
+            $bootstrap = $composer.'/autoload_real.php';
+            // PHP evaluates __DIR__ in the resolved bootstrap file, not the link.
+            $resolvedBootstrap = realpath($bootstrap);
+            $bootstrapDirectory = false === $resolvedBootstrap ? $composer : \dirname($resolvedBootstrap);
+            foreach ([
+                $path, $composer, $bootstrap,
+                $bootstrapDirectory.'/ClassLoader.php', $bootstrapDirectory.'/platform_check.php', $bootstrapDirectory.'/autoload_static.php',
+                $composer.'/autoload_psr4.php', $composer.'/autoload_namespaces.php', $composer.'/autoload_classmap.php',
+            ] as $candidate) {
+                $resolved = realpath($candidate);
+                if (false !== $resolved && !Path::isBasePath($installedRoot, $resolved)) {
+                    $diagnostics[] = 'Composer autoload path escapes the extension installation: '.$candidate.' resolves to '.$resolved.' (root: '.$installedRoot.').';
+                    continue 2;
+                }
+            }
+            $autoloadPaths[$autoload] = $autoload;
+        }
         $registered = ClassLoader::getRegisteredLoaders();
         // Remove both roots before registering either one: a project installed
         // during setup must still precede an already-loaded user root.
@@ -157,6 +204,8 @@ final class ExtensionManager
             $loader->addClassMap(require $vendor.'/composer/autoload_classmap.php');
             $loader->register(false);
         }
+
+        return $diagnostics;
     }
 
     /**
@@ -185,36 +234,16 @@ final class ExtensionManager
         return array_values(array_filter($this->config->extensions->enabledClasses(), \is_string(...)));
     }
 
-    /**
-     * @return list<string>
-     */
-    private function extensionAutoloadPaths(): array
+    /** @return list<string> */
+    private function extensionRoots(): array
     {
-        $paths = [];
-        $seen = [];
-
-        $project = rtrim($this->config->cwd, '/').'/.hatfield/extensions/vendor/autoload.php';
-        $resolvedProject = $this->resolveExistingPath($project) ?? $project;
-        $paths[] = $resolvedProject;
-        $seen[$resolvedProject] = true;
-
+        $roots = [rtrim($this->config->cwd, '/').'/.hatfield/extensions'];
         $homeDir = $this->pathResolver->getHomeDir();
         if ('' !== $homeDir) {
-            $user = rtrim($homeDir, '/').'/.hatfield/extensions/vendor/autoload.php';
-            $resolvedUser = $this->resolveExistingPath($user) ?? $user;
-            if (!isset($seen[$resolvedUser])) {
-                $paths[] = $resolvedUser;
-            }
+            $roots[] = rtrim($homeDir, '/').'/.hatfield/extensions';
         }
 
-        return $paths;
-    }
-
-    private function resolveExistingPath(string $path): ?string
-    {
-        $resolved = realpath($path);
-
-        return false === $resolved ? null : $resolved;
+        return $roots;
     }
 
     /**

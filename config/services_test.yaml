@@ -70,6 +70,10 @@ services:
     alias: Ineersa\CodingAgent\Extension\ExtensionUpdateService
     public: true
 
+  test.hatfield.extension_installation_locks:
+    alias: Ineersa\CodingAgent\Extension\ExtensionInstallationLocks
+    public: true
+
   # Model requests in the test container never fall back to a real transport.
   Ineersa\CodingAgent\Infrastructure\SymfonyAi\llm.http_client:
     class: Symfony\Contracts\HttpClient\HttpClientInterface

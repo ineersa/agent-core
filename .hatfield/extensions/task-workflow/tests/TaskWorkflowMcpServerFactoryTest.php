@@ -89,10 +89,13 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
             ]);
 
             $this->assertStringContainsString('acme/project', $responses[1]['result']['instructions']);
+            $this->assertStringContainsString('A worker is main for its assigned task.', $responses[1]['result']['instructions']);
+            $this->assertStringContainsString("Only that session's own forks and subagents are barred", $responses[1]['result']['instructions']);
             $tools = array_column($responses[2]['result']['tools'], null, 'name');
             $this->assertSame(['task_list', 'create_task', 'read_task', 'update_task', 'move_task', 'run_command'], array_keys($tools));
             $this->assertSame(['task', 'to'], $tools['move_task']['inputSchema']['required']);
             $this->assertStringContainsString('Never infer merge authorization.', $tools['move_task']['description']);
+            $this->assertStringContainsString('Main (including a worker assigned the task)', $tools['move_task']['description']);
             $this->assertContains('tasks-init', $tools['run_command']['inputSchema']['properties']['command']['enum']);
             $this->assertTrue($responses[3]['result']['isError']);
             $this->assertStringContainsString('Configure a committed script for each project hook', $responses[3]['result']['content'][0]['text']);

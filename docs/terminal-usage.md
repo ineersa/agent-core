@@ -20,9 +20,11 @@ cd /path/to/your/project
 hatfield agent
 ```
 
-Before the session opens, installed extensions are checked for updates. When
-changes are available, review the version/dependency and command preview and
-answer Yes or No (default No). Check/update errors stop startup. See
+Before the session opens, Hatfield checks installed extensions and automatically
+installs available updates without prompting. Check failures warn and leave the
+installed versions in use; installation failures or lock timeouts stop startup.
+Set `extensions.auto_update: false` or pass `--no-interaction` to skip automatic
+updates. Redirecting input or output alone does not disable them. See
 [extension updates](installation.md#extension-updates-at-interactive-startup).
 
 Type a request in the editor and press Enter to submit it. For example:
