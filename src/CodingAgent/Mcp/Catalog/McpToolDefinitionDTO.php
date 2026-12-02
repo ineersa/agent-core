@@ -67,7 +67,9 @@ final readonly class McpToolDefinitionDTO
             serverName: (string) ($data['serverName'] ?? ''),
             mcpName: (string) ($data['mcpName'] ?? ''),
             description: (string) ($data['description'] ?? ''),
-            inputSchema: \is_array($inputSchema) ? $inputSchema : [],
+            // Only unwrap the schema root for the PHP tool contract. Nested JSON objects
+            // (including empty and numeric-key objects) must keep their wire shape.
+            inputSchema: \is_array($inputSchema) || $inputSchema instanceof \stdClass ? (array) $inputSchema : [],
             outputSchema: \is_array($outputSchema) || $outputSchema instanceof \stdClass ? (array) $outputSchema : null,
         );
     }

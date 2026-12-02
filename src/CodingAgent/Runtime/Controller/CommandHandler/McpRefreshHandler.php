@@ -71,6 +71,6 @@ final readonly class McpRefreshHandler
             'session_id' => $runId,
         ]);
 
-        $this->mcpDispatcher->dispatchRefresh($runId, \is_string($serverName) ? $serverName : null);
+        $this->mcpDispatcher->dispatchRefresh($runId, \is_string($serverName) ? $serverName : null, $event->command->id);
     }
 }

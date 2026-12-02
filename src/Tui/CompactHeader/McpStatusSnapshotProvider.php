@@ -102,6 +102,7 @@ final class McpStatusSnapshotProvider
             generatedAt: null === $catalog ? '' : $catalog->generatedAt,
             configError: $configError,
             headerEntries: $headerEntries,
+            invalidated: null !== $catalog && $catalog->generation > 0 && [] === $catalogServers,
         );
     }
 }

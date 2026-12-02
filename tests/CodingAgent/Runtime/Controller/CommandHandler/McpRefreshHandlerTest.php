@@ -46,6 +46,7 @@ final class McpRefreshHandlerTest extends TestCase
         $this->assertInstanceOf(McpRefreshCatalogCommand::class, $bus->messages[0]);
         $this->assertSame('run-42', $bus->messages[0]->runId);
         $this->assertSame('browser', $bus->messages[0]->serverName);
+        $this->assertSame('cmd_mcp_1', $bus->messages[0]->correlationId);
         $this->assertSame([], $emitted);
     }
 

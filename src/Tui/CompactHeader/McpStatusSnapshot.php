@@ -19,6 +19,7 @@ final readonly class McpStatusSnapshot
         public string $generatedAt = '',
         public ?string $configError = null,
         public array $headerEntries = [],
+        public bool $invalidated = false,
     ) {
     }
 }

@@ -79,7 +79,7 @@ final class McpCommandHandler implements SlashCommandHandler
         }
 
         $snapshot = $this->statusProvider->build($sessionId);
-        if (null !== $snapshot->configError) {
+        if (null !== $serverName && null !== $snapshot->configError) {
             return new TranscriptMessage('Failed to load MCP config: '.$snapshot->configError, 'system', 'error');
         }
         if (null !== $serverName && !\in_array($serverName, array_column($snapshot->servers, 'name'), true)) {
@@ -99,6 +99,10 @@ final class McpCommandHandler implements SlashCommandHandler
             ]);
 
             return new TranscriptMessage('MCP reconnect failed to dispatch: '.ThrowableMessage::sanitize($e), 'system', 'error');
+        }
+
+        if (null !== $snapshot->configError) {
+            return new TranscriptMessage('Failed to load MCP config: '.$snapshot->configError, 'system', 'error');
         }
 
         return new TranscriptMessage(

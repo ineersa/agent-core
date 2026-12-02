@@ -68,9 +68,9 @@ final readonly class McpSessionLifecycleDispatcher
      * Unlike initialize, refresh failures are propagated so the TUI can report
      * that reconnect was not accepted by the bus.
      */
-    public function dispatchRefresh(string $runId, ?string $serverName = null): void
+    public function dispatchRefresh(string $runId, ?string $serverName = null, ?string $correlationId = null): void
     {
-        $correlationId = bin2hex(random_bytes(12));
+        $correlationId ??= bin2hex(random_bytes(12));
 
         $this->commandBus->dispatch(new McpRefreshCatalogCommand(
             runId: $runId,

@@ -14,8 +14,14 @@ use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Handles MCP lifecycle commands on agent.command.bus.
@@ -41,6 +47,10 @@ final class McpInitializeSessionHandler
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly LoggerInterface $logger,
         private readonly McpToolCatalogBuilder $catalogBuilder,
+        private readonly RuntimeEventSinkInterface $sink,
+        private readonly StdoutRuntimeEventSink $stdoutSink,
+        #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
+        private readonly bool $consumerStdoutEvents = false,
     ) {
     }
 
@@ -251,6 +261,18 @@ final class McpInitializeSessionHandler
                 'tool_count' => $this->countTools($catalog),
                 'generation' => $catalog->generation,
             ]);
+        } catch (McpRefreshRefusedException $e) {
+            $this->logger->warning('MCP catalog refresh refused', [...$logContext, 'error_message' => $e->getMessage()]);
+            $event = new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, [
+                'id' => '' !== trim($message->correlationId) ? $message->correlationId : Uuid::v7()->toRfc4122(),
+                'source' => 'runtime',
+                'kind' => 'mcp_refresh_refused',
+                'severity' => 'error',
+                'delivery' => 'transcript',
+                'text' => $e->getMessage(),
+                'metadata' => ['correlation_id' => $message->correlationId],
+            ]);
+            ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit($event);
         } catch (\Throwable $e) {
             if (null !== $message->serverName) {
                 // Never invalidate unrelated entries on a targeted refusal/failure.

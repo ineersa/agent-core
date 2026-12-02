@@ -14,6 +14,7 @@ use Symfony\Component\Tui\Event\SelectEvent;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
+use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 final class McpPickerController
 {
@@ -62,32 +63,43 @@ final class McpPickerController
 
     private function show(?string $selected = null): void
     {
-        $this->overlay->close(false);
         $server = null;
         $items = [];
         foreach ($this->snapshot->servers ?? [] as $view) {
             if ($view->name === $this->serverName) {
                 $server = $view;
             }
-            $items[] = ['value' => $view->name, 'label' => $view->name.' — '.$this->status($view)];
+            $items[] = ['value' => $view->name, 'label' => $this->display($view->name).' — '.$this->status($view)];
         }
 
         $this->serverName = $server?->name;
         $heading = 'MCP servers — Enter for details, Esc to close';
         if (null !== $this->snapshot?->configError) {
-            $heading = 'Failed to load MCP config: '.$this->snapshot->configError.' (Esc to close)';
+            $heading = 'Failed to load MCP config: '.$this->display($this->snapshot->configError).' (Esc to close)';
         } elseif ([] === $items) {
             $heading = 'No MCP servers configured (see docs/mcp.md). Esc to close';
         } elseif (null !== $server) {
             $heading = $this->detailHeading($server);
             $items = [['value' => 'reconnect', 'label' => 'Reconnect']];
             foreach ($server->toolNames as $toolName) {
-                $items[] = ['value' => '', 'label' => 'Tool: '.$toolName];
+                $items[] = ['value' => 'tool:'.$toolName, 'label' => 'Tool: '.$this->display($toolName)];
             }
         }
 
-        $this->header = new TextWidget($heading);
-        $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE, keybindings: SelectListKeybindings::standard());
+        if (null === $server && null === $this->snapshot?->configError && [] !== $items) {
+            if ($this->snapshot->invalidated) {
+                $heading .= "\nMCP catalog invalidated (failed discovery) — try /mcp reconnect.";
+            } elseif (0 < $this->snapshot->generation && \in_array('not_initialized', array_column($this->snapshot->servers, 'status'), true)) {
+                $heading .= "\nDiscovery may still be in progress.";
+            }
+        }
+
+        $list = $this->overlay->listWidget();
+        $mount = null === $list;
+        $list ??= new SelectListWidget(items: [], maxVisible: SelectListKeybindings::MAX_VISIBLE, keybindings: SelectListKeybindings::standard());
+        $this->header ??= new TextWidget();
+        $this->header->setText($heading);
+        $list->setItems($items);
         foreach ($items as $index => $item) {
             if ($item['value'] === $selected) {
                 $list->setSelectedIndex($index);
@@ -95,41 +107,49 @@ final class McpPickerController
             }
         }
 
-        $list->onSelect(function (SelectEvent $event) use ($server): void {
-            $value = $event->getItem()['value'];
-            if (null === $server) {
-                $this->serverName = $value;
-                $this->show();
-            } elseif ('reconnect' === $value) {
-                $this->feedback = ($this->reconnect)($server->name);
-                $this->header?->setText($this->detailHeading($server));
-                $this->tui->requestRender();
-            }
-        });
-        $list->onCancel(function (): void {
-            if (null !== $this->serverName) {
-                $name = $this->serverName;
-                $this->serverName = null;
-                $this->feedback = null;
-                $this->show($name);
-            } else {
-                $this->overlay->close();
-            }
-        });
-        $this->overlay->mount($this->tui, $this->screen, $list, $this->header);
+        if ($mount) {
+            $list->onSelect(function (SelectEvent $event): void {
+                $value = $event->getItem()['value'];
+                if (null === $this->serverName) {
+                    $this->serverName = $value;
+                    $this->show();
+                } elseif ('reconnect' === $value) {
+                    $this->feedback = ($this->reconnect)($this->serverName);
+                    $this->show($value);
+                }
+            });
+            $list->onCancel(function (): void {
+                if (null !== $this->serverName) {
+                    $name = $this->serverName;
+                    $this->serverName = null;
+                    $this->feedback = null;
+                    $this->show($name);
+                } else {
+                    $this->overlay->close();
+                }
+            });
+            $this->overlay->mount($this->tui, $this->screen, $list, $this->header);
+        } else {
+            $this->tui->requestRender();
+        }
     }
 
     private function detailHeading(McpServerStatusView $server): string
     {
-        $heading = $server->name.' — '.$server->transport.' — '.$this->status($server).' (Esc to go back)';
+        $heading = $this->display($server->name).' — '.$this->display($server->transport).' — '.$this->status($server).' (Esc to go back)';
         if (null !== $server->errorMessage) {
-            $heading .= "\nError: ".$server->errorMessage;
+            $heading .= "\nError: ".$this->display($server->errorMessage);
         }
         if (null !== $this->feedback) {
-            $heading .= "\n".$this->feedback;
+            $heading .= "\n".$this->display($this->feedback);
         }
 
         return $heading;
+    }
+
+    private function display(string $value): string
+    {
+        return StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\n", "\t"], ' ', $value)));
     }
 
     private function status(McpServerStatusView $server): string

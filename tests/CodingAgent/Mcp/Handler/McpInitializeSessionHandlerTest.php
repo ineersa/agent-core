@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Handler;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
@@ -12,13 +14,22 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
+use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
+use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
+use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -48,6 +59,7 @@ class McpInitializeSessionHandlerTest extends TestCase
 {
     private string $projectDir;
     private TestLogger $logger;
+    private InMemoryRuntimeEventSink $sink;
     private TestMcpCatalogStore $catalogStore;
     private McpInitializeSessionHandler $handler;
 
@@ -70,12 +82,15 @@ class McpInitializeSessionHandlerTest extends TestCase
         $connectionManager = $this->createStub(McpConnectionManagerInterface::class);
 
         $this->logger = new TestLogger();
+        $this->sink = new InMemoryRuntimeEventSink();
         $this->handler = new McpInitializeSessionHandler(
             $configLoader,
             $connectionManager,
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
     }
 
@@ -271,6 +286,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -382,6 +399,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -476,6 +495,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -551,6 +572,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -585,6 +608,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -604,23 +629,39 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolDefinitionDTO('first_a', 'first', 'a', '', []),
             new McpToolDefinitionDTO('first_b', 'first', 'b', '', []),
         ]);
-        $second = new McpServerCatalogEntryDTO('second', 'http', McpServerCatalogStatusEnum::CONNECTED);
-        $this->catalogStore->write('run', new McpToolCatalogDTO(runId: 'run', generation: 4, servers: ['first' => $first, 'second' => $second]));
+        $second = new McpServerCatalogEntryDTO('second', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
+            new McpToolDefinitionDTO('first_collision', 'second', 'peer', '', ['type' => 'object', 'properties' => new \stdClass()]),
+        ]);
+        $store = new SessionFileMcpToolCatalogStore($this->projectDir);
+        $store->write('run', new McpToolCatalogDTO(runId: 'run', generation: 4, servers: ['first' => $first, 'second' => $second]));
         $manager = $this->createMock(McpConnectionManagerInterface::class);
         $manager->expects($this->never())->method('disconnectAll');
         $manager->expects($this->never())->method('discover');
         $manager->expects($this->once())->method('discoverServer')->willReturn(['status' => 'connected', 'transport' => 'http', 'tools' => [
             ['name' => 'b', 'inputSchema' => []],
             ['name' => 'a', 'inputSchema' => []],
+            ['name' => 'collision', 'inputSchema' => []],
         ]]);
 
-        $this->handlerWithManager($manager)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'first'));
-        $catalog = $this->catalogStore->lastCatalog;
+        $registry = new ToolRegistry();
+        $factory = new McpToolHandlerFactory(new McpToolInvoker($manager, new StackToolExecutionContextAccessor(), new McpResultMapper(), $this->logger));
+        $registrar = new McpToolRegistrar($store, $registry, $factory, $this->logger);
+        $registrar->registerUsingCatalogFrom('run', 'run');
+        $declarations = static fn (): string => json_encode(array_map(static fn ($tool) => [$tool->name, $tool->parametersJsonSchema], $registry->activeToolDefinitions()), \JSON_THROW_ON_ERROR);
+        $beforeDeclarations = $declarations();
+        $this->assertStringContainsString('"properties":{}', $beforeDeclarations);
+        $path = $this->projectDir.'/.hatfield/sessions/run/mcp-tools.json';
+        $before = json_decode((string) file_get_contents($path));
+        $this->handlerWithManager($manager, $store)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'first'));
+        $registrar->registerUsingCatalogFrom('run', 'run');
+        $this->assertSame($beforeDeclarations, $declarations());
+        $catalog = $store->read('run');
+        $after = json_decode((string) file_get_contents($path));
+        $this->assertSame(json_encode($before->servers), json_encode($after->servers));
         $this->assertNotNull($catalog);
         $this->assertSame(5, $catalog->generation);
         $this->assertSame(['first', 'second'], array_keys($catalog->servers));
         $this->assertSame($first->toArray(), $catalog->servers['first']->toArray());
-        $this->assertSame($second, $catalog->servers['second']);
     }
 
     public function testUnknownTargetRefusalDoesNotWriteOrReconnect(): void
@@ -629,13 +670,19 @@ class McpInitializeSessionHandlerTest extends TestCase
         $manager->expects($this->never())->method('disconnectAll');
         $manager->expects($this->never())->method('discover');
         $manager->expects($this->never())->method('discoverServer');
-        $this->expectException(McpRefreshRefusedException::class);
-        $this->expectExceptionMessage('missing');
-        try {
-            $this->handlerWithManager($manager)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'missing'));
-        } finally {
-            $this->assertSame([], $this->catalogStore->writeLog);
-        }
+        $configPath = $this->projectDir.'/.hatfield/mcp.json';
+        file_put_contents($configPath, '{"mcpServers":{"missing":{"url":"https://example.test"}}}');
+        $bus = new TestMessageBus();
+        (new McpSessionLifecycleDispatcher($bus, $this->logger))->dispatchRefresh('run', 'missing', 'request-1');
+        file_put_contents($configPath, '{"mcpServers":{}}');
+        $command = $bus->messages[0];
+        $this->assertInstanceOf(McpRefreshCatalogCommand::class, $command);
+        $this->handlerWithManager($manager)->onRefreshCatalog($command);
+        $this->assertSame([], $this->catalogStore->writeLog);
+        [$event] = iterator_to_array($this->sink->drain('run'));
+        $this->assertSame(RuntimeEventTypeEnum::ModelNotification->value, $event->type);
+        $this->assertSame('request-1', $event->payload['metadata']['correlation_id']);
+        $this->assertSame('Unknown or disabled MCP server "missing".', $event->payload['text']);
     }
 
     public function testTargetRefreshWithoutCatalogDiscoversAllServers(): void
@@ -666,14 +713,16 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame(8, $this->catalogStore->lastCatalog->generation);
     }
 
-    private function handlerWithManager(McpConnectionManagerInterface $manager): McpInitializeSessionHandler
+    private function handlerWithManager(McpConnectionManagerInterface $manager, ?McpToolCatalogStoreInterface $store = null): McpInitializeSessionHandler
     {
         return new McpInitializeSessionHandler(
             TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->projectDir, $this->projectDir), $this->projectDir),
             $manager,
-            $this->catalogStore,
+            $store ?? $this->catalogStore,
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
+            $this->sink,
+            new StdoutRuntimeEventSink(),
         );
     }
 }
