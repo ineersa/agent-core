@@ -178,7 +178,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
 
             $events->publish(new RuntimeEvent(Event::TurnStarted->value, 'missing-session', 1));
             $events->publish(new RuntimeEvent(Event::RunCancelled->value, 'missing-session', 2));
-            $closing = async(static fn () => $events->close());
+            $closing = async(static fn () => $events->close('failure', 'Canonical user-facing failure'));
             $closingFrames = [];
             do {
                 $end = $this->acceptFrame($server, includeWorker: true);
@@ -189,8 +189,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertCount(1, $turnReports, 'Closing must drain an already queued turn report.');
             $this->assertSame('cancelled', $turnReports[0]['reason']);
             $this->assertSame('session.ended', $end['kind']);
-            $this->assertNull($end['reason']);
-            $this->assertNull($end['error']);
+            $this->assertSame('failure', $end['reason']);
+            $this->assertSame(['text' => 'Canonical user-facing failure', 'totalLength' => 29, 'truncated' => false], $end['error']);
             $this->assertSame($missing['sessionId'], $end['sessionId']);
             $this->assertSame($missing['sessionEpoch'], $end['sessionEpoch']);
             $this->assertGreaterThan($turnReports[0]['sequence'], $end['sequence']);
@@ -484,10 +484,10 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 }
                 $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
                 $this->assertIsArray($frame);
-                $workerReport = \in_array($frame['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved'], true);
+                $workerReport = \in_array($frame['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.transcript'], true);
                 if ($workerReport && !$includeWorker) {
                     if ('worker.capabilities' === $frame['kind']) {
-                        $this->assertSame(['turn.ended', 'input.requested', 'input.resolved', 'session.ended'], $frame['events']);
+                        $this->assertSame(['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript'], $frame['events']);
                     }
                     $this->assertTrue(EventSchema::accepts($frame['kind'], $frame['sessionId'], $frame['sequence'], $frame['sessionEpoch'], array_diff_key($frame, array_flip(['version', 'kind', 'launchId', 'token', 'eventId', 'sessionId', 'sequence', 'sessionEpoch']))));
                     $connection->write("{\"ok\":true,\"status\":\"accepted\"}\n");

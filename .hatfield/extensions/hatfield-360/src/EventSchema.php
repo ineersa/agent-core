@@ -14,6 +14,8 @@ final class EventSchema
         'turn.ended' => ['turnId' => 'id', 'reason' => ['completed', 'failed', 'cancelled'], 'pendingWork' => 'nullable-bool', 'response' => 'nullable-text', 'cancelledBy' => 'cancelled-by', 'error' => 'nullable-text'],
         'input.requested' => ['requestId' => 'id', 'inputType' => ['permission', 'question', 'external-input'], 'tool' => 'tool', 'prompt' => 'nullable-text'],
         'input.resolved' => ['requestId' => 'id'],
+        'prompt.submitted' => ['origin' => ['user'], 'text' => 'bounded-text'],
+        'session.transcript' => ['path' => 'path'],
         'notification' => ['title' => 200, 'body' => 2000],
     ];
 
@@ -77,6 +79,8 @@ final class EventSchema
             'nullable-bool' => null === $value || \is_bool($value),
             'cancelled-by' => null === $value || \in_array($value, ['user', 'lead', 'app'], true),
             'nullable-text' => null === $value || self::boundedText($value),
+            'bounded-text' => self::boundedText($value),
+            'path' => self::matches($value, 4096) && str_starts_with($value, '/') && !str_contains($value, "\0"),
             'capabilities' => \is_array($value) && array_is_list($value) && array_all($value, static fn (mixed $event): bool => \is_string($event)) && \count($value) === \count(array_unique($value)) && [] === array_diff($value, ['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript']),
             'id' => self::id($value),
             'turn' => self::turn($value),

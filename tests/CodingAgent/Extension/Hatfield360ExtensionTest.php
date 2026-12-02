@@ -40,6 +40,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCancelledEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
@@ -374,9 +375,12 @@ final class Hatfield360ExtensionTest extends TestCase
     public function testWorkerEventsPreserveAvailableContentAndMarkTruncation(): void
     {
         $this->schedules = [];
-        $extension = $this->extension();
+        $extension = $this->extension(transcript: '/tmp/42/events.jsonl');
+        $this->poll($extension);
+        $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('other', 'ignored'));
+        $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', 'CLI or pane prompt'));
         $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
-        $extension->onInputRequested(new InputRequestedEvent('42', 2, 'question', InputRequestTypeEnum::Question));
+        $extension->onInputRequested(new InputRequestedEvent('42', 2, 'question', InputRequestTypeEnum::Question, question: 'Which?', options: [['label' => 'A', 'description' => 'First']]));
         $extension->onInputResolved(new InputResolvedEvent('42', 3, 'question'));
         $extension->onAssistantMessageCompleted(new AssistantMessageCompletedEvent('42', 4, str_repeat('😀', 4001)));
         $extension->onTurnCompleted(new TurnCompletedEvent('42', 5));
@@ -387,15 +391,19 @@ final class Hatfield360ExtensionTest extends TestCase
         }
         $requestId = $events['input.requested']['requestId'];
         $this->assertNotSame('question', $requestId);
-        $this->assertSame(['requestId' => $requestId, 'inputType' => 'question', 'tool' => null, 'prompt' => null], $events['input.requested']);
+        $this->assertSame('question', $events['input.requested']['inputType']);
+        $this->assertNull($events['input.requested']['tool']);
+        $this->assertSame(['question' => 'Which?', 'options' => [['label' => 'A', 'description' => 'First']]], json_decode($events['input.requested']['prompt']['text'], true, flags: \JSON_THROW_ON_ERROR));
         $this->assertSame(['requestId' => $requestId], $events['input.resolved']);
         $this->assertFalse($events['turn.ended']['pendingWork']);
         $this->assertSame('completed', $events['turn.ended']['reason']);
         $this->assertSame(['text' => str_repeat('😀', 4000), 'totalLength' => 4001, 'truncated' => true], $events['turn.ended']['response']);
         $this->assertNull($events['turn.ended']['error']);
         $this->assertNull($events['turn.ended']['cancelledBy']);
-        $this->assertArrayNotHasKey('prompt.submitted', $events);
-        $this->assertArrayNotHasKey('session.transcript', $events);
+        $this->assertSame(['origin' => 'user', 'text' => ['text' => 'CLI or pane prompt', 'totalLength' => 18, 'truncated' => false]], $events['prompt.submitted']);
+        $this->assertSame(['path' => '/tmp/42/events.jsonl'], $events['session.transcript']);
+        $this->assertContains('prompt.submitted', $events['worker.capabilities']['events']);
+        $this->assertContains('session.transcript', $events['worker.capabilities']['events']);
     }
 
     public function testTerminalWorkerReportsPrecedeEstablishedSnapshotsAndPreserveUnavailableReplies(): void
@@ -408,7 +416,7 @@ final class Hatfield360ExtensionTest extends TestCase
             $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
             $extension->onAssistantMessageCompleted(new AssistantMessageCompletedEvent('42', 2, 'completed' === $reason ? '' : 'partial reply'));
             match ($reason) {
-                'failed' => $extension->onTurnFailed(new TurnFailedEvent('42', 3)),
+                'failed' => $extension->onTurnFailed(new TurnFailedEvent('42', 3, str_repeat('e', 4001))),
                 'cancelled' => $extension->onTurnCancelled(new TurnCancelledEvent('42', 3)),
                 default => $extension->onTurnCompleted(new TurnCompletedEvent('42', 3)),
             };
@@ -418,7 +426,7 @@ final class Hatfield360ExtensionTest extends TestCase
             $this->assertSame($reason, $ended['reason']);
             $this->assertSame('cancelled' === $reason ? true : null, $ended['pendingWork']);
             $this->assertSame('completed' === $reason ? null : ['text' => 'partial reply', 'totalLength' => 13, 'truncated' => false], $ended['response']);
-            $this->assertNull($ended['error']);
+            $this->assertSame('failed' === $reason ? ['text' => str_repeat('e', 4000), 'totalLength' => 4001, 'truncated' => true] : null, $ended['error']);
         }
     }
 
@@ -426,7 +434,7 @@ final class Hatfield360ExtensionTest extends TestCase
     {
         $extension = $this->extension();
         foreach (['a', 'b'] as $child) {
-            $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Question, $child));
+            $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Approval, $child, toolName: 'bash', arguments: ['command' => 'pwd']));
         }
         $extension->onInputResolved(new InputResolvedEvent('42', 3, 'same-question', 'a'));
         $extension->onChildExecutionEnded(new ChildExecutionEndedEvent('42', 4, 'b'));
@@ -435,6 +443,8 @@ final class Hatfield360ExtensionTest extends TestCase
         $requests = $resolved = [];
         foreach ($pending as [$kind, , , , $fields]) {
             if ('input.requested' === $kind) {
+                $this->assertSame('bash', $fields['tool']);
+                $this->assertSame(['command' => 'pwd'], json_decode($fields['prompt']['text'], true, flags: \JSON_THROW_ON_ERROR));
                 $requests[] = $fields['requestId'];
             } elseif ('input.resolved' === $kind) {
                 $resolved[] = $fields['requestId'];
@@ -445,12 +455,13 @@ final class Hatfield360ExtensionTest extends TestCase
         $this->assertSame($requests, $resolved);
     }
 
-    private function extension(?MockClock $clock = null): Hatfield360Extension
+    private function extension(?MockClock $clock = null, ?string $transcript = null): Hatfield360Extension
     {
         $extension = new Hatfield360Extension($clock ?? new MockClock());
         $session = $this->createStub(SessionContextInterface::class);
         $session->method('getSessionId')->willReturnCallback(fn (): string => $this->selection);
         $session->method('getSessionDisplayTitle')->willReturnCallback(fn (): ?string => $this->title);
+        $session->method('getSessionEventsPath')->willReturn($transcript);
         $session->method('getBackgroundSnapshot')->willReturnCallback(function (): BackgroundSnapshotDTO {
             ++$this->reads;
 

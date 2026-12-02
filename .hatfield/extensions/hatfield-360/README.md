@@ -64,8 +64,9 @@ never initiates manual Linux bootstrap.
 ## Worker observability
 
 The extension reports events; only the app decides notices. A selected session
-advertises `turn.ended`, `input.requested`, `input.resolved` and `session.ended`.
-Unacknowledged capabilities are retried on later idle ticks.
+advertises `turn.ended`, `input.requested`, `input.resolved`, `prompt.submitted`,
+`session.ended` and `session.transcript`. Unacknowledged capabilities and
+transcript paths are retried on later idle ticks with capped outage backoff.
 Turn reports distinguish completed, cancelled and failed, retain the assistant
 reply (including the last available message on failure/cancellation), and report
 known pending background jobs, subagents and schedules. Empty known inventory
@@ -74,18 +75,29 @@ Input requests carry an occurrence ID and permission/question type; resolution
 carries the same ID, including waits belonging to child runs. Identical questions
 in separate runs have different occurrence IDs; late terminal-child events are ignored.
 
-The current public Extension API does **not** supply input prompt content, tool
-arguments, turn error text, close reason/error, pane prompt submissions or the
-transcript path. Those fields are null and prompt/transcript events are not
-advertised or emitted. No host internals or guessed paths are used. Session end
-is reported only on graceful interactive closing, not process death.
+Only public Extension API fields are used; no host internals or guessed paths.
+
+| Event | Hatfield content and limitations | Claude plugin comparison |
+|---|---|---|
+| Turn end | Completed/cancelled/failed; latest reply and canonical user-facing error, not raw provider diagnostics. Cancellation actor unavailable. | Stop/StopFailure; cancellation cannot be inferred. |
+| Input | Tool name and JSON arguments, or question text and options; main and child occurrence IDs. | Known child/main tool waits and elicitation; ambiguous correlations unavailable. |
+| Prompt | Local pane and CLI startup prompt, `origin: user`. Injected mail/schedules are excluded by the API. | UserPromptSubmit has no reliable origin, so `origin: unknown`. |
+| Session end | Graceful/handled failure reason and last error. Signal termination may emit no closing event. | SessionEnd reason/last observed error; abrupt death cannot run a hook. |
+| Transcript | Canonical session events path from the public session context. | Unmodified hook transcript path. |
+
+A launcher's CLI initial brief is indistinguishable from a human's startup
+prompt; the app, not the extension, excludes its own launch prompt. Missing
+optional provider content remains null. Tool/input and error text are bounded
+without substituting a generic message. A tool-only final message has no reply.
 
 The v1 status transport accepts 64 KiB frames. Each reported text field uses
 `{text,totalLength,truncated}`, with up to 4000 Unicode characters. Nothing
-silently claims a truncated reply is complete. Without a reported transcript,
-the app cannot recover the rest of a Hatfield reply. Reports use the existing
+silently claims a truncated reply is complete. The app can retrieve available
+content through the reported transcript. Reports use the existing
 asynchronous queue; failure is logged as local degradation and does not fail
-the session. No prompt or tool output is written to logs.
+the session. Current-epoch reports precede session end within the existing
+650 ms close drain; deadline discards are logged. No prompt or tool output is
+written to logs.
 
 Leads also have `read_worker`: choose `status` (default), `reply`, or `transcript`,
 with `limit` 1–4000 characters and the opaque `nextCursor` returned by the prior
