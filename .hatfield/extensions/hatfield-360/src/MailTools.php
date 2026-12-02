@@ -96,6 +96,13 @@ final class MailTools
         ], ['name'], $this->workerHandler('resume', ['name'], ['prompt', 'model', 'reasoning']));
         $this->registerTool('stop_worker', "Interrupt one of your workers' current turn. It stays open and idle with its conversation. Only while it is working.", $name, ['name'], $this->workerHandler('stop', ['name']));
         $this->registerTool('close_worker', 'Close one of your workers and its pane, which frees a slot. resume_worker can reopen it later.', $name, ['name'], $this->workerHandler('close', ['name']));
+        $this->registerTool('read_worker', 'Read one of your workers: status, its reply, or transcript (newest first). Pass nextCursor back as cursor for another page. Tool output is excluded unless requested; unavailable or truncated content is marked incomplete.', [
+            ...$name,
+            'view' => ['type' => 'string', 'enum' => ['status', 'reply', 'transcript'], 'description' => 'What to read; default status.'],
+            'cursor' => ['type' => 'string', 'description' => 'Opaque nextCursor from the previous page.'],
+            'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 4000, 'description' => 'Maximum characters per page; default 4000.'],
+            'includeToolOutput' => ['type' => 'boolean', 'description' => 'Include transcript tool output; default false.'],
+        ], ['name'], $this->workerHandler('read', ['name'], ['view', 'cursor', 'limit', 'includeToolOutput']));
     }
 
     /**
@@ -240,9 +247,9 @@ final class MailTools
     }
 
     /**
-     * @param 'start'|'resume'|'stop'|'close' $type
-     * @param list<string>                    $required
-     * @param list<string>                    $optional
+     * @param 'start'|'resume'|'stop'|'close'|'read' $type
+     * @param list<string>                           $required
+     * @param list<string>                           $optional
      */
     private function workerHandler(string $type, array $required, array $optional = []): ContextualExtensionToolHandlerInterface
     {
@@ -261,10 +268,10 @@ final class MailTools
     }
 
     /**
-     * @param 'start'|'resume'|'stop'|'close' $type
-     * @param array<string, mixed>            $arguments
-     * @param list<string>                    $required
-     * @param list<string>                    $optional
+     * @param 'start'|'resume'|'stop'|'close'|'read' $type
+     * @param array<string, mixed>                   $arguments
+     * @param list<string>                           $required
+     * @param list<string>                           $optional
      */
     private function worker(string $type, array $arguments, array $required, array $optional, ?ToolCancellationTokenInterface $cancellation): ToolResponseDTO
     {
@@ -272,6 +279,12 @@ final class MailTools
             fields: [
                 ...array_fill_keys([...$required, ...$optional], new Assert\Optional()),
                 ...('start' === $type ? ['session' => new Assert\Optional([new Assert\Type('string'), new Assert\NotBlank(normalizer: 'trim'), new Assert\Length(max: 256)])] : []),
+                ...('read' === $type ? [
+                    'view' => new Assert\Optional([new Assert\Choice(choices: ['status', 'reply', 'transcript']), new Assert\NotNull()]),
+                    'cursor' => new Assert\Optional([new Assert\Type('string'), new Assert\NotBlank()]),
+                    'limit' => new Assert\Optional([new Assert\Type('int'), new Assert\Range(min: 1, max: 4000), new Assert\NotNull()]),
+                    'includeToolOutput' => new Assert\Optional([new Assert\Type('bool'), new Assert\NotNull()]),
+                ] : []),
             ],
         ));
         if (0 !== $violations->count()) {
@@ -295,6 +308,16 @@ final class MailTools
             return self::refusal($reply);
         }
         $name = $reply->worker;
+        if ('read' === $type) {
+            if (null === $reply->reading) {
+                throw new MailRefusedException('Hatfield 360 read result is missing reading.');
+            }
+
+            $page = $reply->reading;
+            $metadata = 'Worker: '.$name.'; view: '.$page['view'].'; incomplete: '.($page['incomplete'] ? 'true' : 'false').'; totalLength: '.($page['totalLength'] ?? 'unknown').'; nextCursor: '.($page['nextCursor'] ?? 'none');
+
+            return new ToolResponseDTO([['type' => 'text', 'text' => $page['content']], ['type' => 'text', 'text' => $metadata]], ['worker' => $name, 'reading' => $page]);
+        }
         $text = match ($type) {
             'start' => (isset($body['session']) ? "Opened the conversation as worker $name." : "Started worker $name.").' You get a notice when its turn finishes; message it by that name.',
             'resume' => "Resumed worker $name.",

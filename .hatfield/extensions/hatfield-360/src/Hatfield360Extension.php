@@ -205,6 +205,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $this->snapshotOutage = false;
         $this->lastSnapshotFingerprint = null;
         $this->snapshot(selection: true, refresh: true);
+        $this->enqueue('worker.capabilities', ++self::$sequence, ['events' => ['turn.ended', 'input.requested', 'input.resolved', 'session.ended']]);
     }
 
     public function onSessionClosing(SessionClosingEvent $event): void
@@ -220,7 +221,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         if (null === $this->client) {
             return;
         }
-        $this->enqueue('session.ended', ++self::$sequence, []);
+        $this->enqueue('session.ended', ++self::$sequence, ['reason' => null, 'error' => null]);
         try {
             $this->drain?->await(new TimeoutCancellation(0.65));
         } catch (CancelledException) {
@@ -310,6 +311,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     public function onInputRequested(InputRequestedEvent $event): void
     {
         $reason = InputRequestTypeEnum::Approval === $event->type ? 'permission' : 'question';
+        if ($this->observes($event->sessionId)) {
+            $this->enqueue('input.requested', ++self::$sequence, ['requestId' => $event->requestId, 'inputType' => $reason, 'tool' => null, 'prompt' => null]);
+        }
         if (null !== $event->childRunId) {
             $this->child($event->sessionId, $event->sequence, $event->childRunId, $reason, $event->requestId);
 
@@ -329,6 +333,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     public function onInputResolved(InputResolvedEvent $event): void
     {
+        if ($this->observes($event->sessionId)) {
+            $this->enqueue('input.resolved', ++self::$sequence, ['requestId' => $event->requestId]);
+        }
         if (null !== $event->childRunId) {
             $this->child($event->sessionId, $event->sequence, $event->childRunId, 'resolved', $event->requestId);
 
@@ -382,11 +389,21 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         if ('completed' === $outcome && null !== ($response = self::response($this->response))) {
             $this->turn['response'] = $response;
         }
+        $response = $this->response;
         $this->response = '';
         $this->waits = [];
         $this->waitOverflow = null;
         $this->tools = [];
-        $this->snapshot(refresh: 'completed' === $outcome);
+        $this->snapshot(refresh: true);
+        // Unknown inventory is distinct from an available, empty snapshot.
+        $pending = ($this->background?->activeSubagents ?? 0) > 0 || ($this->background?->backgroundScripts ?? 0) > 0 || [] !== ($this->background?->schedules ?? []);
+        $known = null !== $this->background?->activeSubagents && null !== $this->background->backgroundScripts && null !== $this->background->schedules;
+        $length = mb_strlen($response, 'UTF-8');
+        $this->enqueue('turn.ended', ++self::$sequence, [
+            'turnId' => $this->turn['id'], 'reason' => $outcome, 'pendingWork' => $pending ? true : ($known ? false : null),
+            'response' => ['text' => mb_substr($response, 0, 4000, 'UTF-8'), 'totalLength' => $length, 'truncated' => $length > 4000],
+            'cancelledBy' => null, 'error' => null,
+        ]);
     }
 
     /** @param 'started'|'ended'|'question'|'permission'|'resolved' $kind */
@@ -605,8 +622,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                             // Manual registration can yield while selection changes.
                             $eligible = $this->epoch === $epoch && (!$this->closing || 'session.ended' === $kind);
                             $sent = $eligible && null !== $client && $client->send($kind, $sessionId, $sequence, $epoch, $fields);
-                        } catch (\Throwable) {
+                        } catch (\Throwable $exception) {
                             // Degrade only this item; a newer selection or notice may already be queued.
+                            $this->logger?->warning('hatfield_360.report_failed', ['component' => 'hatfield_360', 'event_type' => 'report_failed', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
                             $failed = true;
                         }
                     }

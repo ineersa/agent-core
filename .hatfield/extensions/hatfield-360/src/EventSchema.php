@@ -10,6 +10,10 @@ final class EventSchema
     private const array EVENTS = [
         'session.snapshot' => ['provider' => ['hatfield'], 'turn' => 'turn', 'attention' => 'attention', 'activeSubagents' => 'count', 'backgroundScripts' => 'count', 'tool' => 'tool'],
         'session.ended' => [],
+        'worker.capabilities' => ['events' => 'capabilities'],
+        'turn.ended' => ['turnId' => 'id', 'reason' => ['completed', 'failed', 'cancelled'], 'pendingWork' => 'nullable-bool', 'response' => 'bounded-text', 'cancelledBy' => 'cancelled-by', 'error' => 'nullable-text'],
+        'input.requested' => ['requestId' => 'id', 'inputType' => ['permission', 'question', 'external-input'], 'tool' => 'tool', 'prompt' => 'nullable-text'],
+        'input.resolved' => ['requestId' => 'id'],
         'notification' => ['title' => 200, 'body' => 2000],
     ];
 
@@ -22,6 +26,9 @@ final class EventSchema
             return false;
         }
         $allowed = $required + ['at' => 64];
+        if ('session.ended' === $kind) {
+            $allowed += ['reason' => 'tool', 'error' => 'nullable-text'];
+        }
         if ('session.snapshot' === $kind) {
             $allowed['title'] = 'session-title';
             $allowed['schedules'] = 'schedules';
@@ -67,6 +74,11 @@ final class EventSchema
         }
 
         return match ($rule) {
+            'nullable-bool' => null === $value || \is_bool($value),
+            'cancelled-by' => null === $value || \in_array($value, ['user', 'lead', 'app'], true),
+            'bounded-text' => self::boundedText($value),
+            'nullable-text' => null === $value || self::boundedText($value),
+            'capabilities' => \is_array($value) && array_is_list($value) && array_all($value, static fn (mixed $event): bool => \is_string($event)) && \count($value) === \count(array_unique($value)) && [] === array_diff($value, ['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript']),
             'id' => self::id($value),
             'turn' => self::turn($value),
             'schedules' => self::schedules($value),
@@ -76,6 +88,13 @@ final class EventSchema
             'tool' => null === $value || self::matches($value, 128),
             default => false,
         };
+    }
+
+    private static function boundedText(mixed $value): bool
+    {
+        return \is_array($value) && 3 === \count($value) && self::matches($value['text'] ?? null, 4000)
+            && \is_int($value['totalLength'] ?? null) && $value['totalLength'] >= mb_strlen($value['text'], 'UTF-8')
+            && ($value['truncated'] ?? null) === ($value['totalLength'] > mb_strlen($value['text'], 'UTF-8'));
     }
 
     private static function turn(mixed $value): bool

@@ -6,6 +6,7 @@ import { observe, snapshot, text } from './lifecycle.mjs';
 import { send } from './protocol.mjs';
 import { diagnostic, privateDirectory, withState } from './state.mjs';
 import { startTitleLookup, titleFor } from './title.mjs';
+import { workerEvents } from './worker-events.mjs';
 
 // Bound the whole invocation, even if optional SDK work remains in flight.
 const hookBudgetMs = 7000;
@@ -36,6 +37,8 @@ async function report() {
     try { hook = await input(); }
     catch {
         if (notify) process.exitCode = 2;
+        // JSON parse diagnostics may quote the private prompt. Deliberately
+        // log only this input-boundary degradation, never the malformed input.
         diagnostic('hook_reporting_unavailable');
         return false;
     } finally { clearTimeout(inputTimeout); }
@@ -47,6 +50,7 @@ async function report() {
     const title = notify ? null : startTitleLookup(hook);
     return withState(dirname(endpoint), context, hook.hook_event_name === 'SubagentStart', deadline, async (previous, save, pendingStart) => {
         let state, kind, fields, registrySampled = false;
+        const before = previous ? structuredClone(previous) : null;
         if (notify) {
             if (!previous || previous.ended || !Number.isSafeInteger(previous.sequence + 1)) return false;
             state = previous;
@@ -58,24 +62,33 @@ async function report() {
             if (!result) return false;
             ({ state, kind, registrySampled } = result);
             if (result.refreshTitle) state.title = await titleFor(title, titleStarted, deadline - (context.managed ? 500 : 250)) ?? state.title;
-            fields = kind === 'session.snapshot' ? snapshot(state) : {};
+            fields = kind === 'session.snapshot' ? snapshot(state) : { reason: hook.reason ?? null, error: state.lastError ?? null };
         }
+        // A start that failed to record itself leaves a sticky marker until a later registry covers it.
+        const sampledBefore = registrySampled ? performance.timeOrigin : undefined;
+        if (fields.turn?.status === 'completed' && fields.activeSubagents === 0 && await pendingStart(sampledBefore)) fields.activeSubagents = null;
+        const reports = notify ? [] : workerEvents(before, state, hook, fields);
         // Reserve sequence and commit provider observations before I/O. A lost
         // acknowledgement is not permission to replay or reuse the sequence.
         if (!await save(state)) return false;
         const credential = await context.authorize(deadline);
         if (!credential) return false;
-        // A start that failed to record itself leaves a sticky marker until a later registry covers it.
-        const sampledBefore = registrySampled ? performance.timeOrigin : undefined;
-        if (fields.turn?.status === 'completed' && fields.activeSubagents === 0 && await pendingStart(sampledBefore)) fields.activeSubagents = null;
-        return send(endpoint, credential, state, kind, fields, deadline);
+        let sent = await send(endpoint, credential, state, kind, fields, deadline);
+        for (const report of reports) {
+            ++state.sequence;
+            if (!await save(state)) return false;
+            sent = await send(endpoint, credential, state, report.kind, report.fields, deadline) && sent;
+        }
+        if (!sent) diagnostic('hook_reporting_unavailable');
+        return sent;
     });
 }
 
 try {
     if (await report() && notify) process.exitCode = 0;
-} catch {
-    diagnostic('hook_reporting_unavailable');
+} catch (error) {
+    // Malformed private state can contain reply text in JSON parser diagnostics.
+    diagnostic('hook_reporting_unavailable', error instanceof SyntaxError ? undefined : error);
 } finally {
     // No abandoned metadata call can keep the hook alive beyond the deadline.
     timeout.unref();

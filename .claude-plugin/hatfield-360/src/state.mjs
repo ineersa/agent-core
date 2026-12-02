@@ -8,7 +8,7 @@ import { text } from './lifecycle.mjs';
 import { validSchedules } from './schedule.mjs';
 
 const maxState = 180_000;
-export const diagnostic = event_type => process.stderr.write(JSON.stringify({ component: 'hatfield-360', event_type }) + '\n');
+export const diagnostic = (event_type, error) => process.stderr.write(JSON.stringify({ component: 'hatfield-360', event_type, ...(error ? { error: error.message } : {}) }) + '\n');
 
 // Fifty 100 ms intervals give the state lock a five-second contention window.
 // Pending-start locks are probes, not a second wait budget.
@@ -37,6 +37,8 @@ function read(path) {
         // State written before schedule tracking existed.
         if (object(s) && !Object.hasOwn(s, 'schedules')) Object.assign(s, { schedules: {}, wakeup: null });
         if (!object(s) || !id(s.session) || !sequence(s.sequence) || !sequence(s.epoch) || s.epoch > s.sequence ||
+            (s.transcriptPath !== undefined && (!text(s.transcriptPath, 4096) || !s.transcriptPath.startsWith('/') || s.transcriptPath.includes('\0'))) ||
+            (s.lastError !== undefined && !(object(s.lastError) && text(s.lastError.text, 4000) && Number.isSafeInteger(s.lastError.totalLength) && s.lastError.totalLength >= [...s.lastError.text].length && s.lastError.truncated === (s.lastError.totalLength > [...s.lastError.text].length))) ||
             typeof s.ended !== 'boolean' || typeof s.agentsUncertain !== 'boolean' || !count(s.scripts) ||
             !Array.isArray(s.boundaries) || s.boundaries.length > 128 || !s.boundaries.every(uuid) ||
             !(s.switch === null || s.ended && s.boundaries.length && ['resume', 'clear'].includes(s.switch)) ||

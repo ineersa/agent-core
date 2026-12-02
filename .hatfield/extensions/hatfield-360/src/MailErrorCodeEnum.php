@@ -39,7 +39,7 @@ enum MailErrorCodeEnum: string
             self::Invalid => 'The request was refused: text and prompts must be non-empty, and model and reasoning plain names.',
             self::RateLimited => 'Refused: you sent that peer more than 30 messages in 10 minutes. Stop and check whether you are in a loop.',
             self::LeadClosed => "Your lead's pane is closed, so the message can't be delivered or copied to it. It reaches the lead again once the user resumes the lead's conversation.",
-            self::NotALead => 'Workers cannot start, resume, stop or close workers.',
+            self::NotALead => 'Workers cannot start, resume, stop, close or read workers.',
             self::WorkersOff => 'Workers are turned off in Hatfield 360 Settings.',
             self::CapReached => 'You have as many open workers as Settings allows. Close one with close_worker first.',
             self::NoSession => "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",

@@ -39,6 +39,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
+use Ineersa\HatfieldExt\Hatfield360\EventSchema;
 use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -137,6 +138,10 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             ] as $event) {
                 $events->publish($event);
             }
+            // Worker events are ordering barriers, so snapshots before input
+            // request/resolution and turn-end are no longer coalesced away.
+            $this->assertSame('working', $this->acceptFrame($server)['turn']['status']);
+            $this->assertSame('working', $this->acceptFrame($server)['turn']['status']);
             $snapshot = $this->acceptFrame($server);
             $this->assertSame('session.snapshot', $snapshot['kind']);
             $this->assertSame($first['sessionEpoch'], $snapshot['sessionEpoch']);
@@ -177,7 +182,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertSame('session.ended', $end['kind']);
             $this->assertSame($missing['sessionId'], $end['sessionId']);
             $this->assertSame($missing['sessionEpoch'], $end['sessionEpoch']);
-            $this->assertSame($missing['sequence'] + 1, $end['sequence']);
+            $this->assertSame($missing['sequence'] + 2, $end['sequence'], 'Capabilities reserve a sequence before closing.');
         } finally {
             if (isset($server)) {
                 $server->close();
@@ -244,11 +249,16 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             };
             $logger = $this->createMock(LoggerInterface::class);
             $drops = [];
-            $logger->expects($this->exactly(4))->method('warning')->willReturnCallback(static function (string $message, array $context) use (&$drops, $failed, $settlementFailed): void {
+            $logger->expects($this->atLeast(4))->method('warning')->willReturnCallback(static function (string $message, array $context) use (&$drops, $failed, $settlementFailed): void {
+                if ('hatfield_360.report_failed' === $message) {
+                    self::assertNotEmpty($context['error']);
+
+                    return;
+                }
                 $drops[] = $context['session_id'];
                 if (1 === \count($drops)) {
                     $failed->complete();
-                } elseif (3 === \count($drops)) {
+                } elseif (4 === \count($drops)) {
                     $settlementFailed->complete();
                 }
             });
@@ -273,6 +283,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertSame('session.snapshot', $registration['kind']);
             $this->assertSame('first', $registration['sessionId']);
             $this->assertSame('1', $registration['turn']['id'], 'Live response identity is the canonical opening sequence.');
+            $selected = $this->acceptFrame($server);
+            $this->assertNull($selected['turn'], 'Capabilities preserve the preceding selection snapshot.');
             $latest = $this->acceptFrame($server, waitForPeerClose: true);
             $this->assertSame('session.snapshot', $latest['kind']);
             $this->assertSame('second', $latest['sessionId']);
@@ -318,6 +330,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertGreaterThan($notice['sequence'], $after['sequence']);
             $extension->onInputResolved(new InputResolvedEvent('second', 4, 'before-notice'));
             $extension->onInputResolved(new InputResolvedEvent('second', 5, 'after-notice'));
+            $this->assertSame('permission', $this->acceptFrame($server)['attention']['reason']);
             $this->assertNull($this->acceptFrame($server)['attention']);
 
             $extension->onChildExecutionStarted(new ChildExecutionStartedEvent('second', 1, 'child'));
@@ -368,7 +381,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $unconfirmed = $this->acceptFrame($server, '{"ok":true,"status":"stale"}');
             $this->assertSame(0, $unconfirmed['activeSubagents']);
             $settlementFailed->getFuture()->await(new TimeoutCancellation(2));
-            $this->assertSame(['first', 'second', 'second'], $drops);
+            $this->assertSame(['first', 'first', 'second', 'second'], $drops, 'The lost capability report is also logged as local degradation.');
             $drain->getValue($extension)?->await(new TimeoutCancellation(2));
             $assertNoDuplicate(0, 1);
             $clock->modify('+1 second');
@@ -447,26 +460,34 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
     private function acceptFrame(ServerSocket $server, string $reply = '{"ok":true,"status":"accepted"}', ?\Closure $beforeReply = null, bool $waitForPeerClose = false): array
     {
         $deadline = new TimeoutCancellation(2);
-        $connection = $server->accept($deadline);
-        $this->assertNotNull($connection);
-        try {
-            $line = '';
-            while (!str_contains($line, "\n")) {
-                $chunk = $connection->read($deadline);
-                $this->assertNotNull($chunk);
-                $line .= $chunk;
-            }
-            $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-            $this->assertIsArray($frame);
-            $beforeReply?->__invoke();
-            $connection->write($reply."\n");
-            if ($waitForPeerClose) {
-                $this->assertNull($connection->read($deadline));
-            }
+        do {
+            $connection = $server->accept($deadline);
+            $this->assertNotNull($connection);
+            try {
+                $line = '';
+                while (!str_contains($line, "\n")) {
+                    $chunk = $connection->read($deadline);
+                    $this->assertNotNull($chunk);
+                    $line .= $chunk;
+                }
+                $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                $this->assertIsArray($frame);
+                $workerReport = \in_array($frame['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved'], true);
+                if ($workerReport) {
+                    $this->assertTrue(EventSchema::accepts($frame['kind'], $frame['sessionId'], $frame['sequence'], $frame['sessionEpoch'], array_diff_key($frame, array_flip(['version', 'kind', 'launchId', 'token', 'eventId', 'sessionId', 'sequence', 'sessionEpoch']))));
+                    $connection->write("{\"ok\":true,\"status\":\"accepted\"}\n");
+                    continue;
+                }
+                $beforeReply?->__invoke();
+                $connection->write($reply."\n");
+                if ($waitForPeerClose) {
+                    $this->assertNull($connection->read($deadline));
+                }
 
-            return $frame;
-        } finally {
-            $connection->close();
-        }
+                return $frame;
+            } finally {
+                $connection->close();
+            }
+        } while ($workerReport);
     }
 }

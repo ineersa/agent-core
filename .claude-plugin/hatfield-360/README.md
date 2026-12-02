@@ -1,5 +1,38 @@
 # Hatfield 360 for Claude Code
 
+## Worker observability
+
+The adapter advertises turn-end, input-request/resolution, prompt, session-end
+and transcript events over the existing v1 status socket. The app alone chooses
+notices. Hooks run asynchronously, and reporting errors degrade locally without
+interrupting Claude. Transport failures retain their real error messages.
+
+- `Stop` supplies completion and the assistant reply; `StopFailure` supplies
+  failure and its original error. Claude has no reliable cancellation hook: no
+  cancelled turn or cancellation actor is inferred. Pending work means known
+  background jobs/subagents/schedules, not queued messages; unavailable inventory
+  is null, known empty inventory is false.
+- Permission requests include the tool name and JSON arguments; AskUserQuestion
+  includes its question/options arguments. Matching tool terminal hooks resolve
+  those waits. Elicitation carries its message and ElicitationResult resolves it.
+  Ambiguous permission correlations cannot be reported reliably. Notification
+  text alone is not a reliable request identity or resolution and is not inferred
+  as one.
+- UserPromptSubmit text is reported with `origin: unknown`: Claude also invokes
+  it for schedules, background returns and cross-session messages, without a
+  reliable origin field. The app excludes its own deliveries, not this plugin.
+  This is not a claim that every submitted prompt was typed by a person.
+- SessionEnd reports the provider reason and last observed StopFailure error;
+  abrupt process death cannot run a hook. Hook `transcript_path` is forwarded
+  unchanged, never guessed or read by the reporter.
+
+Frames are capped at 64 KiB. Reply, prompt, input and error text retain up to
+4000 Unicode characters with explicit `totalLength` and `truncated` metadata.
+The app can read the original transcript when available; it must mark missing
+content as unavailable. Prompt/tool-input content is sent only to the app, not
+diagnostic logs. Live channel-to-UserPromptSubmit behavior and app-side exclusion
+require manual QA with the rebuilt app; fixture tests do not establish it.
+
 This plugin handles Claude hooks in Node.js and sends the Hatfield 360 v1
 JSON messages directly over the desktop app’s Unix socket. It does not need
 PHP, Composer or the Hatfield executable.
@@ -87,11 +120,12 @@ settling or going unknown before that response. Another hook can block the stop 
 keep the child working, so this heuristic can report completion early.
 Pending-start uncertainty remains sticky.
 A matching elicitation request/result pair with a server and elicitation ID
-reports external-input attention. Selected built-in tool hooks report only
-names, correlated by tool-use ID, never inputs or results. `AskUserQuestion`
+reports external-input attention. Tool snapshots report only
+names, correlated by tool-use ID, never inputs or results; separate worker input
+events carry prompt arguments as described above. `AskUserQuestion`
 indicates question attention at its correlated pre-tool hook. `PermissionRequest`
 does not carry a tool-use ID, so it reports attention only when the current
-prompt has exactly one pending supported tool with the same name and exact
+prompt has exactly one pending tool with the same name and exact
 bounded input fingerprint. The fingerprint is keyed and stays in private state.
 Matching post-tool success/failure, a final response, or a new prompt clears the
 wait. The plugin never approves or denies a request. Esc and denials without

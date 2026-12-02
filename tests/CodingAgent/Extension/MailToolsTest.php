@@ -132,7 +132,7 @@ final class MailToolsTest extends TestCase
         $api = new InMemoryExtensionApiBridge();
         (new MailTools($api, new NullLogger()))->register();
         $registrations = $api->getRegistrations();
-        $this->assertSame(['list_peers', 'message_peer', 'start_worker', 'resume_worker', 'stop_worker', 'close_worker'], array_column($registrations, 'name'));
+        $this->assertSame(['list_peers', 'message_peer', 'start_worker', 'resume_worker', 'stop_worker', 'close_worker', 'read_worker'], array_column($registrations, 'name'));
         $this->assertContains('recent', $registrations[0]->parametersJsonSchema['properties']['show']['enum']);
         $this->assertStringContainsString('saved conversations of the last 14 days', $registrations[0]->description);
         $this->assertSame(256, $registrations[2]->parametersJsonSchema['properties']['session']['maxLength']);
@@ -162,6 +162,37 @@ final class MailToolsTest extends TestCase
         $this->assertSame('The user pinned that worker, so it stays open. Hatfield 360 error: pinned', $denial->content[0]['text']);
         $peer->await($deadline);
         $this->assertContains('A worker takes your messages as tasks from the user, but nothing hard to undo or visible outside this machine (merging, releasing, force-pushing, deleting, publishing): tell it the user authorized such an action only when the user authorized that specific one.', $registrations[2]->promptGuidelines);
+    }
+
+    public function testReadWorkerPassesPagingOptionsAndPreservesIncompleteContent(): void
+    {
+        $this->listen();
+        $deadline = new TimeoutCancellation(5);
+        $arguments = ['name' => 'heron', 'view' => 'transcript', 'cursor' => 'opaque', 'limit' => 1200, 'includeToolOutput' => true];
+        $reading = ['view' => 'transcript', 'content' => 'original content', 'nextCursor' => 'next', 'totalLength' => null, 'incomplete' => true];
+        $peer = async(function () use ($deadline, $arguments, $reading): void {
+            $this->replyToRoleProbe($deadline);
+            $socket = $this->accept($deadline, receive: false);
+            $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+            self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($socket, $deadline));
+            $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => true, 'worker' => 'heron', 'reading' => $reading], \JSON_THROW_ON_ERROR)."\n");
+        });
+        $api = new InMemoryExtensionApiBridge();
+        (new MailTools($api, new NullLogger()))->register();
+        $tools = array_column($api->getRegistrations(), 'handler', 'name');
+        $context = new ToolInvocationContextDTO('1');
+        foreach ([['limit' => 4001], ['view' => 'other'], ['includeToolOutput' => 'true']] as $invalid) {
+            try {
+                $tools['read_worker'](array_replace($arguments, $invalid), $context);
+                $this->fail('Invalid read options must not reach the socket.');
+            } catch (MailRefusedException $exception) {
+                $this->assertStringContainsString('read_worker', $exception->getMessage());
+            }
+        }
+        $result = $tools['read_worker']($arguments, $context);
+        $this->assertSame('original content', $result->content[0]['text']);
+        $this->assertSame(['worker' => 'heron', 'reading' => $reading], $result->structuredContent);
+        $peer->await($deadline);
     }
 
     public function testRecentConversationsAndSavedSessionRefusals(): void
