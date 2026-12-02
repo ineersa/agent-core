@@ -69,6 +69,13 @@ final readonly class MailFrameValidator
                         'yours' => [$bool, new Assert\NotNull()],
                     ])])],
                 ],
+                \array_key_exists('reading', $frame) => ['worker' => $string, 'reading' => new Assert\Collection(allowExtraFields: true, fields: [
+                    'view' => [new Assert\Choice(choices: ['status', 'reply', 'transcript']), new Assert\NotNull()],
+                    'content' => [$string, new Assert\NotNull()],
+                    'nextCursor' => $string,
+                    'totalLength' => [new Assert\Type('int'), new Assert\PositiveOrZero()],
+                    'incomplete' => [$bool, new Assert\NotNull()],
+                ])],
                 \array_key_exists('worker', $frame) => ['worker' => $string],
                 default => ['messageId' => $string, 'delivered' => $bool],
             }],

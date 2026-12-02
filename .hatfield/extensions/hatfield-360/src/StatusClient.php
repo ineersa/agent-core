@@ -8,11 +8,13 @@ use Amp\ByteStream\StreamException;
 use Amp\CancelledException;
 use Amp\Socket\DnsSocketConnector;
 use Amp\TimeoutCancellation;
+use Ineersa\HatfieldExt\Hatfield360\Exception\ReportFailedException;
+use Ineersa\HatfieldExt\Hatfield360\Exception\WorkerEventsUnsupportedException;
 use Symfony\Component\Uid\Uuid;
 
 final readonly class StatusClient
 {
-    public const int MAX_FRAME_BYTES = 16_384;
+    public const int MAX_FRAME_BYTES = 65_536;
 
     private function __construct(
         private string $endpoint,
@@ -51,8 +53,11 @@ final readonly class StatusClient
             'owner' => ['pid' => $pid, 'pidNamespace' => $pidNamespace, 'startTicks' => $startTicks],
         ];
         $reply = self::request($endpoint, $request);
-        if (null === $reply || \in_array($reply['error'] ?? null, ['unavailable', 'limit'], true)) {
+        if (null === $reply || true === ($reply['retryable'] ?? false) || \in_array($reply['error'] ?? null, ['unavailable', 'limit'], true)) {
             $reply = self::request($endpoint, $request);
+        }
+        if (\is_string($reply['error'] ?? null)) {
+            throw new ReportFailedException($reply['error']);
         }
         $launchId = $reply['launchId'] ?? null;
         $token = $reply['token'] ?? null;
@@ -88,6 +93,13 @@ final readonly class StatusClient
             'sequence' => $sequence,
             'sessionEpoch' => $sessionEpoch,
         ] + $fields);
+
+        if ('worker.capabilities' === $kind && false === ($reply['ok'] ?? null) && 'invalid' === ($reply['error'] ?? null)) {
+            throw new WorkerEventsUnsupportedException($reply['error']);
+        }
+        if (\is_string($reply['error'] ?? null)) {
+            throw new ReportFailedException($reply['error']);
+        }
 
         return true === ($reply['ok'] ?? null) && \is_string($reply['status'] ?? null) ? $reply['status'] : null;
     }
@@ -152,9 +164,9 @@ final readonly class StatusClient
                 $cancellation->unsubscribe($subscription);
                 $socket->close();
             }
-        } catch (CancelledException|StreamException|\JsonException) {
-            // Deliberate fail-open boundary; the caller receives a refusal without raw wire data.
-            return null;
+        } catch (CancelledException|StreamException|\JsonException $exception) {
+            // Propagate the actual failure to the reporting boundary for local degradation logging.
+            return ['ok' => false, 'error' => $exception->getMessage(), 'retryable' => true];
         }
 
         return null;

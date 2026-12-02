@@ -10,6 +10,7 @@ use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\NullRunOperationalStatusReader;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ExtensionsConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -37,9 +38,12 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\InputResolvedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
+use Ineersa\HatfieldExt\Hatfield360\EventSchema;
 use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
+use Ineersa\HatfieldExt\Hatfield360\StatusClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\MockClock;
@@ -137,6 +141,10 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             ] as $event) {
                 $events->publish($event);
             }
+            // Worker events are ordering barriers, so snapshots before input
+            // request/resolution and turn-end are no longer coalesced away.
+            $this->assertSame('working', $this->acceptFrame($server)['turn']['status']);
+            $this->assertSame('working', $this->acceptFrame($server)['turn']['status']);
             $snapshot = $this->acceptFrame($server);
             $this->assertSame('session.snapshot', $snapshot['kind']);
             $this->assertSame($first['sessionEpoch'], $snapshot['sessionEpoch']);
@@ -171,13 +179,24 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertSame('missing-session', $missing['sessionId']);
             $this->assertNull($missing['title']);
 
-            $closing = async(static fn () => $events->close());
-            $end = $this->acceptFrame($server);
+            $events->publish(new RuntimeEvent(Event::TurnStarted->value, 'missing-session', 1));
+            $events->publish(new RuntimeEvent(Event::RunCancelled->value, 'missing-session', 2));
+            $closing = async(static fn () => $events->close('failure', 'Canonical user-facing failure'));
+            $closingFrames = [];
+            do {
+                $end = $this->acceptFrame($server, includeWorker: true);
+                $closingFrames[] = $end;
+            } while ('session.ended' !== $end['kind']);
             $closing->await(new TimeoutCancellation(2));
+            $turnReports = array_values(array_filter($closingFrames, static fn (array $frame): bool => 'turn.ended' === $frame['kind']));
+            $this->assertCount(1, $turnReports, 'Closing must drain an already queued turn report.');
+            $this->assertSame('cancelled', $turnReports[0]['reason']);
             $this->assertSame('session.ended', $end['kind']);
+            $this->assertSame('failure', $end['reason']);
+            $this->assertSame(['text' => 'Canonical user-facing failure', 'totalLength' => 29, 'truncated' => false], $end['error']);
             $this->assertSame($missing['sessionId'], $end['sessionId']);
             $this->assertSame($missing['sessionEpoch'], $end['sessionEpoch']);
-            $this->assertSame($missing['sequence'] + 1, $end['sequence']);
+            $this->assertGreaterThan($turnReports[0]['sequence'], $end['sequence']);
         } finally {
             if (isset($server)) {
                 $server->close();
@@ -186,6 +205,69 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 putenv(false === $value ? $key : $key.'='.$value);
             }
             TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testCapabilityRefusalDisablesOnlyWorkerEventsAndFailuresLogOncePerOutage(): void
+    {
+        foreach ([true, false] as $refuseProbe) {
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $values = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+            $previous = [];
+            foreach ($values as $key => $value) {
+                $previous[$key] = getenv($key);
+                putenv($key.'='.$value);
+            }
+            $server = listen('unix://'.$directory.'/s');
+            try {
+                $extension = new Hatfield360Extension(new MockClock());
+                $logger = new TestLogger();
+                $extension->setLogger($logger);
+                $session = $this->createStub(SessionContextInterface::class);
+                $session->method('getSessionId')->willReturn('42');
+                $session->method('getBackgroundSnapshot')->willReturn(new BackgroundSnapshotDTO('42', 0, 0, []));
+                $session->method('getSessionEventsPath')->willReturn('/tmp/42/events.jsonl');
+                (new \ReflectionProperty($extension, 'session'))->setValue($extension, $session);
+                (new \ReflectionProperty($extension, 'client'))->setValue($extension, StatusClient::fromEnvironment());
+                $drain = new \ReflectionProperty($extension, 'drain');
+                $extension->onSessionSelected(new SessionSelectedEvent('42', false));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('worker.capabilities', $this->acceptFrame($server, reply: $refuseProbe ? '{"ok":false,"error":"invalid"}' : '{"ok":true,"status":"accepted"}', includeWorker: true)['kind']);
+                if (!$refuseProbe) {
+                    $this->assertSame('session.transcript', $this->acceptFrame($server, includeWorker: true)['kind']);
+                }
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                foreach (['first', 'second'] as $text) {
+                    $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', $text));
+                    if (!$refuseProbe) {
+                        $this->assertSame('prompt.submitted', $this->acceptFrame($server, reply: '{"ok":false,"error":"invalid"}', includeWorker: true)['kind']);
+                        $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                    }
+                }
+                $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', 'still available'));
+                if (!$refuseProbe) {
+                    $this->assertSame('prompt.submitted', $this->acceptFrame($server, includeWorker: true)['kind']);
+                    $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                }
+                $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => \in_array($record['message'], ['hatfield_360.worker_events_unsupported', 'hatfield_360.report_failed'], true)));
+                $this->assertCount(1, $warnings);
+                $this->assertSame($refuseProbe ? 'hatfield_360.worker_events_unsupported' : 'hatfield_360.report_failed', $warnings[0]['message']);
+                $this->assertSame('invalid', $warnings[0]['context']['error']);
+                $extension->onSessionSelected(new SessionSelectedEvent('42', true));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('worker.capabilities', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('session.transcript', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+            } finally {
+                $server->close();
+                foreach ($previous as $key => $value) {
+                    putenv(false === $value ? $key : $key.'='.$value);
+                }
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
         }
     }
 
@@ -244,11 +326,16 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             };
             $logger = $this->createMock(LoggerInterface::class);
             $drops = [];
-            $logger->expects($this->exactly(4))->method('warning')->willReturnCallback(static function (string $message, array $context) use (&$drops, $failed, $settlementFailed): void {
+            $logger->expects($this->atLeast(4))->method('warning')->willReturnCallback(static function (string $message, array $context) use (&$drops, $failed, $settlementFailed): void {
+                if ('hatfield_360.report_failed' === $message) {
+                    self::assertNotEmpty($context['error']);
+
+                    return;
+                }
                 $drops[] = $context['session_id'];
                 if (1 === \count($drops)) {
                     $failed->complete();
-                } elseif (3 === \count($drops)) {
+                } elseif (4 === \count($drops)) {
                     $settlementFailed->complete();
                 }
             });
@@ -273,6 +360,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertSame('session.snapshot', $registration['kind']);
             $this->assertSame('first', $registration['sessionId']);
             $this->assertSame('1', $registration['turn']['id'], 'Live response identity is the canonical opening sequence.');
+            $selected = $this->acceptFrame($server);
+            $this->assertNull($selected['turn'], 'Capabilities preserve the preceding selection snapshot.');
             $latest = $this->acceptFrame($server, waitForPeerClose: true);
             $this->assertSame('session.snapshot', $latest['kind']);
             $this->assertSame('second', $latest['sessionId']);
@@ -318,6 +407,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $this->assertGreaterThan($notice['sequence'], $after['sequence']);
             $extension->onInputResolved(new InputResolvedEvent('second', 4, 'before-notice'));
             $extension->onInputResolved(new InputResolvedEvent('second', 5, 'after-notice'));
+            $this->assertSame('permission', $this->acceptFrame($server)['attention']['reason']);
             $this->assertNull($this->acceptFrame($server)['attention']);
 
             $extension->onChildExecutionStarted(new ChildExecutionStartedEvent('second', 1, 'child'));
@@ -368,7 +458,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $unconfirmed = $this->acceptFrame($server, '{"ok":true,"status":"stale"}');
             $this->assertSame(0, $unconfirmed['activeSubagents']);
             $settlementFailed->getFuture()->await(new TimeoutCancellation(2));
-            $this->assertSame(['first', 'second', 'second'], $drops);
+            $this->assertSame(['first', 'first', 'second', 'second'], $drops, 'The lost capability report is also logged as local degradation.');
             $drain->getValue($extension)?->await(new TimeoutCancellation(2));
             $assertNoDuplicate(0, 1);
             $clock->modify('+1 second');
@@ -428,6 +518,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $extension->onSessionSelected(new SessionSelectedEvent($selection = 'third', false));
             $attempt = $drain->getValue($extension);
             $this->assertSame('third', $this->acceptFrame($server)['sessionId']);
+            $this->assertSame('worker.capabilities', $this->acceptFrame($server, includeWorker: true)['kind']);
             $attempt->await(new TimeoutCancellation(2));
             $clock->modify('+30 seconds');
             $sample(0, 2);
@@ -444,29 +535,40 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
     }
 
     /** @return array<string, mixed> */
-    private function acceptFrame(ServerSocket $server, string $reply = '{"ok":true,"status":"accepted"}', ?\Closure $beforeReply = null, bool $waitForPeerClose = false): array
+    private function acceptFrame(ServerSocket $server, string $reply = '{"ok":true,"status":"accepted"}', ?\Closure $beforeReply = null, bool $waitForPeerClose = false, bool $includeWorker = false): array
     {
         $deadline = new TimeoutCancellation(2);
-        $connection = $server->accept($deadline);
-        $this->assertNotNull($connection);
-        try {
-            $line = '';
-            while (!str_contains($line, "\n")) {
-                $chunk = $connection->read($deadline);
-                $this->assertNotNull($chunk);
-                $line .= $chunk;
-            }
-            $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-            $this->assertIsArray($frame);
-            $beforeReply?->__invoke();
-            $connection->write($reply."\n");
-            if ($waitForPeerClose) {
-                $this->assertNull($connection->read($deadline));
-            }
+        do {
+            $connection = $server->accept($deadline);
+            $this->assertNotNull($connection);
+            try {
+                $line = '';
+                while (!str_contains($line, "\n")) {
+                    $chunk = $connection->read($deadline);
+                    $this->assertNotNull($chunk);
+                    $line .= $chunk;
+                }
+                $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                $this->assertIsArray($frame);
+                $workerReport = \in_array($frame['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.transcript'], true);
+                if ($workerReport && !$includeWorker) {
+                    if ('worker.capabilities' === $frame['kind']) {
+                        $this->assertSame(['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript'], $frame['events']);
+                    }
+                    $this->assertTrue(EventSchema::accepts($frame['kind'], $frame['sessionId'], $frame['sequence'], $frame['sessionEpoch'], array_diff_key($frame, array_flip(['version', 'kind', 'launchId', 'token', 'eventId', 'sessionId', 'sequence', 'sessionEpoch']))));
+                    $connection->write("{\"ok\":true,\"status\":\"accepted\"}\n");
+                    continue;
+                }
+                $beforeReply?->__invoke();
+                $connection->write($reply."\n");
+                if ($waitForPeerClose) {
+                    $this->assertNull($connection->read($deadline));
+                }
 
-            return $frame;
-        } finally {
-            $connection->close();
-        }
+                return $frame;
+            } finally {
+                $connection->close();
+            }
+        } while ($workerReport);
     }
 }

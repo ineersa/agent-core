@@ -136,6 +136,7 @@ export function observeScheduleTool(state, hook, secret, now) {
             listed[entry.id] = parsed;
         }
         state.schedules = listed;
+        state.scheduleInventoryKnown = true;
         return true;
     }
     if (name === 'ScheduleWakeup') {

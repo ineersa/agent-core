@@ -36,9 +36,11 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\InputRequestedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\InputRequestTypeEnum;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\InputResolvedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionTitleChangedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCancelledEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
@@ -131,16 +133,17 @@ final class Hatfield360ExtensionTest extends TestCase
             $extension->onTurnCompleted(new TurnCompletedEvent('42', 3));
         }] as $status => $advance) {
             $advance();
+            $beforeSnapshot = $this->snapshot($extension);
             $before = $pending->getValue($extension);
             $extension->onSessionTitleChanged(new SessionTitleChangedEvent('other', 'Not this one'));
             $this->assertSame($before, $pending->getValue($extension), 'Another session is ignored.');
 
             $extension->onSessionTitleChanged(new SessionTitleChangedEvent('42', 'Renamed while '.$status));
             $after = $pending->getValue($extension);
-            $this->assertSame(array_column($before, 0), array_column($after, 0), 'A rename queues no notice.');
+            $this->assertSame(array_values(array_diff(array_column($before, 0), ['session.snapshot'])), array_values(array_diff(array_column($after, 0), ['session.snapshot'])), 'A rename queues no notice.');
             [, , , $epoch, $fields] = $after[array_key_last($after)];
             $this->assertSame($before[array_key_last($before)][3], $epoch, 'A rename stays in the same epoch.');
-            $this->assertSame(array_replace($before[array_key_last($before)][4], ['title' => 'Renamed while '.$status]), $fields);
+            $this->assertSame(array_replace($beforeSnapshot, ['title' => 'Renamed while '.$status]), $fields);
             $this->assertSame($status, $fields['turn']['status']);
         }
     }
@@ -369,12 +372,96 @@ final class Hatfield360ExtensionTest extends TestCase
         $assertNewWindow('A session context mismatch invalidates release.');
     }
 
-    private function extension(?MockClock $clock = null): Hatfield360Extension
+    public function testWorkerEventsPreserveAvailableContentAndMarkTruncation(): void
+    {
+        $this->schedules = [];
+        $extension = $this->extension(transcript: '/tmp/42/events.jsonl');
+        $this->poll($extension);
+        $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('other', 'ignored'));
+        $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', 'CLI or pane prompt'));
+        $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+        $extension->onInputRequested(new InputRequestedEvent('42', 2, 'question', InputRequestTypeEnum::Question, question: 'Which?', options: [['label' => 'A', 'description' => 'First']]));
+        $extension->onInputResolved(new InputResolvedEvent('42', 3, 'question'));
+        $extension->onAssistantMessageCompleted(new AssistantMessageCompletedEvent('42', 4, str_repeat('😀', 4001)));
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 5));
+        $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+        $events = [];
+        foreach ($pending as [$kind, , , , $fields]) {
+            $events[$kind] = $fields;
+        }
+        $requestId = $events['input.requested']['requestId'];
+        $this->assertNotSame('question', $requestId);
+        $this->assertSame('question', $events['input.requested']['inputType']);
+        $this->assertNull($events['input.requested']['tool']);
+        $this->assertSame(['question' => 'Which?', 'options' => [['label' => 'A', 'description' => 'First']]], json_decode($events['input.requested']['prompt']['text'], true, flags: \JSON_THROW_ON_ERROR));
+        $this->assertSame(['requestId' => $requestId], $events['input.resolved']);
+        $this->assertFalse($events['turn.ended']['pendingWork']);
+        $this->assertSame('completed', $events['turn.ended']['reason']);
+        $this->assertSame(['text' => str_repeat('😀', 4000), 'totalLength' => 4001, 'truncated' => true], $events['turn.ended']['response']);
+        $this->assertNull($events['turn.ended']['error']);
+        $this->assertNull($events['turn.ended']['cancelledBy']);
+        $this->assertSame(['origin' => 'user', 'text' => ['text' => 'CLI or pane prompt', 'totalLength' => 18, 'truncated' => false]], $events['prompt.submitted']);
+        $this->assertSame(['path' => '/tmp/42/events.jsonl'], $events['session.transcript']);
+        $this->assertContains('prompt.submitted', $events['worker.capabilities']['events']);
+        $this->assertContains('session.transcript', $events['worker.capabilities']['events']);
+    }
+
+    public function testTerminalWorkerReportsPrecedeEstablishedSnapshotsAndPreserveUnavailableReplies(): void
+    {
+        foreach (['failed', 'cancelled', 'completed'] as $reason) {
+            $this->children = null;
+            $this->jobs = 'cancelled' === $reason ? 1 : null;
+            $extension = $this->extension();
+            (new \ReflectionProperty($extension, 'snapshotConfirmed'))->setValue($extension, true);
+            $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+            $extension->onAssistantMessageCompleted(new AssistantMessageCompletedEvent('42', 2, 'completed' === $reason ? '' : 'partial reply'));
+            match ($reason) {
+                'failed' => $extension->onTurnFailed(new TurnFailedEvent('42', 3, str_repeat('e', 4001))),
+                'cancelled' => $extension->onTurnCancelled(new TurnCancelledEvent('42', 3)),
+                default => $extension->onTurnCompleted(new TurnCompletedEvent('42', 3)),
+            };
+            $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+            $this->assertSame(['worker.capabilities', 'turn.ended', 'session.snapshot'], array_column(\array_slice($pending, -3), 0));
+            $ended = $pending[\count($pending) - 2][4];
+            $this->assertSame($reason, $ended['reason']);
+            $this->assertSame('cancelled' === $reason ? true : null, $ended['pendingWork']);
+            $this->assertSame('completed' === $reason ? null : ['text' => 'partial reply', 'totalLength' => 13, 'truncated' => false], $ended['response']);
+            $this->assertSame('failed' === $reason ? ['text' => str_repeat('e', 4000), 'totalLength' => 4001, 'truncated' => true] : null, $ended['error']);
+        }
+    }
+
+    public function testChildWorkerWaitsHaveDistinctOccurrenceIdsAndRejectLateRequests(): void
+    {
+        $extension = $this->extension();
+        foreach (['a', 'b'] as $child) {
+            $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Approval, $child, toolName: 'bash', arguments: ['command' => 'pwd']));
+        }
+        $extension->onInputResolved(new InputResolvedEvent('42', 3, 'same-question', 'a'));
+        $extension->onChildExecutionEnded(new ChildExecutionEndedEvent('42', 4, 'b'));
+        $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Question, 'b'));
+        $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+        $requests = $resolved = [];
+        foreach ($pending as [$kind, , , , $fields]) {
+            if ('input.requested' === $kind) {
+                $this->assertSame('bash', $fields['tool']);
+                $this->assertSame(['command' => 'pwd'], json_decode($fields['prompt']['text'], true, flags: \JSON_THROW_ON_ERROR));
+                $requests[] = $fields['requestId'];
+            } elseif ('input.resolved' === $kind) {
+                $resolved[] = $fields['requestId'];
+            }
+        }
+        $this->assertCount(2, $requests);
+        $this->assertCount(2, array_unique($requests));
+        $this->assertSame($requests, $resolved);
+    }
+
+    private function extension(?MockClock $clock = null, ?string $transcript = null): Hatfield360Extension
     {
         $extension = new Hatfield360Extension($clock ?? new MockClock());
         $session = $this->createStub(SessionContextInterface::class);
         $session->method('getSessionId')->willReturnCallback(fn (): string => $this->selection);
         $session->method('getSessionDisplayTitle')->willReturnCallback(fn (): ?string => $this->title);
+        $session->method('getSessionEventsPath')->willReturn($transcript);
         $session->method('getBackgroundSnapshot')->willReturnCallback(function (): BackgroundSnapshotDTO {
             ++$this->reads;
 
@@ -418,6 +505,8 @@ final class Hatfield360ExtensionTest extends TestCase
     {
         $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
 
-        return $pending[array_key_last($pending)][4];
+        $snapshots = array_values(array_filter($pending, static fn (array $event): bool => 'session.snapshot' === $event[0]));
+
+        return $snapshots[array_key_last($snapshots)][4];
     }
 }

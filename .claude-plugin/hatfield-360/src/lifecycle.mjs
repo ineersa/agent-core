@@ -39,6 +39,7 @@ function observeChild(state, hook) {
         else state.agents[key] = true;
     } else {
         if (state.agents[key] !== true) return false;
+        if (state.childInputs) delete state.childInputs[key];
         if (state.turn && state.turn.status !== 'working') {
             // After the main response stopped, Claude wakes with a new prompt to handle
             // this child's result: the work continues until that response settles.
@@ -62,7 +63,7 @@ function select(previous, hook, sequence) {
     return { session, epoch: sequence, boundaries: previous?.boundaries ?? [], ended: false, switch: null,
         title: null, turn: null, waits: {}, tools: {}, scripts: null, agents: {}, agentsUncertain: source === 'resume',
         // Jobs from before a clear or resume reappear after the next CronList.
-        schedules: {}, wakeup: null };
+        schedules: {}, wakeup: null, scheduleInventoryKnown: source === 'startup' };
 }
 
 export function observe(previous, hook, secret) {
@@ -82,7 +83,17 @@ export function observe(previous, hook, secret) {
     } else if (state?.session !== session || state.ended) return null;
     else if (childEvents.includes(event)) {
         if (!observeChild(state, hook)) return null;
-    } else if (hook.agent_id != null) return null;
+    } else if (hook.agent_id != null) {
+        const key = id(hook.agent_id) ? digest(hook.agent_id) : null;
+        if (key === null || state.agents?.[key] !== true) return null;
+        state.childInputs ??= {};
+        if (!state.childInputs[key] && Object.keys(state.childInputs).length >= 16) return null;
+        const child = state.childInputs[key] ?? { waits: {}, tools: {} };
+        if (!observeAttention(child, hook, sequence, secret)) return null;
+        state.childInputs[key] = child;
+        state.sequence = sequence;
+        return { state, kind, refreshTitle, registrySampled };
+    }
     else if (event === 'SessionEnd') {
         if (switches.includes(hook.reason)) {
             if (!uuid(prompt) || state.boundaries.includes(prompt.toLowerCase()) || state.boundaries.length >= 128) return null;
@@ -115,7 +126,11 @@ export function observe(previous, hook, secret) {
     } else if (event === 'StopFailure' && typeof hook.error === 'string') {
         state.turn.status = 'failed';
         settleWakeup(state);
-    } else if (!observeScheduleTool(state, hook, secret, now) && !observeAttention(state, hook, sequence, secret)) return null;
+    } else {
+        const schedule = observeScheduleTool(state, hook, secret, now);
+        const attention = observeAttention(state, hook, sequence, secret);
+        if (!schedule && !attention) return null;
+    }
     if (state.ended || event === 'UserPromptSubmit' || state.turn?.status === 'failed' || refreshTitle && event === 'Stop') {
         state.waits = {};
         state.tools = {};

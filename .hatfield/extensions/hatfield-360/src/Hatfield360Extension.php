@@ -32,9 +32,11 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCancelledEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
+use Ineersa\HatfieldExt\Hatfield360\Exception\WorkerEventsUnsupportedException;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Psr\Log\NullLogger;
@@ -63,10 +65,20 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     private ?string $title = null;
     private int $epoch = 0;
     private bool $closing = false;
+    private bool $capabilitiesConfirmed = false;
+    private bool $capabilitiesPending = false;
+    private bool $workerEventsUnsupported = false;
+    private bool $reportOutage = false;
+    private ?string $transcriptConfirmed = null;
+    private bool $transcriptPending = false;
+    private bool $snapshotConfirmed = false;
+    private ?\DateTimeImmutable $metadataRetryAt = null;
+    private int $metadataRetryDelay = 1;
+    private bool $metadataOutage = false;
     /** @var array{id: string, status: string, trigger?: string, response?: string}|null */
     private ?array $turn = null;
     // Text of the latest main assistant message of the working turn.
-    private string $response = '';
+    private ?string $response = null;
     private ?BackgroundSnapshotDTO $background = null;
     private ?\DateTimeImmutable $pollAt = null;
     /** @var list<array{id: string, label: string, recurring: bool, nextRunAt: ?int}>|null */
@@ -106,6 +118,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             SessionSelectedEvent::class => 'onSessionSelected',
             SessionClosingEvent::class => 'onSessionClosing',
             SessionTitleChangedEvent::class => 'onSessionTitleChanged',
+            UserPromptSubmittedEvent::class => 'onUserPromptSubmitted',
             TurnStartedEvent::class => 'onTurnStarted',
             TurnCompletedEvent::class => 'onTurnCompleted',
             TurnFailedEvent::class => 'onTurnFailed',
@@ -192,7 +205,16 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $this->pollAt = null;
         // Selection does not establish an active response or settle a previous one.
         $this->turn = null;
-        $this->response = '';
+        $this->response = null;
+        $this->capabilitiesConfirmed = false;
+        $this->capabilitiesPending = false;
+        $this->workerEventsUnsupported = false;
+        $this->transcriptConfirmed = null;
+        $this->transcriptPending = false;
+        $this->snapshotConfirmed = false;
+        $this->metadataRetryAt = null;
+        $this->metadataRetryDelay = 1;
+        $this->metadataOutage = false;
         $this->invalidateCompletion();
         $this->waits = [];
         $this->waitOverflow = null;
@@ -205,6 +227,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $this->snapshotOutage = false;
         $this->lastSnapshotFingerprint = null;
         $this->snapshot(selection: true, refresh: true);
+        $this->reportMetadata();
     }
 
     public function onSessionClosing(SessionClosingEvent $event): void
@@ -215,17 +238,17 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         }
         $this->closing = true;
         $this->invalidateCompletion();
-        $this->discardPending();
         // Quit must not initiate manual authorization.
         if (null === $this->client) {
             return;
         }
-        $this->enqueue('session.ended', ++self::$sequence, []);
+        $this->reportMetadata(beforeTerminal: true);
+        $this->enqueue('session.ended', ++self::$sequence, ['reason' => $event->reason, 'error' => self::boundedText($event->lastError)]);
         try {
             $this->drain?->await(new TimeoutCancellation(0.65));
-        } catch (CancelledException) {
+        } catch (CancelledException $exception) {
             $this->discardPending();
-            $this->logDrop($sessionId);
+            $this->logger?->warning('hatfield_360.close_report_timeout', ['component' => 'hatfield_360', 'event_type' => 'close_report_timeout', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
         }
     }
 
@@ -251,7 +274,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         if ('schedule' === $event->trigger) {
             $this->turn['trigger'] = 'schedule';
         }
-        $this->response = '';
+        $this->response = null;
         $this->invalidateCompletion();
         $this->waits = [];
         $this->waitOverflow = null;
@@ -268,13 +291,27 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     public function onTurnFailed(TurnFailedEvent $event): void
     {
         $this->mail?->onSessionActivity();
-        $this->finish($event->sessionId, 'failed');
+        $this->finish($event->sessionId, 'failed', $event->errorMessage);
     }
 
     public function onTurnCancelled(TurnCancelledEvent $event): void
     {
         $this->mail?->onSessionActivity();
         $this->finish($event->sessionId, 'cancelled');
+    }
+
+    public function onUserPromptSubmitted(UserPromptSubmittedEvent $event): void
+    {
+        if (!$this->observes($event->sessionId)) {
+            return;
+        }
+        $text = self::boundedText($event->text);
+        if (null === $text) {
+            $this->logger?->warning('hatfield_360.prompt_text_unrepresentable', ['component' => 'hatfield_360', 'event_type' => 'prompt_text_unrepresentable', 'run_id' => $event->sessionId, 'session_id' => $event->sessionId]);
+
+            return;
+        }
+        $this->enqueue('prompt.submitted', ++self::$sequence, ['origin' => 'user', 'text' => $text]);
     }
 
     public function onAssistantMessageCompleted(AssistantMessageCompletedEvent $event): void
@@ -311,7 +348,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     {
         $reason = InputRequestTypeEnum::Approval === $event->type ? 'permission' : 'question';
         if (null !== $event->childRunId) {
-            $this->child($event->sessionId, $event->sequence, $event->childRunId, $reason, $event->requestId);
+            $this->child($event->sessionId, $event->sequence, $event->childRunId, $reason, $event->requestId, $event);
 
             return;
         }
@@ -323,6 +360,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             $this->waitOverflow ??= $episode;
         } else {
             $this->waits[] = ['request' => hash('sha256', $event->requestId)] + $episode;
+            $this->enqueue('input.requested', ++self::$sequence, ['requestId' => $episode['id'], 'inputType' => $reason, 'tool' => $event->toolName, 'prompt' => $this->inputPrompt($event)]);
         }
         $this->snapshot();
     }
@@ -340,6 +378,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         foreach ($this->waits as $index => $wait) {
             if ($wait['request'] === hash('sha256', $event->requestId)) {
                 array_splice($this->waits, $index, 1);
+                $this->enqueue('input.resolved', ++self::$sequence, ['requestId' => $wait['id']]);
                 break;
             }
         }
@@ -371,26 +410,70 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         }
         $this->pollAt = $now->modify('+500 milliseconds');
         $this->snapshot(deduplicate: true, polled: true);
+        $this->reportMetadata();
     }
 
-    private function finish(string $sessionId, string $outcome): void
+    private function reportMetadata(bool $beforeTerminal = false): void
+    {
+        if ($this->workerEventsUnsupported) {
+            return;
+        }
+        if (!$beforeTerminal && null !== $this->metadataRetryAt && $this->clock->now() < $this->metadataRetryAt) {
+            return;
+        }
+        if (!$this->capabilitiesConfirmed && (!$this->capabilitiesPending || $beforeTerminal)) {
+            $this->capabilitiesPending = true;
+            $this->enqueue('worker.capabilities', ++self::$sequence, ['events' => ['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript']]);
+        }
+        if ($this->transcriptPending || null === $this->session || $this->session->getSessionId() !== $this->sessionId) {
+            return;
+        }
+        try {
+            $path = $this->session->getSessionEventsPath();
+        } catch (\Throwable $exception) {
+            $this->logger?->warning('hatfield_360.transcript_path_unavailable', ['component' => 'hatfield_360', 'event_type' => 'transcript_path_unavailable', 'run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'error' => $exception->getMessage()]);
+
+            return;
+        }
+        if (null !== $path && $path !== $this->transcriptConfirmed) {
+            $this->transcriptPending = true;
+            $this->enqueue('session.transcript', ++self::$sequence, ['path' => $path]);
+        }
+    }
+
+    private function finish(string $sessionId, string $outcome, ?string $error = null): void
     {
         if (!$this->working($sessionId)) {
             return;
         }
         $this->turn['status'] = $outcome;
-        if ('completed' === $outcome && null !== ($response = self::response($this->response))) {
+        if ('completed' === $outcome && null !== ($response = self::response($this->response ?? ''))) {
             $this->turn['response'] = $response;
         }
-        $this->response = '';
+        $response = null !== $this->response && '' !== trim($this->response) ? $this->response : null;
+        $this->response = null;
         $this->waits = [];
         $this->waitOverflow = null;
         $this->tools = [];
-        $this->snapshot(refresh: 'completed' === $outcome);
+        $this->snapshot(refresh: true, emit: !$this->snapshotConfirmed);
+        if ($this->snapshotConfirmed) {
+            $this->reportMetadata(beforeTerminal: true);
+        }
+        // Unknown inventory is distinct from an available, empty snapshot.
+        $pending = ($this->background->activeSubagents ?? 0) > 0 || ($this->background->backgroundScripts ?? 0) > 0 || [] !== ($this->background->schedules ?? []);
+        $known = null !== $this->background?->activeSubagents && null !== $this->background->backgroundScripts && null !== $this->background->schedules;
+        $this->enqueue('turn.ended', ++self::$sequence, [
+            'turnId' => $this->turn['id'], 'reason' => $outcome, 'pendingWork' => $pending ? true : ($known ? false : null),
+            'response' => self::boundedText($response),
+            'cancelledBy' => null, 'error' => self::boundedText($error),
+        ]);
+        if ($this->snapshotConfirmed) {
+            $this->snapshot();
+        }
     }
 
     /** @param 'started'|'ended'|'question'|'permission'|'resolved' $kind */
-    private function child(string $sessionId, int $sequence, string $id, string $kind, ?string $request = null): void
+    private function child(string $sessionId, int $sequence, string $id, string $kind, ?string $request = null, ?InputRequestedEvent $input = null): void
     {
         if (!$this->observes($sessionId)) {
             return;
@@ -398,13 +481,50 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         if ('started' === $kind && $sequence > ($this->childTerminals[$id] ?? 0)) {
             $this->invalidateCompletion();
         }
+        $before = $this->childWaits[$id] ?? [];
         $attentionChanged = $this->observeChild($sequence, $id, $kind, $request);
+        // The occurrence ID, unlike a question hash, distinguishes identical
+        // questions in different runs and cannot resurrect terminal children.
+        $after = $this->childWaits[$id] ?? [];
+        foreach (array_diff_key($before, $after) as $wait) {
+            $this->enqueue('input.resolved', ++self::$sequence, ['requestId' => $wait['id']]);
+        }
+        foreach (array_diff_key($after, $before) as $wait) {
+            $this->enqueue('input.requested', ++self::$sequence, ['requestId' => $wait['id'], 'inputType' => $wait['reason'], 'tool' => $input?->toolName, 'prompt' => null !== $input ? $this->inputPrompt($input) : null]);
+        }
         if ($attentionChanged && ('question' === $kind || 'permission' === $kind)) {
             $this->invalidateCompletion();
         }
         $refresh = 'started' === $kind || 'ended' === $kind;
         if ($attentionChanged || $refresh) {
             $this->snapshot(deduplicate: !$attentionChanged, refresh: $refresh);
+        }
+    }
+
+    /** @return array{text: string, totalLength: int, truncated: bool}|null */
+    private static function boundedText(?string $text): ?array
+    {
+        if (null === $text || !mb_check_encoding($text, 'UTF-8')) {
+            return null;
+        }
+        $length = mb_strlen($text, 'UTF-8');
+
+        return ['text' => mb_substr($text, 0, 4000, 'UTF-8'), 'totalLength' => $length, 'truncated' => $length > 4000];
+    }
+
+    /** @return array{text: string, totalLength: int, truncated: bool}|null */
+    private function inputPrompt(InputRequestedEvent $event): ?array
+    {
+        $content = InputRequestTypeEnum::Approval === $event->type ? $event->arguments : (null === $event->question ? null : ['question' => $event->question, 'options' => $event->options]);
+        if (null === $content) {
+            return null;
+        }
+        try {
+            return self::boundedText(json_encode($content, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+        } catch (\JsonException $exception) {
+            $this->logger?->warning('hatfield_360.input_content_unavailable', ['component' => 'hatfield_360', 'event_type' => 'input_content_unavailable', 'run_id' => $event->sessionId, 'session_id' => $event->sessionId, 'error' => $exception->getMessage()]);
+
+            return null;
         }
     }
 
@@ -500,7 +620,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
      * Ordinary observations reuse the latest inventory sample. Selection,
      * child, job and completion changes read it again, as do polls.
      */
-    private function snapshot(bool $selection = false, bool $deduplicate = false, bool $refresh = false, bool $polled = false): void
+    private function snapshot(bool $selection = false, bool $deduplicate = false, bool $refresh = false, bool $polled = false, bool $emit = true): void
     {
         $epoch = $this->epoch;
         $sessionId = $this->sessionId;
@@ -573,6 +693,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             'activeSubagents' => $children > 1024 ? null : $children,
             'backgroundScripts' => $scripts > 1024 ? null : $scripts, 'tool' => $this->tools[array_key_last($this->tools) ?? ''] ?? null,
         ];
+        if (!$emit) {
+            return;
+        }
         $fingerprint = hash('sha256', serialize($fields));
         $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
         if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
@@ -585,6 +708,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     /** @param array<string, mixed> $fields */
     private function enqueue(string $kind, int $sequence, array $fields): void
     {
+        if ($this->workerEventsUnsupported && EventSchema::isWorkerEvent($kind)) {
+            return;
+        }
         // A notice is an ordering barrier: retain its preceding snapshot and
         // coalesce only adjacent unsent snapshots on either side of it.
         $last = array_key_last($this->pending);
@@ -596,23 +722,70 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             try {
                 while (null !== ($event = array_shift($this->pending))) {
                     [$kind, $sessionId, $sequence, $epoch, $fields] = $event;
-                    $eligible = $this->epoch === $epoch && (!$this->closing || 'session.ended' === $kind);
+                    // Capabilities are the fixed, locally validated probe. Never
+                    // send another worker kind before the app accepts that probe.
+                    if (EventSchema::isWorkerEvent($kind) && ($this->workerEventsUnsupported || ('worker.capabilities' !== $kind && !$this->capabilitiesConfirmed))) {
+                        if ($this->epoch === $epoch && 'session.transcript' === $kind) {
+                            $this->transcriptPending = false;
+                        }
+                        continue;
+                    }
+                    $eligible = $this->epoch === $epoch;
                     $sent = false;
                     $failed = false;
+                    $outageStarted = !$this->reportOutage;
                     if ($eligible) {
                         try {
                             $client = $this->client ??= ($this->closing ? null : HatfieldProcessIdentityProvider::register());
                             // Manual registration can yield while selection changes.
-                            $eligible = $this->epoch === $epoch && (!$this->closing || 'session.ended' === $kind);
+                            $eligible = $this->epoch === $epoch;
                             $sent = $eligible && null !== $client && $client->send($kind, $sessionId, $sequence, $epoch, $fields);
-                        } catch (\Throwable) {
+                        } catch (WorkerEventsUnsupportedException $exception) {
+                            if ($this->epoch === $epoch) {
+                                $this->workerEventsUnsupported = true;
+                                $this->capabilitiesPending = false;
+                            }
+                            $this->logger?->warning('hatfield_360.worker_events_unsupported', ['component' => 'hatfield_360', 'event_type' => 'worker_events_unsupported', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
+                            continue;
+                        } catch (\Throwable $exception) {
                             // Degrade only this item; a newer selection or notice may already be queued.
+                            // Repeated attempts in the same outage retain the first
+                            // diagnostic rather than logging the same failure again.
+                            if ($outageStarted) {
+                                $this->logger?->warning('hatfield_360.report_failed', ['component' => 'hatfield_360', 'event_type' => 'report_failed', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
+                            }
+                            $this->reportOutage = true;
                             $failed = true;
                         }
+                    }
+                    if ($sent) {
+                        $this->reportOutage = false;
+                    }
+                    $metadata = \in_array($kind, ['worker.capabilities', 'session.transcript'], true);
+                    if ($metadata && $this->epoch === $epoch) {
+                        if ('worker.capabilities' === $kind) {
+                            $this->capabilitiesPending = false;
+                            $this->capabilitiesConfirmed = $sent;
+                        } else {
+                            $this->transcriptPending = false;
+                            $this->transcriptConfirmed = $sent && \is_string($fields['path'] ?? null) ? $fields['path'] : null;
+                        }
+                        if ($sent) {
+                            $this->metadataRetryAt = null;
+                            $this->metadataRetryDelay = 1;
+                        } else {
+                            $this->metadataRetryAt = $this->clock->now()->modify('+'.$this->metadataRetryDelay.' seconds');
+                            $this->metadataRetryDelay = min(30, 2 * $this->metadataRetryDelay);
+                            if (!$this->metadataOutage) {
+                                $this->logDrop($sessionId);
+                            }
+                        }
+                        $this->metadataOutage = !$sent;
                     }
                     if ('session.snapshot' === $kind && $this->epoch === $epoch && !$this->closing) {
                         $this->snapshotUnconfirmed = !$sent;
                         if ($sent) {
+                            $this->snapshotConfirmed = true;
                             $this->retryAt = null;
                             $this->retryDelay = 1;
                         } else {
@@ -623,7 +796,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                             $this->logDrop($sessionId);
                         }
                         $this->snapshotOutage = !$sent;
-                    } elseif ('session.snapshot' !== $kind && ($failed || ($eligible && !$sent))) {
+                    } elseif ('session.snapshot' !== $kind && !$metadata && $outageStarted && ($failed || ($eligible && !$sent))) {
                         $this->logDrop($sessionId);
                     }
                     if ('notification' === $kind) {
@@ -638,6 +811,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     private function discardPending(): void
     {
+        if ([] !== $this->pending) {
+            $this->logger?->warning('hatfield_360.reports_discarded', ['component' => 'hatfield_360', 'event_type' => 'reports_discarded', 'run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'count' => \count($this->pending)]);
+        }
         foreach ($this->pending as [$kind]) {
             if ('notification' === $kind) {
                 $this->settleNotice(false);

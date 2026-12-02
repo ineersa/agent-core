@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 
 use Amp\CancelledException;
 use Amp\Socket\ServerSocket;
+use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -20,6 +21,10 @@ use function Amp\Socket\listen;
 final class Hatfield360ClaudeHookTest extends TestCase
 {
     private static string $pluginDirectory;
+    /** @var list<array<string, mixed>> */
+    private array $workerReports = [];
+    /** @var list<array{Socket, array<string, mixed>}> */
+    private array $deferredFrames = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -28,6 +33,19 @@ final class Hatfield360ClaudeHookTest extends TestCase
         $plugin = ProjectDir::get().'/.claude-plugin/hatfield-360';
         $filesystem = new Filesystem();
         $filesystem->mirror($plugin.'/src', $directory.'/src');
+        // A test-only end marker lets the socket harness drain every report
+        // deterministically, without polling process liveness or waiting a timeout.
+        $protocol = $directory.'/src/protocol.mjs';
+        file_put_contents($protocol, str_replace('export function request(endpoint, message, deadline) {', 'export function request(endpoint, message, deadline) { globalThis.reportRequested = true;', file_get_contents($protocol)));
+        file_put_contents($directory.'/src/test-hook.mjs', <<<'JS'
+            import { createConnection } from 'node:net';
+            await import('./hook.mjs');
+            if (globalThis.reportRequested) {
+                const socket = createConnection(process.env.H360_STATUS_ENDPOINT);
+                socket.on('error', error => { process.stderr.write(error.message); });
+                socket.once('connect', () => socket.end('{"testHookEnded":true}\n'));
+            }
+            JS);
         // Signal only after the real retry library schedules a retry for a held lock.
         file_put_contents($directory.'/retry-barrier.cjs', <<<'JS'
             const assert = require('node:assert/strict');
@@ -118,16 +136,26 @@ final class Hatfield360ClaudeHookTest extends TestCase
         try {
             // This runs the standalone entry point in a fresh process for each
             // event, with the same autoload path a Composer-installed binary gets.
-            $startup = $this->launch($environment, ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'session_title' => 'Initial title']);
+            $startup = $this->launch($environment, ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'session_title' => 'Initial title', 'transcript_path' => '/tmp/claude-1.jsonl']);
             $first = $this->exchange($server, $startup);
+            $this->assertSame('worker.capabilities', $this->workerReports[0]['kind']);
+            $this->assertSame('session.transcript', $this->workerReports[1]['kind']);
+            $this->assertSame('/tmp/claude-1.jsonl', $this->workerReports[1]['path']);
+            $saved = json_decode(file_get_contents($directory.'/node-claude-status-'.$environment['H360_STATUS_LAUNCH_ID'].'.json'), true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertTrue($saved['capabilitiesReported']);
+            $this->assertSame('/tmp/claude-1.jsonl', $saved['transcriptReported']);
             $switch = '44444444-4444-4444-8444-111111111111';
             $nextSwitch = '44444444-4444-4444-8444-222222222222';
-            $outgoing = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionEnd', 'reason' => 'resume', 'prompt_id' => $switch];
+            $outgoing = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionEnd', 'reason' => 'resume', 'prompt_id' => $switch, 'transcript_path' => '/tmp/moved/claude-1.jsonl'];
             $incoming = ['session_id' => 'claude-2', 'hook_event_name' => 'SessionStart', 'source' => 'resume', 'prompt_id' => $switch];
             $this->assertQuietHook($environment, $incoming);
             $this->assertQuietHook($environment, array_replace($outgoing, ['session_id' => 'other']));
             $ended = $this->exchange($server, $this->launch($environment, $outgoing));
             $this->assertSame('session.ended', $ended['kind']);
+            $this->assertContains('/tmp/moved/claude-1.jsonl', array_column($this->workerReports, 'path'));
+            foreach ($this->workerReports as $report) {
+                $this->assertLessThan($ended['sequence'], $report['sequence'], 'Metadata must precede the closing frame.');
+            }
             $this->assertSame($first['sessionEpoch'], $ended['sessionEpoch']);
             $this->assertQuietHook($environment, array_replace($incoming, ['prompt_id' => $nextSwitch]));
             $this->assertQuietHook($environment, array_replace($incoming, ['source' => 'clear']));
@@ -143,12 +171,20 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $prompt = '44444444-4444-4444-8444-555555555555';
             $start = $this->launch($environment, ['session_id' => 'claude-2', 'hook_event_name' => 'UserPromptSubmit', 'prompt_id' => $prompt, 'prompt' => 'private prompt', 'session_title' => 'Renamed title']);
             $turn = $this->exchange($server, $start);
+            $promptReport = $this->workerReports[array_key_last($this->workerReports)];
+            $this->assertSame('prompt.submitted', $promptReport['kind']);
+            $this->assertSame('unknown', $promptReport['origin']);
+            $this->assertSame(['text' => 'private prompt', 'totalLength' => 14, 'truncated' => false], $promptReport['text']);
             $this->assertSame('session.snapshot', $turn['kind']);
             $this->assertArrayNotHasKey('prompt', $turn);
             $this->assertSame('Renamed title', $turn['title']);
             $this->assertSame($second['sessionEpoch'], $turn['sessionEpoch']);
             $failure = $this->launch($environment, ['session_id' => 'claude-2', 'hook_event_name' => 'StopFailure', 'prompt_id' => $prompt, 'error' => 'server_error']);
             $end = $this->exchange($server, $failure);
+            $failureReport = $this->workerReports[array_key_last($this->workerReports)];
+            $this->assertSame('turn.ended', $failureReport['kind']);
+            $this->assertSame('failed', $failureReport['reason']);
+            $this->assertSame('server_error', $failureReport['error']['text']);
             $this->assertSame(['id' => $prompt, 'status' => 'failed'], $end['turn']);
             $this->assertSame('Renamed title', $end['title']);
 
@@ -463,7 +499,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertQuietHook($environment, $oldEmpty + $session);
             $state = json_decode(file_get_contents($directory.'/node-claude-status-'.$environment['H360_STATUS_LAUNCH_ID'].'.json'), true, flags: \JSON_THROW_ON_ERROR);
             $this->assertTrue($state['agentsUncertain']);
-            $this->assertSame($newer['sequence'], $state['sequence']);
+            $this->assertSame($newer['sequence'], $state['sequence'], 'The detailed turn report precedes the terminal snapshot.');
             $this->assertSame(1, $state['scripts'], 'Ignored hooks do not mutate newer accepted registry fields.');
 
             $third = ['prompt_id' => '55555555-5555-4555-8555-555555555553'];
@@ -483,6 +519,63 @@ final class Hatfield360ClaudeHookTest extends TestCase
         }
     }
 
+    public function testOnlyAnInvalidCapabilityProbeDisablesWorkerEvents(): void
+    {
+        foreach ([true, false] as $refuseProbe) {
+            $this->workerReports = [];
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $server = listen('unix://'.$directory.'/s');
+            $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+            $invalid = '{"ok":false,"error":"invalid"}';
+            $accepted = '{"ok":true,"status":"accepted"}';
+            $session = ['session_id' => 'skew'];
+            $prompt = $session + ['prompt_id' => '44444444-4444-4444-8444-111111111111'];
+            try {
+                $process = $this->launch($environment, $session + ['hook_event_name' => 'SessionStart', 'source' => 'startup', 'transcript_path' => '/tmp/skew.jsonl']);
+                $this->assertSame('session.snapshot', $this->exchange($server, $process, workerReply: $refuseProbe ? $invalid : $accepted)['kind']);
+                $this->assertSame($refuseProbe ? ['worker.capabilities'] : ['worker.capabilities', 'session.transcript'], array_column($this->workerReports, 'kind'));
+                $this->assertSame($refuseProbe ? 1 : 0, substr_count($process->getErrorOutput(), 'worker_events_unsupported'));
+                if ($refuseProbe) {
+                    $this->assertStringContainsString('invalid', $process->getErrorOutput());
+                }
+                $before = \count($this->workerReports);
+                $submitted = $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hello']), workerReply: $invalid);
+                $this->assertSame('session.snapshot', $submitted['kind']);
+                $this->assertCount($before + ($refuseProbe ? 0 : 1), $this->workerReports);
+                $ended = $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'Stop', 'stop_hook_active' => false, 'last_assistant_message' => 'reply', 'background_tasks' => []]));
+                $this->assertSame('completed', $ended['turn']['status']);
+                $this->assertSame($refuseProbe ? ['worker.capabilities'] : ['worker.capabilities', 'session.transcript', 'prompt.submitted', 'turn.ended'], array_column($this->workerReports, 'kind'));
+                $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'SessionEnd', 'reason' => 'clear']));
+                $before = \count($this->workerReports);
+                $this->exchange($server, $this->launch($environment, ['session_id' => 'next', 'hook_event_name' => 'SessionStart', 'source' => 'clear']));
+                $this->assertSame('worker.capabilities', $this->workerReports[$before]['kind'], 'A new selection probes again.');
+            } finally {
+                $server->close();
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
+        }
+    }
+
+    public function testAbsentEndpointDoesNotWaitForTheStateLock(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+        $launch = '44444444-4444-4444-8444-444444444444';
+        $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => $launch, 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+        try {
+            $release = $this->holdLock($directory.'/node-claude-status-'.$launch.'-state');
+            $process = $this->launch($environment, ['session_id' => 'offline', 'hook_event_name' => 'SessionStart', 'source' => 'startup']);
+            // The lock remains held until the hook has exited, so completion is
+            // proof of non-waiting behavior, not a race against lock release.
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->assertStringContainsString('hook_lock_unavailable', $process->getErrorOutput());
+        } finally {
+            if (isset($release)) {
+                $release();
+            }
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
     public function testLaterSnapshotReplacesLostObservations(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
@@ -492,7 +585,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444',
             'H360_STATUS_TOKEN' => str_repeat('a', 64),
         ];
-        $selection = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup'];
+        $selection = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'transcript_path' => '/tmp/claude-1.jsonl'];
         $prompt = ['session_id' => 'claude-1', 'hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '44444444-4444-4444-8444-555555555555'];
         try {
             // The first observations fail open while no socket is listening.
@@ -506,6 +599,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertSame('session.snapshot', $first['kind']);
             $this->assertSame(1, $first['sessionEpoch']);
             $this->assertSame(3, $first['sequence']);
+            $this->assertSame(['worker.capabilities', 'session.transcript'], array_column($this->workerReports, 'kind'), 'Unacknowledged metadata recovers with later observations.');
             $this->assertSame('working', $first['turn']['status']);
             $this->assertSame(1, $first['activeSubagents']);
             $latest = $this->exchange($server, $this->launch($environment, $agent + ['hook_event_name' => 'SubagentStop']));
@@ -567,7 +661,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $end = $this->exchange($server, $this->launch($environment, $prompt + $stop));
             $this->assertSame('completed', $end['turn']['status']);
             $this->assertSame('Done.', $end['turn']['response'], 'Only the final message is reported, and only in the turn.');
-            $this->assertSame($child['sequence'] + 1, $end['sequence']);
+            $this->assertSame($child['sequence'] + 2, $end['sequence'], 'The rich completion report precedes the terminal snapshot.');
             $this->assertArrayNotHasKey('last_assistant_message', $end);
             $this->assertSame(1, $end['activeSubagents']);
             $this->assertQuietHook($environment, $prompt + $stop);
@@ -673,7 +767,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertGreaterThan(0, $first['owner']['pid']);
             $reply = json_encode(['ok' => true, 'launchId' => '44444444-4444-4444-8444-444444444444', 'token' => str_repeat('a', 64)], \JSON_THROW_ON_ERROR);
             $this->assertSame($first, $this->exchange($server, $process, reply: $reply, finish: false));
-            $snapshot = $this->exchange($server, $process);
+            $snapshot = $this->exchange($server, $process, expectedOutputError: 'unauthorized');
             $this->assertSame('session.snapshot', $snapshot['kind']);
             $this->assertSame('working', $snapshot['turn']['status']);
             $this->assertSame(2, $snapshot['sequence']);
@@ -717,6 +811,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 $signalA = $barrier->accept(new TimeoutCancellation(2));
                 $this->assertNotNull($signalA);
                 $this->assertSame(1, $this->exchange($server, $ownerB, finish: false)['sequence']);
+                $this->assertSame('worker.capabilities', $this->workerReports[array_key_last($this->workerReports)]['kind'], 'The last admitted owner can save and report metadata.');
                 $this->assertSame($registrationB, $this->exchange($server, $ownerB, reply: $reply, finish: false));
                 $this->assertSame(0, $this->exchange($server, $ownerB, finish: false)['activeSubagents']);
                 $signalB = $barrier->accept(new TimeoutCancellation(2));
@@ -788,7 +883,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertSame('notification', $notice['kind']);
             $this->assertSame($first['sessionId'], $notice['sessionId']);
             $this->assertSame($first['sessionEpoch'], $notice['sessionEpoch']);
-            $this->assertSame($first['sequence'] + 1, $notice['sequence']);
+            $this->assertSame($first['sequence'] + 2, $notice['sequence']);
             $this->assertSame($input, array_intersect_key($notice, $input));
             $end = $this->exchange($server, $this->launch($environment, $session + ['hook_event_name' => 'SessionEnd', 'reason' => 'logout']));
             $this->assertSame($notice['sequence'] + 1, $end['sequence']);
@@ -920,7 +1015,17 @@ final class Hatfield360ClaudeHookTest extends TestCase
         $process = $this->launch($environment, $input);
         $this->assertSame(0, $process->wait(), $process->getErrorOutput());
         $this->assertSame('', $process->getOutput());
-        $this->assertSame(null === $diagnostic ? '' : json_encode(['component' => 'hatfield-360', 'event_type' => $diagnostic], \JSON_THROW_ON_ERROR)."\n", $process->getErrorOutput());
+        if (null === $diagnostic) {
+            $this->assertSame('', $process->getErrorOutput());
+        } else {
+            $record = json_decode($process->getErrorOutput(), true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertSame($diagnostic, $record['event_type']);
+            $this->assertSame('hatfield-360', $record['component']);
+            if (isset($record['error_class'])) {
+                $this->assertSame('SyntaxError', $record['error_class']);
+                $this->assertArrayNotHasKey('error', $record, 'Parser excerpts may contain private input.');
+            }
+        }
     }
 
     /** @param array<string, string> $environment @param array<string, mixed>|string $input */
@@ -942,36 +1047,90 @@ final class Hatfield360ClaudeHookTest extends TestCase
 
     private function entry(): string
     {
-        return self::$pluginDirectory.'/src/hook.mjs';
+        return self::$pluginDirectory.'/src/test-hook.mjs';
     }
 
     /** @return array<array-key, mixed> */
-    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null): array
+    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null, ?string $expectedOutputError = null, string $workerReply = '{"ok":true,"status":"accepted"}'): array
     {
         try {
             $deadline = new TimeoutCancellation(2);
-            $socket = $server->accept($deadline);
-            $this->assertNotNull($socket);
-            try {
-                $line = '';
-                while (!str_contains($line, "\n")) {
-                    $chunk = $socket->read($deadline);
-                    $this->assertNotNull($chunk);
-                    $line .= $chunk;
+            do {
+                $deferred = array_shift($this->deferredFrames);
+                $socket = null === $deferred ? $server->accept($deadline) : $deferred[0];
+                $this->assertNotNull($socket);
+                try {
+                    if (null !== $deferred) {
+                        $frame = $deferred[1];
+                    } else {
+                        $line = '';
+                        while (!str_contains($line, "\n")) {
+                            $chunk = $socket->read($deadline);
+                            $this->assertNotNull($chunk);
+                            $line .= $chunk;
+                        }
+                        $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                    }
+                    $this->assertIsArray($frame);
+                    $skip = true === ($frame['testHookEnded'] ?? false) || \in_array($frame['kind'] ?? null, ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.transcript'], true);
+                    if ($skip) {
+                        if (isset($frame['kind'])) {
+                            $this->workerReports[] = $frame;
+                            $socket->write($workerReply."\n");
+                        }
+                        continue;
+                    }
+                    $beforeReply?->__invoke();
+                    if (null !== $reply) {
+                        $socket->write($reply."\n");
+                    }
+                } finally {
+                    $socket->close();
                 }
-                $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-                $this->assertIsArray($frame);
-                $beforeReply?->__invoke();
-                if (null !== $reply) {
-                    $socket->write($reply."\n");
-                }
-            } finally {
-                $socket->close();
-            }
+            } while ($skip);
 
-            if ($finish) {
-                $this->assertSame(0, $process->wait(), $process->getErrorOutput());
-                $this->assertSame('', $process->getOutput());
+            if ($finish || \in_array($frame['kind'] ?? null, ['session.snapshot', 'session.ended', 'notification'], true)) {
+                // The first frame remains the snapshot/notification under test;
+                // newer worker reports follow it on their own connections.
+                while (true) {
+                    $next = $server->accept($deadline);
+                    $this->assertNotNull($next);
+                    $defer = false;
+                    try {
+                        $line = '';
+                        while (!str_contains($line, "\n")) {
+                            $chunk = $next->read($deadline);
+                            $this->assertNotNull($chunk);
+                            $line .= $chunk;
+                        }
+                        $extra = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                        if (true === ($extra['testHookEnded'] ?? false)) {
+                            break;
+                        }
+                        if (!\in_array($extra['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.transcript'], true)) {
+                            // Another owner may already have its next snapshot
+                            // connected while this hook emits its end marker.
+                            $this->deferredFrames[] = [$next, $extra];
+                            $defer = true;
+                            continue;
+                        }
+                        $this->workerReports[] = $extra;
+                        $next->write($workerReply."\n");
+                    } finally {
+                        if (!$defer) {
+                            $next->close();
+                        }
+                    }
+                }
+                if ($finish) {
+                    $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+                    $refusal = $expectedOutputError ?? (null === $reply ? null : (json_decode($reply, true)['error'] ?? null));
+                    if (\is_string($refusal)) {
+                        $this->assertStringContainsString($refusal, $process->getOutput().$process->getErrorOutput());
+                    } else {
+                        $this->assertSame('', $process->getOutput());
+                    }
+                }
             }
 
             return $frame;
