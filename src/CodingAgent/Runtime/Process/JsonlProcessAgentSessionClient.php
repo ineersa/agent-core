@@ -267,6 +267,9 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->activeRunId = $runId;
         $this->primaryRunId = $runId;
         $this->extensionEvents->select($runId, false);
+        if (null !== $request->localPromptText) {
+            $this->extensionEvents->promptSubmitted($runId, $request->localPromptText);
+        }
         $this->extensionEventsLive = true;
 
         $this->ensureProcessRunning();
@@ -638,6 +641,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
     public function shellExecute(string $command, string $sessionId, string $cwd): RunHandle
     {
+        $this->assertSessionNotFailed();
         $this->activeRunId = $sessionId;
         $this->sessionId = $sessionId;
         $this->primaryRunId = $sessionId;
@@ -1186,8 +1190,10 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
                 // Replacement identity is trusted local lifecycle, never wire input.
                 continue;
             }
-            if ($event->isFatalProtocolError()) {
-                $this->fatalProtocolError ??= $event;
+            if ($event->isFatalProtocolError() && null === $this->fatalProtocolError) {
+                $this->fatalProtocolError = $event;
+                $error = $event->payload['error'] ?? null;
+                $this->extensionEvents->close('failure', \is_string($error) ? $error : null);
             }
             if (RuntimeEventTypeEnum::BootstrapAvailable->value === $event->type) {
                 if (!$this->runtimeReadyReceived || null === $this->bootstrapCommandId || ($event->payload['command_id'] ?? null) !== $this->bootstrapCommandId) {

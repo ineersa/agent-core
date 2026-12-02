@@ -22,6 +22,9 @@ interface SessionContextInterface
     /** Canonical picker title of the selected session, or null when unavailable. */
     public function getSessionDisplayTitle(): ?string;
 
+    /** Absolute path to the selected session's canonical events.jsonl, or null when no session is selected. */
+    public function getSessionEventsPath(): ?string;
+
     /** Reads background agents, scripts and schedules of the selected session. */
     public function getBackgroundSnapshot(): BackgroundSnapshotDTO;
 

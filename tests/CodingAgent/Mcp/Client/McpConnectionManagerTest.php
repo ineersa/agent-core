@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Client;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
+use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Client\McpClientConnectionException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
@@ -15,11 +20,18 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
+use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Mcp\Client\Auth\AccessToken;
+use Mcp\Client\Exception\AuthorizationException;
 use Mcp\Client\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Test thesis 1: McpConnectionManager can connect to a STDIO fixture MCP
@@ -76,7 +88,7 @@ class McpConnectionManagerTest extends TestCase
         $this->logger = new TestLogger();
         $this->manager = new McpConnectionManager(
             $configLoader,
-            new McpSdkClientFactory(),
+            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
             $this->logger,
         );
     }
@@ -165,7 +177,7 @@ class McpConnectionManagerTest extends TestCase
         $this->assertNotNull($port, 'No available port found for failed-HTTP test');
 
         file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode([
-            'mcpServers' => ['fixture' => ['url' => \sprintf('http://127.0.0.1:%d/mcp', $port)]],
+            'mcpServers' => ['fixture' => ['url' => \sprintf('http://127.0.0.1:%d/mcp', $port), 'headers' => ['Authorization' => 'fixture-static']]],
         ], \JSON_THROW_ON_ERROR));
 
         try {
@@ -253,11 +265,11 @@ class McpConnectionManagerTest extends TestCase
         $result = $this->manager->discoverServer('test-run', new McpServerDefinitionDTO(
             'target',
             command: \PHP_BINARY,
-            args: ['-r', 'fgets(STDIN); fwrite(STDERR, "fixture initialization failed"); exit(1);'],
+            args: ['-r', 'fgets(STDIN); fwrite(STDERR, "fixture initialization failed code:127 https://example.test/help?ref=stdio"); exit(1);'],
         ));
 
         $this->assertSame('failed', $result['status']);
-        $this->assertStringContainsString('fixture initialization failed', $result['errorMessage'] ?? '');
+        $this->assertStringContainsString('fixture initialization failed code:127 https://example.test/help?ref=stdio', $result['errorMessage'] ?? '');
         $this->assertSame('echo: ok', $this->manager->callTool('test-run', 'healthy', 'echo', ['text' => 'ok'])['content'][0]['text']);
         $disconnects = array_values(array_filter($this->logger->records, static fn (array $r): bool => ($r['context']['event_type'] ?? '') === 'server.disconnected'));
         $this->assertCount(1, $disconnects);
@@ -357,57 +369,7 @@ class McpConnectionManagerTest extends TestCase
 
     public function testDiscoverHttpServerReturnsConnectedWithTools(): void
     {
-        // Find an available port for the HTTP fixture server
-        $port = $this->findAvailablePort();
-        $this->assertNotNull($port, 'No available port found for HTTP fixture');
-
-        // Start PHP built-in server with the HTTP fixture script
-        $fixtureScript = __DIR__.'/../Fixtures/http-echo-server.php';
-        $host = '127.0.0.1';
-        $process = proc_open(
-            [\PHP_BINARY, '-S', $host.':'.$port, $fixtureScript],
-            [
-                0 => ['pipe', 'r'],
-                1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
-            ],
-            $pipes,
-        );
-        $this->assertIsResource($process, 'Failed to start HTTP fixture server');
-
-        // Ensure cleanup on exit
-        $cleanup = static function () use ($process, $pipes): void {
-            foreach ($pipes as $pipe) {
-                if (\is_resource($pipe)) {
-                    @fclose($pipe);
-                }
-            }
-            if (\is_resource($process)) {
-                @proc_terminate($process, \SIGTERM);
-                @proc_close($process);
-            }
-        };
-
-        try {
-            // Wait for TCP accept readiness (not HTTP health polling).
-            $ready = false;
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline) {
-                $status = proc_get_status($process);
-                if (!$status['running']) {
-                    $stderr = stream_get_contents($pipes[2]) ?: '';
-                    $this->fail('HTTP fixture server exited before listen readiness: '.$stderr);
-                }
-                $socket = @stream_socket_client(\sprintf('tcp://%s:%d', $host, $port), $errno, $errstr, 0.05);
-                if (false !== $socket) {
-                    fclose($socket);
-                    $ready = true;
-                    break;
-                }
-                usleep(5_000);
-            }
-            $this->assertTrue($ready, 'HTTP fixture server did not accept TCP connections within 5s');
-
+        McpHttpFixture::run(function (string $host, int $port, $stderr): void {
             // Write an mcp.json with the HTTP server
             $mcpConfig = [
                 'mcpServers' => [
@@ -444,6 +406,16 @@ class McpConnectionManagerTest extends TestCase
             // Exercise the SDK's PSR-18 HTTP transport beyond the discovery handshake.
             $result = $this->manager->callTool('test-run-http', 'http-fixture', 'hello', ['name' => 'Ada'], new NullCancellationToken(), 2);
             $this->assertSame('Hello, Ada', $result['content'][0]['text']);
+            $accessor = new StackToolExecutionContextAccessor();
+            $invoker = new McpToolInvoker($this->manager, $accessor, new McpResultMapper(), new TestLogger());
+            try {
+                $accessor->with(new ToolContext('test-run-http', 1, 'call', 'fixture_add', new NullCancellationToken(), null), static fn () => $invoker->invoke('http-fixture', 'add', []));
+                $this->fail('Expected a semantic SDK request error.');
+            } catch (ToolCallException $e) {
+                $this->assertFalse($e->retryable());
+                $this->assertStringContainsString('Invalid params: add expects integers', $e->getMessage());
+                $this->assertSame(-32602, $e->getPrevious()?->getCode());
+            }
 
             // Verify structured logs — transport should be http
             $infoLogs = array_values(array_filter(
@@ -464,11 +436,93 @@ class McpConnectionManagerTest extends TestCase
             $this->assertCount(1, $startingLogs);
             $this->assertSame('http-fixture', $startingLogs[0]['context']['server_name']);
 
+            $origin = 'http://'.$host.':'.$port;
+            $remote = $origin.'/oauth';
+            stream_set_blocking($stderr, false);
+            file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
+                'oauth' => ['url' => $remote, 'oauth' => ['clientId' => 'app', 'issuer' => $origin]],
+                'forbidden' => ['url' => $origin.'/forbidden'],
+                'step-up' => ['url' => $origin.'/step-up'],
+                'static' => ['url' => $remote, 'headers' => ['aUtHoRiZaTiOn' => 'Bearer stored-access']],
+                'peer' => ['url' => $origin.'/mcp', 'oauth' => ['clientId' => 'fixture', 'clientSecret' => 'docs', 'issuer' => $origin]],
+            ]], \JSON_THROW_ON_ERROR));
+            $results = $this->manager->discover('test-run-http');
+            $this->assertSame('needs_auth', $results['oauth']['status']);
+            $this->assertStringContainsString('hatfield mcp:auth oauth', $results['oauth']['errorMessage']);
+            $this->assertStringContainsString('HTTP 401', $results['oauth']['errorMessage']);
+            $this->assertSame('needs_auth', $results['step-up']['status']);
+            $this->assertStringContainsString('HTTP 403 insufficient_scope', $results['step-up']['errorMessage']);
+            $this->assertSame('failed', $results['forbidden']['status']);
+            $this->assertStringContainsString('access_denied', $results['forbidden']['errorMessage']);
+            $this->assertStringContainsString('denied', $results['forbidden']['errorMessage']);
+            foreach (['fixture-code', 'fixture-secret', 'fixture-token', 'fixture-state'] as $secret) {
+                $this->assertStringNotContainsString($secret, $results['forbidden']['errorMessage']);
+                $this->assertStringNotContainsString($secret, json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
+            }
+            $this->assertStringContainsString('403', $results['forbidden']['errorMessage']);
+            $this->assertSame('connected', $results['static']['status']);
+            $this->assertSame('connected', $results['peer']['status']);
+            $this->assertStringContainsString('https://github.com/o/r/issues?state=open&code=example&error_description=docs', $results['peer']['tools'][0]['description']);
+            $this->assertStringNotContainsString('oauth-fixture:', stream_get_contents($stderr));
+
+            $paths = new SettingsPathResolver(appRoot: $this->projectDir, homeDir: $this->projectDir);
+            $storage = new McpCredentialStorage($paths, new Filesystem());
+            $loader = TestMcpConfigLoaderFactory::create($paths, $this->projectDir);
+            $definition = $loader->load()->servers['oauth'];
+            $sdkStorage = $storage->forServer($definition);
+            $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('stored-access', clientId: 'app'));
+            $this->assertSame('connected', $this->manager->discoverServer('test-run-http', $definition)['status']);
+            $toolError = $this->manager->callTool('test-run-http', 'oauth', 'hello', ['name' => 'echo-error']);
+            $this->assertTrue($toolError['isError']);
+            $this->assertSame('Provider rejected <redacted> https://issuer.test/authorize?<redacted>', $toolError['content'][0]['text']);
+            $storage->remove($definition);
+            try {
+                $this->manager->callTool('test-run-http', 'oauth', 'add');
+                $this->fail('A live session challenged after logout must require interaction.');
+            } catch (McpInteractionRequiredException $e) {
+                $this->assertStringContainsString('Provider rejected <redacted>', $e->getMessage());
+                $this->assertStringNotContainsString('stored-access', $e->getMessage());
+            }
+            foreach ([
+                ['stored-access', time() + 3600, null, 'connected'],
+                ['expired-access', time() - 10, 'accepted-refresh', 'connected'],
+                ['expired-access', time() - 10, 'revoked-refresh', 'needs_auth'],
+            ] as [$access, $expires, $refresh, $status]) {
+                $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken($access, 'Bearer', $expires, $refresh, [], 'app'));
+                $this->assertSame($status, $this->manager->discoverServer('test-run-http', $definition)['status']);
+            }
+            $requests = stream_get_contents($stderr);
+            $this->assertSame(2, substr_count($requests, 'oauth-fixture: /token'));
+            $this->assertStringNotContainsString('oauth-fixture: /register', $requests);
+            $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('fixture-echo-access', clientId: 'app'));
+            try {
+                $this->manager->callTool('test-run-http', 'oauth', 'hello');
+                $this->fail('Reconnect must surface the real authorization failure.');
+            } catch (AuthorizationException $e) {
+                $this->assertStringContainsString('blocked <redacted>', $e->getMessage());
+                $this->assertStringNotContainsString('fixture-echo-access', $e->getMessage());
+                $this->assertNull($e->getPrevious());
+            }
+            try {
+                $accessor->with(new ToolContext('test-run-http', 1, 'forbidden-call', 'fixture_hello', new NullCancellationToken(), null), static fn () => $invoker->invoke('forbidden', 'hello', []));
+                $this->fail('Expected a nonretryable authorization refusal.');
+            } catch (ToolCallException $e) {
+                $this->assertFalse($e->retryable());
+                $this->assertStringContainsString('access_denied', $e->getMessage());
+            }
+            $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('fixture-metadata-secret', clientId: 'app'));
+            $metadata = $this->manager->discoverServer('test-run-http', $definition);
+            $this->assertSame('failed', $metadata['status']);
+            $this->assertSame([], $metadata['tools']);
+            $this->assertStringNotContainsString('fixture-metadata-secret', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
+            $this->assertStringContainsString('oauth-fixture: session deleted', stream_get_contents($stderr));
+            $storage->remove($definition);
+            $this->assertFalse($storage->exists($definition));
+            $this->assertSame('needs_auth', $this->manager->discoverServer('test-run-http', $definition)['status']);
+
             // Cleanup client
             $this->manager->disconnectAll('test-run-http');
-        } finally {
-            $cleanup();
-        }
+        });
     }
 
     /** @return iterable<string, array{string, string}> */

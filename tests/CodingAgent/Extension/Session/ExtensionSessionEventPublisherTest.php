@@ -20,7 +20,9 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionTitleChangedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\ToolFinishedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\ToolStartedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\ErrorHandler\BufferingLogger;
@@ -106,7 +108,42 @@ final class ExtensionSessionEventPublisherTest extends TestCase
             new TurnCompletedEvent('s', 6),
             new SessionSelectedEvent('s', true),
             new TurnStartedEvent('s', 1, null),
-            new SessionClosingEvent('s'),
+            new SessionClosingEvent('s', 'graceful'),
+        ], $recorder->events);
+    }
+
+    public function testDispatchesInputDetailsAndUnmodifiedFailureWithoutConfusingItWithQuit(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $recorder = new SessionEventRecorder();
+        $dispatcher->addSubscriber($recorder);
+        $publisher = new ExtensionSessionEventPublisher($dispatcher, new NullLogger());
+        $publisher->select('s', false);
+        $choices = [['label' => 'Yes', 'description' => 'Proceed']];
+        $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 1, ['question_id' => 'q', 'prompt' => 'Continue?', 'choices' => $choices]));
+        $publisher->publish(new RuntimeEvent(Type::ApprovalRequested->value, 's', 2, ['request_id' => 'a', 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3]]));
+        $publisher->publish(new RuntimeEvent(Type::ChildInputObserved->value, 's', 0, ['child_run_id' => 'c', 'child_sequence' => 9, 'phase' => 'question', 'request_id' => 'cq', 'prompt' => 'Child?', 'choices' => $choices]));
+        $publisher->publish(new RuntimeEvent(Type::UserMessageSubmitted->value, 's', 3, ['text' => 'Injected by extension', 'metadata' => ['extension_message' => ['source' => 'mail']]]));
+        $publisher->publish(new RuntimeEvent(Type::UserMessageSubmitted->value, 's', 4, ['text' => 'Injected without provenance']));
+        $publisher->promptSubmitted('s', 'Actual input');
+        $publisher->publish(new RuntimeEvent(Type::TurnFailed->value, 's', 5, ['error' => " Provider: bad request\n"]));
+        $publisher->publish(new RuntimeEvent(Type::RunFailed->value, 's', 6, ['error' => 'Original runtime error']));
+        $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 7, ['question_id' => 'confirm', 'prompt' => 'Yes or no?', 'schema' => ['type' => 'boolean']]));
+        $publisher->publish(new RuntimeEvent(Type::ChildInputObserved->value, 's', 0, ['child_run_id' => 'c', 'child_sequence' => 10, 'phase' => 'question', 'request_id' => 'confirm-child', 'prompt' => 'Allow?', 'schema' => ['type' => 'boolean']]));
+        $publisher->close();
+
+        $confirmOptions = [['label' => 'Yes', 'description' => ''], ['label' => 'No', 'description' => '']];
+        $this->assertEquals([
+            new SessionSelectedEvent('s', false),
+            new InputRequestedEvent('s', 1, 'q', InputRequestTypeEnum::Question, question: 'Continue?', options: $choices),
+            new InputRequestedEvent('s', 2, 'a', InputRequestTypeEnum::Approval, toolName: 'test_tool', arguments: ['foo' => 3]),
+            new InputRequestedEvent('s', 9, 'cq', InputRequestTypeEnum::Question, 'c', question: 'Child?', options: $choices),
+            new UserPromptSubmittedEvent('s', 'Actual input'),
+            new TurnFailedEvent('s', 5, " Provider: bad request\n"),
+            new TurnFailedEvent('s', 6, 'Original runtime error'),
+            new InputRequestedEvent('s', 7, 'confirm', InputRequestTypeEnum::Question, question: 'Yes or no?', options: $confirmOptions),
+            new InputRequestedEvent('s', 10, 'confirm-child', InputRequestTypeEnum::Question, 'c', question: 'Allow?', options: $confirmOptions),
+            new SessionClosingEvent('s', 'graceful'),
         ], $recorder->events);
     }
 

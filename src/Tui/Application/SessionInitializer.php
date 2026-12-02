@@ -94,6 +94,7 @@ final readonly class SessionInitializer
                 options: $request->options,
                 model: $request->model,
                 reasoning: $request->reasoning,
+                localPromptText: $request->localPromptText,
             );
         } elseif (null !== $request) {
             $state->request = $request;

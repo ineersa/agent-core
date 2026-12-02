@@ -84,6 +84,10 @@ final class McpConfigLoader
                 $data['env'] = $this->interpolateMap($env, $name, 'env');
             }
 
+            if (\is_string($data['oauth']['clientSecret'] ?? null)) {
+                $data['oauth']['clientSecret'] = $this->interpolateValue($data['oauth']['clientSecret'], $name, 'oauth.clientSecret');
+            }
+
             if (isset($data['headers']) && \is_array($data['headers'])) {
                 /** @var array<string, string> $headers */
                 $headers = $data['headers'];
@@ -308,7 +312,7 @@ final class McpConfigLoader
             unset($data['args'], $data['env'], $data['cwd']);
         }
         if (!$hasUrl) {
-            unset($data['headers']);
+            unset($data['headers'], $data['oauth']);
         }
 
         return $data;

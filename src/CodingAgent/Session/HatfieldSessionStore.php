@@ -387,6 +387,12 @@ final class HatfieldSessionStore
         return $rows;
     }
 
+    /** Absolute path to the canonical event log, without opening it. */
+    public function resolveSessionEventsPath(string $sessionId): string
+    {
+        return $this->getSessionDir($sessionId).'/events.jsonl';
+    }
+
     /**
      * Resolve the sessions base path from Hatfield config.
      *
@@ -597,9 +603,10 @@ final class HatfieldSessionStore
             throw new \RuntimeException(\sprintf('Refusing to create session "%s": path already exists at "%s".', $sessionId, $sessionPath));
         }
 
-        file_put_contents($sessionPath.'/events.jsonl', '');
+        $eventsPath = $this->resolveSessionEventsPath($sessionId);
+        file_put_contents($eventsPath, '');
 
-        chmod($sessionPath.'/events.jsonl', 0644);
+        chmod($eventsPath, 0644);
     }
 
     /**
