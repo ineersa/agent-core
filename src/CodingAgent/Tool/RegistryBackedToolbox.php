@@ -262,7 +262,7 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
                     ."\nIn code mode, tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.";
         }
         if ($isMcp) {
-            $description .= "\n\nIn code mode, tool() returns the complete MCP result envelope as a PHP array: content, isError, and structuredContent when supplied.";
+            $description .= "\n\nIn code mode, tool() returns the complete MCP result envelope as a PHP array: content, isError, and structuredContent when supplied. Binary blocks use path and bytes for the saved original file instead of data or blob.";
         }
 
         if (null !== $definition->parametersJsonSchema) {

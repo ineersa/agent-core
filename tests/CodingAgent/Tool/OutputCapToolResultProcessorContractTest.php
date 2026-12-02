@@ -56,10 +56,10 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         }
     }
 
-    public function testOversizedMcpEnvelopeIsRetainedWithoutPuttingBinaryInTheNotice(): void
+    public function testOversizedMcpEnvelopeRetainsAttachmentReferenceWithoutBase64(): void
     {
         $payloads = $this->createStub(ToolPayloadStoreInterface::class);
-        $resultProcessor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 256)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads, $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $resultProcessor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads, $this->createStub(DeferredToolCompletionRepositoryInterface::class));
         $rawBinary = base64_encode(str_repeat("a\x00", 400));
         $payloads->method('saveAttachment')->willReturn($this->tmpDir.'/audio.wav');
         $mapped = McpResultMapperFixture::create($payloads)->map(['content' => [['type' => 'audio', 'data' => $rawBinary, 'mimeType' => 'audio/wav']], 'isError' => false], new ToolContext('test-run', 1, 'call-1', 'mcp_fixture', new NullCancellationToken(), null));
@@ -69,7 +69,8 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertSame([['type' => 'text', 'text' => 'mcp_fixture completed']], $processed->content);
         $this->assertStringNotContainsString($rawBinary, $processed->details['model_notifications'][0]['text']);
         $saved = file_get_contents($processed->details['output_cap']['saved_path']);
-        $this->assertStringContainsString($rawBinary, $saved);
+        $this->assertStringNotContainsString($rawBinary, $saved);
+        $this->assertStringContainsString('"path":"'.$this->tmpDir.'/audio.wav"', $saved);
         $this->assertStringContainsString('audio/wav, 800 bytes', $saved);
     }
 

@@ -245,5 +245,7 @@ available as files without being attached to the model request. Invalid base64
 produces a diagnostic for that block instead of a file.
 
 In [code mode](tools.md#code-mode), `tool()` returns the full MCP result without
-`_meta`, including original content blocks, `isError`, and optional
-`structuredContent`. Normal output caps still apply to model-facing results.
+`_meta`, including content blocks, `isError`, and optional `structuredContent`.
+Binary blocks reference the saved original file by `path` and decoded size
+(`bytes`) instead of carrying inline payloads. Normal output caps still apply
+to model-facing results.

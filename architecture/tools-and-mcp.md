@@ -151,7 +151,9 @@ wall-clock limit or a guarantee the server stopped/rolled back work.
 The SDK adapter keeps the server's JSON object/list shape for output-schema
 validation. `McpResultMapper` then produces a native `ToolResult`: the model
 gets text and processed image references; scripts get the normalized MCP
-result envelope without `_meta`. MCP `isError` is a result flag, not a
+result envelope without `_meta`, with binary fields replaced by original-file
+references. Without text, the model gets the server’s structured value as JSON
+when present. MCP `isError` is a result flag, not a
 transport exception. Binary sources are owned by the existing session payload
 store, including attachments from nested calls. The ordinary output cap still
 applies to both the native presentation and the retained structured value.

@@ -42,7 +42,7 @@ final readonly class McpResultMapper
         $content = [];
         $attachments = [];
         $imageRefs = [];
-        foreach ($rawResult['content'] as $block) {
+        foreach ($rawResult['content'] as $index => $block) {
             $type = $block['type'] ?? 'unknown';
             $resource = 'resource' === $type && \is_array($block['resource'] ?? null) ? $block['resource'] : [];
             $text = match ($type) {
@@ -54,7 +54,7 @@ final readonly class McpResultMapper
             };
             $image = null;
             if (null === $text) {
-                [$text, $attachment, $image] = $this->saveBinary(
+                [$text, $attachment, $image, $source] = $this->saveBinary(
                     $type,
                     'resource' === $type ? $resource['blob'] : ($block['data'] ?? null),
                     ('resource' === $type ? $resource : $block)['mimeType'] ?? null,
@@ -62,6 +62,15 @@ final readonly class McpResultMapper
                 );
                 if (null !== $attachment) {
                     $attachments[] = $attachment;
+                }
+                if (null === $source) {
+                    $rawResult['content'][$index] = ['type' => 'text', 'text' => $text];
+                } elseif ('resource' === $type) {
+                    unset($resource['blob']);
+                    $rawResult['content'][$index]['resource'] = array_replace($resource, $source);
+                } else {
+                    unset($block['data']);
+                    $rawResult['content'][$index] = array_replace($block, $source);
                 }
             }
             $content[] = ['type' => 'text', 'text' => $text];
@@ -72,9 +81,12 @@ final readonly class McpResultMapper
         }
 
         // The generic model converter uses structured JSON when text is empty.
-        // Always give it presentation text rather than exposing the script envelope.
+        // Show the original server value instead of the script envelope or its normalized arrays.
         if (!array_any($content, static fn (array $part): bool => '' !== ($part['text'] ?? ''))) {
-            $content = [['type' => 'text', 'text' => $rawResult['isError'] ? 'MCP tool returned an error (no detail available).' : $context->toolName().' completed']];
+            $text = \array_key_exists('structuredContent', $rawResult)
+                ? json_encode($rawResult['structuredContent'], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR)
+                : ($rawResult['isError'] ? 'MCP tool returned an error (no detail available).' : $context->toolName().' completed');
+            $content = [['type' => 'text', 'text' => $text]];
         }
 
         return new ToolResult(
@@ -101,12 +113,12 @@ final readonly class McpResultMapper
         }
     }
 
-    /** @return array{string, ?array<string, mixed>, ?array<string, mixed>} */
+    /** @return array{string, ?array<string, mixed>, ?array<string, mixed>, ?array{path: string, bytes: int}} */
     private function saveBinary(string $type, mixed $encoded, mixed $claimedMime, ToolContext $context): array
     {
         $bytes = \is_string($encoded) ? base64_decode($encoded, true) : false;
         if (false === $bytes) {
-            return [\sprintf('[MCP %s block failed: invalid base64]', $type), null, null];
+            return [\sprintf('[MCP %s block failed: invalid base64]', $type), null, null, null];
         }
 
         $size = \strlen($bytes);
@@ -149,7 +161,7 @@ final readonly class McpResultMapper
 
         $text = \sprintf('[MCP %s saved: %s (%s, %d bytes)%s]', $type, $path, $mime, $size, null !== $note ? '; '.$note : '');
 
-        return [$text, $attachment, $image];
+        return [$text, $attachment, $image, ['path' => $path, 'bytes' => $size]];
     }
 
     private function resourceLink(string $uri): string

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Tool;
 
+use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
@@ -34,7 +37,24 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
         ]];
         $result = $this->mapper()->map($raw, $this->context(), $schema);
         $this->assertSame(['content' => [], 'isError' => false, 'structuredContent' => ['empty' => [], 'list' => [], 'numeric' => ['zero']]], $result->structuredContent);
-        $this->assertSame('fixture completed', MessageContentText::join($result->content, textPartsOnly: true));
+        $this->assertSame('{"empty":{},"list":[],"numeric":{"0":"zero"}}', MessageContentText::join($result->content, textPartsOnly: true));
+    }
+
+    #[DataProvider('fallbacks')]
+    public function testFallbackUsesServerValueNotEnvelope(array $raw, string $expected): void
+    {
+        $result = $this->mapper()->map($raw, $this->context());
+        $this->assertSame($expected, MessageContentText::join($result->content, textPartsOnly: true));
+        $this->assertSame($raw['isError'], $result->isError);
+    }
+
+    public static function fallbacks(): iterable
+    {
+        yield 'empty blocks and explicit null' => [['content' => [], 'isError' => false, 'structuredContent' => null], 'null'];
+        yield 'empty text block and empty list' => [['content' => [['type' => 'text', 'text' => '']], 'isError' => false, 'structuredContent' => []], '[]'];
+        yield 'true empty success' => [['content' => [], 'isError' => false], 'fixture completed'];
+        yield 'structured-only error' => [['content' => [], 'isError' => true, 'structuredContent' => (object) ['reason' => 'missing']], '{"reason":"missing"}'];
+        yield 'true empty error' => [['content' => [], 'isError' => true], 'MCP tool returned an error (no detail available).'];
     }
 
     #[DataProvider('invalidSchemas')]
@@ -101,7 +121,12 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString($raw['content'][0]['data'], $text);
         $this->assertStringNotContainsString($raw['content'][1]['resource']['blob'], $text);
         $this->assertStringNotContainsString('!not-base64!', $text);
-        $this->assertSame($raw, $result->structuredContent);
+        $this->assertSame(['content' => [
+            ['type' => 'audio', 'mimeType' => ' Audio/WebM ; codecs=opus', 'path' => $attachments[0]['path'], 'bytes' => 6],
+            ['type' => 'resource', 'resource' => ['uri' => 'file:///blob', 'mimeType' => 'application/x-unknown-fixture', 'path' => $attachments[1]['path'], 'bytes' => 5]],
+            ['type' => 'text', 'text' => '[MCP image block failed: invalid base64]'],
+        ], 'isError' => false], $result->structuredContent);
+        $this->assertPersistedWithoutBinary($store, $run, $result, [$raw['content'][0]['data'], $raw['content'][1]['resource']['blob'], '!not-base64!']);
         $message = new AgentMessage('tool', $result->content, toolCallId: $result->toolCallId, toolName: $result->toolName, details: $result->details, structuredContent: $result->structuredContent);
         $wire = self::getContainer()->get(AgentMessageConverter::class)->toMessageBagForTarget([$message], 'target')->getMessages()[0];
         $this->assertSame($text, $wire->asText());
@@ -119,6 +144,8 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
         $this->assertStringEndsWith('.png', $image['path']);
         $this->assertSame(base64_decode(self::PNG), file_get_contents($image['path']));
         $this->assertSame([$image], $result->details['raw_result']['attachment_refs']);
+        $this->assertSame(['content' => [['type' => 'image', 'mimeType' => 'image/jpeg', 'path' => $image['path'], 'bytes' => \strlen(base64_decode(self::PNG))]], 'isError' => false], $result->structuredContent);
+        $this->assertPersistedWithoutBinary($store, $run, $result, [self::PNG]);
         $this->assertStringNotContainsString(self::PNG, MessageContentText::join($result->content, textPartsOnly: true));
     }
 
@@ -138,6 +165,19 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
         yield 'unsupported' => [base64_encode('plain text'), new ImageToolConfig(), 'text/plain, 10 bytes); unsupported or invalid image'];
         yield 'too many bytes' => [self::PNG, new ImageToolConfig(maxBytes: 8), 'exceeds maximum allowed size of 8 bytes'];
         yield 'too large' => [self::PNG, new ImageToolConfig(maxWidth: 0), 'dimensions 1x1 exceed maximum allowed 0x2000'];
+    }
+
+    /** @param list<string> $encoded */
+    private function assertPersistedWithoutBinary(SessionToolPayloadStore $store, string $run, ToolResult $result, array $encoded): void
+    {
+        $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall($run, 1, 'step', 1, 'key', 'call', 'fixture', [], 0), $result);
+        $reference = $store->publish($canonical);
+        $this->assertSame($result->structuredContent, $store->read($reference)->result['structuredContent']);
+        $sessionBase = self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath();
+        $serialized = file_get_contents($sessionBase.'/'.$run.'/runtime/tool-payloads/'.hash('sha256', 'call').'/'.$reference->sha256.'.json');
+        foreach ($encoded as $payload) {
+            $this->assertStringNotContainsString($payload, $serialized);
+        }
     }
 
     private function context(string $run = 'run'): ToolContext

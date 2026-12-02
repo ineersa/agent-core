@@ -128,9 +128,11 @@ The declared output schema applies to the server's `structuredContent` value,
 not to the result envelope. Hatfield validates the original JSON shape before
 converting objects to PHP arrays. Structured results reach scripts as PHP arrays,
 so an empty JSON object and empty list are both `[]`; a script that must send an
-empty object to another tool must construct it explicitly. Scripts can access
-binary content in the original MCP blocks; model-facing text contains attachment
-metadata instead of base64.
+empty object to another tool must construct it explicitly. Image and audio blocks
+replace `data` with `path` and `bytes`; embedded blobs replace `blob` with those
+fields inside `resource`. The path identifies the original decoded file. Invalid
+binary blocks become text diagnostics. When no text is available, the model sees
+the server’s `structuredContent` as JSON, if supplied.
 
 A server-reported tool error (`isError: true`) is still a result. Transport
 failures, cancellation, and schema mismatches throw `RuntimeException` inside
