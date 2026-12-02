@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationB
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
@@ -32,6 +33,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Log\NullLogger;
 
 /**
  * @covers \Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient
@@ -165,7 +167,24 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
         $this->assertSame([], $bus->messages);
     }
 
-    private function client(?InMemoryRuntimeEventSink $transientSink = null, ?TestMessageBus $commandBus = null): InProcessAgentSessionClient
+    public function testRefreshRefusesNamedAndAllCommandsWithoutEnqueueing(): void
+    {
+        $bus = new TestMessageBus();
+        $client = $this->client(commandBus: $bus, withMcp: true);
+        foreach (['browser', null] as $serverName) {
+            try {
+                $client->refreshMcpCatalog('run', $serverName);
+            } catch (\RuntimeException $error) {
+                $this->assertSame('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.', $error->getMessage());
+
+                continue;
+            }
+            $this->fail('In-process refresh must not report acceptance.');
+        }
+        $this->assertSame([], $bus->messages);
+    }
+
+    private function client(?InMemoryRuntimeEventSink $transientSink = null, ?TestMessageBus $commandBus = null, bool $withMcp = false): InProcessAgentSessionClient
     {
         $container = self::getContainer();
 
@@ -190,6 +209,7 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
             transientSink: $transientSink,
+            mcpDispatcher: $withMcp ? new McpSessionLifecycleDispatcher($commandBus ?? new TestMessageBus(), new NullLogger()) : null,
         );
     }
 }

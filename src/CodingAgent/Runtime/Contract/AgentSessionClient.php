@@ -127,8 +127,10 @@ interface AgentSessionClient
     /**
      * Dispatch MCP reconnect/rediscovery for the session's mcp worker.
      *
-     * Safe to call while the run is idle; the mcp consumer drops existing
-     * clients, rediscovers configured servers, and rewrites mcp-tools.json.
+     * Call while the session is idle. Null reconnects all configured servers;
+     * a name reconnects only that server (full discovery if the catalog is
+     * missing). Unknown or disabled targets are refused without changing
+     * connections or the catalog; the runtime delivers the refusal as an event.
      */
-    public function refreshMcpCatalog(string $runId): void;
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void;
 }

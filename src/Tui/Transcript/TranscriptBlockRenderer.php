@@ -16,6 +16,7 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
+use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 /**
  * Non-tool block rendering for the transcript widget tree.
@@ -173,7 +174,7 @@ final readonly class TranscriptBlockRenderer
     private function buildSystemWidget(TranscriptBlock $block, TuiTheme $theme): TextWidget
     {
         $prefix = $this->systemPrefixFor($block);
-        $displayText = $this->displayTextFor($block);
+        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
         $suffix = $this->systemStreamingSuffix($block);
         $line = \sprintf('%s %s%s', $prefix, $displayText, $suffix);
         $color = $this->systemColorFor($block);

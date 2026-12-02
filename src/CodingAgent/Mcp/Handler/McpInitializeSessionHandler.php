@@ -4,34 +4,35 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Handler;
 
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
+use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Handles MCP lifecycle commands on agent.command.bus.
  *
- * MCP-02 Phase 1 behavior (no SDK connections):
- *  - Initialize: load MCP config, log lifecycle event with enabled
- *    server count.  Config failures are warning-only — normal sessions
- *    continue unaffected.
- *  - Refresh catalog / Disconnect: no-op log-only skeletons.
- *
- * MCP-03 Connection manager, discovery, and catalog (this implementation):
- *  - Initialize: load config, connect to enabled servers via McpConnectionManager,
- *    discover tools, write session catalog snapshot.
- *  - Refresh catalog: full rediscovery via McpConnectionManager, atomically
- *    replace catalog with new snapshot.  On failure, write empty/failed
- *    catalog to invalidate stale tools.
- *  - Disconnect: disconnect broker-owned clients for the run.
+ * Initializes and refreshes catalog snapshots, and owns session client teardown
+ * through the connection manager.
  *
  * This handler runs in the mcp consumer (controller mode, Doctrine
  * transport) or inline on the command bus (TUI/sync mode).  In TUI/sync
@@ -51,6 +52,12 @@ final class McpInitializeSessionHandler
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly LoggerInterface $logger,
         private readonly McpToolCatalogBuilder $catalogBuilder,
+        private readonly RuntimeEventSinkInterface $sink,
+        private readonly StdoutRuntimeEventSink $stdoutSink,
+        private readonly NormalizerInterface $normalizer,
+        private readonly RunOperationalStatusReaderInterface $statuses,
+        #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
+        private readonly bool $consumerStdoutEvents = false,
     ) {
     }
 
@@ -91,43 +98,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            if ($enabledCount > 0) {
-                // Publish a partial catalog after each server's discovery finishes
-                // so successful servers are visible before slow/failing servers.
-                $onServerDiscovered = function (array $cumulativeResults) use ($config, $message, $configHash, $nextGeneration): void {
-                    $partialCatalog = $this->catalogBuilder->build(
-                        $config,
-                        $message->runId,
-                        $configHash,
-                        $cumulativeResults,
-                        $nextGeneration,
-                    );
-                    $this->catalogStore->write($message->runId, $partialCatalog);
-
-                    $this->logger->debug('MCP partial catalog written', [
-                        'component' => 'mcp',
-                        'event_type' => 'catalog.partial_written',
-                        'mcp_event' => 'catalog.partial_written',
-                        'run_id' => $message->runId,
-                        'session_id' => $message->runId,
-                        'server_count' => \count($partialCatalog->servers),
-                        'tool_count' => $this->countTools($partialCatalog),
-                        'generation' => $partialCatalog->generation,
-                    ]);
-                };
-
-                $discoveryResults = $this->connectionManager->discover($message->runId, $onServerDiscovered);
-                $catalog = $this->catalogBuilder->build(
-                    $config,
-                    $message->runId,
-                    $configHash,
-                    $discoveryResults,
-                    $nextGeneration,
-                );
-            } else {
-                // No servers configured — write empty catalog.
-                $catalog = McpToolCatalogDTO::empty($message->runId, $nextGeneration, $configHash);
-            }
+            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -160,13 +131,6 @@ final class McpInitializeSessionHandler
         }
     }
 
-    /**
-     * Handle catalog refresh — full rediscovery and snapshot replacement.
-     *
-     * MCP-03 behavior: on refresh failure, writes an empty/failed catalog
-     * to invalidate any previously-discovered tools.  Stale tools must
-     * never survive a failed refresh.
-     */
     #[AsMessageHandler(bus: 'agent.command.bus')]
     public function onRefreshCatalog(McpRefreshCatalogCommand $message): void
     {
@@ -180,52 +144,41 @@ final class McpInitializeSessionHandler
         ];
 
         try {
-            // Drop every broker-owned client for this run first so removed
-            // servers do not linger and rediscovery starts from a clean slate.
-            // discover() also disconnects per-server before reconnect; this
-            // covers servers no longer present in mcp.json.
-            $this->connectionManager->disconnectAll($message->runId);
+            $status = $this->statuses->findOperationalStatus($message->runId)?->status;
+            if (null === $status) {
+                throw new McpRefreshRefusedException('Cannot reconnect MCP without an existing run.');
+            }
+            if (!$status->isTerminal()) {
+                throw new McpRefreshRefusedException('Cannot reconnect MCP while a run is active.');
+            }
+        } catch (McpRefreshRefusedException $e) {
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_refused', $logContext);
 
+            return;
+        } catch (\Throwable $e) {
+            // An unavailable status projection cannot safely admit a reconnect.
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_failed', $logContext);
+
+            return;
+        }
+
+        try {
+            $serverName = $message->serverName;
+            if (null === $serverName) {
+                // Reconnect-all also drops clients removed from the configuration.
+                $this->connectionManager->disconnectAll($message->runId);
+            }
             $config = $this->configLoader->load();
-            $enabledCount = \count($config->servers);
+            if (null !== $serverName && !isset($config->servers[$serverName])) {
+                throw McpRefreshRefusedException::unknownServer($serverName);
+            }
+
             $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
-            $nextGeneration = (null !== $previous ? $previous->generation : 0) + 1;
-
-            if ($enabledCount > 0) {
-                $onServerDiscovered = function (array $cumulativeResults) use ($config, $message, $configHash, $nextGeneration): void {
-                    $partialCatalog = $this->catalogBuilder->build(
-                        $config,
-                        $message->runId,
-                        $configHash,
-                        $cumulativeResults,
-                        $nextGeneration,
-                    );
-                    $this->catalogStore->write($message->runId, $partialCatalog);
-
-                    $this->logger->debug('MCP partial catalog written', [
-                        'component' => 'mcp',
-                        'event_type' => 'catalog.partial_written',
-                        'mcp_event' => 'catalog.partial_written',
-                        'run_id' => $message->runId,
-                        'session_id' => $message->runId,
-                        'server_count' => \count($partialCatalog->servers),
-                        'tool_count' => $this->countTools($partialCatalog),
-                        'generation' => $partialCatalog->generation,
-                    ]);
-                };
-
-                $discoveryResults = $this->connectionManager->discover($message->runId, $onServerDiscovered);
-                $catalog = $this->catalogBuilder->build(
-                    $config,
-                    $message->runId,
-                    $configHash,
-                    $discoveryResults,
-                    $nextGeneration,
-                );
-            } else {
-                $catalog = McpToolCatalogDTO::empty($message->runId, $nextGeneration, $configHash);
-            }
+            $nextGeneration = ($previous->generation ?? 0) + 1;
+            $catalog = null !== $serverName && null !== $previous
+                ? $this->discoverTarget($message->runId, $config, $configHash, $nextGeneration, $previous, $serverName)
+                : $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -235,11 +188,20 @@ final class McpInitializeSessionHandler
                 'tool_count' => $this->countTools($catalog),
                 'generation' => $catalog->generation,
             ]);
+        } catch (McpRefreshRefusedException $e) {
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_refused', $logContext);
         } catch (\Throwable $e) {
+            if (null !== $message->serverName) {
+                // Do not invalidate peers or retry later, when a new run may be active.
+                $this->logRefreshFailure($message, $e, 'mcp_refresh_failed', $logContext);
+
+                return;
+            }
+
             // Refresh failure — invalidate stale tools by writing an empty
             // catalog so readers never see previously-discovered tools that
             // may no longer be valid (config changed, server unreachable).
-            // Bump generation so TUI pollers (/mcp reconnect) observe the write.
+            // Bump generation so catalog readers observe the invalidation.
             $previous = $this->catalogStore->read($message->runId);
             $failedGeneration = (null !== $previous ? $previous->generation : 0) + 1;
             $this->writeEmptyCatalogDiagnostic($message->runId, $failedGeneration);
@@ -249,6 +211,7 @@ final class McpInitializeSessionHandler
                 'error_class' => $e::class,
                 'error_message' => $this->sanitizeErrorMsg($e),
             ]);
+            $this->notifyRefreshFailure($message, $e, 'mcp_refresh_failed');
         }
     }
 
@@ -268,6 +231,89 @@ final class McpInitializeSessionHandler
         ]);
 
         $this->connectionManager->disconnectAll($message->runId);
+    }
+
+    private function discoverTarget(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
+    {
+        $servers = $previous->servers;
+        $otherServers = $servers;
+        unset($otherServers[$serverName]);
+        $result = $this->connectionManager->discoverServer($runId, $config->servers[$serverName]);
+        // Keep declaration order stable even if listTools returns the
+        // same tools in a different order. New names follow existing ones.
+        $priorOrder = array_flip(array_column($servers[$serverName]->tools ?? [], 'mcpName'));
+        usort($result['tools'], static fn (array $a, array $b): int => ($priorOrder[$a['name']] ?? \PHP_INT_MAX) <=> ($priorOrder[$b['name']] ?? \PHP_INT_MAX));
+        $entry = $this->catalogBuilder->build(
+            $config,
+            $runId,
+            $configHash,
+            [$serverName => $result],
+            $nextGeneration,
+            $otherServers,
+        );
+        // Assignment replaces an existing key without moving it. Do not
+        // rebuild unchanged entries or claim every entry uses the new config.
+        $servers[$serverName] = $entry->servers[$serverName];
+
+        return new McpToolCatalogDTO(
+            schemaVersion: $previous->schemaVersion,
+            runId: $runId,
+            generatedAt: $entry->generatedAt,
+            generation: $nextGeneration,
+            configHash: $previous->configHash,
+            servers: $servers,
+        );
+    }
+
+    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration): McpToolCatalogDTO
+    {
+        if ([] === $config->servers) {
+            return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
+        }
+
+        // Publish each partial catalog so successes are visible before slow/failing servers finish.
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration): void {
+            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration);
+            $this->catalogStore->write($runId, $partial);
+
+            $this->logger->debug('MCP partial catalog written', [
+                'component' => 'mcp',
+                'event_type' => 'catalog.partial_written',
+                'mcp_event' => 'catalog.partial_written',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'server_count' => \count($partial->servers),
+                'tool_count' => $this->countTools($partial),
+                'generation' => $partial->generation,
+            ]);
+        };
+        $results = $this->connectionManager->discover($runId, $onServerDiscovered);
+
+        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration);
+    }
+
+    /** @param array<string, mixed> $logContext */
+    private function logRefreshFailure(McpRefreshCatalogCommand $message, \Throwable $error, string $kind, array $logContext): void
+    {
+        $this->logger->warning('MCP catalog refresh did not complete', [
+            ...$logContext,
+            'event_type' => $kind,
+            'error_class' => $error::class,
+            'error_message' => $this->sanitizeErrorMsg($error),
+        ]);
+        $this->notifyRefreshFailure($message, $error, $kind);
+    }
+
+    private function notifyRefreshFailure(McpRefreshCatalogCommand $message, \Throwable $error, string $kind): void
+    {
+        $notification = new ModelNotificationDTO(
+            id: '' !== trim($message->correlationId) ? $message->correlationId : Uuid::v7()->toRfc4122(),
+            source: 'runtime', kind: $kind, severity: 'error', delivery: 'transcript',
+            text: '' !== $error->getMessage() ? $error->getMessage() : $error::class,
+            metadata: ['correlation_id' => $message->correlationId],
+        );
+        $payload = ModelNotificationCodec::toEventSpecs($this->normalizer, [$notification])[0]['payload'];
+        ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit(new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, $payload));
     }
 
     /**

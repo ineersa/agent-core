@@ -134,8 +134,8 @@ Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerSh
 
 ## Slash commands
 
-- `/mcp` — list configured MCP servers with connection status and discovered Hatfield tool names (from the session `mcp-tools.json` catalog).
-- `/mcp reconnect` — drop existing MCP clients for this session, rediscover all configured servers, and rewrite the catalog. Rejected while a run is active; slow servers may still be connecting after the command returns — check `/mcp` again shortly.
+- `/mcp` opens the server manager. Use Up/Down to select a server and Enter to see its transport, status, failure detail, and Hatfield tool names. Select **Reconnect** to retry that server. Esc goes back to the server list, then closes it. The manager reads configuration and the current catalog when opened and refreshes them about every 2.5 seconds while open.
+- `/mcp reconnect <server>` requests a reconnect for one server; `/mcp reconnect` requests a reconnect for all configured servers. A sent request does not mean discovery has finished. Check current status in `/mcp`. Reconnect is refused during an active run, in a draft session, or in in-process mode (which has no MCP consumer). The consumer checks run status again when it receives the request; a failed targeted reconnect is reported, not retried automatically.
 
 ## Operations tips
 

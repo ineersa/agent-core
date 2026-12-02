@@ -151,7 +151,7 @@ final class AttachSpySessionClient implements AgentSessionClient
     {
     }
 
-    public function refreshMcpCatalog(string $runId): void
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
     {
     }
 

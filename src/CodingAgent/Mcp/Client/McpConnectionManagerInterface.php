@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 
 /**
  * Hatfield-owned contract for the broker-owned MCP connection manager.
@@ -40,6 +41,13 @@ interface McpConnectionManagerInterface
      * @return array<string, array{status: 'connected'|'failed', transport: string, tools: list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>, errorMessage?: string}>
      */
     public function discover(string $runId, ?callable $onServerDiscovered = null): array;
+
+    /**
+     * Reconnect and discover one enabled server without touching other clients.
+     *
+     * @return array{status: 'connected'|'failed', transport: string, tools: list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>, errorMessage?: string}
+     */
+    public function discoverServer(string $runId, McpServerDefinitionDTO $server): array;
 
     /**
      * Disconnect all clients for a given run.

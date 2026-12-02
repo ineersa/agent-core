@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -357,21 +358,15 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     }
 
     /**
-     * In-process mode buffers MCP refresh on the in-memory mcp transport; there is
-     * no mcp consumer in the TUI process, so reconnect may never land and /mcp
-     * reconnect polling then times out honestly. Prefer process/controller mode.
+     * In-process mode has no MCP consumer to drain the in-memory transport.
      */
-    public function refreshMcpCatalog(string $runId): void
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
     {
         if ('' === $runId) {
             throw new \InvalidArgumentException('refreshMcpCatalog requires a non-empty runId.');
         }
 
-        if (null === $this->mcpDispatcher) {
-            throw new \RuntimeException('MCP lifecycle dispatcher is not configured; cannot refresh MCP catalog.');
-        }
-
-        $this->mcpDispatcher->dispatchRefresh($runId);
+        throw new McpRefreshRefusedException('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.');
     }
 
     /** @return list<AgentMessage> */

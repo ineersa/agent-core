@@ -88,7 +88,7 @@ PHP);
         parent::tearDown();
     }
 
-    public function testSendShellCommandForwardsRawBangTextWithoutStandaloneFlag(): void
+    public function testWirePayloadsForShellAndMcpRefresh(): void
     {
         $commandsFile = $this->tmpDir.'/commands.json';
         $dumpFlag = '--commands-dump='.$commandsFile;
@@ -135,6 +135,8 @@ PHP);
             runId: $runId,
         ));
 
+        $client->refreshMcpCatalog($runId, 'browser');
+        $client->refreshMcpCatalog($runId);
         $client->send($runId, new UserCommand(
             type: UserCommandTypeEnum::ShellCommand,
             text: '!ls -1',
@@ -150,6 +152,8 @@ PHP);
         $commands = json_decode((string) file_get_contents($commandsFile), true);
         $this->assertIsArray($commands);
 
+        $refresh = array_values(array_filter($commands, static fn (array $command): bool => 'mcp_refresh' === $command['type']));
+        $this->assertSame([['serverName' => 'browser'], []], array_column($refresh, 'payload'));
         $shell = null;
         foreach ($commands as $command) {
             if (\is_array($command) && 'shell_command' === ($command['type'] ?? '')) {

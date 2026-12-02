@@ -111,14 +111,29 @@ sequenceDiagram
     Manager->>Server: Tool request
     Server-->>Manager: Result or protocol error
     MCP-->>Runtime: ToolCallResult to run_control
-    opt /mcp reconnect while no run is active
+    opt /mcp reconnect [server] while no run is active
         Runtime->>MCP: McpRefreshCatalogCommand
-        MCP->>Manager: disconnectAll, then rediscover
-        Manager-->>Catalog: Replace snapshot, or write empty catalog on failure
+        MCP->>Manager: Rediscover named server or reconnect all
+        Manager-->>Catalog: Replace one entry in place or publish a full snapshot
     end
     Runtime->>MCP: Stop consumer
     MCP->>Manager: WorkerStoppedEvent: McpWorkerShutdownSubscriber disconnectAll
 ```
+
+The `/mcp` overlay reads through `McpStatusSnapshotProvider` on opening and at
+most every 2.5 seconds while open, matching the compact header cadence. It compares
+visible contents as well as catalog generation because partial writes can share a
+generation. Read failures are logged and shown in the manager.
+
+Reconnect requests go to the session's MCP consumer; the picker never owns
+connections. Before touching clients or the catalog, the consumer reads the fresh
+operational projection and refuses active or missing runs. This is an admission
+check, not a lock held through discovery: a run can still start after the check.
+A targeted reconnect preserves other entries and clients and keeps the target's
+position so unchanged tools do not reorder model declarations. Without a catalog,
+discovery builds a full snapshot. Targeted failures report the original diagnostic
+and are not retried; all-server failures invalidate stale catalog entries and report
+the diagnostic.
 
 User/project `mcp.json` merge by server name, with whole-entry project replacement.
 Server availability and agent selectors constrain the child toolset; see

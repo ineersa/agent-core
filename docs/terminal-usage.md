@@ -94,7 +94,7 @@ to use `bg_status` for background Bash jobs. See
 | `/export [path]` | `/exp` | Export the current session transcript to a file. |
 | `/clear` | `/cls` | Clear the visible transcript. Model context and the saved session are unchanged. |
 | `/bg` | | Inspect and stop background processes in the visible session. |
-| `/mcp [reconnect]` | | Inspect MCP server status and discovered tools; `reconnect` reconnects all servers. |
+| `/mcp [reconnect [server]]` | | Open the live MCP server manager (Enter for details, Esc to go back); `reconnect` requests one server or all servers if omitted. |
 | `/agents-live` | | Select a child agent's live view. |
 | `/agents-main` | `/main` | Return from a child view to the parent. |
 | `/repair` | | Repair a stale cancellation for the active session. See [sessions](session-storage.md). |

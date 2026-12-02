@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateArgumentParser;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateFrontmatterParser;
@@ -34,6 +35,7 @@ use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshotProvider;
+use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -107,7 +109,7 @@ final class CompactHeaderSnapshotProviderTest extends TestCase
             ],
         ));
 
-        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, $mcpStore, $this->createMcpConfigLoader()))->build('sess-1');
+        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, new McpStatusSnapshotProvider($mcpStore, $this->createMcpConfigLoader())))->build('sess-1');
 
         $this->assertSame(['plan', 'review'], $snapshot->prompts);
         $this->assertSame(['castor'], $snapshot->skills);
@@ -153,7 +155,7 @@ final class CompactHeaderSnapshotProviderTest extends TestCase
             throw new \RuntimeException('unexpected');
         });
 
-        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, $mcpStore, $this->createMcpConfigLoader()))->build('');
+        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, new McpStatusSnapshotProvider($mcpStore, $this->createMcpConfigLoader())))->build('');
 
         $this->assertSame([], $snapshot->mcpServers);
     }
@@ -185,7 +187,7 @@ final class CompactHeaderSnapshotProviderTest extends TestCase
         $mcpStore = $this->createMock(McpToolCatalogStoreInterface::class);
         $mcpStore->expects($this->once())->method('read')->with('sess-nonempty')->willReturn(null);
 
-        (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, $mcpStore, $this->createMcpConfigLoader()))->build('sess-nonempty');
+        (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, new McpStatusSnapshotProvider($mcpStore, $this->createMcpConfigLoader())))->build('sess-nonempty');
     }
 
     #[Test]
@@ -215,7 +217,7 @@ final class CompactHeaderSnapshotProviderTest extends TestCase
         $mcpStore = $this->createStub(McpToolCatalogStoreInterface::class);
         $mcpStore->method('read')->willReturn(null);
 
-        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, $mcpStore, $this->createMcpConfigLoader()))->build('sess-2');
+        $snapshot = (new CompactHeaderSnapshotProvider($promptCatalog, $skillDiscovery, $agentDiscovery, new McpStatusSnapshotProvider($mcpStore, $this->createMcpConfigLoader())))->build('sess-2');
 
         $this->assertSame([], $snapshot->mcpServers);
         $this->assertTrue($snapshot->isEmpty());
@@ -264,8 +266,8 @@ JSON;
         $mcpStore = $this->createStub(McpToolCatalogStoreInterface::class);
         $mcpStore->method('read')->willReturn(new McpToolCatalogDTO(
             servers: [
-                'context7' => new McpServerCatalogEntryDTO('context7', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: ['a', 'b']),
-                'websearch' => new McpServerCatalogEntryDTO('websearch', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: ['x']),
+                'context7' => new McpServerCatalogEntryDTO('context7', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [new McpToolDefinitionDTO('context7_a', 'context7', 'a', '', []), new McpToolDefinitionDTO('context7_b', 'context7', 'b', '', [])]),
+                'websearch' => new McpServerCatalogEntryDTO('websearch', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [new McpToolDefinitionDTO('websearch_x', 'websearch', 'x', '', [])]),
             ],
         ));
 
@@ -273,8 +275,7 @@ JSON;
             $promptCatalog,
             $skillDiscovery,
             $agentDiscovery,
-            $mcpStore,
-            $this->createMcpConfigLoader(),
+            new McpStatusSnapshotProvider($mcpStore, $this->createMcpConfigLoader()),
         ))->build('sess-avail');
 
         $byName = [];

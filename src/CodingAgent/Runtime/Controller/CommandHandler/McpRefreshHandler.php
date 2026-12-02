@@ -12,6 +12,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
  * Handles JSONL mcp_refresh commands from the parent TUI/controller process.
@@ -25,6 +27,7 @@ final readonly class McpRefreshHandler
 {
     public function __construct(
         private readonly McpSessionLifecycleDispatcher $mcpDispatcher,
+        private readonly ValidatorInterface $validator,
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -43,6 +46,24 @@ final readonly class McpRefreshHandler
             return;
         }
 
+        $serverName = $event->command->payload['serverName'] ?? null;
+        $violations = $this->validator->validate($event->command->payload, new Assert\Collection([
+            'serverName' => new Assert\Optional([new Assert\Sequentially([
+                new Assert\Type('string'),
+                new Assert\NotBlank(normalizer: 'trim'),
+            ])]),
+        ]));
+        if (\count($violations) > 0) {
+            $event->emit(new RuntimeEvent(
+                type: RuntimeEventTypeEnum::ProtocolError->value,
+                runId: $runId,
+                seq: 0,
+                payload: ['error' => 'mcp_refresh '.$violations->get(0)->getPropertyPath().': '.$violations->get(0)->getMessage()],
+            ));
+
+            return;
+        }
+
         $this->logger->info('Handling mcp_refresh command', [
             'component' => 'McpRefreshHandler',
             'event_type' => 'mcp_refresh.dispatch',
@@ -50,6 +71,6 @@ final readonly class McpRefreshHandler
             'session_id' => $runId,
         ]);
 
-        $this->mcpDispatcher->dispatchRefresh($runId);
+        $this->mcpDispatcher->dispatchRefresh($runId, \is_string($serverName) ? $serverName : null, $event->command->id);
     }
 }

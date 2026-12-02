@@ -1203,6 +1203,10 @@ services:
     tags:
       - { name: 'app.completion_provider', priority: 95 }
 
+  Ineersa\Tui\Completion\McpServerCompletionProvider:
+    tags:
+      - { name: 'app.completion_provider', priority: 94 }
+
   Ineersa\Tui\Completion\SettingsPathCompletionProvider:
     tags:
       - { name: 'app.completion_provider', priority: 93 }

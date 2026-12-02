@@ -140,7 +140,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         $this->assertSame('object', $read->servers['filesystem']->tools[0]->inputSchema['type']);
 
         $this->assertSame(json_encode($outputSchema, \JSON_THROW_ON_ERROR), json_encode($read->servers['filesystem']->tools[0]->outputSchema, \JSON_THROW_ON_ERROR));
-        $this->assertSame($tools[0]->inputSchema, $read->servers['filesystem']->tools[0]->inputSchema);
+        $this->assertSame(json_encode($tools[0]->inputSchema, \JSON_THROW_ON_ERROR), json_encode($read->servers['filesystem']->tools[0]->inputSchema, \JSON_THROW_ON_ERROR));
         $this->assertNull($read->servers['filesystem']->tools[1]->outputSchema);
         $this->assertArrayNotHasKey('outputSchema', $read->servers['filesystem']->tools[1]->toArray());
 

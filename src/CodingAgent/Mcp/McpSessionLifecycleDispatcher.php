@@ -63,18 +63,19 @@ final readonly class McpSessionLifecycleDispatcher
     }
 
     /**
-     * Dispatch an MCP catalog refresh (reconnect-all) for the given session.
+     * Dispatch an MCP catalog refresh (one server or all servers) for the given session.
      *
      * Unlike initialize, refresh failures are propagated so the TUI can report
      * that reconnect was not accepted by the bus.
      */
-    public function dispatchRefresh(string $runId): void
+    public function dispatchRefresh(string $runId, ?string $serverName = null, ?string $correlationId = null): void
     {
-        $correlationId = bin2hex(random_bytes(12));
+        $correlationId ??= bin2hex(random_bytes(12));
 
         $this->commandBus->dispatch(new McpRefreshCatalogCommand(
             runId: $runId,
             correlationId: $correlationId,
+            serverName: $serverName,
         ));
     }
 }
