@@ -145,7 +145,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             $sanitize = 'http' === $transport && !McpAuthenticatorFactory::hasAuthorizationHeader($server)
                 ? static fn (string $message): string => McpOAuthDiagnostic::sanitize($message, $server)
                 : self::sanitizeLogMessage(...);
-            $message = $sanitize($e->getMessage());
+            $message = $e instanceof McpInteractionRequiredException ? $e->getMessage() : $sanitize($e->getMessage());
             unset($this->clients[$clientKey]);
             if (null !== $client) {
                 try {

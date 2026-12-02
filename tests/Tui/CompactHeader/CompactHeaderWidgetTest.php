@@ -35,9 +35,9 @@ final class CompactHeaderWidgetTest extends TestCase
             skills: ['castor'],
             agentNames: ['scout', 'worker'],
             mcpServers: [
-                new McpServerHeaderEntry('context7', 2, true, true),
-                new McpServerHeaderEntry('websearch', 3, true, false),
-                new McpServerHeaderEntry('broken', null, false, true),
+                new McpServerHeaderEntry('context7', 2, true, true, needsAuth: false),
+                new McpServerHeaderEntry('websearch', 3, true, false, needsAuth: false),
+                new McpServerHeaderEntry('broken', null, false, true, needsAuth: false),
             ],
         ));
 
@@ -70,9 +70,9 @@ final class CompactHeaderWidgetTest extends TestCase
         $widget = new CompactHeaderWidget($this->theme());
         $widget->setSnapshot(new CompactHeaderSnapshot(
             mcpServers: [
-                new McpServerHeaderEntry('global-ok', 1, true, true),
-                new McpServerHeaderEntry('specific-ok', 2, true, false),
-                new McpServerHeaderEntry('fail', null, false, true),
+                new McpServerHeaderEntry('global-ok', 1, true, true, needsAuth: false),
+                new McpServerHeaderEntry('specific-ok', 2, true, false, needsAuth: false),
+                new McpServerHeaderEntry('fail', null, false, true, needsAuth: false),
                 new McpServerHeaderEntry('oauth', null, false, true, needsAuth: true),
             ],
         ));
@@ -85,8 +85,8 @@ final class CompactHeaderWidgetTest extends TestCase
         $this->assertStringContainsString('global-ok', $plain);
         $this->assertStringContainsString('specific-ok', $plain);
         $this->assertStringContainsString('fail', $plain);
-        $this->assertStringContainsString('🔒 oauth (needs auth)', $plain);
-        $this->assertStringContainsString('🔒', $this->plainLines($this->renderWidget($widget, 20)));
+        $this->assertStringContainsString('! oauth (needs auth)', $plain);
+        $this->assertStringContainsString('! oaut...', $this->plainLines($this->renderWidget($widget, 20)));
     }
 
     #[Test]
@@ -110,8 +110,8 @@ final class CompactHeaderWidgetTest extends TestCase
             skills: ['alpha', 'beta', 'gamma', 'delta'],
             agentNames: ['scout', 'worker', 'reviewer', 'researcher'],
             mcpServers: [
-                new McpServerHeaderEntry('context7', 2, true, true),
-                new McpServerHeaderEntry('websearch', 3, true, false),
+                new McpServerHeaderEntry('context7', 2, true, true, needsAuth: false),
+                new McpServerHeaderEntry('websearch', 3, true, false, needsAuth: false),
             ],
         ));
 

@@ -13,6 +13,9 @@ final class McpOAuthDiagnostic
     private array $known = [];
 
     /** @var array<string, true> */
+    private array $metadataSecrets = [];
+
+    /** @var array<string, true> */
     private array $authorizationEndpoints = [];
 
     public function observeAuthorizationUrl(string $url): void
@@ -35,20 +38,23 @@ final class McpOAuthDiagnostic
         if (!\is_string($value)) {
             return false;
         }
-        foreach ($this->known + $this->authorizationEndpoints as $secret => $replacement) {
+        foreach ($this->metadataSecrets + $this->authorizationEndpoints as $secret => $observed) {
             if (str_contains($value, (string) $secret)) {
                 return true;
             }
         }
 
-        return self::redactUrlQueries($value) !== $value;
+        return false;
     }
 
-    public function observe(?string $value): void
+    public function observe(?string $value, bool $checkMetadata = true): void
     {
         if (null !== $value && '' !== $value) {
             foreach ([$value, rawurlencode($value), urlencode($value)] as $form) {
                 $this->known[$form] = '<redacted>';
+                if ($checkMetadata && \strlen($value) >= 8) {
+                    $this->metadataSecrets[$form] = true;
+                }
             }
         }
     }
@@ -57,7 +63,7 @@ final class McpOAuthDiagnostic
     {
         $this->observe($secret);
         if (null !== $clientId && null !== $secret && '' !== $secret) {
-            $this->observe(base64_encode(rawurlencode($clientId).':'.rawurlencode($secret)));
+            $this->observe(base64_encode(rawurlencode($clientId).':'.rawurlencode($secret)), checkMetadata: \strlen($secret) >= 8);
         }
     }
 

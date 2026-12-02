@@ -77,7 +77,9 @@ final class McpAuthCommandTest extends TestCase
                 $beforeHandoff = stream_get_contents($stderr);
                 $this->assertSame(1, substr_count($beforeHandoff, 'oauth-fixture: /register'));
                 $manager = new McpConnectionManager($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
-                $this->assertSame('needs_auth', $manager->discoverServer('fixture-handoff', $definition)['status']);
+                $handoff = $manager->discoverServer('fixture-handoff', $definition);
+                $this->assertSame('needs_auth', $handoff['status']);
+                $this->assertStringContainsString('hatfield mcp:auth oauth', $handoff['errorMessage']);
                 $this->assertStringNotContainsString('oauth-fixture: /register', stream_get_contents($stderr));
 
                 $callbackError = false;

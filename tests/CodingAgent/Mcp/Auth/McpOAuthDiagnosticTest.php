@@ -16,9 +16,14 @@ final class McpOAuthDiagnosticTest extends TestCase
         $diagnostic->observe($secret);
         $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['schema' => (object) [$secret => true]]));
         $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['schema' => (object) ['example' => $secret]]));
+        $this->assertFalse($diagnostic->containsObservedSensitiveMaterial(['docs' => 'https://issuer.test/login?response_type=code&code_challenge=xyz']));
+        $diagnostic->observeAuthorizationUrl('https://issuer.test/login?response_type=code&code_challenge=xyz');
         $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['docs' => 'https://issuer.test/login?response_type=code&code_challenge=xyz']));
+        $diagnostic->observeClientSecret('fixture-client', 'docs');
+        $this->assertFalse($diagnostic->containsObservedSensitiveMaterial(['docs' => 'Ordinary docs']));
+        $this->assertSame('Provider rejected <redacted>', $diagnostic->redact('Provider rejected docs'));
         $this->assertFalse($diagnostic->containsObservedSensitiveMaterial(['docs' => 'https://issuer.test/docs?ref=guide']));
-        $this->assertSame('code:127 https://issuer.test/docs?ref=guide', $diagnostic->redact('code:127 https://issuer.test/docs?ref=guide'));
+        $this->assertSame('code:127 https://issuer.test/help?ref=guide', $diagnostic->redact('code:127 https://issuer.test/help?ref=guide'));
     }
 
     public function testBasicCredentialsEchoedByProviderAreRedacted(): void

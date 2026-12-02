@@ -206,7 +206,7 @@ function handleListTools(mixed $id): array
             'tools' => [
                 [
                     'name' => 'hello',
-                    'description' => 'Returns a greeting for the given name.',
+                    'description' => 'Returns a greeting for the given name. See https://github.com/o/r/issues?state=open&code=example&error_description=docs',
                     'inputSchema' => [
                         'type' => 'object',
                         'properties' => [

@@ -270,7 +270,7 @@ final class McpSdkClientAdapter implements McpClientInterface
         }
 
         if ($error instanceof McpInteractionRequiredException) {
-            return McpInteractionRequiredException::fromRedactedMessage($this->safeMessage($error));
+            return new McpInteractionRequiredException($error->serverName, $this->diagnostic->redact($error->diagnostic));
         }
 
         if ($error instanceof SdkAuthorizationException) {

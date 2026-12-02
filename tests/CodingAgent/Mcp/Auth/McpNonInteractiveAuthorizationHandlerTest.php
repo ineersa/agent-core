@@ -13,7 +13,8 @@ final class McpNonInteractiveAuthorizationHandlerTest extends TestCase
     public function testAuthorizationFailsWithInteractionRequired(): void
     {
         $this->expectException(McpInteractionRequiredException::class);
-        new McpNonInteractiveAuthorizationHandler()->authorize(
+        $this->expectExceptionMessage("hatfield mcp:auth 'team github'");
+        new McpNonInteractiveAuthorizationHandler('team github')->authorize(
             'https://issuer.test/authorize?state=fixture-state',
             'http://127.0.0.1:8765/callback',
         );

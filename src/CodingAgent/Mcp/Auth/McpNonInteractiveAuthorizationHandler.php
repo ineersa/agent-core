@@ -9,8 +9,12 @@ use Mcp\Client\Auth\AuthorizationHandlerInterface;
 
 final class McpNonInteractiveAuthorizationHandler implements AuthorizationHandlerInterface
 {
+    public function __construct(private readonly string $serverName)
+    {
+    }
+
     public function authorize(string $authorizationUrl, string $redirectUri): array
     {
-        throw new McpInteractionRequiredException();
+        throw new McpInteractionRequiredException($this->serverName);
     }
 }

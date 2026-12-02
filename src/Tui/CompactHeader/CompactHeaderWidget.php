@@ -91,7 +91,7 @@ final class CompactHeaderWidget extends AbstractWidget
     private function mcpIconStyled(TuiTheme $theme, McpServerHeaderEntry $server): string
     {
         if ($server->needsAuth) {
-            return $theme->muted('🔒').' ';
+            return $theme->muted('!').' ';
         }
 
         if (!$server->isConnected) {

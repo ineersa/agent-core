@@ -11,7 +11,7 @@ final readonly class McpServerHeaderEntry
         public ?int $toolCount,
         public bool $isConnected,
         public bool $isGlobal,
-        public bool $needsAuth = false,
+        public bool $needsAuth,
     ) {
     }
 

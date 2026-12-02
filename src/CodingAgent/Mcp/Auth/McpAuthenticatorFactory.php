@@ -31,7 +31,7 @@ final readonly class McpAuthenticatorFactory
         $builder = OAuth::forApplication('Hatfield')
             ->setHttpClient($http)
             ->setCredentialStorage(new McpObservedCredentialStorage($this->storage->forServer($server), $diagnostic))
-            ->setAuthorizationHandler(null === $handler ? new McpNonInteractiveAuthorizationHandler() : new McpObservedAuthorizationHandler($handler, $diagnostic));
+            ->setAuthorizationHandler(null === $handler ? new McpNonInteractiveAuthorizationHandler($server->name) : new McpObservedAuthorizationHandler($handler, $diagnostic));
         if (null !== $config?->issuer) {
             $builder->setExpectedIssuer($config->issuer);
         }

@@ -444,10 +444,11 @@ class McpConnectionManagerTest extends TestCase
                 'forbidden' => ['url' => $origin.'/forbidden'],
                 'step-up' => ['url' => $origin.'/step-up'],
                 'static' => ['url' => $remote, 'headers' => ['aUtHoRiZaTiOn' => 'Bearer stored-access']],
-                'peer' => ['url' => $origin.'/mcp'],
+                'peer' => ['url' => $origin.'/mcp', 'oauth' => ['clientId' => 'fixture', 'clientSecret' => 'docs', 'issuer' => $origin]],
             ]], \JSON_THROW_ON_ERROR));
             $results = $this->manager->discover('test-run-http');
             $this->assertSame('needs_auth', $results['oauth']['status']);
+            $this->assertStringContainsString('hatfield mcp:auth oauth', $results['oauth']['errorMessage']);
             $this->assertStringContainsString('HTTP 401', $results['oauth']['errorMessage']);
             $this->assertSame('needs_auth', $results['step-up']['status']);
             $this->assertStringContainsString('HTTP 403 insufficient_scope', $results['step-up']['errorMessage']);
@@ -461,6 +462,7 @@ class McpConnectionManagerTest extends TestCase
             $this->assertStringContainsString('403', $results['forbidden']['errorMessage']);
             $this->assertSame('connected', $results['static']['status']);
             $this->assertSame('connected', $results['peer']['status']);
+            $this->assertStringContainsString('https://github.com/o/r/issues?state=open&code=example&error_description=docs', $results['peer']['tools'][0]['description']);
             $this->assertStringNotContainsString('oauth-fixture:', stream_get_contents($stderr));
 
             $paths = new SettingsPathResolver(appRoot: $this->projectDir, homeDir: $this->projectDir);
