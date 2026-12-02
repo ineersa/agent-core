@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
+use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
@@ -25,11 +26,16 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
 use Monolog\Level;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 use Symfony\Component\Tui\Render\Renderer;
 
 final class ExtensionManagerTest extends TestCase
@@ -139,7 +145,7 @@ final class ExtensionManagerTest extends TestCase
         $bridge = new InMemoryExtensionApiBridge();
         $logger = new NullLogger();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         $this->assertCount(0, $bridge->getRegistrations());
@@ -188,18 +194,104 @@ PHP;
             $extensionCode
         );
 
-        $config = $this->createAppConfig(
+        $config = new AppConfig(
+            tui: new TuiConfig(theme: 'default'),
+            logging: new LoggingConfig(),
+            extensions: new ExtensionsConfig(enabled: ['HatfieldExtTest\\SampleExtension'], autoUpdate: false),
             cwd: $this->extensionsDir,
-            extensions: ['HatfieldExtTest\\SampleExtension']
         );
         $bridge = new InMemoryExtensionApiBridge();
-        $logger = new NullLogger();
-
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $factory = new LockFactory(new InMemoryStore());
+        $root = \dirname($this->autoloadPath, 2);
+        $writer = $factory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
+        $this->assertTrue($writer->acquire());
+        $clock = $this->createMock(ClockInterface::class);
+        $clock->method('now')->willReturnCallback((new MockClock())->now(...));
+        $clock->expects($this->once())->method('sleep')->willReturnCallback(function () use ($writer, $bridge): void {
+            $this->assertCount(0, $bridge->getRegistrations());
+            $writer->release();
+        });
+        $manager = new ExtensionManager($config, $bridge, new NullLogger(), new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks($factory, $clock));
         $manager->loadExtensions();
 
         $this->assertCount(1, $bridge->getRegistrations());
         $this->assertSame('sample_tool', $bridge->getRegistrations()[0]->name);
+    }
+
+    public static function autoloadRedirects(): iterable
+    {
+        yield 'autoload.php link' => [false];
+        yield 'vendor link' => [true];
+    }
+
+    #[DataProvider('autoloadRedirects')]
+    public function testEscapingAutoloadersAreDiagnosedAndWholeRootAliasesStillLoad(bool $linkVendor): void
+    {
+        $outside = $this->extensionsDir.'/outside';
+        mkdir($outside);
+        $outsideAutoload = $outside.'/autoload.php';
+        file_put_contents($outsideAutoload, '<?php throw new \\RuntimeException("Escaping autoloader ran");');
+        if ($linkVendor) {
+            rmdir(\dirname($this->autoloadPath));
+            symlink($outside, \dirname($this->autoloadPath));
+        } else {
+            symlink($outsideAutoload, $this->autoloadPath);
+        }
+        $userAlias = $this->extensionsDir.'/home/.hatfield/extensions';
+        mkdir(\dirname($userAlias), 0755, true);
+        $actualUserRoot = $this->extensionsDir.'/shared';
+        mkdir($actualUserRoot.'/vendor', 0755, true);
+        $userAutoload = $actualUserRoot.'/vendor/autoload.php';
+        file_put_contents($userAutoload, '<?php // valid autoloader under a whole-root alias');
+        symlink($actualUserRoot, $userAlias);
+        $config = $this->createAppConfig($this->extensionsDir, ['Example\\MissingExtension']);
+        $manager = new ExtensionManager($config, new InMemoryExtensionApiBridge(), new NullLogger(), new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
+        $diagnostics = $manager->loadExtensions();
+        $this->assertStringContainsString('Composer autoload path escapes the extension installation', implode("\n", $diagnostics));
+        $this->assertStringContainsString($outsideAutoload, implode("\n", $diagnostics));
+        $this->assertContains($userAutoload, get_included_files());
+        $this->assertNotContains($outsideAutoload, get_included_files());
+        $this->assertSame($diagnostics, $manager->loadExtensions());
+    }
+
+    public static function generatedComposerRedirects(): iterable
+    {
+        yield 'Composer directory' => ['autoload_real.php', true];
+        yield 'redirect beside a relocated bootstrap' => ['autoload_static.php', false, true];
+        foreach (['autoload_real.php', 'ClassLoader.php', 'platform_check.php', 'autoload_static.php', 'autoload_psr4.php', 'autoload_namespaces.php', 'autoload_classmap.php'] as $file) {
+            yield $file => [$file, false];
+        }
+    }
+
+    #[DataProvider('generatedComposerRedirects')]
+    public function testEscapingGeneratedComposerPathsAreRejectedBeforeEntryPointRuns(string $file, bool $linkDirectory, bool $relocateBootstrap = false): void
+    {
+        $outside = $this->extensionsDir.'/outside';
+        mkdir($outside);
+        file_put_contents($outside.'/'.$file, '<?php');
+        $composer = \dirname($this->autoloadPath).'/composer';
+        if ($linkDirectory) {
+            symlink($outside, $composer);
+            $outsideTarget = $outside;
+        } else {
+            mkdir($composer);
+            $outsideTarget = $outside.'/'.$file;
+            if ($relocateBootstrap) {
+                $bootstrapDirectory = \dirname($composer).'/relocated';
+                mkdir($bootstrapDirectory);
+                file_put_contents($bootstrapDirectory.'/autoload_real.php', '<?php');
+                symlink($bootstrapDirectory.'/autoload_real.php', $composer.'/autoload_real.php');
+                $composer = $bootstrapDirectory;
+            }
+            symlink($outsideTarget, $composer.'/'.$file);
+        }
+        file_put_contents($this->autoloadPath, '<?php throw new \\RuntimeException("Composer entry point must not execute");');
+        $config = $this->createAppConfig($this->extensionsDir, ['Example\\MissingExtension']);
+        $manager = new ExtensionManager($config, new InMemoryExtensionApiBridge(), new NullLogger(), new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
+        $diagnostics = implode("\n", $manager->loadExtensions());
+        $this->assertStringContainsString('Composer autoload path escapes the extension installation', $diagnostics);
+        $this->assertStringContainsString($outsideTarget, $diagnostics);
+        $this->assertNotContains($this->autoloadPath, get_included_files());
     }
 
     public function testLoadExtensionsSkipsMissingClass(): void
@@ -211,7 +303,7 @@ PHP;
         $bridge = new InMemoryExtensionApiBridge();
         $logger = new TestLogger();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         $this->assertCount(0, $bridge->getRegistrations());
@@ -248,7 +340,7 @@ PHP
         $bridge = new InMemoryExtensionApiBridge();
         $logger = new TestLogger();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         $this->assertCount(0, $bridge->getRegistrations());
@@ -349,7 +441,7 @@ PHP
         $bridge = new InMemoryExtensionApiBridge();
         $logger = new TestLogger();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         // Both good extensions should have registered their tools
@@ -378,7 +470,7 @@ PHP
             extensions: ['Ineersa\\Hatfield\\ExtensionApi\\ExtensionApiInterface']
         );
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         $this->assertCount(0, $bridge->getRegistrations());
@@ -442,7 +534,7 @@ PHP
         $bridge = new InMemoryExtensionApiBridge();
         $logger = new NullLogger();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         // Verify tool registration
@@ -513,7 +605,7 @@ PHP
         $logger = new NullLogger();
         $dispatcher = new EventDispatcher();
 
-        $manager = new ExtensionManager($config, $bridge, $logger, $dispatcher, new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'));
+        $manager = new ExtensionManager($config, $bridge, $logger, $dispatcher, new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
         // Autoload the generated fixture class before asserting on its static state.
@@ -568,6 +660,7 @@ PHP;
                 $logger,
                 new EventDispatcher(),
                 new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'),
+                ExtensionUpdateFixture::locks(),
             );
             $diagnostics = $manager->loadExtensions();
             $this->assertCount(1, $diagnostics);
@@ -629,6 +722,7 @@ PHP);
             new TestLogger(),
             new EventDispatcher(),
             new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'),
+            ExtensionUpdateFixture::locks(),
         );
         $manager->loadExtensions();
 
@@ -680,6 +774,7 @@ PHP);
             new TestLogger(),
             new EventDispatcher(),
             new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'),
+            ExtensionUpdateFixture::locks(),
         );
         $manager->loadExtensions();
 

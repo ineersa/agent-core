@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
+use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
@@ -254,6 +255,7 @@ final class ChildExtensionSelectionServiceTest extends TestCase
             new NullLogger(),
             new EventDispatcher(),
             new SettingsPathResolver('/tmp', '/tmp/home'),
+            ExtensionUpdateFixture::locks(),
         );
 
         return new ChildExtensionSelectionService($appConfig, $manager);

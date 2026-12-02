@@ -23,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum as Event;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandContextInterface;
@@ -90,6 +91,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 logger: $logger,
                 eventDispatcher: $dispatcher,
                 pathResolver: new SettingsPathResolver($directory, $directory.'/home'),
+                locks: ExtensionUpdateFixture::locks(),
             );
             $this->assertSame([], $manager->loadExtensions());
             $sessionId = $store->createSession('Original title');

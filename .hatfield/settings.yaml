@@ -8,6 +8,8 @@ logging:
     level: info
     max_files: 2
 extensions:
+    # Defaults to true; uncomment to override the user setting for this project.
+    # auto_update: true
     enabled:
         - Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension
         - Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension

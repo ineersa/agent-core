@@ -293,6 +293,13 @@ SQLite files are neither opened nor deleted by the thin client.
 
 ## `.hatfield/` policy
 
+`extensions.auto_update` defaults to `true`: an interactive session checks and
+installs available extension updates automatically before loading extensions.
+Turn it off in **Settings → Preferences → Extensions** in `hatfield setup`, or
+set `extensions.auto_update: false` in user or project settings. This skips the
+update check, but startup still waits for any active Hatfield automatic install.
+See [extension updates](installation.md#extension-updates-at-interactive-startup) for details.
+
 Open the Extensions tab in `hatfield setup` to install and configure extensions.
 `extensions.enabled` replaces the inherited list when set. In project
 `.hatfield/settings.yaml`, use `extensions.project_extensions` to add classes to
@@ -318,17 +325,18 @@ Turning **Enabled for parent** off also turns that extension's fork and agent se
 
 New extension packages use a direct Composer requirement of `*`, allowing published
 releases without Composer's inferred patch-level restriction. Dependency and PHP
-requirements still apply. Interactive startup previews updates only when an installed
-extension's version or source revision changes, not for dependency-only or constraint-only
-refreshes. Composer minimizes dependency changes; dependencies required by an extension
-update remain visible in the proposed package table.
+requirements still apply. Before an interactive session loads extensions, Hatfield
+checks for updates and automatically installs the resolved versions when an
+installed extension's version or source revision changes. Dependency-only and
+constraint-only refreshes do not trigger an install. Composer scripts and plugins
+are disabled for automatic updates.
 
-An update preview can also propose replacing an old installer-generated `^0.0.<patch>`
-extension requirement with `*`. Explicit pins, development requirements and unrelated
-library constraints are preserved. The preview displays requirement changes and hashes
-of the exact proposed `composer.json` and `composer.lock`; declining changes neither file
-nor installed packages. Approval installs that reviewed pair with Composer scripts and
-plugins disabled, before extension classes load. Restart Hatfield to check for updates;
+When an extension update is available, Hatfield can replace any matching direct
+`^0.0.<patch>` extension requirement with `*`, including a range written by the
+user. Exact pins, development requirements and unrelated library constraints are
+preserved. Check failures warn and keep the installed versions; lock timeouts and
+installation failures stop startup. Set `extensions.auto_update: false` or launch
+with `--no-interaction` to skip automatic updates. Restart Hatfield to check again;
 `/new` inside a running host does not reload PHP extension code.
 
 - Settings and extension enablement are project/user config.

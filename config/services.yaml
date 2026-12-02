@@ -680,8 +680,9 @@ services:
     arguments:
       $lockFactory: '@hatfield.extension_update.lock_factory'
 
-  Ineersa\CodingAgent\Extension\ExtensionUpdateService:
+  Ineersa\CodingAgent\Extension\ExtensionInstallationLocks:
     arguments:
+      $clock: '@Symfony\Component\Clock\MonotonicClock'
       $lockFactory: '@hatfield.extension_update.lock_factory'
 
   hatfield.bash.sidecar_lock_store:

@@ -193,6 +193,14 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 $this->assertMatchesRegularExpression('/→ Path[^\r\n]*○/', $text);
                 $this->assertStringNotContainsString('d · Remove', $text);
                 $terminal->simulateInput("\x1b");
+                $this->select($tui, 'extensions');
+                $this->field($tui, 'extensions.auto_update');
+                $this->assertFalse(Yaml::parseFile($path)['extensions']['auto_update']);
+                $this->assertFalse($container->get(SetupSettingsService::class)->loadConfig()->extensions->autoUpdate);
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\r");
+                $this->assertTrue($container->get(SetupSettingsService::class)->loadConfig()->extensions->autoUpdate);
+                $terminal->simulateInput("\x1b");
                 $this->select($tui, 'compaction');
                 $this->field($tui, 'compaction.model');
                 $terminal->simulateInput("\r");
@@ -321,10 +329,11 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
     public function testInventoryCoversSettingsNotPersonallyConfigured(): void
     {
         $inventory = self::getContainer()->get(SetupSettingsService::class)->inventory();
-        foreach (['sessions.path', 'agents.subagent_tool_timeout_seconds', 'compaction.model_overrides', 'forks.extensions.enabled', 'prompts'] as $key) {
+        foreach (['sessions.path', 'agents.subagent_tool_timeout_seconds', 'compaction.model_overrides', 'forks.extensions.enabled', 'extensions.auto_update', 'prompts'] as $key) {
             $this->assertArrayHasKey($key, $inventory[explode('.', $key)[0]]);
         }
-        $this->assertArrayNotHasKey('extensions', $inventory);
+        $this->assertSame(['extensions.auto_update'], array_keys($inventory['extensions']));
+        $this->assertTrue($inventory['extensions']['extensions.auto_update']['sample']);
         $this->assertArrayNotHasKey('ai.providers', $inventory['ai']);
         $this->assertArrayNotHasKey('ai.http.timeout', $inventory['ai']);
         $this->assertArrayNotHasKey('runtime', $inventory);

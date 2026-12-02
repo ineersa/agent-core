@@ -47,7 +47,7 @@ final class ExtensionPackageInstallerTest extends TestCase
             $this->assertSame('*', $installed['require']['test/update-extension']);
             $this->assertSame('0.0.54', $fixture->loadedVersion());
 
-            // Once installed, fixing requirements belongs to the approved updater,
+            // Once installed, fixing requirements belongs to the resolved updater,
             // not setup's no-op/autoloader repair path.
             $installed['require']['test/update-extension'] = '^0.0.54';
             $fixture->filesystem->dumpFile($root.'/composer.json', json_encode($installed, \JSON_THROW_ON_ERROR));

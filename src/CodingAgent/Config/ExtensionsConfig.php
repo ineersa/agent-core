@@ -28,6 +28,8 @@ final readonly class ExtensionsConfig
         public array $settings = [],
         #[SerializedName('project_extensions')]
         public array $projectExtensions = [],
+        #[SerializedName('auto_update')]
+        public bool $autoUpdate = true,
     ) {
     }
 
