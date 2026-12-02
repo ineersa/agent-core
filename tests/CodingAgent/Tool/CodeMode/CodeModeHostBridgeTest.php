@@ -77,6 +77,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\HatfieldExt\ObservationalMemory\Query\OmQueryService;
 use Ineersa\HatfieldExt\ObservationalMemory\Runtime\OmSettings;
 use Ineersa\HatfieldExt\ObservationalMemory\Tool\OmToolRegistrationFactory;
+use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TransitionFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tool\ReadTaskHandler;
 use Ineersa\SqliteQueue\Client;
@@ -149,7 +150,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $bridge->registerTool(new ToolRegistrationDTO(
                 name: 'read_task', description: 'Read offline GitHub task fixture.',
                 parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
-                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings),
+                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings, new TaskProjectResolver($tasks, $tasks->workspace->root)),
             ));
             $memory = $this->offlineMemory($tasks->workspace->root);
             $bridge->registerTool(OmToolRegistrationFactory::search($memory));

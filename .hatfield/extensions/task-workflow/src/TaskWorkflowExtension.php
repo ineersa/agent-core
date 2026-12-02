@@ -15,6 +15,7 @@ use Ineersa\HatfieldExt\TaskWorkflow\Command\TasksCommandHandler;
 use Ineersa\HatfieldExt\TaskWorkflow\Exec\GitExecutor;
 use Ineersa\HatfieldExt\TaskWorkflow\Pr\PrManager;
 use Ineersa\HatfieldExt\TaskWorkflow\Prompt\WorkflowPrompt;
+use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowConfiguration;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\GitHubTaskStore;
@@ -81,32 +82,34 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         }
         $states = new WorkspaceStateStore($git, $primary, $this->clock);
         $store = new GitHubTaskStore($exec, $primary, $settings);
+        $projects = new TaskProjectResolver($exec, $api->getCwd());
         $pr = new PrManager($exec, $primary, $settings, $this->clock);
         $api->registerPromptContributor(new WorkflowPrompt($primary, $settings->repository));
         $statuses = array_map(static fn (TaskStatusEnum $status): string => $status->value, TaskStatusEnum::cases());
         $text = ['type' => 'string'];
+        $project = ['type' => ['string', 'null'], 'minLength' => 1, 'description' => 'Absolute checkout path for a lead assigning or observing another project; null means local. Its worker runs transitions and edits.'];
         $reference = ['type' => 'string', 'minLength' => 1, 'description' => 'Issue number or canonical GitHub issue URL.'];
         $schema = static fn (array $properties, array $required = []): array => ['type' => 'object', 'properties' => $properties, 'required' => $required, 'additionalProperties' => false];
         $api->registerTool(new ToolRegistrationDTO(
             name: 'task_list',
             description: 'List bounded GitHub Workflow pages including closed active issues and unfinished local workspaces. Listing never runs hooks.',
-            parametersJsonSchema: $schema(['status' => ['type' => 'string', 'enum' => $statuses], 'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000], 'perPage' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]),
-            handler: new ListTasksHandler($store, $states, $settings),
+            parametersJsonSchema: $schema(['project' => $project, 'status' => ['type' => 'string', 'enum' => $statuses], 'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000], 'perPage' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]),
+            handler: new ListTasksHandler($store, $states, $settings, $projects),
             promptSummary: 'task_list [status] [page] [perPage] — list GitHub tasks and local pending work',
             promptGuidelines: ['List tasks only when choosing work or resolving its identity. Read a selected issue directly.'],
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'create_task',
             description: 'Create a GitHub issue with Workflow TODO. Submit prepared Markdown from a project feature, bug or experiment template; no frontmatter.',
-            parametersJsonSchema: $schema(['title' => ['type' => 'string', 'minLength' => 1], 'body' => ['type' => 'string', 'minLength' => 1]], ['title', 'body']),
-            handler: new CreateTaskHandler($store),
+            parametersJsonSchema: $schema(['project' => $project, 'title' => ['type' => 'string', 'minLength' => 1], 'body' => ['type' => 'string', 'minLength' => 1]], ['title', 'body']),
+            handler: new CreateTaskHandler($store, $projects),
             promptSummary: 'create_task title body — create a GitHub TODO issue',
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'read_task',
             description: 'Read current issue specification, Workflow, native development links and local recovery. Optionally read an explicitly numbered artifact.',
-            parametersJsonSchema: $schema(['task' => $reference, 'artifact' => $text], ['task']),
-            handler: new ReadTaskHandler($store, $states, $settings),
+            parametersJsonSchema: $schema(['project' => $project, 'task' => $reference, 'artifact' => $text], ['task']),
+            handler: new ReadTaskHandler($store, $states, $settings, $projects),
             promptSummary: 'read_task task [artifact] — read the selected GitHub task',
         ));
         $api->registerTool(new ToolRegistrationDTO(
