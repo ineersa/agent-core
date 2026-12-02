@@ -1186,8 +1186,10 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
                 // Replacement identity is trusted local lifecycle, never wire input.
                 continue;
             }
-            if ($event->isFatalProtocolError()) {
-                $this->fatalProtocolError ??= $event;
+            if ($event->isFatalProtocolError() && null === $this->fatalProtocolError) {
+                $this->fatalProtocolError = $event;
+                $error = $event->payload['error'] ?? null;
+                $this->extensionEvents->close('failure', \is_string($error) ? $error : null);
             }
             if (RuntimeEventTypeEnum::BootstrapAvailable->value === $event->type) {
                 if (!$this->runtimeReadyReceived || null === $this->bootstrapCommandId || ($event->payload['command_id'] ?? null) !== $this->bootstrapCommandId) {

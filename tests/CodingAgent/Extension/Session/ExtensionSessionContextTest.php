@@ -28,6 +28,16 @@ use Symfony\Component\Validator\Validation;
 
 final class ExtensionSessionContextTest extends IsolatedKernelTestCase
 {
+    public function testResolvesTheSelectedCanonicalEventsPath(): void
+    {
+        [$context, $events] = $this->context($this->createStub(AgentSessionClient::class), null, []);
+        $this->assertNull($context->getSessionEventsPath());
+        $events->select('7', false);
+        $path = $context->getSessionEventsPath();
+        $this->assertSame(self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/7/events.jsonl', $path);
+        $this->assertStringStartsWith('/', $path);
+    }
+
     public function testSendMessageFollowsUpTheSelectedSessionWithExtensionProvenance(): void
     {
         $client = $this->createMock(AgentSessionClient::class);

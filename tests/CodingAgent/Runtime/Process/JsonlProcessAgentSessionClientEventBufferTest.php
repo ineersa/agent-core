@@ -35,6 +35,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\UnusedBackgroundProcessManagerFactory;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionClosingEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
@@ -766,7 +767,11 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
     public function testFatalControllerOutcomeFencesRecoveryAcrossEveryPoll(string $lifecycle, string $runId): void
     {
         $fixture = new ControlledJsonlControllerFixture($this->tmpDir);
-        $client = $this->createClientWithFakeScript($fixture->script);
+        $dispatcher = new EventDispatcher();
+        $recorder = new SessionEventRecorder();
+        $dispatcher->addSubscriber($recorder);
+        $publisher = new ExtensionSessionEventPublisher($dispatcher, new TestLogger());
+        $client = $this->createClientWithFakeScript($fixture->script, extensionEvents: $publisher);
         try {
             $client->attach('parent-run');
             $fixture->connect();
@@ -786,6 +791,7 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
                 $this->assertFatalControllerEvents($client, $pollRunId);
             }
             $this->assertSame(['spawn', 'resume'], $fixture->commandTypes());
+            $this->assertEquals([new SessionSelectedEvent('parent-run', true), new SessionClosingEvent('parent-run', 'failure', 'Broker died; uncertain deliveries must not be replayed.')], $recorder->events);
 
             $this->expectException(RuntimeTransportException::class);
             $this->expectExceptionMessage('Broker died; uncertain deliveries must not be replayed.');
@@ -793,6 +799,7 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         } finally {
             try {
                 $this->assertSame(['spawn', 'resume'], $fixture->commandTypes());
+                $this->assertEquals([new SessionSelectedEvent('parent-run', true), new SessionClosingEvent('parent-run', 'failure', 'Broker died; uncertain deliveries must not be replayed.')], $recorder->events);
             } finally {
                 $fixture->close();
                 $client->shutdown();

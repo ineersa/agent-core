@@ -35,7 +35,7 @@ final class ExtensionSessionEventMapper
         return match ($event->type) {
             RuntimeEventTypeEnum::TurnStarted->value => new TurnStartedEvent($session, $event->seq, self::id($payload['trigger'] ?? null)),
             RuntimeEventTypeEnum::RunCompleted->value => new TurnCompletedEvent($session, $event->seq),
-            RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::TurnFailed->value => new TurnFailedEvent($session, $event->seq),
+            RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::TurnFailed->value => new TurnFailedEvent($session, $event->seq, self::string($payload['error'] ?? null)),
             RuntimeEventTypeEnum::RunCancelled->value, RuntimeEventTypeEnum::TurnCancelled->value => new TurnCancelledEvent($session, $event->seq),
             RuntimeEventTypeEnum::AssistantMessageCompleted->value => new AssistantMessageCompletedEvent($session, $event->seq, self::text($payload)),
             RuntimeEventTypeEnum::HumanInputRequested->value => isset($payload['approval_context'])
@@ -77,8 +77,8 @@ final class ExtensionSessionEventMapper
             RuntimeEventTypeEnum::ChildExecutionStarted->value => new ChildExecutionStartedEvent($event->runId, $sequence, $child),
             RuntimeEventTypeEnum::ChildExecutionEnded->value => new ChildExecutionEndedEvent($event->runId, $sequence, $child),
             RuntimeEventTypeEnum::ChildInputObserved->value => null === $request ? null : match ($payload['phase'] ?? null) {
-                'permission' => new InputRequestedEvent($event->runId, $sequence, $request, InputRequestTypeEnum::Approval, $child),
-                'question' => new InputRequestedEvent($event->runId, $sequence, $request, InputRequestTypeEnum::Question, $child),
+                'permission' => self::requested($event, $request, InputRequestTypeEnum::Approval, $child, $sequence),
+                'question' => self::requested($event, $request, InputRequestTypeEnum::Question, $child, $sequence),
                 'resolved' => new InputResolvedEvent($event->runId, $sequence, $request, $child),
                 default => null,
             },
@@ -86,9 +86,49 @@ final class ExtensionSessionEventMapper
         };
     }
 
-    private static function requested(RuntimeEvent $event, ?string $request, InputRequestTypeEnum $type): ?InputRequestedEvent
+    private static function requested(RuntimeEvent $event, ?string $request, InputRequestTypeEnum $type, ?string $child = null, ?int $sequence = null): ?InputRequestedEvent
     {
-        return null === $request ? null : new InputRequestedEvent($event->runId, $event->seq, $request, $type);
+        if (null === $request) {
+            return null;
+        }
+        $payload = $event->payload;
+        $sequence ??= $event->seq;
+        if (InputRequestTypeEnum::Approval === $type) {
+            $arguments = $payload['arguments'] ?? null;
+
+            return new InputRequestedEvent($event->runId, $sequence, $request, $type, $child,
+                toolName: self::string($payload['tool_name'] ?? null),
+                arguments: \is_array($arguments) ? $arguments : null,
+            );
+        }
+
+        return new InputRequestedEvent($event->runId, $sequence, $request, $type, $child,
+            question: self::string($payload['prompt'] ?? null),
+            options: self::options($payload['choices'] ?? ($payload['schema']['enum'] ?? null)),
+        );
+    }
+
+    /** @return list<array{label: string, description: string}>|null */
+    private static function options(mixed $choices): ?array
+    {
+        if (!\is_array($choices)) {
+            return null;
+        }
+        $options = [];
+        foreach ($choices as $choice) {
+            if (\is_string($choice)) {
+                $options[] = ['label' => $choice, 'description' => ''];
+            } elseif (\is_array($choice) && \is_string($choice['label'] ?? null)) {
+                $options[] = ['label' => $choice['label'], 'description' => self::string($choice['description'] ?? null) ?? ''];
+            }
+        }
+
+        return $options;
+    }
+
+    private static function string(mixed $value): ?string
+    {
+        return \is_string($value) ? $value : null;
     }
 
     private static function id(mixed $value): ?string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
@@ -55,6 +56,7 @@ final class SubmitListener implements TuiListenerRegistrar
     private const RESTORE_ALLOWED_COMMANDS = ['reload', 'new', 'exit', 'resume'];
 
     public function __construct(
+        private readonly ExtensionSessionEventPublisher $extensionEvents,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly TranscriptBlockFactory $blockFactory,
         private readonly SubagentLiveInputPolicy $subagentLiveInputPolicy,
@@ -81,10 +83,11 @@ final class SubmitListener implements TuiListenerRegistrar
         $subagentLiveInputPolicy = $this->subagentLiveInputPolicy;
         $lifecycle = $context->lifecycle;
         $history = $services->promptHistory;
+        $extensionEvents = $this->extensionEvents;
         $pastedImageSubmissionService = $this->pastedImageSubmissionService;
 
         $initialSessionId = $state->sessionId;
-        $context->ticks->add(static function () use ($state, $initialSessionId, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $history): ?bool {
+        $context->ticks->add(static function () use ($state, $initialSessionId, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $history, $extensionEvents): ?bool {
             if ($state->sessionReady && null !== $state->handle && $state->sessionId === $initialSessionId
                 && null !== $state->pendingInitialPrompt) {
                 $text = $state->pendingInitialPrompt;
@@ -92,7 +95,7 @@ final class SubmitListener implements TuiListenerRegistrar
                 // and controller recovery cannot replay this startup intent.
                 $state->pendingInitialPrompt = null;
                 $history->append($text);
-                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService);
+                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
             }
 
             return null;
@@ -100,7 +103,7 @@ final class SubmitListener implements TuiListenerRegistrar
 
         $context->tui->addListener(static function (SubmitEvent $event) use (
             $client, $sessionStore, $state, $screen, $tui, $router, $blockFactory,
-            $questionCoordinator, $questionController, $subagentLiveInputPolicy, $logger, $lifecycle, $history, $pastedImageSubmissionService,
+            $questionCoordinator, $questionController, $subagentLiveInputPolicy, $logger, $lifecycle, $history, $pastedImageSubmissionService, $extensionEvents,
         ) {
             $text = $screen->extract();
             if ('' === $text) {
@@ -205,7 +208,7 @@ final class SubmitListener implements TuiListenerRegistrar
             // user blocks (avoiding duplicate block IDs), and events.jsonl is
             // the single source of truth for transcript replay on resume.
             $history->append($text);
-            self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService);
+            self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
         });
     }
 
@@ -293,7 +296,9 @@ final class SubmitListener implements TuiListenerRegistrar
         Tui $tui,
         TuiSessionLifecycleDispatcher $lifecycle,
         PastedImageSubmissionService $pastedImageSubmissionService,
+        ?ExtensionSessionEventPublisher $extensionEvents = null,
     ): void {
+        $submittedText = $text;
         try {
             // Promotion can precede image validation; an already promoted row
             // without a start request still needs its first runtime turn.
@@ -392,6 +397,7 @@ final class SubmitListener implements TuiListenerRegistrar
                     $state->activity = RunActivityStateEnum::Starting;
                 }
             }
+            $extensionEvents?->promptSubmitted($state->sessionId, $submittedText);
         } catch (\Throwable $e) {
             $state->activity = RunActivityStateEnum::Failed;
             $state->appendTranscriptBlock($blockFactory->error(

@@ -84,6 +84,12 @@ final readonly class NativeExecutionObservationPublisher
                 $fields['request_id'] = hash('sha256', $request);
                 $fields['phase'] = RunEventTypeEnum::AgentCommandApplied->value === $event->type ? 'resolved'
                     : (isset($event->payload['approval_context']) ? 'permission' : 'question');
+                $keys = match ($fields['phase']) {
+                    'permission' => ['tool_name', 'arguments'],
+                    'question' => ['prompt', 'choices', 'schema'],
+                    default => [],
+                };
+                $fields += array_intersect_key($event->payload, array_fill_keys($keys, true));
             }
             $this->emit(new RuntimeEvent($type->value, $root, 0, $fields));
         } catch (\Throwable $exception) {

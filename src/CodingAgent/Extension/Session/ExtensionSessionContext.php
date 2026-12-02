@@ -55,6 +55,13 @@ final readonly class ExtensionSessionContext implements SessionContextInterface
         return '' === $sessionId ? null : $this->sessionStore->findDisplayTitle($sessionId);
     }
 
+    public function getSessionEventsPath(): ?string
+    {
+        $sessionId = $this->getSessionId();
+
+        return '' === $sessionId ? null : $this->sessionStore->resolveSessionsBasePath().'/'.$sessionId.'/events.jsonl';
+    }
+
     public function getBackgroundSnapshot(): BackgroundSnapshotDTO
     {
         $sessionId = $this->getSessionId();
