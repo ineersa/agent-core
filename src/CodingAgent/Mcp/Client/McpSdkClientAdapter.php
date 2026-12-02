@@ -19,6 +19,7 @@ use Mcp\Client\Transport\TransportInterface;
 use Mcp\Schema\Content\Content;
 use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\TextContent;
+use Mcp\Schema\Content\TextResourceContents;
 use Mcp\Schema\JsonRpc\Error as SdkError;
 
 /**
@@ -166,10 +167,13 @@ final class McpSdkClientAdapter implements McpClientInterface
     {
         $content = $item->jsonSerialize();
         if ($isError && $item instanceof TextContent) {
-            $content['text'] = $this->diagnostic?->redactToolOutput($item->text) ?? DiagnosticMessageSanitizer::redact($item->text);
+            $content['text'] = $this->redactErrorText($item->text);
         }
         if ($item instanceof EmbeddedResource) {
             $content['resource'] = $item->resource->jsonSerialize();
+            if ($isError && $item->resource instanceof TextResourceContents) {
+                $content['resource']['text'] = $this->redactErrorText($item->resource->text);
+            }
         }
         unset($content['_meta'], $content['resource']['_meta']);
 
@@ -182,6 +186,11 @@ final class McpSdkClientAdapter implements McpClientInterface
         }
 
         return $content;
+    }
+
+    private function redactErrorText(string $text): string
+    {
+        return $this->diagnostic?->redactToolOutput($text) ?? DiagnosticMessageSanitizer::redact($text);
     }
 
     private function safeMessage(\Throwable $error): string

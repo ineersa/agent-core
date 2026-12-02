@@ -62,6 +62,29 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $this->assertSame([['path' => $path, 'byte_count' => 3]], $store->attachmentReferences($run, 'call'));
     }
 
+    public function testFailedAttachmentWriteLeavesNoFileAndPreservesException(): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('failed attachment');
+        $store = $container->get(SessionToolPayloadStore::class);
+        $error = new \RuntimeException('fixture callback failed');
+        $path = null;
+        try {
+            $store->saveAttachment($run, 'call', static function ($handle) use (&$path, $error): never {
+                $path = stream_get_meta_data($handle)['uri'];
+                fwrite($handle, 'partial');
+
+                throw $error;
+            });
+            $this->fail('Expected attachment write to throw.');
+        } catch (\RuntimeException $caught) {
+            $this->assertSame($error, $caught);
+        }
+        $this->assertIsString($path);
+        $this->assertFileDoesNotExist($path);
+        $this->assertSame([], $store->attachmentReferences($run, 'call'));
+    }
+
     public function testScopeReusesPathsButRevalidatesWriteAuthority(): void
     {
         $container = self::getContainer();

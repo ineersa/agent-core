@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Psr\Log\LoggerInterface;
@@ -252,10 +253,16 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
     private function buildMetadata(ToolDefinitionDTO $definition): Tool
     {
         $description = $definition->description;
+        $isMcp = $definition->handler instanceof McpToolHandler;
         if (null !== $definition->outputJsonSchema) {
             $schema = (new JsonEncode())->encode((object) $definition->outputJsonSchema, JsonEncoder::FORMAT);
-            $description .= "\n\nOutput schema (applies only when structured content is supplied): ".$schema
-                ."\nIn code mode, tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.";
+            $description .= $isMcp
+                ? "\n\nOutput schema (applies to the MCP structuredContent field): ".$schema
+                : "\n\nOutput schema (applies only when structured content is supplied): ".$schema
+                    ."\nIn code mode, tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.";
+        }
+        if ($isMcp) {
+            $description .= "\n\nIn code mode, tool() returns the complete MCP result envelope as a PHP array: content, isError, and structuredContent when supplied.";
         }
 
         if (null !== $definition->parametersJsonSchema) {

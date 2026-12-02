@@ -126,8 +126,9 @@ return $result['isError'] ? $result['content'] : ($result['structuredContent'] ?
 
 The declared output schema applies to the server's `structuredContent` value,
 not to the result envelope. Hatfield validates the original JSON shape before
-converting objects to PHP arrays. After conversion, `{}` and `[]` both become
-`[]`, and numeric object keys may become integer array keys. Scripts can access
+converting objects to PHP arrays. Structured results reach scripts as PHP arrays,
+so an empty JSON object and empty list are both `[]`; a script that must send an
+empty object to another tool must construct it explicitly. Scripts can access
 binary content in the original MCP blocks; model-facing text contains attachment
 metadata instead of base64.
 
@@ -219,8 +220,9 @@ Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
 structured content, and `tool()` returns it as native PHP data. Read fields
 directly; do not decode JSON or TOON. For example,
 `return tool('read_task', ['task' => '711'])['task']['title'];`.
-Registered extension invocations expose the same field; MCP bridges return it as
-MCP `structuredContent`.
+Registered extension invocations expose the same field. For MCP calls, this field
+holds the complete normalized result envelope; the server value, when supplied,
+is nested inside it as `structuredContent`.
 
 `tool()` returns structured content as data even when the tool marks the outcome
 as an error. For example, an ambiguous `recall` result can carry candidate IDs

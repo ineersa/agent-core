@@ -70,9 +70,10 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
             ['type' => 'resource_link', 'uri' => 'https://user:pass@example.test:8080/path?token=secret#credential'],
             ['type' => 'resource_link', 'uri' => 'https://example.test:notaport/path'],
             ['type' => 'resource_link', 'uri' => 'file:///readme.md'],
+            ['type' => 'resource_link', 'uri' => 'DATA:application/octet-stream;base64,YmluYXJ5'],
         ], 'isError' => false];
         $result = $this->mapper()->map($raw, $this->context());
-        $this->assertSame("First\nResource body\n[MCP resource: https://example.test:8080/path]\n[MCP resource: unknown]\n[MCP resource: file:///readme.md]", MessageContentText::join($result->content, textPartsOnly: true));
+        $this->assertSame("First\nResource body\n[MCP resource: https://example.test:8080/path]\n[MCP resource: unknown]\n[MCP resource: file:///readme.md]\n[MCP resource: data URI]", MessageContentText::join($result->content, textPartsOnly: true));
         $this->assertSame($raw, $result->structuredContent);
     }
 
@@ -80,7 +81,7 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
     {
         [$store, $run] = $this->storage();
         $raw = ['content' => [
-            ['type' => 'audio', 'data' => base64_encode("a\x00udio"), 'mimeType' => 'audio/wav'],
+            ['type' => 'audio', 'data' => base64_encode("a\x00udio"), 'mimeType' => ' Audio/WebM ; codecs=opus'],
             ['type' => 'resource', 'resource' => ['uri' => 'file:///blob', 'blob' => base64_encode("\xffblob"), 'mimeType' => 'application/x-unknown-fixture']],
             ['type' => 'image', 'data' => '!not-base64!', 'mimeType' => 'image/png'],
         ], 'isError' => false];
@@ -89,12 +90,12 @@ final class McpResultMapperTest extends IsolatedKernelTestCase
         $this->assertCount(2, $attachments);
         $this->assertCount(2, $store->attachmentReferences($run, 'owner'));
         $this->assertSame([], $store->attachmentReferences($run, 'call'));
-        $this->assertStringEndsWith('.wav', $attachments[0]['path']);
+        $this->assertStringEndsWith('.weba', $attachments[0]['path']);
         $this->assertStringEndsWith('.bin', $attachments[1]['path']);
         $this->assertSame("a\x00udio", file_get_contents($attachments[0]['path']));
         $this->assertSame("\xffblob", file_get_contents($attachments[1]['path']));
         $text = MessageContentText::join($result->content, textPartsOnly: true);
-        $this->assertStringContainsString($attachments[0]['path'].' (audio/wav, 6 bytes)', $text);
+        $this->assertStringContainsString($attachments[0]['path'].' (audio/webm, 6 bytes)', $text);
         $this->assertStringContainsString($attachments[1]['path'].' (application/x-unknown-fixture, 5 bytes)', $text);
         $this->assertStringContainsString('[MCP image block failed: invalid base64]', $text);
         $this->assertStringNotContainsString($raw['content'][0]['data'], $text);

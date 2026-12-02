@@ -13,6 +13,9 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadDataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Filesystem\Exception\IOExceptionInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -30,6 +33,7 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         private ValidatorInterface $validator,
         private Filesystem $filesystem,
         private ?array $runRoot = null,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -40,14 +44,14 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
             return $this;
         }
 
-        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $root]);
+        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $root], $this->logger);
     }
 
     public function forWorkspaceReplies(string $runId, string $workspace): self
     {
         $this->root($runId);
 
-        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $workspace.'/replies', 'workspace_replies' => true]);
+        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $workspace.'/replies', 'workspace_replies' => true], $this->logger);
     }
 
     public function publish(ExecuteToolCall|ExecuteShellToolCall|ToolCallResult $message): ToolPayloadReferenceDTO
@@ -137,10 +141,30 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
             }
             $this->filesystem->mkdir(\dirname($path), 0700);
             $handle = fopen($path, 'xb');
+            if (false === $handle) {
+                throw new ToolPayloadException('Failed to open tool attachment for writing.');
+            }
             try {
-                $write($handle);
-            } finally {
-                fclose($handle);
+                try {
+                    $write($handle);
+                } finally {
+                    fclose($handle);
+                }
+            } catch (\Throwable $error) {
+                try {
+                    $this->filesystem->remove($path);
+                } catch (IOExceptionInterface $cleanupError) {
+                    $this->logger->warning('session.tool_attachment_cleanup_failed', [
+                        'run_id' => $runId,
+                        'session_id' => $runId,
+                        'component' => 'session',
+                        'event_type' => 'tool_attachment_cleanup_failed',
+                        'tool_call_id' => $toolCallId,
+                        'error_message' => $cleanupError->getMessage(),
+                    ]);
+                }
+
+                throw $error;
             }
 
             return $path;

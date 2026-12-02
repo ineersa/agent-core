@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientAdapter;
 use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
@@ -17,6 +18,7 @@ use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\ImageContent;
 use Mcp\Schema\Content\ResourceLink;
 use Mcp\Schema\Content\TextContent;
+use Mcp\Schema\Content\TextResourceContents;
 use Mcp\Schema\Result\CallToolResult;
 use Mcp\Schema\Result\ListToolsResult;
 use Mcp\Schema\Tool;
@@ -295,18 +297,40 @@ class McpSdkClientAdapterTest extends TestCase
         $this->assertArrayHasKey('blob', $result['content'][3]['resource']);
     }
 
+    public function testErrorTextAndEmbeddedTextAreRedactedWithoutTruncation(): void
+    {
+        $secret = 'fixture-observed-secret';
+        $diagnostic = new McpOAuthDiagnostic();
+        $diagnostic->observe($secret);
+        $prefix = str_repeat('detail ', 100);
+        $text = $prefix.$secret.' and trailing detail';
+        $redacted = $prefix.'<redacted> and trailing detail';
+        $content = [new TextContent($text), new EmbeddedResource(new TextResourceContents('file:///fixture', 'text/plain', $text))];
+        $sdkClient = $this->createStub(SdkClient::class);
+        $sdkClient->method('callTool')->willReturnOnConsecutiveCalls(new CallToolResult($content, isError: true), new CallToolResult($content));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), $diagnostic);
+
+        $error = $adapter->callTool('fixture');
+        $this->assertSame($redacted, $error['content'][0]['text']);
+        $this->assertSame($redacted, $error['content'][1]['resource']['text']);
+        $success = $adapter->callTool('fixture');
+        $this->assertSame($text, $success['content'][0]['text']);
+        $this->assertSame($text, $success['content'][1]['resource']['text']);
+    }
+
     public function testCallToolPreservesResourceLinkFieldsAndOriginalJsonShape(): void
     {
         $value = (object) ['empty' => new \stdClass(), 'list' => [], 'numeric' => (object) ['0' => 'value']];
         $sdkClient = $this->createStub(SdkClient::class);
         $sdkClient->method('callTool')->willReturn(new CallToolResult([
-            new ResourceLink('https://example.test/data', 'data', title: 'Data', description: 'Daily report', size: 42),
+            new ResourceLink('https://example.test/data', 'data', title: 'Data', description: 'Daily report', size: 42, meta: ['block' => 'hidden']),
+            new EmbeddedResource(new TextResourceContents('file:///fixture', 'text/plain', 'body', ['resource' => 'hidden'])),
         ], structuredContent: $value, meta: ['hidden' => true]));
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
         $result = $adapter->callTool('fixture');
         $this->assertArrayNotHasKey('_meta', $result);
         $this->assertSame($value, $result['structuredContent']);
-        $this->assertSame([['type' => 'resource_link', 'uri' => 'https://example.test/data', 'name' => 'data', 'title' => 'Data', 'description' => 'Daily report', 'size' => 42]], $result['content']);
+        $this->assertSame([['type' => 'resource_link', 'uri' => 'https://example.test/data', 'name' => 'data', 'title' => 'Data', 'description' => 'Daily report', 'size' => 42], ['type' => 'resource', 'resource' => ['text' => 'body', 'uri' => 'file:///fixture', 'mimeType' => 'text/plain']]], $result['content']);
     }
 }

@@ -83,6 +83,7 @@ final readonly class McpResultMapper
             content: $content,
             details: [] !== $attachments ? ['raw_result' => ['attachments' => $attachments, 'attachment_refs' => $imageRefs]] : null,
             isError: $rawResult['isError'],
+            // The global serializer converts names; server-owned keys must remain unchanged.
             structuredContent: (new Serializer([new ObjectNormalizer()]))->normalize($rawResult),
         );
     }
@@ -110,8 +111,10 @@ final readonly class McpResultMapper
 
         $size = \strlen($bytes);
         // Only allow syntactically valid media types into presentation and extension lookup.
-        $mime = \is_string($claimedMime) && 1 === preg_match('~\A[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*\z~i', $claimedMime)
-            ? strtolower($claimedMime) : 'application/octet-stream';
+        $mime = \is_string($claimedMime) ? strtolower(trim(explode(';', $claimedMime, 2)[0])) : '';
+        if (1 !== preg_match('~\A[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*\z~', $mime)) {
+            $mime = 'application/octet-stream';
+        }
         $dimensions = false;
         $note = null;
         if ('image' === $type) {
@@ -151,6 +154,10 @@ final readonly class McpResultMapper
 
     private function resourceLink(string $uri): string
     {
+        if (str_starts_with(strtolower(substr($uri, 0, 5)), 'data:')) {
+            return '[MCP resource: data URI]';
+        }
+
         $parts = parse_url($uri);
         if (false === $parts || '' === $uri) {
             return '[MCP resource: unknown]';
