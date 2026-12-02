@@ -30,6 +30,7 @@ use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Tui\Event\TickEvent;
 
 /**
@@ -114,7 +115,8 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $catalog = new SlashCommandCatalog();
         $state = new TuiSessionState('mcp-virtual', true);
         $harness = new VirtualTuiHarness(sessionId: 'mcp-virtual');
-        $registrar = new McpCommandRegistrar($provider, new TestLogger());
+        $clock = new MockClock();
+        $registrar = new McpCommandRegistrar($provider, new TestLogger(), $clock);
         $client = $this->createMock(AgentSessionClient::class);
         $requests = new \ArrayObject();
         $client->expects($this->exactly(3))->method('refreshMcpCatalog')->willReturnCallback(
@@ -157,10 +159,8 @@ final class TuiMcpCommandVirtualTest extends TestCase
         ]));
         $context->ticks->dispatch(new TickEvent());
         $this->assertStringNotContainsString('Tool: bad_now_ok', $harness->plainScreenText());
-        $harness->sendInput("\x1b");
-        $harness->sendInput("\x1b");
-        $router->route('/mcp');
-        $harness->sendInput("\r");
+        $clock->sleep(2.5);
+        $context->ticks->dispatch(new TickEvent());
         $this->assertStringContainsString('Tool: bad_now_ok', $harness->plainScreenText());
         $harness->sendInput("\x1b");
         $this->assertStringContainsString('Enter for details', $harness->plainScreenText());

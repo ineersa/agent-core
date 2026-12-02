@@ -17,6 +17,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Utility\ThrowableMessage;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Tui\Tui;
 
 /** @internal Registered by McpCommandRegistrar */
@@ -31,8 +33,14 @@ final class McpCommandHandler implements SlashCommandHandler
         ChatScreen $screen,
         Tui $tui,
         private readonly LoggerInterface $logger,
+        ClockInterface $clock = new Clock(),
     ) {
-        $this->picker = new McpPickerController($tui, $screen, $state, $statusProvider, fn (string $name, McpStatusSnapshot $snapshot): string => $this->handleReconnect($name, $snapshot)->text);
+        $this->picker = new McpPickerController($tui, $screen, $state, $statusProvider, fn (string $name, McpStatusSnapshot $snapshot): string => $this->handleReconnect($name, $snapshot)->text, $logger, $clock);
+    }
+
+    public function tick(): null
+    {
+        return $this->picker->tick();
     }
 
     public function handle(SlashCommand $command): CommandResult
@@ -104,7 +112,7 @@ final class McpCommandHandler implements SlashCommandHandler
         return new TranscriptMessage(
             null === $serverName
                 ? 'Sent reconnect request for all MCP servers. Open /mcp to check current status.'
-                : \sprintf('Sent reconnect request for MCP server "%s". Reopen /mcp to check current status.', $serverName),
+                : \sprintf('Sent reconnect request for MCP server "%s". Check current status in /mcp.', $serverName),
         );
     }
 }

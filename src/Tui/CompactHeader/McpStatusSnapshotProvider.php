@@ -52,6 +52,10 @@ final class McpStatusSnapshotProvider
 
             $config = null;
             $configError = $e::class.': '.$message;
+            $this->logger->warning('MCP status config load failed', [
+                'component' => 'mcp', 'event_type' => 'catalog.status_config_failed',
+                'run_id' => $sessionId, 'session_id' => $sessionId, 'error_message' => $message,
+            ]);
         }
 
         $definitions = $config->servers ?? [];
@@ -114,6 +118,7 @@ final class McpStatusSnapshotProvider
             configError: $configError,
             headerEntries: $headerEntries,
             catalogError: $catalogError,
+            generation: $catalog->generation ?? 0,
             invalidated: null !== $catalog && $catalog->generation > 0 && [] === $catalogServers,
         );
     }

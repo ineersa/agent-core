@@ -17,6 +17,7 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\MockClock;
 
 #[CoversClass(McpPickerController::class)]
 final class McpPickerControllerTest extends TestCase
@@ -40,7 +41,7 @@ final class McpPickerControllerTest extends TestCase
         parent::tearDown();
     }
 
-    public function testSnapshotStaysFixedUntilReopened(): void
+    public function testSnapshotRefreshesSameGenerationOnThrottleWhilePreservingDetail(): void
     {
         $name = "broken\x1b[31m";
         $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
@@ -48,11 +49,12 @@ final class McpPickerControllerTest extends TestCase
         $store->write('run', McpToolCatalogDTO::empty('run', 2));
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
+        $clock = new MockClock();
         $picker = new McpPickerController($harness->tui(), $harness->screen(), new TuiSessionState('run'), $this->provider($store), function (string $raw) use ($name): string {
             $this->assertSame($name, $raw);
 
             return "Queued\x07";
-        });
+        }, clock: $clock);
         $picker->open();
         $this->assertStringContainsString('MCP catalog invalidated', $harness->plainScreenText());
         $store->write('run', new McpToolCatalogDTO(generation: 2, servers: [$name => new McpServerCatalogEntryDTO($name, 'stdio', McpServerCatalogStatusEnum::FAILED, errorMessage: "oops\x1b[31m")]));
@@ -61,12 +63,8 @@ final class McpPickerControllerTest extends TestCase
         $this->assertStringNotContainsString('oops', $harness->plainScreenText());
         $harness->sendInput("\r");
         $this->assertStringContainsString('Queued', $harness->plainScreenText());
-        $harness->sendInput("\x1b");
-        $harness->sendInput("\x1b");
-        $picker->open();
-        $this->assertStringContainsString('Not initialized', $harness->plainScreenText());
-        $this->assertStringNotContainsString('Discovery may still be in progress', $harness->plainScreenText());
-        $harness->sendInput("\r");
+        $clock->sleep(2.5);
+        $picker->tick();
         $this->assertStringContainsString('Error: oops[31m', $harness->plainScreenText());
         $this->assertStringNotContainsString('Queued', $harness->plainScreenText());
         $harness->sendInput("\x1b");

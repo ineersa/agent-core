@@ -8,6 +8,8 @@ use Ineersa\Tui\Command\BuiltInSlashCommands;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 
 /**
  * Registers the /mcp slash command.
@@ -22,6 +24,7 @@ final class McpCommandRegistrar implements TuiListenerRegistrar
     public function __construct(
         private readonly McpStatusSnapshotProvider $statusProvider,
         private readonly LoggerInterface $logger,
+        private readonly ClockInterface $clock = new Clock(),
     ) {
     }
 
@@ -34,8 +37,10 @@ final class McpCommandRegistrar implements TuiListenerRegistrar
             $context->screen,
             $context->tui,
             $this->logger,
+            $this->clock,
         );
 
         $context->sessionServices->commandRegistry->bind('mcp', $handler);
+        $context->ticks->add($handler->tick(...));
     }
 }

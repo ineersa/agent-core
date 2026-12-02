@@ -19,6 +19,7 @@ final readonly class McpStatusSnapshot
         public array $headerEntries = [],
         public bool $invalidated = false,
         public ?string $catalogError = null,
+        public int $generation = 0,
     ) {
     }
 }

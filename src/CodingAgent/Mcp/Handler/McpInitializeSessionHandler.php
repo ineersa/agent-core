@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Handler;
 
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
@@ -22,10 +23,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
-use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -56,6 +54,7 @@ final class McpInitializeSessionHandler
         private readonly RuntimeEventSinkInterface $sink,
         private readonly StdoutRuntimeEventSink $stdoutSink,
         private readonly NormalizerInterface $normalizer,
+        private readonly RunOperationalStatusReaderInterface $statuses,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
         private readonly bool $consumerStdoutEvents = false,
     ) {
@@ -180,6 +179,25 @@ final class McpInitializeSessionHandler
         ];
 
         try {
+            $status = $this->statuses->findOperationalStatus($message->runId)?->status;
+            if (null === $status) {
+                throw new McpRefreshRefusedException('Cannot reconnect MCP without an existing run.');
+            }
+            if (!$status->isTerminal()) {
+                throw new McpRefreshRefusedException('Cannot reconnect MCP while a run is active.');
+            }
+        } catch (McpRefreshRefusedException $e) {
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_refused', $logContext);
+
+            return;
+        } catch (\Throwable $e) {
+            // An unavailable status projection cannot safely admit a reconnect.
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_failed', $logContext);
+
+            return;
+        }
+
+        try {
             $serverName = $message->serverName;
             if (null === $serverName) {
                 // Reconnect-all also drops clients removed from the configuration.
@@ -269,12 +287,13 @@ final class McpInitializeSessionHandler
                 'generation' => $catalog->generation,
             ]);
         } catch (McpRefreshRefusedException $e) {
-            $this->logger->warning('MCP catalog refresh refused', [...$logContext, 'error_message' => $e->getMessage()]);
-            $this->notifyRefreshFailure($message, $e, 'mcp_refresh_refused');
+            $this->logRefreshFailure($message, $e, 'mcp_refresh_refused', $logContext);
         } catch (\Throwable $e) {
             if (null !== $message->serverName) {
-                // Never invalidate unrelated entries on a targeted refusal/failure.
-                throw $e;
+                // Do not invalidate peers or retry later, when a new run may be active.
+                $this->logRefreshFailure($message, $e, 'mcp_refresh_failed', $logContext);
+
+                return;
             }
 
             // Refresh failure — invalidate stale tools by writing an empty
@@ -294,27 +313,6 @@ final class McpInitializeSessionHandler
         }
     }
 
-    #[AsEventListener]
-    public function onRefreshWorkerFailure(WorkerMessageFailedEvent $event): void
-    {
-        $message = $event->getEnvelope()->getMessage();
-        if ($event->willRetry() || 'mcp' !== $event->getReceiverName()
-            || !$message instanceof McpRefreshCatalogCommand || null === $message->serverName) {
-            return;
-        }
-
-        $error = $event->getThrowable();
-        if ($error instanceof HandlerFailedException) {
-            $error = $error->getPrevious() ?? $error;
-        }
-        $this->logger->warning('MCP targeted refresh failed', [
-            'component' => 'mcp', 'event_type' => 'catalog.refresh_failed',
-            'run_id' => $message->runId, 'session_id' => $message->runId,
-            'correlation_id' => $message->correlationId, 'error_message' => $this->sanitizeErrorMsg($error),
-        ]);
-        $this->notifyRefreshFailure($message, $error, 'mcp_refresh_failed');
-    }
-
     /**
      * Handle session disconnect — disconnect broker-owned clients.
      */
@@ -331,6 +329,18 @@ final class McpInitializeSessionHandler
         ]);
 
         $this->connectionManager->disconnectAll($message->runId);
+    }
+
+    /** @param array<string, mixed> $logContext */
+    private function logRefreshFailure(McpRefreshCatalogCommand $message, \Throwable $error, string $kind, array $logContext): void
+    {
+        $this->logger->warning('MCP catalog refresh did not complete', [
+            ...$logContext,
+            'event_type' => $kind,
+            'error_class' => $error::class,
+            'error_message' => $this->sanitizeErrorMsg($error),
+        ]);
+        $this->notifyRefreshFailure($message, $error, $kind);
     }
 
     private function notifyRefreshFailure(McpRefreshCatalogCommand $message, \Throwable $error, string $kind): void

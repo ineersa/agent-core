@@ -10,6 +10,10 @@ use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Widget\SelectListKeybindings;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Tui\Event\SelectEvent;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\SelectListWidget;
@@ -18,6 +22,9 @@ use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 final class McpPickerController
 {
+    private const REFRESH_INTERVAL_SECONDS = 2.5;
+
+    private float $lastBuildAt = 0.0;
     private PickerOverlay $overlay;
     private ?McpStatusSnapshot $snapshot = null;
     private ?string $serverName = null;
@@ -31,6 +38,8 @@ final class McpPickerController
         private readonly TuiSessionState $state,
         private readonly McpStatusSnapshotProvider $statusProvider,
         private readonly \Closure $reconnect,
+        private readonly LoggerInterface $logger = new NullLogger(),
+        private readonly ClockInterface $clock = new Clock(),
     ) {
         $this->overlay = new PickerOverlay();
     }
@@ -38,8 +47,57 @@ final class McpPickerController
     public function open(): void
     {
         if (!$this->overlay->isOpen()) {
-            $this->snapshot = $this->statusProvider->build($this->state->sessionId);
+            $this->lastBuildAt = (float) $this->clock->now()->format('U.u');
+            $this->snapshot = $this->buildSnapshot();
             $this->show();
+        }
+    }
+
+    public function tick(): null
+    {
+        if (!$this->overlay->isOpen()) {
+            return null;
+        }
+
+        $now = (float) $this->clock->now()->format('U.u');
+        if ($now - $this->lastBuildAt < self::REFRESH_INTERVAL_SECONDS) {
+            return null;
+        }
+
+        $this->lastBuildAt = $now;
+        $snapshot = $this->buildSnapshot();
+        // Partial catalog writes can share a generation; compare the actual views too.
+        $prior = $this->snapshot;
+        if (serialize($snapshot) !== serialize($prior)) {
+            $selected = $this->overlay->listWidget()?->getSelectedItem()['value'] ?? null;
+            $current = array_column($snapshot->servers, null, 'name');
+            $previous = array_column($prior->servers ?? [], null, 'name');
+            if (null === $prior || $snapshot->generation !== $prior->generation
+                || serialize($current[$this->serverName] ?? null) !== serialize($previous[$this->serverName] ?? null)
+                || $snapshot->catalogError !== $prior->catalogError
+                || $snapshot->configError !== $prior->configError) {
+                $this->feedback = null;
+            }
+            $this->snapshot = $snapshot;
+            $this->show($selected);
+        }
+
+        return null;
+    }
+
+    private function buildSnapshot(): McpStatusSnapshot
+    {
+        try {
+            return $this->statusProvider->build($this->state->sessionId);
+        } catch (\Throwable $e) {
+            $error = '' !== $e->getMessage() ? $e->getMessage() : $e::class;
+            $this->logger->warning('MCP manager snapshot failed', [
+                'component' => 'mcp', 'event_type' => 'catalog.manager_snapshot_failed',
+                'run_id' => $this->state->sessionId, 'session_id' => $this->state->sessionId,
+                'error_message' => $error,
+            ]);
+
+            return new McpStatusSnapshot([], catalogError: $error);
         }
     }
 

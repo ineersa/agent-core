@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Mcp\Handler;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
@@ -31,9 +34,6 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
-use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -97,6 +97,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
     }
 
@@ -295,6 +296,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -409,6 +411,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -506,6 +509,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -584,6 +588,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -621,6 +626,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $this->idleStatusReader(),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -730,7 +736,31 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame(8, $this->catalogStore->lastCatalog->generation);
     }
 
-    public function testTargetWriteFailureNotifiesOnlyAfterFinalWorkerFailure(): void
+    public function testConsumerRefusesActiveOrMissingRunBeforeTouchingClientsOrCatalog(): void
+    {
+        foreach ([...array_filter(RunStatus::cases(), static fn (RunStatus $status): bool => !$status->isTerminal()), null] as $status) {
+            $reader = $this->createMock(RunOperationalStatusReaderInterface::class);
+            $reader->expects($this->exactly(2))->method('findOperationalStatus')->with('run')->willReturn(null === $status ? null : new RunOperationalStatusDTO($status, 1));
+            $manager = $this->createMock(McpConnectionManagerInterface::class);
+            foreach (['disconnectAll', 'discover', 'discoverServer'] as $method) {
+                $manager->expects($this->never())->method($method);
+            }
+            $store = $this->createMock(McpToolCatalogStoreInterface::class);
+            $store->expects($this->never())->method('read');
+            $store->expects($this->never())->method('write');
+            $handler = $this->handlerWithManager($manager, $store, $reader);
+            foreach (['first', null] as $serverName) {
+                $handler->onRefreshCatalog(new McpRefreshCatalogCommand('run', correlationId: 'refused-1', serverName: $serverName));
+                $events = iterator_to_array($this->sink->drain('run'));
+                $this->assertCount(1, $events);
+                [$event] = $events;
+                $this->assertSame('mcp_refresh_refused', $event->payload['kind']);
+                $this->assertSame('refused-1', $event->payload['metadata']['correlation_id']);
+            }
+        }
+    }
+
+    public function testTargetWriteFailureNotifiesImmediatelyWithoutRetry(): void
     {
         file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"first":{"url":"https://example.test"}}}');
         $store = $this->createMock(McpToolCatalogStoreInterface::class);
@@ -742,26 +772,14 @@ class McpInitializeSessionHandlerTest extends TestCase
         $manager->method('discoverServer')->willReturn(['status' => 'failed', 'transport' => 'http', 'tools' => []]);
         $handler = $this->handlerWithManager($manager, $store);
         $message = new McpRefreshCatalogCommand('run', correlationId: 'write-1', serverName: 'first');
-        try {
-            $handler->onRefreshCatalog($message);
-            $this->fail('Worker must retain retry ownership');
-        } catch (\RuntimeException $caught) {
-            $this->assertSame($failure, $caught);
-        }
-        $envelope = new Envelope($message);
-        $wrapped = new HandlerFailedException($envelope, [$failure]);
-        $retry = new WorkerMessageFailedEvent($envelope, 'mcp', $wrapped);
-        $retry->setForRetry();
-        $handler->onRefreshWorkerFailure($retry);
-        $this->assertSame([], iterator_to_array($this->sink->drain('run')));
-        $handler->onRefreshWorkerFailure(new WorkerMessageFailedEvent($envelope, 'mcp', $wrapped));
+        $handler->onRefreshCatalog($message);
         [$event] = iterator_to_array($this->sink->drain('run'));
         $this->assertSame('mcp_refresh_failed', $event->payload['kind']);
         $this->assertSame('write-1', $event->payload['metadata']['correlation_id']);
         $this->assertSame($failure->getMessage(), $event->payload['text']);
     }
 
-    private function handlerWithManager(McpConnectionManagerInterface $manager, ?McpToolCatalogStoreInterface $store = null): McpInitializeSessionHandler
+    private function handlerWithManager(McpConnectionManagerInterface $manager, ?McpToolCatalogStoreInterface $store = null, ?RunOperationalStatusReaderInterface $reader = null): McpInitializeSessionHandler
     {
         return new McpInitializeSessionHandler(
             TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->projectDir, $this->projectDir), $this->projectDir),
@@ -772,7 +790,16 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->sink,
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
+            $reader ?? $this->idleStatusReader(),
         );
+    }
+
+    private function idleStatusReader(): RunOperationalStatusReaderInterface
+    {
+        $reader = $this->createStub(RunOperationalStatusReaderInterface::class);
+        $reader->method('findOperationalStatus')->willReturn(new RunOperationalStatusDTO(RunStatus::Completed, 1));
+
+        return $reader;
     }
 }
 
