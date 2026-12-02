@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support;
 
 use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\HttpKernel\KernelInterface;
@@ -31,6 +32,10 @@ final class ControllerReplayFixtureKernel
                 throw new \RuntimeException('Fixture directory is missing or redirected: '.$directory);
             }
         }
+        $sessions = $isolatedProjectDir.'/.hatfield/sessions';
+        if (is_link($sessions) || (file_exists($sessions) && realpath($sessions) !== $sessions)) {
+            throw new \RuntimeException('Fixture sessions directory is redirected: '.$sessions);
+        }
         $appDbEnvPath = Path::makeAbsolute($appDbEnvPath, $isolatedProjectDir);
         if (\dirname($appDbEnvPath) !== $isolatedProjectDir || is_link($appDbEnvPath)) {
             throw new \RuntimeException('Controller database must be inside the isolated fixture.');
@@ -43,6 +48,7 @@ final class ControllerReplayFixtureKernel
             'APP_SECRET' => getenv('APP_SECRET'),
             'DOCTRINE_DEPRECATIONS' => getenv('DOCTRINE_DEPRECATIONS'),
             'HATFIELD_CWD' => getenv('HATFIELD_CWD'),
+            'HATFIELD_CACHE_DIR' => getenv('HATFIELD_CACHE_DIR'),
             'HOME' => getenv('HOME'),
             'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => getenv('HATFIELD_CONTROLLER_TEST_DATABASE_PATH'),
             'env' => [
@@ -51,6 +57,7 @@ final class ControllerReplayFixtureKernel
                 'APP_SECRET' => $_ENV['APP_SECRET'] ?? null,
                 'DOCTRINE_DEPRECATIONS' => $_ENV['DOCTRINE_DEPRECATIONS'] ?? null,
                 'HATFIELD_CWD' => $_ENV['HATFIELD_CWD'] ?? null,
+                'HATFIELD_CACHE_DIR' => $_ENV['HATFIELD_CACHE_DIR'] ?? null,
                 'HOME' => $_ENV['HOME'] ?? null,
                 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $_ENV['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'] ?? null,
             ],
@@ -60,6 +67,7 @@ final class ControllerReplayFixtureKernel
                 'APP_SECRET' => $_SERVER['APP_SECRET'] ?? null,
                 'DOCTRINE_DEPRECATIONS' => $_SERVER['DOCTRINE_DEPRECATIONS'] ?? null,
                 'HATFIELD_CWD' => $_SERVER['HATFIELD_CWD'] ?? null,
+                'HATFIELD_CACHE_DIR' => $_SERVER['HATFIELD_CACHE_DIR'] ?? null,
                 'HOME' => $_SERVER['HOME'] ?? null,
                 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $_SERVER['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'] ?? null,
             ],
@@ -67,6 +75,8 @@ final class ControllerReplayFixtureKernel
 
         $kernel = null;
         $keepStatic = null;
+        $exceptionHandler = set_exception_handler(static fn (): null => null);
+        restore_exception_handler();
         try {
             if (class_exists(StaticDriver::class)) {
                 $keepStatic = StaticDriver::isKeepStaticConnections();
@@ -84,6 +94,11 @@ final class ControllerReplayFixtureKernel
             // Settings also search HOME/.hatfield; pin it to the isolated tree like the controller subprocess.
             self::put('HOME', $isolatedProjectDir);
             self::put('HATFIELD_CONTROLLER_TEST_DATABASE_PATH', $appDbEnvPath);
+            // Match controllerSubprocessEnv: a relative Castor cache belongs to
+            // the checkout, not each fixture CWD. Cold boot is still valid.
+            if (false !== $saved['HATFIELD_CACHE_DIR'] && '' !== trim($saved['HATFIELD_CACHE_DIR'])) {
+                self::put('HATFIELD_CACHE_DIR', Path::makeAbsolute($saved['HATFIELD_CACHE_DIR'], ProjectDir::get()));
+            }
 
             $kernel = new Kernel('test', false);
             $kernel->boot();
@@ -97,7 +112,12 @@ final class ControllerReplayFixtureKernel
         } finally {
             if ($kernel instanceof KernelInterface) {
                 $kernel->shutdown();
-                // Kernel boot pushes one error handler; balance that exact push so this short-lived kernel does not leak it.
+            }
+            // FrameworkBundle can reuse the caller's Symfony handler, or boot
+            // can fail before registration. Pop only a handler actually added.
+            $currentHandler = set_exception_handler(static fn (): null => null);
+            restore_exception_handler();
+            if ($currentHandler !== $exceptionHandler) {
                 restore_exception_handler();
             }
             if (null !== $keepStatic && class_exists(StaticDriver::class)) {
@@ -113,6 +133,7 @@ final class ControllerReplayFixtureKernel
             self::restore('APP_SECRET', $saved['APP_SECRET'], $saved['env']['APP_SECRET'], $saved['server']['APP_SECRET']);
             self::restore('DOCTRINE_DEPRECATIONS', $saved['DOCTRINE_DEPRECATIONS'], $saved['env']['DOCTRINE_DEPRECATIONS'], $saved['server']['DOCTRINE_DEPRECATIONS']);
             self::restore('HATFIELD_CWD', $saved['HATFIELD_CWD'], $saved['env']['HATFIELD_CWD'], $saved['server']['HATFIELD_CWD']);
+            self::restore('HATFIELD_CACHE_DIR', $saved['HATFIELD_CACHE_DIR'], $saved['env']['HATFIELD_CACHE_DIR'], $saved['server']['HATFIELD_CACHE_DIR']);
             self::restore('HOME', $saved['HOME'], $saved['env']['HOME'], $saved['server']['HOME']);
             self::restore('HATFIELD_CONTROLLER_TEST_DATABASE_PATH', $saved['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'], $saved['env']['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'], $saved['server']['HATFIELD_CONTROLLER_TEST_DATABASE_PATH']);
         }

@@ -8,9 +8,13 @@ use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\ErrorHandler\ErrorHandler;
+use Symfony\Component\Filesystem\Path;
 
 final class ControllerReplayFixtureKernelTest extends TestCase
 {
@@ -25,10 +29,12 @@ final class ControllerReplayFixtureKernelTest extends TestCase
         $server = $_SERVER;
         $keepStatic = StaticDriver::isKeepStaticConnections();
         $failure = new \RuntimeException('fixture callback failure');
+        $cache = Path::makeAbsolute((string) getenv('HATFIELD_CACHE_DIR'), ProjectDir::get());
         try {
-            $id = ControllerReplayFixtureKernel::withContainer($directory, $database, function (ContainerInterface $container) use ($directory, $database): string {
+            $id = ControllerReplayFixtureKernel::withContainer($directory, $database, function (ContainerInterface $container) use ($directory, $database, $cache): string {
                 $this->assertSame($directory, getcwd());
                 $this->assertSame($directory, getenv('HOME'));
+                $this->assertSame($cache.'/test', $container->getParameter('kernel.cache_dir'));
                 $this->assertSame($database, $container->get(EntityManagerInterface::class)->getConnection()->getParams()['path']);
                 ($container->get(StartupDatabaseMigrator::class))();
 
@@ -44,11 +50,71 @@ final class ControllerReplayFixtureKernelTest extends TestCase
                 $this->assertSame($failure, $actual);
             }
             $this->assertSame($cwd, getcwd());
-            $this->assertSame($environment, getenv());
-            $this->assertSame($env, $_ENV);
-            $this->assertSame($server, $_SERVER);
+            // Never let PHPUnit export environment values into a failure report.
+            $this->assertTrue($environment === getenv(), 'Process environment was not restored.');
+            $this->assertTrue($env === $_ENV, '$_ENV was not restored.');
+            $this->assertTrue($server === $_SERVER, '$_SERVER was not restored.');
             $this->assertSame($keepStatic, StaticDriver::isKeepStaticConnections());
         } finally {
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    #[TestWith(['missing-root'])]
+    #[TestWith(['redirected-root'])]
+    #[TestWith(['redirected-sessions'])]
+    #[TestWith(['outside-database'])]
+    public function testRejectsEscapingFixtureBeforeBoot(string $case): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('controller-fixture-guard');
+        $other = TestDirectoryIsolation::createProjectTempDir('controller-fixture-untouched');
+        TestDirectoryIsolation::createHatfieldTree($directory);
+        $root = $directory;
+        $database = $directory.'/controller.sqlite';
+        $message = 'Fixture directory is missing or redirected:';
+        if ('missing-root' === $case) {
+            $root .= '/missing';
+        } elseif ('redirected-root' === $case) {
+            $root .= '/redirected';
+            symlink($other, $root);
+        } elseif ('redirected-sessions' === $case) {
+            symlink($other, $directory.'/.hatfield/sessions');
+            $message = 'Fixture sessions directory is redirected:';
+        } else {
+            $database = $other.'/controller.sqlite';
+            $message = 'Controller database must be inside the isolated fixture.';
+        }
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage($message);
+            ControllerReplayFixtureKernel::withContainer($root, $database, static function (): never {
+                throw new \LogicException('Must refuse before boot.');
+            });
+        } finally {
+            $this->assertSame(['.', '..'], scandir($other));
+            $this->assertFileDoesNotExist($directory.'/controller.sqlite');
+            TestDirectoryIsolation::removeDirectory($directory);
+            TestDirectoryIsolation::removeDirectory($other);
+        }
+    }
+
+    public function testPreservesCallerExceptionHandler(): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('controller-fixture-handler');
+        TestDirectoryIsolation::createHatfieldTree($directory);
+        $handler = [new ErrorHandler(), 'handleException'];
+        set_exception_handler($handler);
+        try {
+            ControllerReplayFixtureKernel::withContainer($directory, 'controller.sqlite', static fn (): null => null);
+            $actual = set_exception_handler(static fn (): null => null);
+            restore_exception_handler();
+            if ($actual !== $handler) {
+                // Restore our own handler before reporting the regression.
+                set_exception_handler($handler);
+            }
+            $this->assertTrue($actual === $handler, 'Fixture removed the caller exception handler.');
+        } finally {
+            restore_exception_handler();
             TestDirectoryIsolation::removeDirectory($directory);
         }
     }
