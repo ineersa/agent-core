@@ -51,9 +51,9 @@ final class ControllerReplayFixtureKernelTest extends TestCase
             }
             $this->assertSame($cwd, getcwd());
             // Never let PHPUnit export environment values into a failure report.
-            $this->assertTrue($environment === getenv(), 'Process environment was not restored.');
-            $this->assertTrue($env === $_ENV, '$_ENV was not restored.');
-            $this->assertTrue($server === $_SERVER, '$_SERVER was not restored.');
+            $this->assertEnvironmentRestored($environment, getenv());
+            $this->assertEnvironmentRestored($env, $_ENV);
+            $this->assertEnvironmentRestored($server, $_SERVER);
             $this->assertSame($keepStatic, StaticDriver::isKeepStaticConnections());
         } finally {
             TestDirectoryIsolation::removeDirectory($directory);
@@ -135,5 +135,19 @@ final class ControllerReplayFixtureKernelTest extends TestCase
             $this->assertFileDoesNotExist($directory.'/untouched.sqlite');
             TestDirectoryIsolation::removeDirectory($directory);
         }
+    }
+
+    /** @param array<string, mixed> $expected
+     * @param array<string, mixed> $actual
+     */
+    private function assertEnvironmentRestored(array $expected, array $actual): void
+    {
+        $changedKeys = [];
+        foreach (array_unique([...array_keys($expected), ...array_keys($actual)]) as $key) {
+            if (!\array_key_exists($key, $expected) || !\array_key_exists($key, $actual) || $expected[$key] !== $actual[$key]) {
+                $changedKeys[] = $key;
+            }
+        }
+        $this->assertSame([], $changedKeys, 'Environment keys were not restored.');
     }
 }
