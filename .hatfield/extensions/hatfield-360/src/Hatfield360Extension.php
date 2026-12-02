@@ -460,7 +460,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             $this->reportMetadata(beforeTerminal: true);
         }
         // Unknown inventory is distinct from an available, empty snapshot.
-        $pending = ($this->background?->activeSubagents ?? 0) > 0 || ($this->background?->backgroundScripts ?? 0) > 0 || [] !== ($this->background?->schedules ?? []);
+        $pending = ($this->background->activeSubagents ?? 0) > 0 || ($this->background->backgroundScripts ?? 0) > 0 || [] !== ($this->background->schedules ?? []);
         $known = null !== $this->background?->activeSubagents && null !== $this->background->backgroundScripts && null !== $this->background->schedules;
         $this->enqueue('turn.ended', ++self::$sequence, [
             'turnId' => $this->turn['id'], 'reason' => $outcome, 'pendingWork' => $pending ? true : ($known ? false : null),
