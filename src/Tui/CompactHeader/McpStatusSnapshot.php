@@ -10,13 +10,15 @@ namespace Ineersa\Tui\CompactHeader;
 final readonly class McpStatusSnapshot
 {
     /**
-     * @param list<McpServerStatusView> $servers
+     * @param list<McpServerStatusView>  $servers
+     * @param list<McpServerHeaderEntry> $headerEntries
      */
     public function __construct(
         public array $servers,
         public int $generation = 0,
         public string $generatedAt = '',
         public ?string $configError = null,
+        public array $headerEntries = [],
     ) {
     }
 }

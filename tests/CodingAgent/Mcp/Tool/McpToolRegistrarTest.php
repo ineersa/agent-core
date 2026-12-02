@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
@@ -695,6 +696,11 @@ final class McpToolRegistrarTest extends TestCase
             public function discover(string $runId, ?callable $onServerDiscovered = null): array
             {
                 return [];
+            }
+
+            public function discoverServer(string $runId, McpServerDefinitionDTO $server): array
+            {
+                throw new \LogicException('Unexpected single-server discovery');
             }
 
             public function disconnectAll(string $runId): void

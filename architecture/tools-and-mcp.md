@@ -111,14 +111,20 @@ sequenceDiagram
     Manager->>Server: Tool request
     Server-->>Manager: Result or protocol error
     MCP-->>Runtime: ToolCallResult to run_control
-    opt /mcp reconnect while no run is active
+    opt /mcp reconnect [server] while no run is active
         Runtime->>MCP: McpRefreshCatalogCommand
-        MCP->>Manager: disconnectAll, then rediscover
-        Manager-->>Catalog: Replace snapshot, or write empty catalog on failure
+        MCP->>Manager: Rediscover named server or reconnect all
+        Manager-->>Catalog: Replace one entry in place or publish a full snapshot
     end
     Runtime->>MCP: Stop consumer
     MCP->>Manager: WorkerStoppedEvent: McpWorkerShutdownSubscriber disconnectAll
 ```
+
+The `/mcp` overlay reads through `McpStatusSnapshotProvider` and refreshes on the
+existing TUI tick. Reconnect requests go to the session's MCP consumer; the
+picker never owns connections. A targeted reconnect preserves other entries and
+clients and keeps the target's position so unchanged tools do not reorder model
+declarations. Without a catalog, discovery builds a full snapshot.
 
 User/project `mcp.json` merge by server name, with whole-entry project replacement.
 Server availability and agent selectors constrain the child toolset; see

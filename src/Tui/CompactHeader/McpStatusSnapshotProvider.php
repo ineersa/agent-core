@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 
 /**
  * Builds /mcp status snapshots from mcp.json + session mcp-tools.json.
@@ -25,6 +26,9 @@ final class McpStatusSnapshotProvider
 
     public function build(string $sessionId): McpStatusSnapshot
     {
+        $catalog = '' !== $sessionId ? $this->catalogStore->read($sessionId) : null;
+        $catalogServers = $catalog->servers ?? [];
+        $configError = null;
         try {
             $config = $this->mcpConfigLoader->load();
         } catch (\Throwable $e) {
@@ -33,21 +37,31 @@ final class McpStatusSnapshotProvider
                 $message = $e::class;
             }
 
-            return new McpStatusSnapshot(
-                servers: [],
-                configError: $e::class.': '.$message,
+            $config = null;
+            $configError = $e::class.': '.$message;
+        }
+
+        $definitions = $config->servers ?? [];
+        // The compact header summarizes discovered entries, including stale
+        // entries until the consumer publishes a replacement snapshot.
+        $headerEntries = [];
+        ksort($catalogServers, \SORT_STRING);
+        foreach ($catalogServers as $entry) {
+            $connected = McpServerCatalogStatusEnum::CONNECTED === $entry->status;
+            $headerEntries[] = new McpServerHeaderEntry(
+                name: $entry->serverName,
+                toolCount: $connected ? \count($entry->tools) : null,
+                isConnected: $connected,
+                isGlobal: ($definitions[$entry->serverName]->availability ?? McpServerAvailabilityEnum::All) === McpServerAvailabilityEnum::All,
             );
         }
 
-        $catalog = '' !== $sessionId ? $this->catalogStore->read($sessionId) : null;
-        $catalogServers = null === $catalog ? [] : $catalog->servers;
-
-        $names = array_keys($config->servers);
+        $names = array_keys($definitions);
         sort($names, \SORT_STRING);
 
         $views = [];
         foreach ($names as $name) {
-            $def = $config->servers[$name];
+            $def = $definitions[$name];
             $transport = null !== $def->transportType ? $def->transportType->value : 'unknown';
             $entry = $catalogServers[$name] ?? null;
 
@@ -86,6 +100,8 @@ final class McpStatusSnapshotProvider
             servers: $views,
             generation: null === $catalog ? 0 : $catalog->generation,
             generatedAt: null === $catalog ? '' : $catalog->generatedAt,
+            configError: $configError,
+            headerEntries: $headerEntries,
         );
     }
 }

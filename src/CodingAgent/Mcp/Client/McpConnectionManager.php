@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Mcp\Client;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -57,76 +58,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         }
 
         foreach ($config->servers as $serverName => $server) {
-            $transport = null !== $server->transportType
-                ? $server->transportType->value
-                : 'unknown';
-
-            // Log before blocking connect so operators see which server
-            // discovery is in progress — especially important for slow
-            // STDIO servers that can delay overall catalog visibility.
-            $this->logger->info('MCP server discovery starting', [
-                'component' => 'mcp',
-                'event_type' => 'discovery.server_starting',
-                'mcp_event' => 'discovery.server_starting',
-                'run_id' => $runId,
-                'session_id' => $runId,
-                'server_name' => $serverName,
-                'transport' => $transport,
-            ]);
-
-            $clientKey = $this->clientKey($runId, $serverName);
-
-            try {
-                // Disconnect any existing client for this run/server before
-                // reconnecting — ensures clean state on refresh/resume.
-                $this->disconnectServer($runId, $serverName);
-
-                $client = $this->clientFactory->create($server);
-                $client->connect();
-
-                $tools = $client->listTools();
-
-                // Keep client alive for future tool calls
-                $this->clients[$clientKey] = $client;
-
-                $results[$serverName] = [
-                    'status' => 'connected',
-                    'transport' => $transport,
-                    'tools' => $tools,
-                ];
-
-                $this->logger->info('MCP server connected and tools discovered', [
-                    'component' => 'mcp',
-                    'event_type' => 'discovery.server_connected',
-                    'mcp_event' => 'discovery.server_connected',
-                    'run_id' => $runId,
-                    'session_id' => $runId,
-                    'server_name' => $serverName,
-                    'transport' => $transport,
-                    'tool_count' => \count($tools),
-                ]);
-            } catch (\Throwable $e) {
-                // Server discovery failed — log and continue with next server.
-                // Never include raw config, env values, headers, or tokens.
-                $results[$serverName] = [
-                    'status' => 'failed',
-                    'transport' => $transport,
-                    'tools' => [],
-                    'errorMessage' => self::sanitizeLogMessage($e->getMessage()),
-                ];
-
-                $this->logger->warning('MCP server discovery failed', [
-                    'component' => 'mcp',
-                    'event_type' => 'discovery.server_failed',
-                    'mcp_event' => 'discovery.server_failed',
-                    'run_id' => $runId,
-                    'session_id' => $runId,
-                    'server_name' => $serverName,
-                    'transport' => $transport,
-                    'error_class' => $e::class,
-                    'error_message' => self::sanitizeLogMessage($e->getMessage()),
-                ]);
-            }
+            $results[$serverName] = $this->discoverServer($runId, $server);
 
             // Callback runs OUTSIDE the discovery try/catch — discovery
             // result is final before the callback fires.  Callback failures
@@ -151,6 +83,82 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         }
 
         return $results;
+    }
+
+    public function discoverServer(string $runId, McpServerDefinitionDTO $server): array
+    {
+        $serverName = $server->name;
+        $transport = null !== $server->transportType
+            ? $server->transportType->value
+            : 'unknown';
+
+        // Log before blocking connect so operators see which server
+        // discovery is in progress — especially important for slow
+        // STDIO servers that can delay overall catalog visibility.
+        $this->logger->info('MCP server discovery starting', [
+            'component' => 'mcp',
+            'event_type' => 'discovery.server_starting',
+            'mcp_event' => 'discovery.server_starting',
+            'run_id' => $runId,
+            'session_id' => $runId,
+            'server_name' => $serverName,
+            'transport' => $transport,
+        ]);
+
+        $clientKey = $this->clientKey($runId, $serverName);
+
+        try {
+            // Disconnect any existing client for this run/server before
+            // reconnecting — ensures clean state on refresh/resume.
+            $this->disconnectServer($runId, $serverName);
+
+            $client = $this->clientFactory->create($server);
+            $client->connect();
+
+            $tools = $client->listTools();
+
+            // Keep client alive for future tool calls
+            $this->clients[$clientKey] = $client;
+
+            $result = [
+                'status' => 'connected',
+                'transport' => $transport,
+                'tools' => $tools,
+            ];
+
+            $this->logger->info('MCP server connected and tools discovered', [
+                'component' => 'mcp',
+                'event_type' => 'discovery.server_connected',
+                'mcp_event' => 'discovery.server_connected',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'server_name' => $serverName,
+                'transport' => $transport,
+                'tool_count' => \count($tools),
+            ]);
+        } catch (\Throwable $e) {
+            // Record discovery failure without exposing raw config or env values.
+            $result = [
+                'status' => 'failed',
+                'transport' => $transport,
+                'tools' => [],
+                'errorMessage' => self::sanitizeLogMessage($e->getMessage()),
+            ];
+
+            $this->logger->warning('MCP server discovery failed', [
+                'component' => 'mcp',
+                'event_type' => 'discovery.server_failed',
+                'mcp_event' => 'discovery.server_failed',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'server_name' => $serverName,
+                'transport' => $transport,
+                'error_class' => $e::class,
+                'error_message' => self::sanitizeLogMessage($e->getMessage()),
+            ]);
+        }
+
+        return $result;
     }
 
     public function disconnectAll(string $runId): void

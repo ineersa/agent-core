@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Mcp\Client\Exception\ConnectionException;
@@ -240,6 +241,27 @@ class McpConnectionManagerTest extends TestCase
 
         $this->assertSame('quick', $this->manager->callTool('test-run', 'fixture', 'fast')['content'][0]['text']);
         $this->assertMatchesRegularExpression('/^cancelled:\\d+$/', file_get_contents($marker));
+    }
+
+    public function testFailedTargetDiscoveryPreservesOtherClientAndReportsStderr(): void
+    {
+        $healthy = new McpServerDefinitionDTO('healthy', command: \PHP_BINARY, args: [$this->fixturePath]);
+        $target = new McpServerDefinitionDTO('target', command: \PHP_BINARY, args: [$this->fixturePath]);
+        $this->assertSame('connected', $this->manager->discoverServer('test-run', $healthy)['status']);
+        $this->assertSame('connected', $this->manager->discoverServer('test-run', $target)['status']);
+
+        $result = $this->manager->discoverServer('test-run', new McpServerDefinitionDTO(
+            'target',
+            command: \PHP_BINARY,
+            args: ['-r', 'fgets(STDIN); fwrite(STDERR, "fixture initialization failed"); exit(1);'],
+        ));
+
+        $this->assertSame('failed', $result['status']);
+        $this->assertStringContainsString('fixture initialization failed', $result['errorMessage'] ?? '');
+        $this->assertSame('echo: ok', $this->manager->callTool('test-run', 'healthy', 'echo', ['text' => 'ok'])['content'][0]['text']);
+        $disconnects = array_values(array_filter($this->logger->records, static fn (array $r): bool => ($r['context']['event_type'] ?? '') === 'server.disconnected'));
+        $this->assertCount(1, $disconnects);
+        $this->assertSame('target', $disconnects[0]['context']['server_name']);
     }
 
     public function testDiscoverFailedServerReturnsFailedStatus(): void

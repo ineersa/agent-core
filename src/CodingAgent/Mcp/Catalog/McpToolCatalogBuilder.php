@@ -30,6 +30,7 @@ final class McpToolCatalogBuilder
      * and cross-catalog duplicate detection.
      *
      * @param array<string, array{status: 'connected'|'failed', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
+     * @param array<string, McpServerCatalogEntryDTO>                                                                          $unchangedServers reserve existing names during targeted refresh
      * @param int                                                                                                              $generation       Monotonic catalog generation (defaults to 1 for initialize)
      */
     public function build(
@@ -38,9 +39,15 @@ final class McpToolCatalogBuilder
         string $configHash,
         array $discoveryResults,
         int $generation = 1,
+        array $unchangedServers = [],
     ): McpToolCatalogDTO {
         $servers = [];
         $globalSeenNames = [];
+        foreach ($unchangedServers as $entry) {
+            foreach ($entry->tools as $tool) {
+                $globalSeenNames[$tool->hatfieldName] = true;
+            }
+        }
 
         foreach ($discoveryResults as $serverName => $result) {
             $excludeTools = [];

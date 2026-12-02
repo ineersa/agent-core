@@ -556,12 +556,6 @@ parameters:
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
 			identifier: hatfield.silentCatch
 			count: 1
-			path: src/Tui/CompactHeader/CompactHeaderSnapshotProvider.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
 			path: src/Tui/Completion/FileMentionIndexReader.php
 
 		-

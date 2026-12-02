@@ -31,6 +31,7 @@ use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshotProvider;
+use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Listener\CompactHeaderRegistrar;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
@@ -77,8 +78,7 @@ final class CompactHeaderRegistrarTest extends TestCase
             $this->promptCatalog(),
             $this->skillDiscovery(),
             $this->agentDiscovery(),
-            $this->throwingMcpStore(),
-            $this->mcpConfigLoader(),
+            new McpStatusSnapshotProvider($this->throwingMcpStore(), $this->mcpConfigLoader()),
         );
 
         $context = $this->buildTuiContext()
@@ -106,8 +106,7 @@ final class CompactHeaderRegistrarTest extends TestCase
             $this->promptCatalog(),
             $this->skillDiscovery(),
             $this->agentDiscovery(),
-            $this->mcpStore(),
-            $this->mcpConfigLoader(),
+            new McpStatusSnapshotProvider($this->mcpStore(), $this->mcpConfigLoader()),
         );
 
         $context = $this->buildTuiContext()
@@ -131,8 +130,7 @@ final class CompactHeaderRegistrarTest extends TestCase
             $this->promptCatalog(),
             $this->skillDiscovery(),
             $this->agentDiscovery(),
-            $this->mcpStore(),
-            $this->mcpConfigLoader(),
+            new McpStatusSnapshotProvider($this->mcpStore(), $this->mcpConfigLoader()),
         );
         $context = $this->buildTuiContext()
             ->withTui($harness->tui())

@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Mcp\Client\Exception\ConnectionException;
@@ -81,6 +82,11 @@ final class McpToolInvokerTest extends TestCase
             public function discover(string $runId, ?callable $onServerDiscovered = null): array
             {
                 return [];
+            }
+
+            public function discoverServer(string $runId, McpServerDefinitionDTO $server): array
+            {
+                throw new \LogicException('Unexpected single-server discovery');
             }
 
             public function disconnectAll(string $runId): void
@@ -181,6 +187,11 @@ final class McpToolInvokerTest extends TestCase
             public function discover(string $runId, ?callable $onServerDiscovered = null): array
             {
                 return [];
+            }
+
+            public function discoverServer(string $runId, McpServerDefinitionDTO $server): array
+            {
+                throw new \LogicException('Unexpected single-server discovery');
             }
 
             public function disconnectAll(string $runId): void

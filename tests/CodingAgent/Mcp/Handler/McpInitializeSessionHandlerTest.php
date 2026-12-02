@@ -6,10 +6,14 @@ namespace Ineersa\CodingAgent\Tests\Mcp\Handler;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
@@ -593,6 +597,59 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame(6, $this->catalogStore->lastCatalog->generation);
     }
 
+    public function testTargetRefreshReplacesEntryInPlace(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"first":{"url":"https://example.test"},"second":{"url":"https://example.test"}}}');
+        $first = new McpServerCatalogEntryDTO('first', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
+            new McpToolDefinitionDTO('first_a', 'first', 'a', '', []),
+            new McpToolDefinitionDTO('first_b', 'first', 'b', '', []),
+        ]);
+        $second = new McpServerCatalogEntryDTO('second', 'http', McpServerCatalogStatusEnum::CONNECTED);
+        $this->catalogStore->write('run', new McpToolCatalogDTO(runId: 'run', generation: 4, servers: ['first' => $first, 'second' => $second]));
+        $manager = $this->createMock(McpConnectionManagerInterface::class);
+        $manager->expects($this->never())->method('disconnectAll');
+        $manager->expects($this->never())->method('discover');
+        $manager->expects($this->once())->method('discoverServer')->willReturn(['status' => 'connected', 'transport' => 'http', 'tools' => [
+            ['name' => 'b', 'inputSchema' => []],
+            ['name' => 'a', 'inputSchema' => []],
+        ]]);
+
+        $this->handlerWithManager($manager)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'first'));
+        $catalog = $this->catalogStore->lastCatalog;
+        $this->assertNotNull($catalog);
+        $this->assertSame(5, $catalog->generation);
+        $this->assertSame(['first', 'second'], array_keys($catalog->servers));
+        $this->assertSame($first->toArray(), $catalog->servers['first']->toArray());
+        $this->assertSame($second, $catalog->servers['second']);
+    }
+
+    public function testUnknownTargetRefusalDoesNotWriteOrReconnect(): void
+    {
+        $manager = $this->createMock(McpConnectionManagerInterface::class);
+        $manager->expects($this->never())->method('disconnectAll');
+        $manager->expects($this->never())->method('discover');
+        $manager->expects($this->never())->method('discoverServer');
+        $this->expectException(McpRefreshRefusedException::class);
+        $this->expectExceptionMessage('missing');
+        try {
+            $this->handlerWithManager($manager)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'missing'));
+        } finally {
+            $this->assertSame([], $this->catalogStore->writeLog);
+        }
+    }
+
+    public function testTargetRefreshWithoutCatalogDiscoversAllServers(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"first":{"url":"https://example.test"}}}');
+        $manager = $this->createMock(McpConnectionManagerInterface::class);
+        $manager->expects($this->never())->method('discoverServer');
+        $manager->expects($this->once())->method('discover')->willReturn(['first' => ['status' => 'failed', 'transport' => 'http', 'tools' => [], 'errorMessage' => 'offline']]);
+
+        $this->handlerWithManager($manager)->onRefreshCatalog(new McpRefreshCatalogCommand('run', serverName: 'first'));
+        $this->assertSame('offline', $this->catalogStore->lastCatalog?->servers['first']->errorMessage);
+        $this->assertSame(1, $this->catalogStore->lastCatalog->generation);
+    }
+
     public function testInitializeBumpsGenerationFromExistingCatalog(): void
     {
         $this->catalogStore->write('test-run-init-gen', McpToolCatalogDTO::empty('test-run-init-gen', 7));
@@ -607,6 +664,17 @@ class McpInitializeSessionHandlerTest extends TestCase
 
         $this->assertNotNull($this->catalogStore->lastCatalog);
         $this->assertSame(8, $this->catalogStore->lastCatalog->generation);
+    }
+
+    private function handlerWithManager(McpConnectionManagerInterface $manager): McpInitializeSessionHandler
+    {
+        return new McpInitializeSessionHandler(
+            TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->projectDir, $this->projectDir), $this->projectDir),
+            $manager,
+            $this->catalogStore,
+            $this->logger,
+            new McpToolCatalogBuilder($this->logger),
+        );
     }
 }
 

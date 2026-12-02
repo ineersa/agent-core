@@ -361,7 +361,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
      * no mcp consumer in the TUI process, so reconnect may never land and /mcp
      * reconnect polling then times out honestly. Prefer process/controller mode.
      */
-    public function refreshMcpCatalog(string $runId): void
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
     {
         if ('' === $runId) {
             throw new \InvalidArgumentException('refreshMcpCatalog requires a non-empty runId.');
@@ -371,7 +371,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             throw new \RuntimeException('MCP lifecycle dispatcher is not configured; cannot refresh MCP catalog.');
         }
 
-        $this->mcpDispatcher->dispatchRefresh($runId);
+        $this->mcpDispatcher->dispatchRefresh($runId, $serverName);
     }
 
     /** @return list<AgentMessage> */

@@ -130,5 +130,5 @@ interface AgentSessionClient
      * Safe to call while the run is idle; the mcp consumer drops existing
      * clients, rediscovers configured servers, and rewrites mcp-tools.json.
      */
-    public function refreshMcpCatalog(string $runId): void;
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void;
 }

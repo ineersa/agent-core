@@ -36,6 +36,7 @@ final class McpCommandRegistrar implements TuiListenerRegistrar
             $this->logger,
         );
 
+        $context->ticks->add($handler->tick(...));
         $context->sessionServices->commandRegistry->bind('mcp', $handler);
     }
 }

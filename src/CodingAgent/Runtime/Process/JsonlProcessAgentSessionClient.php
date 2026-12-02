@@ -617,7 +617,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         return $this->waitForRepairResult($commandId, $runId);
     }
 
-    public function refreshMcpCatalog(string $runId): void
+    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
     {
         if ('' === $runId) {
             throw new \InvalidArgumentException('refreshMcpCatalog requires a non-empty runId.');
@@ -630,6 +630,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             id: uniqid('cmd_', true),
             type: 'mcp_refresh',
             runId: $runId,
+            payload: null === $serverName ? [] : ['serverName' => $serverName],
         );
 
         $this->writeCommandWithRetry($cmd);
