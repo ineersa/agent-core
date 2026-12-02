@@ -10,6 +10,7 @@ final readonly class MailFrameDTO
      * @param array{id: string, from: string, text: string, replyTo: ?string, sentAt: int|float, to?: string, cc?: string}|null $message
      * @param list<array{name: string, provider: string, folder: string}>|null                                                  $closed
      * @param list<string>|null                                                                                                 $folders
+     * @param list<array{session: string, provider: string, folder: string, title: ?string, lastActivity: string}>|null         $recent
      */
     public function __construct(
         public string $type,
@@ -24,6 +25,7 @@ final readonly class MailFrameDTO
         public bool|string|null $worker = null,
         public ?array $closed = null,
         public ?array $folders = null,
+        public ?array $recent = null,
     ) {
     }
 }

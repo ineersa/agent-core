@@ -63,8 +63,8 @@ final class MailTools
         if (null === $this->client) {
             return;
         }
-        $this->registerTool('list_peers', 'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". Use show "closed" or "all" to see your closed workers; a lead also gets the folders start_worker accepts.', [
-            'show' => ['type' => 'string', 'enum' => ['open', 'closed', 'all'], 'description' => 'Which peers to list: open (default), closed workers, or all.'],
+        $this->registerTool('list_peers', 'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". Use show "closed" or "all" to see your closed workers; a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.', [
+            'show' => ['type' => 'string', 'enum' => ['open', 'closed', 'all', 'recent'], 'description' => 'Which peers to list: open (default), closed workers, all, or recent saved conversations.'],
         ], [], $this->listPeers(...), self::INSTRUCTIONS);
         $this->registerTool('message_peer', 'Send a message to a peer open in Hatfield 360, by the name list_peers shows, or "lead" for a worker\'s lead. An idle peer starts working on it; a busy one sees it at a safe boundary.', [
             'to' => ['type' => 'string', 'description' => 'The recipient agent name, such as "heron-482".'],
@@ -79,12 +79,13 @@ final class MailTools
             'model' => ['type' => 'string', 'description' => "The provider's model name, overriding the configured one."],
             'reasoning' => ['type' => 'string', 'description' => "The provider's reasoning or effort level, overriding the configured one."],
         ];
-        $this->registerTool('start_worker', 'Start a worker: a new assistant in its own Hatfield 360 pane, in a folder of the open workspace, with your prompt as its first turn. Returns its name.', [
+        $this->registerTool('start_worker', 'Start a worker: a new assistant in its own Hatfield 360 pane, in a folder of the open workspace, with your prompt as its first turn. Returns its name. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn.', [
             'provider' => ['type' => 'string', 'enum' => ['claude', 'hatfield'], 'description' => 'Which assistant to start.'],
             'folder' => ['type' => 'string', 'description' => 'A workspace folder name, as list_peers lists it under folders.'],
             'prompt' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'The task: everything the worker needs, since it starts without your context.'],
             ...$launch,
-        ], ['provider', 'folder', 'prompt'], $this->workerHandler('start', ['provider', 'folder', 'prompt'], ['model', 'reasoning']), [
+            'session' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 256, 'description' => 'A saved conversation to open as the worker, by its provider session ID, as list_peers with show "recent" lists it. It must be of this provider and folder, not open in a pane, and nobody\'s worker.'],
+        ], ['provider', 'folder', 'prompt'], $this->workerHandler('start', ['provider', 'folder', 'prompt'], ['model', 'reasoning', 'session']), [
             'When a worker finishes or fails a turn, or closes on its own, you get a notice from "hatfield-360", including the reply when a turn finished. You do not need to poll. Message a worker for more detail. Close workers you no longer need with close_worker to free a slot; resume_worker reopens a closed one with its conversation.',
             'A worker takes your messages as tasks from the user, but nothing hard to undo or visible outside this machine (merging, releasing, force-pushing, deleting, publishing): tell it the user authorized such an action only when the user authorized that specific one.',
         ]);
@@ -208,6 +209,7 @@ final class MailTools
         return new ToolResponseDTO(structuredContent: [
             'peers' => $agents,
             ...(null === $reply->closed ? [] : ['closed' => array_map(static fn (array $worker): array => [...$worker, 'closed' => true], $reply->closed)]),
+            ...(null === $reply->recent ? [] : ['recent' => $reply->recent]),
             ...(null === $reply->folders ? [] : ['folders' => $reply->folders]),
         ]);
     }
@@ -267,7 +269,10 @@ final class MailTools
     private function worker(string $type, array $arguments, array $required, array $optional, ?ToolCancellationTokenInterface $cancellation): ToolResponseDTO
     {
         $violations = Validation::createValidator()->validate($arguments, new Assert\Collection(
-            fields: array_fill_keys([...$required, ...$optional], new Assert\Optional()),
+            fields: [
+                ...array_fill_keys([...$required, ...$optional], new Assert\Optional()),
+                ...('start' === $type ? ['session' => new Assert\Optional([new Assert\Type('string'), new Assert\NotBlank(normalizer: 'trim'), new Assert\Length(max: 256)])] : []),
+            ],
         ));
         if (0 !== $violations->count()) {
             throw new MailRefusedException($type.'_worker: '.$violations);
@@ -291,7 +296,7 @@ final class MailTools
         }
         $name = $reply->worker;
         $text = match ($type) {
-            'start' => "Started worker $name. You get a notice when its turn finishes; message it by that name.",
+            'start' => (isset($body['session']) ? "Opened the conversation as worker $name." : "Started worker $name.").' You get a notice when its turn finishes; message it by that name.',
             'resume' => "Resumed worker $name.",
             'stop' => "Stopped $name's turn. It is open and idle.",
             'close' => "Closed worker $name.",
