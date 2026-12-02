@@ -90,7 +90,7 @@ final class SessionCatalogRecoveryService
                 continue;
             }
 
-            $eventsPath = $sessionDir.'/events.jsonl';
+            $eventsPath = $this->sessionStore->resolveSessionEventsPath($sessionId);
             if (!is_file($eventsPath)) {
                 continue;
             }

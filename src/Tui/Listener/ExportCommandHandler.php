@@ -50,7 +50,7 @@ final class ExportCommandHandler implements SlashCommandHandler
             );
         }
 
-        $eventsPath = $this->sessionStore->resolveSessionsBasePath().'/'.$sessionId.'/events.jsonl';
+        $eventsPath = $this->sessionStore->resolveSessionEventsPath($sessionId);
 
         $parseResult = $this->parsePathArg($command->args);
         if (null === $parseResult) {

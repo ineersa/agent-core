@@ -321,6 +321,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
             'schema' => $schema,
             'tool_call_id' => $toolCallId,
             'tool_name' => $toolCall->getName(),
+            'arguments' => $toolCall->getArguments(),
             'ui_kind' => 'choice',
             'hook_id' => $hookId,
             'hook_class' => $hook::class,

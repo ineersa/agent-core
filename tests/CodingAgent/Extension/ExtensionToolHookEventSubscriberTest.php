@@ -83,6 +83,8 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $raw = $result->getResult();
         $this->assertInstanceOf(ToolExecutionHumanInputSuspension::class, $raw);
         $this->assertSame('q-1', $raw->request->questionId);
+        $this->assertSame($toolCall->getName(), $raw->request->payload['tool_name'] ?? null);
+        $this->assertSame($toolCall->getArguments(), $raw->request->payload['arguments'] ?? null);
         $this->assertSame('call-1', $raw->request->continuationRef['tool_call_id'] ?? null);
         $this->assertSame('step-1', $raw->request->continuationRef['step_id'] ?? null);
     }

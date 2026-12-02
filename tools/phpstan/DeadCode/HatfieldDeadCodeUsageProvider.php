@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Mcp\DTO\McpToolSummaryDTO;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
+use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\HatfieldExt\ObservationalMemory\DTO\LibrarianResponseDTO;
@@ -103,6 +104,11 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
         if ('readRange' === $method->getName()
             && $method->getDeclaringClass()->implementsInterface(SessionEventReaderInterface::class)) {
             return VirtualUsageData::withNote('Published SessionEventReaderInterface method with no current extension callers');
+        }
+
+        if ('getSessionEventsPath' === $method->getName()
+            && $method->getDeclaringClass()->implementsInterface(SessionContextInterface::class)) {
+            return VirtualUsageData::withNote('Published SessionContextInterface method with no current extension callers');
         }
 
         // Measured with this rule removed: ShipMonk reports both required

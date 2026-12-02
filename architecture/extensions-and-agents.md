@@ -78,18 +78,25 @@ passes each event of the selected session's main run to
 `ExtensionSessionEventPublisher`, which maps it with `ExtensionSessionEventMapper`
 and dispatches it on the host dispatcher before the TUI reads the batch. The
 client selects the session on `start()`, `attach()` and a first shell command, and
-clears it on `shutdown()`. `AgentCommand` publishes the close after the interactive
-loop returns; reload and switch already cleared the selection through `shutdown()`.
+clears it on `shutdown()`. `AgentCommand` publishes the graceful close after the interactive loop returns,
+or a failure close on an uncaught interactive exception. The process client
+closes on the first fatal runtime protocol event; reload and switch already clear
+the selection through `shutdown()`. Signals and abrupt exits are not guaranteed
+to produce a close.
 
 An attach publishes nothing until its `session.ready`, so bootstrap frames and the
 catch-up suffix are not replayed; a recovery bootstrap suspends publishing again.
 Canonical events below the published sequence are skipped after a controller
 restart. Changes that bypass the controller, such as `/rename`, call the publisher
 directly (`titleChanged()`), which publishes only for the selected session.
-The TUI does not dispatch extension events itself. Extensions keep its context
-for UI only and read the selected session through `ExtensionSessionContext`.
-The in-process transport, which the controller also uses internally, publishes
-nothing.
+The TUI hands accepted local follow-ups to the publisher using the attached
+run ID before transport dispatch or local queuing. Prompt-backed starts carry
+the original local text on the startup request so the process client can publish
+it immediately after selecting the canonical session, before starting transport.
+Injected messages do not use either path. Extensions use the TUI context for UI
+and read the selected session through `ExtensionSessionContext`. The
+in-process transport, which the controller also uses internally, does not
+publish runtime events.
 
 ## Subagent, resume, and fork entry points
 

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Castor;
 
 use Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventReader;
 use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
@@ -76,6 +77,8 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
         yield 'test events' => [InMemoryExtensionApiBridge::class, 'sessionEvents', true];
         yield 'runner context window' => [ConfiguredModelAgentRunner::class, 'contextWindow', true];
         yield 'event reader' => [ExtensionSessionEventReader::class, 'readRange', true];
+        yield 'canonical session events path' => [ExtensionSessionContext::class, 'getSessionEventsPath', true];
+        yield 'internal session helper' => [ExtensionSessionContext::class, 'hasAgentRun', false];
         yield 'other runner method' => [ConfiguredModelAgentRunner::class, 'buildStepId', false];
         yield 'other bridge method' => [ExtensionToolRegistryBridge::class, 'getCwd', false];
     }

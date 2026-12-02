@@ -36,11 +36,10 @@ use Symfony\Component\Lock\LockFactory;
  */
 final class SessionRunEventStore implements PreparedTransitionEventStoreInterface
 {
-    private readonly string $sessionsBasePath;
     private readonly JsonlRunEventLog $eventLog;
 
     public function __construct(
-        HatfieldSessionStore $hatfieldSessionStore,
+        private readonly HatfieldSessionStore $hatfieldSessionStore,
         EventPayloadNormalizer $eventPayloadNormalizer,
         LockFactory $lockFactory,
         private readonly LoggerInterface $logger,
@@ -48,7 +47,6 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
         RunPresentationProjectorFactory $presentations,
         EventLogMaxSeqBootstrapReader $bootstrapReader = new EventLogMaxSeqBootstrapReader(),
     ) {
-        $this->sessionsBasePath = $hatfieldSessionStore->resolveSessionsBasePath();
         $this->eventLog = new JsonlRunEventLog($eventPayloadNormalizer, $lockFactory, $sequenceAllocator, $bootstrapReader, $logger, $presentations);
     }
 
@@ -275,6 +273,6 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
 
     private function eventsPath(string $runId): string
     {
-        return $this->sessionsBasePath.'/'.$runId.'/events.jsonl';
+        return $this->hatfieldSessionStore->resolveSessionEventsPath($runId);
     }
 }

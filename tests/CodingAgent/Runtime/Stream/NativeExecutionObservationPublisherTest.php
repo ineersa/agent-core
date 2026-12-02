@@ -68,12 +68,13 @@ final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCa
                 ['fork-run', RunEventTypeEnum::TurnAdvanced, []],
                 ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'failed', 'error' => 'private error']],
                 ['fork-run', RunEventTypeEnum::TurnAdvanced, ['resumes_execution' => true]],
-                ['fork-run', RunEventTypeEnum::WaitingHuman, ['question_id' => 'private-id', 'approval_context' => [], 'prompt' => 'private prompt']],
+                ['fork-run', RunEventTypeEnum::WaitingHuman, ['question_id' => 'private-id', 'approval_context' => [], 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3], 'prompt' => 'private prompt']],
                 ['fork-run', RunEventTypeEnum::AgentCommandApplied, ['kind' => 'human_response', 'question_id' => 'private-id', 'answer' => 'private answer']],
                 ['fork-run', RunEventTypeEnum::ToolExecutionEnd, ['is_error' => true]],
                 ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'cancelled']],
                 ['nested', RunEventTypeEnum::AgentEnd, ['reason' => 'completed']],
                 ['unknown', RunEventTypeEnum::AgentEnd, []],
+                ['nested', RunEventTypeEnum::WaitingHuman, ['question_id' => 'child-q', 'prompt' => 'Choose?', 'choices' => [['label' => 'First', 'description' => 'One']], 'schema' => ['type' => 'string']]],
             ] as $i => [$run, $type, $payload]) {
                 $dispatcher->dispatch(new RunEventPublishedEvent(new RunEvent($run, $i + 1, 1, $type->value, $payload)));
             }
@@ -81,17 +82,18 @@ final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCa
             putenv(false === $previous ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$previous);
         }
         $events = iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($root));
-        $this->assertSame(['child_execution.started', 'child_execution.started', 'child_execution.ended', 'child_execution.started', 'child_execution.input_observed', 'child_execution.input_observed', 'child_execution.ended', 'child_execution.ended'], array_column($events, 'type'));
-        $this->assertSame(array_fill(0, 8, 0), array_column($events, 'seq'));
+        $this->assertSame(['child_execution.started', 'child_execution.started', 'child_execution.ended', 'child_execution.started', 'child_execution.input_observed', 'child_execution.input_observed', 'child_execution.ended', 'child_execution.ended', 'child_execution.input_observed'], array_column($events, 'type'));
+        $this->assertSame(array_fill(0, 9, 0), array_column($events, 'seq'));
         $this->assertSame([
             ['child_run_id' => 'fork-run', 'child_sequence' => 2],
             ['child_run_id' => 'nested', 'child_sequence' => 3],
             ['child_run_id' => 'fork-run', 'child_sequence' => 5],
             ['child_run_id' => 'fork-run', 'child_sequence' => 6],
-            ['child_run_id' => 'fork-run', 'child_sequence' => 7, 'request_id' => hash('sha256', 'private-id'), 'phase' => 'permission'],
+            ['child_run_id' => 'fork-run', 'child_sequence' => 7, 'request_id' => hash('sha256', 'private-id'), 'phase' => 'permission', 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3]],
             ['child_run_id' => 'fork-run', 'child_sequence' => 8, 'request_id' => hash('sha256', 'private-id'), 'phase' => 'resolved'],
             ['child_run_id' => 'fork-run', 'child_sequence' => 10],
             ['child_run_id' => 'nested', 'child_sequence' => 11],
+            ['child_run_id' => 'nested', 'child_sequence' => 13, 'request_id' => hash('sha256', 'child-q'), 'phase' => 'question', 'prompt' => 'Choose?', 'choices' => [['label' => 'First', 'description' => 'One']], 'schema' => ['type' => 'string']],
         ], array_column($events, 'payload'));
     }
 }

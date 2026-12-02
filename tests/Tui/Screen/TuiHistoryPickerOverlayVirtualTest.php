@@ -26,6 +26,7 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
@@ -60,6 +61,7 @@ use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\MessageItem;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Tui\Event\TickEvent;
@@ -399,6 +401,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         (new TickPollListener(new RuntimeQuestionEventHandler()))->register($context);
         if ($withSubmit) {
             (new SubmitListener(
+                extensionEvents: new ExtensionSessionEventPublisher(new EventDispatcher(), new NullLogger()),
                 sessionStore: $container->get(HatfieldSessionStore::class),
                 blockFactory: new TranscriptBlockFactory(),
                 subagentLiveInputPolicy: new SubagentLiveInputPolicy(),

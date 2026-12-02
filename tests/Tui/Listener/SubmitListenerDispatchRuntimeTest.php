@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
@@ -24,6 +25,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\DispatchRuntime;
@@ -59,8 +61,10 @@ use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Event\SubmitEvent;
+use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Tui;
 
 final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
@@ -623,7 +627,42 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
                 return UserCommandTypeEnum::FollowUp === $cmd->type && 'hello again' === $cmd->text;
             }));
 
-        $this->dispatchSubmit('hello again');
+        $dispatcher = new EventDispatcher();
+        $seen = [];
+        $dispatcher->addListener(UserPromptSubmittedEvent::class, static function (UserPromptSubmittedEvent $event) use (&$seen): void {
+            $seen[] = $event;
+        });
+        $publisher = new ExtensionSessionEventPublisher($dispatcher, $this->logger);
+        $publisher->select('run-1', false);
+        $this->dispatchSubmit('hello again', extensionEvents: $publisher);
+        $this->assertEquals([new UserPromptSubmittedEvent('run-1', 'hello again')], $seen);
+    }
+
+    #[Test]
+    public function resumedStartupPromptIsPublishedOnceBeforeAFailingSendUsingTheAttachedId(): void
+    {
+        $this->state->sessionId = '007';
+        $this->state->handle = new RunHandle('7');
+        $this->state->activity = RunActivityStateEnum::Idle;
+        $this->state->pendingInitialPrompt = 'Continue from startup';
+        $this->state->request = new StartRunRequest(prompt: 'Continue from startup', localPromptText: 'Continue from startup');
+        $dispatcher = new EventDispatcher();
+        $seen = [];
+        $dispatcher->addListener(UserPromptSubmittedEvent::class, static function (UserPromptSubmittedEvent $event) use (&$seen): void {
+            $seen[] = $event;
+        });
+        $publisher = new ExtensionSessionEventPublisher($dispatcher, $this->logger);
+        $publisher->select('7', true);
+        $this->client->expects($this->once())->method('send')->willReturnCallback(function (string $runId) use (&$seen): never {
+            $this->assertSame('7', $runId);
+            $this->assertEquals([new UserPromptSubmittedEvent('7', 'Continue from startup')], $seen);
+
+            throw new \RuntimeException('Transport refused prompt');
+        });
+
+        $this->dispatchSubmit('', extensionEvents: $publisher, startupTicks: true);
+        $this->assertEquals([new UserPromptSubmittedEvent('7', 'Continue from startup')], $seen);
+        $this->assertSame(RunActivityStateEnum::Failed, $this->state->activity);
     }
 
     // ── Subsequent shell on terminal run ───────────────────────────
@@ -844,7 +883,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
      *
      * @return ChatScreen the screen after dispatch (for state inspection)
      */
-    private function dispatchSubmit(string $text, ?HatfieldSessionStore $sessionStore = null, ?PromptHistory $history = null, ?SubmissionRouter $router = null, ?ChatScreen $screen = null, ?Tui $tui = null): ChatScreen
+    private function dispatchSubmit(string $text, ?HatfieldSessionStore $sessionStore = null, ?PromptHistory $history = null, ?SubmissionRouter $router = null, ?ChatScreen $screen = null, ?Tui $tui = null, ?ExtensionSessionEventPublisher $extensionEvents = null, bool $startupTicks = false): ChatScreen
     {
         $tui ??= new Tui();
         if (null === $screen) {
@@ -879,6 +918,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $context = $builder->build();
 
         $listener = new SubmitListener(
+            extensionEvents: $extensionEvents ?? new ExtensionSessionEventPublisher(new EventDispatcher(), $this->logger),
             sessionStore: $context->sessionStore,
             blockFactory: new TranscriptBlockFactory(),
             subagentLiveInputPolicy: new SubagentLiveInputPolicy(),
@@ -897,6 +937,10 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
             ),
         );
         $listener->register($context);
+        if ($startupTicks) {
+            $context->ticks->dispatch(new TickEvent());
+            $context->ticks->dispatch(new TickEvent());
+        }
 
         // Extract and invoke the SubmitEvent handler.
         // SubmitEvent expects an AbstractWidget target (the editor widget)
