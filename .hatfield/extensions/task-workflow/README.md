@@ -251,12 +251,11 @@ QA-report object or permanent task-level validation-passed flag.
 `/tasks`, `/tasks-todo`, `/tasks-in-progress`, `/tasks-code-review`, `/tasks-done`
 accept an optional page. Native closure with active Workflow is displayed as
 awaiting finalization. `/tasks-init` is deliberate project initialization.
-The bundled skill covers planning-only, implementation-only, review, feedback
-iteration and completion endpoints; separate project task prompts are unnecessary.
-Main owns tasks and transitions. Work directly, resume a child, or offload large
-work to `general-purpose`; one writer per checkout. Hooks own the full validation
-gate; honor project review and explicit merge authorization rather than repeating
-that gate as a separate ceremony or inferring permission to merge.
+The skill covers planning through completion; no separate task prompts needed.
+Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
+Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.
+One writer per checkout. Hooks own the validation gate; honor the requested
+endpoint and project review. Never infer merge authorization.
 
 ## Transition order
 
