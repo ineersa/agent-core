@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
-use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
@@ -65,9 +64,16 @@ final readonly class SubagentResultRenderer
             return $this->buildProgressWidget($block, $theme, $progress, $resultText);
         }
 
-        $map = $block->meta['structuredContent'] ?? null;
-        if (\is_string($map['handoff'] ?? null)) {
-            return $this->buildHandoffMarkdownWidget($map['handoff'], $theme);
+        $handoff = $block->meta['details']['handoff_markdown'] ?? '';
+        if ('' !== $handoff) {
+            $container = new ContainerWidget();
+            $container->setStyle(new Style(direction: Direction::Vertical, gap: 1));
+            if ('' !== $resultText) {
+                $container->add($this->buildFallbackWidget($block, $resultText, $theme, $this->resultColor($block)));
+            }
+            $container->add($this->buildHandoffMarkdownWidget($handoff, $theme));
+
+            return $container;
         }
 
         if ('' !== $resultText) {
@@ -86,9 +92,7 @@ final readonly class SubagentResultRenderer
         string $resultText,
     ): AbstractWidget {
         $resultColor = $this->resultColor($block);
-        $isError = ThemeColorEnum::Error === $resultColor;
-        $map = $block->meta['structuredContent'] ?? null;
-        $handoffMarkdown = \is_array($map) ? ($map['handoff'] ?? '') : ($isError ? '' : $this->resolveHandoffMarkdown($progress, $resultText));
+        $handoffMarkdown = $block->streaming ? '' : ($block->meta['details']['handoff_markdown'] ?? '');
         $expandHandoffHint = ('' !== $handoffMarkdown && $this->handoffNeedsExpandHint($handoffMarkdown))
             ? 'Ctrl+O to expand handoff'
             : null;
@@ -101,7 +105,7 @@ final readonly class SubagentResultRenderer
             expandHandoffHint: $expandHandoffHint,
         ));
 
-        if ('' !== trim($resultText) && ($isError || \is_array($map))) {
+        if ('' !== trim($resultText)) {
             $container->add($this->buildResultTextWidget($resultText, $theme, $resultColor));
         }
         if ('' !== $handoffMarkdown) {
@@ -182,47 +186,13 @@ final readonly class SubagentResultRenderer
         return \count($lines) > $this->displayConfig->previews->toolResultLines;
     }
 
-    private function resolveHandoffMarkdown(SubagentProgressSnapshotDTO $progress, string $resultText): string
-    {
-        if (true !== RunStatus::tryFrom($progress->status)?->isTerminal()) {
-            return '';
-        }
-
-        if ('' === trim($resultText) || $this->isRedundantHandoff($progress, $resultText)) {
-            return '';
-        }
-
-        return trim($resultText);
-    }
-
     private function resolveResultText(TranscriptBlock $block): string
     {
-        $map = $block->meta['structuredContent'] ?? null;
-        if (\is_array($map)) {
-            $hint = $map['retrieval_hint'] ?? '';
-            if (true === ($map['handoff_omitted'] ?? false) && \is_string($map['artifact_id'] ?? null)) {
-                $hint = 'Use agent_retrieve artifact_id='.$map['artifact_id'].' mode='.($map['mode'] ?? 'handoff');
-                if (\is_string($map['handoff_id'] ?? null)) {
-                    $hint .= ' handoff_id='.$map['handoff_id'];
-                }
-            }
-
-            return implode("\n", array_filter([$map['message'] ?? '', $hint], is_string(...)));
+        if ($block->streaming && isset($block->meta['subagent_progress'])) {
+            return '';
         }
-
         $result = $block->meta['result'] ?? null;
 
         return \is_string($result) && '' !== $result ? $result : $block->text;
-    }
-
-    private function isRedundantHandoff(SubagentProgressSnapshotDTO $progress, string $resultText): bool
-    {
-        $normalized = trim($resultText);
-        if ('' === $normalized) {
-            return true;
-        }
-        $artifactId = $progress->artifactId;
-
-        return '' !== $artifactId && str_contains($normalized, $artifactId) && !str_contains($normalized, "\n\n");
     }
 }

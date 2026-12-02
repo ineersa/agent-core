@@ -510,12 +510,22 @@ final class BashTool implements HatfieldToolProviderInterface
     }
 
     /**
-     * The text is for the model; the structured outcome is for scripts and the TUI.
+     * The text is for the model and transcript; the structured outcome is for scripts.
      *
      * @param array<string, mixed> $map
      */
     private function outcome(array $map, string $text, bool $isError = false): ToolResult
     {
-        return new ToolResult($this->contextAccessor->current()?->toolCallId() ?? '', self::NAME, [['type' => 'text', 'text' => $text]], isError: $isError, structuredContent: $map);
+        $details = match (true) {
+            'backgrounded' === $map['state'] => ['backgrounded' => true],
+            true === ($map['output_truncated'] ?? false) => ['retained_log' => [
+                'path' => $map['output_path'],
+                'tail' => $map['output'],
+                'exit_code' => $map['exit_code'],
+            ]],
+            default => null,
+        };
+
+        return new ToolResult($this->contextAccessor->current()?->toolCallId() ?? '', self::NAME, [['type' => 'text', 'text' => $text]], details: $details, isError: $isError, structuredContent: $map);
     }
 }

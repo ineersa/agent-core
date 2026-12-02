@@ -435,7 +435,7 @@ final class RuntimeEventMapperTest extends TestCase
             'Translator must pass through result text to the protocol event');
     }
 
-    public function testNormalizesToolExecutionEndOmitsResultWhenNotString(): void
+    public function testNormalizesToolExecutionEndLeavesEmptyResultForProjection(): void
     {
         $event = $this->runEvent('tool_execution_end', $this->toolEndPayload('call-read'));
 
@@ -443,7 +443,7 @@ final class RuntimeEventMapperTest extends TestCase
 
         $this->assertNotNull($result);
         $this->assertSame(RuntimeEventTypeEnum::ToolExecutionCompleted->value, $result->type);
-        $this->assertSame('read completed', $result->payload['result']);
+        $this->assertArrayNotHasKey('result', $result->payload);
     }
 
     // ── HITL normalization ───────────────────────────────────────────────────

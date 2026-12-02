@@ -492,8 +492,9 @@ final class BashToolTest extends IsolatedKernelTestCase
 
             $result = $executor->execute($call);
             $this->assertFalse($result->isError, 'Later cancellation must not rewrite a successful background acknowledgment.');
-            $this->assertSame('backgrounded', $result->structuredContent['state']);
+            $this->assertTrue($result->details['backgrounded']);
             $pid = $result->structuredContent['pid'];
+            $this->assertSame(['state' => 'backgrounded', 'pid' => $pid], $result->structuredContent);
             $this->assertSame("Command moved to background.\nPID: {$pid}\n\nYou will be notified when the process finishes. Use bg_status log pid={$pid} to inspect output or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
 
             $records = $this->recordsForSession($this->sessionId);
@@ -675,6 +676,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame($truncated, $result->structuredContent['output_truncated']);
         $path = $result->structuredContent['output_path'];
         if ($truncated) {
+            $this->assertSame(['retained_log' => ['path' => $path, 'tail' => '00000', 'exit_code' => 0]], $result->details);
             $this->assertSame(str_repeat('0', 60), file_get_contents($path));
             $this->assertStringStartsWith("[Output capped: 60 chars (~15 tokens) > 5-char cap]\nSaved full output: {$path}\n", $result->content[0]['text']);
         } else {
