@@ -12,6 +12,9 @@ enum McpServerCatalogStatusEnum: string
     /** Server connected successfully and tools were discovered. */
     case CONNECTED = 'connected';
 
-    /** Server discovery failed — no tools available from this server. */
+    /** Server discovery requires interactive authentication. */
+    case NEEDS_AUTH = 'needs_auth';
+
+    /** Server discovery failed for a reason other than interactive authentication. */
     case FAILED = 'failed';
 }

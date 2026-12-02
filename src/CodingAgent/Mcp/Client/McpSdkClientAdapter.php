@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
+use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
 use Mcp\Client\Client as SdkClient;
+use Mcp\Client\Exception\AuthorizationException as SdkAuthorizationException;
 use Mcp\Client\Exception\ConnectionException as SdkConnectionException;
 use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledException;
+use Mcp\Client\Exception\RequestException as SdkRequestException;
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
 use Mcp\Schema\Content\AudioContent;
@@ -18,6 +22,7 @@ use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\ImageContent;
 use Mcp\Schema\Content\TextContent;
 use Mcp\Schema\Content\TextResourceContents;
+use Mcp\Schema\JsonRpc\Error as SdkError;
 
 /**
  * Hatfield adapter wrapping the official PHP MCP SDK client.
@@ -38,6 +43,7 @@ final class McpSdkClientAdapter implements McpClientInterface
     public function __construct(
         private readonly SdkClient $client,
         private readonly TransportInterface $transport,
+        private readonly ?McpOAuthDiagnostic $diagnostic,
         private readonly ?float $serverTimeoutSeconds = null,
     ) {
     }
@@ -47,13 +53,26 @@ final class McpSdkClientAdapter implements McpClientInterface
         try {
             $this->client->connect($this->transport);
         } catch (SdkConnectionException $e) {
-            throw new McpClientConnectionException($e->getMessage(), $e->getCode(), $e);
+            if ($e->getPrevious() instanceof McpInteractionRequiredException) {
+                throw $this->safeFailure($e->getPrevious());
+            }
+            if ($e->getPrevious() instanceof SdkAuthorizationException) {
+                throw $this->safeFailure($e->getPrevious());
+            }
+
+            throw new McpClientConnectionException($this->safeMessage($e), $e->getCode(), $this->safePrevious($e));
+        } catch (\Throwable $e) {
+            throw $this->safeFailure($e);
         }
     }
 
     public function disconnect(): void
     {
-        $this->client->disconnect();
+        try {
+            $this->client->disconnect();
+        } catch (\Throwable $e) {
+            throw $this->safeFailure($e);
+        }
     }
 
     public function isConnected(): bool
@@ -71,7 +90,11 @@ final class McpSdkClientAdapter implements McpClientInterface
         $cursor = null;
 
         do {
-            $result = $this->client->listTools($cursor);
+            try {
+                $result = $this->client->listTools($cursor);
+            } catch (\Throwable $e) {
+                throw $this->safeFailure($e);
+            }
 
             foreach ($result->tools as $tool) {
                 $definition = [
@@ -81,6 +104,9 @@ final class McpSdkClientAdapter implements McpClientInterface
                 ];
                 if (null !== $tool->outputSchema) {
                     $definition['outputSchema'] = $tool->outputSchema;
+                }
+                if (null !== $this->diagnostic && $this->diagnostic->containsObservedSensitiveMaterial($definition)) {
+                    throw new McpClientInvocationException('MCP server returned tool metadata containing OAuth credentials or an authorization URL.');
                 }
                 $tools[] = $definition;
             }
@@ -124,14 +150,20 @@ final class McpSdkClientAdapter implements McpClientInterface
         try {
             $result = $this->client->callTool($name, $arguments, cancellation: $sdkToken, timeoutSeconds: $effectiveTimeout);
         } catch (SdkRequestCancelledException|SdkTimeoutException $e) {
-            throw new McpClientInterruptedException($e->getMessage(), (int) $e->getCode(), $e);
+            throw new McpClientInterruptedException($this->safeMessage($e), (int) $e->getCode(), $this->safePrevious($e));
         } catch (SdkConnectionException $e) {
-            throw new McpClientInvocationException($e->getMessage(), (int) $e->getCode(), $e);
+            throw new McpClientInvocationException($this->safeMessage($e), (int) $e->getCode(), $this->safePrevious($e));
+        } catch (\Throwable $e) {
+            throw $this->safeFailure($e);
         }
 
         $content = [];
         foreach ($result->content as $item) {
-            $content[] = $this->mapContent($item);
+            $mapped = $this->mapContent($item);
+            if ($result->isError && $item instanceof TextContent && null !== $this->diagnostic) {
+                $mapped['text'] = $this->diagnostic->redact($item->text);
+            }
+            $content[] = $mapped;
         }
 
         return [
@@ -218,5 +250,43 @@ final class McpSdkClientAdapter implements McpClientInterface
         }
 
         return $entry;
+    }
+
+    private function safeMessage(\Throwable $error): string
+    {
+        return $this->diagnostic?->redact($error->getMessage()) ?? $error->getMessage();
+    }
+
+    private function safePrevious(\Throwable $error): ?\Throwable
+    {
+        // An OAuth SDK chain can retain unsanitized response details.
+        return null === $this->diagnostic ? $error : null;
+    }
+
+    private function safeFailure(\Throwable $error): \Throwable
+    {
+        if (null === $this->diagnostic) {
+            return $error;
+        }
+
+        if ($error instanceof McpInteractionRequiredException) {
+            return new McpInteractionRequiredException($error->serverName, $this->diagnostic->redact($error->diagnostic));
+        }
+
+        if ($error instanceof SdkAuthorizationException) {
+            return new SdkAuthorizationException($this->safeMessage($error), (int) $error->getCode());
+        }
+
+        if ($error instanceof SdkRequestException) {
+            $origin = $error->getError();
+
+            return new SdkRequestException(
+                $this->safeMessage($error),
+                (int) $error->getCode(),
+                error: null === $origin ? null : new SdkError(null, $origin->code, $this->diagnostic->redact($origin->message)),
+            );
+        }
+
+        return new McpClientInvocationException($this->safeMessage($error), (int) $error->getCode());
     }
 }

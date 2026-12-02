@@ -61,6 +61,8 @@ final class ConsoleEntrypointUxTest extends TestCase
             'agents:init',
             'auth:chatgpt',
             'auth:grok',
+            'mcp:auth',
+            'mcp:logout',
             'setup',
             'providers:update',
             'completion:file-index:refresh',

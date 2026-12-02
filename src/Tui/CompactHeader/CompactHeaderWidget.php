@@ -79,7 +79,7 @@ final class CompactHeaderWidget extends AbstractWidget
                 $iconStyled = $this->mcpIconStyled($theme, $server);
                 $countSuffix = null !== $server->toolCount
                     ? ' '.$theme->muted('('.$server->toolCount.')')
-                    : '';
+                    : ($server->needsAuth ? ' '.$theme->muted('(needs auth)') : '');
                 $items[] = $iconStyled.$theme->color(ThemeColorEnum::MarkdownLink, $server->name).$countSuffix;
             }
             $lines = array_merge($lines, $this->wrapLabel('mcp', $items, $width, $theme));
@@ -90,6 +90,10 @@ final class CompactHeaderWidget extends AbstractWidget
 
     private function mcpIconStyled(TuiTheme $theme, McpServerHeaderEntry $server): string
     {
+        if ($server->needsAuth) {
+            return $theme->muted('!').' ';
+        }
+
         if (!$server->isConnected) {
             return $theme->error('✗').' ';
         }
