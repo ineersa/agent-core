@@ -42,6 +42,13 @@ final readonly class MailFrameValidator
             'result' => ['id' => new Assert\Type('int'), 'ok' => $bool, ...match (true) {
                 true !== ($frame['ok'] ?? null) => ['error' => $string],
                 \array_key_exists('agents', $frame) => [
+                    'recent' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([new Assert\NotNull(), new Assert\Collection(allowExtraFields: true, fields: [
+                        'session' => [$string, new Assert\NotNull()],
+                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude']), new Assert\NotNull()],
+                        'folder' => [$string, new Assert\NotNull()],
+                        'title' => $string,
+                        'lastActivity' => [$string, new Assert\NotNull()],
+                    ])])]),
                     'closed' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([new Assert\NotNull(), new Assert\Collection(allowExtraFields: true, fields: [
                         'name' => [$string, new Assert\NotNull()],
                         'provider' => [new Assert\Choice(choices: ['hatfield', 'claude']), new Assert\NotNull()],

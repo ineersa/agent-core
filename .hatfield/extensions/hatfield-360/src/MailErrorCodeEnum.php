@@ -24,6 +24,11 @@ enum MailErrorCodeEnum: string
     case NotWorking = 'not-working';
     case Pinned = 'pinned';
     case LaunchFailed = 'launch-failed';
+    case UnknownSession = 'unknown-session';
+    case SessionElsewhere = 'session-elsewhere';
+    case SessionOpen = 'session-open';
+    case SessionClosedWorker = 'session-closed-worker';
+    case SessionOtherLead = 'session-other-lead';
 
     public function description(): string
     {
@@ -45,6 +50,11 @@ enum MailErrorCodeEnum: string
             self::NotWorking => 'That worker is not working, so there is no turn to stop.',
             self::Pinned => 'The user pinned that worker, so it stays open.',
             self::LaunchFailed => 'Hatfield 360 could not open the worker pane.',
+            self::UnknownSession => 'No saved conversation from the last 14 days has that session ID. Run list_peers with show "recent" to see the ones you can open.',
+            self::SessionElsewhere => 'That conversation was saved with another provider or in another folder. Pass the provider and folder list_peers with show "recent" shows for it.',
+            self::SessionOpen => "That conversation is open in a pane now, so it can't be opened as a worker. Message that peer instead, or ask the user to close its pane.",
+            self::SessionClosedWorker => 'That conversation is one of your closed workers. Reopen it with resume_worker; list_peers with show "closed" shows its name.',
+            self::SessionOtherLead => "That conversation is another lead's worker, so you can't open it.",
         };
     }
 }
