@@ -103,7 +103,14 @@ export function prune(state, now) {
 /** Tracks Claude's session cron jobs and self-paced wakeups from their tool results. */
 export function observeScheduleTool(state, hook, secret, now) {
     const { tool_name: name, tool_input: input, tool_response: response } = hook;
-    if (hook.hook_event_name !== 'PostToolUse' || !object(response)) return false;
+    if (hook.hook_event_name !== 'PostToolUse') return false;
+    // Stopping a loop has no prompt or scheduled time to read, only its input.
+    if (name === 'ScheduleWakeup' && object(input) && input.stop === true) {
+        if (!state.wakeup) return false;
+        state.wakeup = null;
+        return true;
+    }
+    if (!object(response)) return false;
     if (name === 'CronCreate') {
         if (!object(input)) return false;
         const created = job({ ...input, ...response }, secret, now, null);

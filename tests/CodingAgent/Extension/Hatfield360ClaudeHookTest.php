@@ -406,6 +406,30 @@ final class Hatfield360ClaudeHookTest extends TestCase
         }
     }
 
+    public function testStoppingASelfPacedLoopClearsItsPendingWakeup(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+        $server = listen('unix://'.$directory.'/s');
+        $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+        $send = fn (array $hook): array => $this->exchange($server, $this->launch($environment, $hook + ['session_id' => 'stopped-loop-session']));
+        $at = (int) (microtime(true) * 1000) + 1_200_000;
+        $turn = ['prompt_id' => '77777777-7777-4777-8777-000000000001'];
+        $tool = $turn + ['hook_event_name' => 'PostToolUse', 'tool_name' => 'ScheduleWakeup', 'tool_use_id' => 'toolu_wake'];
+        try {
+            $send(['hook_event_name' => 'SessionStart', 'source' => 'startup']);
+            $send($turn + ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'Watch the review.']);
+            $scheduled = $send($tool + ['tool_input' => ['delaySeconds' => 1200, 'reason' => 'Fallback.', 'prompt' => 'Check the review.', 'noop' => true], 'tool_response' => ['scheduledFor' => $at, 'clampedDelaySeconds' => 1200]]);
+            $this->assertSame([['id' => 'wakeup', 'label' => 'Self-paced loop', 'recurring' => true, 'nextRunAt' => $at]], $scheduled['schedules']);
+            // A stop has no prompt and its result is plain text.
+            $stopped = $send($tool + ['tool_input' => ['stop' => true], 'tool_response' => 'Loop stopped — cancelled 1 pending wakeup(s).']);
+            $this->assertArrayNotHasKey('schedules', $stopped);
+            $this->assertArrayNotHasKey('schedules', $send($turn + ['hook_event_name' => 'Stop', 'stop_hook_active' => false, 'background_tasks' => []]));
+        } finally {
+            $server->close();
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
     public function testDelayedChildRegistryCannotClearNewerUncertaintyOrPublishStaleScripts(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
