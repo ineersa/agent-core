@@ -128,8 +128,11 @@ final class ExtensionSessionEventPublisherTest extends TestCase
         $publisher->promptSubmitted('s', 'Actual input');
         $publisher->publish(new RuntimeEvent(Type::TurnFailed->value, 's', 5, ['error' => " Provider: bad request\n"]));
         $publisher->publish(new RuntimeEvent(Type::RunFailed->value, 's', 6, ['error' => 'Original runtime error']));
+        $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 7, ['question_id' => 'confirm', 'prompt' => 'Yes or no?', 'schema' => ['type' => 'boolean']]));
+        $publisher->publish(new RuntimeEvent(Type::ChildInputObserved->value, 's', 0, ['child_run_id' => 'c', 'child_sequence' => 10, 'phase' => 'question', 'request_id' => 'confirm-child', 'prompt' => 'Allow?', 'schema' => ['type' => 'boolean']]));
         $publisher->close();
 
+        $confirmOptions = [['label' => 'Yes', 'description' => ''], ['label' => 'No', 'description' => '']];
         $this->assertEquals([
             new SessionSelectedEvent('s', false),
             new InputRequestedEvent('s', 1, 'q', InputRequestTypeEnum::Question, question: 'Continue?', options: $choices),
@@ -138,6 +141,8 @@ final class ExtensionSessionEventPublisherTest extends TestCase
             new UserPromptSubmittedEvent('s', 'Actual input'),
             new TurnFailedEvent('s', 5, " Provider: bad request\n"),
             new TurnFailedEvent('s', 6, 'Original runtime error'),
+            new InputRequestedEvent('s', 7, 'confirm', InputRequestTypeEnum::Question, question: 'Yes or no?', options: $confirmOptions),
+            new InputRequestedEvent('s', 10, 'confirm-child', InputRequestTypeEnum::Question, 'c', question: 'Allow?', options: $confirmOptions),
             new SessionClosingEvent('s', 'graceful'),
         ], $recorder->events);
     }

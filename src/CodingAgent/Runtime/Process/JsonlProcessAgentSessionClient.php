@@ -267,6 +267,9 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->activeRunId = $runId;
         $this->primaryRunId = $runId;
         $this->extensionEvents->select($runId, false);
+        if (null !== $request->localPromptText) {
+            $this->extensionEvents->promptSubmitted($runId, $request->localPromptText);
+        }
         $this->extensionEventsLive = true;
 
         $this->ensureProcessRunning();
@@ -638,6 +641,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
     public function shellExecute(string $command, string $sessionId, string $cwd): RunHandle
     {
+        $this->assertSessionNotFailed();
         $this->activeRunId = $sessionId;
         $this->sessionId = $sessionId;
         $this->primaryRunId = $sessionId;

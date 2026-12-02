@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Application;
 
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
@@ -69,7 +68,6 @@ final readonly class InteractiveMode
      * @param iterable<SlashCommandCatalogRegistrar> $catalogRegistrars  code-review, prompt-template, then skill registrars
      */
     public function __construct(
-        private readonly ExtensionSessionEventPublisher $extensionEvents,
         private HatfieldSessionStore $sessionStore,
         private ThemeRegistry $themeRegistry,
         private SessionInitializer $sessionInit,
@@ -474,7 +472,6 @@ final readonly class InteractiveMode
         if (!$state->resuming && null !== $state->request && '' !== $state->request->prompt) {
             try {
                 $state->handle = $client->start($state->request);
-                $this->extensionEvents->promptSubmitted($state->sessionId, $state->request->prompt);
                 $this->sessionStore->updateMetadata($state->sessionId, [
                     'run_id' => $state->handle->runId,
                     'prompt' => $state->request->prompt,

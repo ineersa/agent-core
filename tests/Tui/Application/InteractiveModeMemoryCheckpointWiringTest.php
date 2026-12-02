@@ -16,7 +16,6 @@ use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptPreviewsConfig;
-use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
@@ -316,7 +315,6 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         );
 
         return new InteractiveMode(
-            extensionEvents: new ExtensionSessionEventPublisher(new EventDispatcher(), new NullLogger()),
             sessionStore: $sessionStore,
             themeRegistry: $themeRegistry,
             sessionInit: $sessionInit,

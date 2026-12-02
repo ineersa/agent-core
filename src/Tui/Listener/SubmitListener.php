@@ -95,7 +95,7 @@ final class SubmitListener implements TuiListenerRegistrar
                 // and controller recovery cannot replay this startup intent.
                 $state->pendingInitialPrompt = null;
                 $history->append($text);
-                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
+                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, null === $state->request?->localPromptText ? null : $extensionEvents);
             }
 
             return null;
@@ -344,7 +344,7 @@ final class SubmitListener implements TuiListenerRegistrar
                     'draft_promoted',
                 );
 
-                self::startRun($text, $state, $client, $sessionStore);
+                self::startRun($text, $state, $client, $sessionStore, null === $extensionEvents ? null : $submittedText);
             } elseif (null !== $state->handle && $state->isShellRun && $state->activity->isTerminal()) {
                 // The previous run was a standalone shell command (first-input
                 // !) that completed without ever calling runner->start().
@@ -352,9 +352,11 @@ final class SubmitListener implements TuiListenerRegistrar
                 // does not know about this run ID.  Start a fresh LLM run
                 // for this normal prompt.
                 $state->isShellRun = false;
+                $state->sessionId = $state->handle->runId;
                 $state->handle = null;
-                self::startRun($text, $state, $client, $sessionStore);
+                self::startRun($text, $state, $client, $sessionStore, null === $extensionEvents ? null : $submittedText);
             } elseif (null !== $state->handle) {
+                $extensionEvents?->promptSubmitted($state->handle->runId, $submittedText);
                 // Route subsequent chat messages as follow_up or steer
                 // based on authoritative run activity state:
                 //   - follow_up: normal next user message when idle/completed
@@ -397,7 +399,6 @@ final class SubmitListener implements TuiListenerRegistrar
                     $state->activity = RunActivityStateEnum::Starting;
                 }
             }
-            $extensionEvents?->promptSubmitted($state->sessionId, $submittedText);
         } catch (\Throwable $e) {
             $state->activity = RunActivityStateEnum::Failed;
             $state->appendTranscriptBlock($blockFactory->error(
@@ -517,6 +518,7 @@ final class SubmitListener implements TuiListenerRegistrar
         TuiSessionState $state,
         AgentSessionClient $client,
         HatfieldSessionStore $sessionStore,
+        ?string $localPromptText,
     ): void {
         $current = $state->request;
         $state->request = new StartRunRequest(
@@ -526,6 +528,7 @@ final class SubmitListener implements TuiListenerRegistrar
             options: $current->options ?? [],
             model: $current?->model,
             reasoning: $current?->reasoning,
+            localPromptText: $localPromptText,
         );
         $state->handle = $client->start($state->request);
         $state->activity = RunActivityStateEnum::Starting;

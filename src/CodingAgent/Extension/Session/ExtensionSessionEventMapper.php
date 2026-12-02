@@ -104,7 +104,9 @@ final class ExtensionSessionEventMapper
 
         return new InputRequestedEvent($event->runId, $sequence, $request, $type, $child,
             question: self::string($payload['prompt'] ?? null),
-            options: self::options($payload['choices'] ?? ($payload['schema']['enum'] ?? null)),
+            options: 'boolean' === ($payload['schema']['type'] ?? null)
+                ? [['label' => 'Yes', 'description' => ''], ['label' => 'No', 'description' => '']]
+                : self::options($payload['choices'] ?? ($payload['schema']['enum'] ?? null)),
         );
     }
 

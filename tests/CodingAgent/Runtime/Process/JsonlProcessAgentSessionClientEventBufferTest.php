@@ -39,6 +39,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionClosingEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
@@ -102,18 +103,19 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         $publisher = new ExtensionSessionEventPublisher($dispatcher, new TestLogger());
         $client = $this->createStartBatchFakeControllerClient(extensionEvents: $publisher);
 
-        $client->start(new StartRunRequest(prompt: 'hello', runId: $runId));
+        $client->start(new StartRunRequest(prompt: 'hello', runId: $runId, localPromptText: 'hello'));
         iterator_to_array($client->events($runId));
         iterator_to_array($client->events($runId));
 
         $this->assertEquals([
             new SessionSelectedEvent($runId, false),
+            new UserPromptSubmittedEvent($runId, 'hello'),
             new TurnStartedEvent($runId, 2, null),
             new TurnCompletedEvent($runId, 3),
         ], $recorder->events);
         $client->shutdown();
         $this->assertSame('', $publisher->sessionId(), 'Reload and switch shut the client down without a graceful close.');
-        $this->assertCount(3, $recorder->events);
+        $this->assertCount(4, $recorder->events);
     }
 
     public function testAttachPublishesOnlyEventsAfterSessionReady(): void
@@ -792,6 +794,15 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
             }
             $this->assertSame(['spawn', 'resume'], $fixture->commandTypes());
             $this->assertEquals([new SessionSelectedEvent('parent-run', true), new SessionClosingEvent('parent-run', 'failure', 'Broker died; uncertain deliveries must not be replayed.')], $recorder->events);
+
+            try {
+                $client->shellExecute('pwd', 'parent-run', $this->tmpDir);
+                $this->fail('Shell must not reselect a fatally failed session.');
+            } catch (RuntimeTransportException $exception) {
+                $this->assertSame('Broker died; uncertain deliveries must not be replayed.', $exception->getMessage());
+            }
+            $publisher->close();
+            $this->assertCount(2, $recorder->events);
 
             $this->expectException(RuntimeTransportException::class);
             $this->expectExceptionMessage('Broker died; uncertain deliveries must not be replayed.');

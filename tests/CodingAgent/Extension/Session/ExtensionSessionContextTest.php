@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Extension\Session;
 
 use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -32,10 +33,17 @@ final class ExtensionSessionContextTest extends IsolatedKernelTestCase
     {
         [$context, $events] = $this->context($this->createStub(AgentSessionClient::class), null, []);
         $this->assertNull($context->getSessionEventsPath());
-        $events->select('7', false);
+        $sessions = self::getContainer()->get(HatfieldSessionStore::class);
+        $runId = $sessions->createSession('path proof');
+        self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->appendTransition(
+            [new RunEvent($runId, 0, 0, RunEventTypeEnum::RunStarted->value)],
+            ['run_id' => $runId, 'predecessor_seq' => 0],
+        );
+        $events->select($runId, false);
         $path = $context->getSessionEventsPath();
-        $this->assertSame(self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/7/events.jsonl', $path);
+        $this->assertSame($sessions->resolveSessionsBasePath().'/'.$runId.'/events.jsonl', $path);
         $this->assertStringStartsWith('/', $path);
+        $this->assertStringContainsString(RunEventTypeEnum::RunStarted->value, (string) file_get_contents($path));
     }
 
     public function testSendMessageFollowsUpTheSelectedSessionWithExtensionProvenance(): void

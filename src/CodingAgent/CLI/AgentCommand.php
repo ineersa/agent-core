@@ -252,6 +252,7 @@ final class AgentCommand
             prompt: $prompt,
             model: '' !== $model ? $model : null,
             reasoning: '' !== $reasoning ? $reasoning : null,
+            localPromptText: $prompt,
         );
     }
 
