@@ -40,7 +40,9 @@ final class McpCommandHandler implements SlashCommandHandler
             return null === $refusal ? new NoOp() : new TranscriptMessage($refusal, 'system', 'error');
         }
         if (preg_match('/^logout\s+(.+)$/D', $args, $matches)) {
-            return new TranscriptMessage($this->picker->clearCredentials($matches[1]));
+            $refusal = $this->picker->clearCredentials($matches[1]);
+
+            return null === $refusal ? new NoOp() : new TranscriptMessage($refusal, 'system', 'error');
         }
 
         return new TranscriptMessage(

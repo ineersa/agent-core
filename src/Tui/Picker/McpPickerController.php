@@ -11,6 +11,7 @@ use Ineersa\Tui\CompactHeader\McpStatusSnapshot;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Utility\ThrowableMessage;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -32,6 +33,7 @@ final class McpPickerController
     private ?string $feedback = null;
     private ?TextWidget $header = null;
     private ?string $pendingServer = null;
+    private bool $clearing = false;
 
     public function __construct(
         private readonly Tui $tui,
@@ -70,10 +72,11 @@ final class McpPickerController
             if (null === $definition || ('needs_auth' !== $server?->status && !$this->credentials->exists($definition))) {
                 return 'Authentication is not available for MCP server '.$this->label($name).'.';
             }
-            $this->authProcess->start($name);
+            $this->authProcess->start($name, secret: $definition->oauth?->clientSecret);
         } catch (\Throwable $error) {
             return $this->reportFailure($error);
         }
+        $this->clearing = false;
         $this->pendingServer = $this->serverName = $name;
         $this->feedback = null;
         $this->snapshot = $snapshot;
@@ -82,25 +85,42 @@ final class McpPickerController
         return null;
     }
 
-    public function clearCredentials(string $name): string
+    public function clearCredentials(string $name): ?string
     {
         if ($this->state->activity->isActive()) {
             return 'Cannot clear MCP credentials while a run is active — wait for it to finish or cancel it first.';
         }
         if (null !== $this->pendingServer) {
-            return 'Cancel pending MCP authentication before clearing credentials.';
+            return 'An MCP credential operation is already pending.';
         }
         try {
             $definition = $this->credentials->eligible($name);
             if (null === $definition || !$this->credentials->exists($definition)) {
                 return 'No OAuth credential file is available to clear for MCP server '.$this->label($name).'.';
             }
-            $this->credentials->clear($definition);
+            $this->authProcess->start($name, clear: true, secret: $definition->oauth?->clientSecret);
         } catch (\Throwable $error) {
             return $this->reportFailure($error);
         }
 
-        return 'Cleared MCP credentials for '.$this->label($name).'. '.$this->display(McpOAuthDiagnostic::sanitize(($this->reconnect)($name)->text));
+        $this->clearing = true;
+        $this->pendingServer = $this->serverName = $name;
+        $this->feedback = null;
+        $this->snapshot = $this->buildSnapshot();
+        $this->show();
+
+        return null;
+    }
+
+    public function hideAuthorizationUrl(): bool
+    {
+        if (null === $this->authProcess->url || !$this->overlay->isOpen()) {
+            return false;
+        }
+        $this->overlay->close();
+        $this->header = null;
+
+        return true;
     }
 
     public function close(): void
@@ -121,6 +141,13 @@ final class McpPickerController
                 $result = ['success' => false, 'message' => $this->reportFailure($error)];
             }
             if (null !== $result) {
+                if ($result['missingResult'] ?? false) {
+                    $this->logger->warning('MCP credential child exited without a result', [
+                        'component' => 'mcp', 'event_type' => 'oauth.child_missing_result',
+                        'run_id' => $this->state->sessionId, 'session_id' => $this->state->sessionId,
+                        'error_message' => $result['message'],
+                    ]);
+                }
                 $name = $this->pendingServer;
                 $this->pendingServer = null;
                 $this->feedback = $result['message'];
@@ -138,6 +165,11 @@ final class McpPickerController
 
             return null;
         }
+        try {
+            $this->authProcess->advanceCancellation();
+        } catch (\Throwable $error) {
+            $this->screen->setTransientStatus('mcp', $this->reportFailure($error));
+        }
         if (!$this->overlay->isOpen()) {
             return null;
         }
@@ -151,7 +183,7 @@ final class McpPickerController
         $snapshot = $this->buildSnapshot();
         // Partial catalog writes can share a generation; compare the actual views too.
         $prior = $this->snapshot;
-        if (serialize($snapshot) !== serialize($prior)) {
+        if (serialize($snapshot) !== serialize($prior) || null !== $this->serverName) {
             $selected = $this->overlay->listWidget()?->getSelectedItem()['value'] ?? null;
             $current = array_column($snapshot->servers, null, 'name');
             $previous = array_column($prior->servers ?? [], null, 'name');
@@ -234,11 +266,11 @@ final class McpPickerController
         }
 
         if (null !== $this->pendingServer) {
-            $heading = 'Authenticating MCP server '.$this->label($this->pendingServer).' (Esc to cancel)';
+            $heading = ($this->clearing ? 'Clearing credentials for MCP server ' : 'Authenticating MCP server ').$this->label($this->pendingServer).' (Esc to cancel)';
             if (null !== $this->authProcess->url) {
                 $heading .= "\nIf the browser did not open, visit: ".$this->display($this->authProcess->url);
             }
-            $items = [['value' => 'cancel', 'label' => 'Cancel authentication']];
+            $items = [['value' => 'cancel', 'label' => $this->clearing ? 'Cancel clearing credentials' : 'Cancel authentication']];
         }
 
         $list = $this->overlay->listWidget();
@@ -310,8 +342,16 @@ final class McpPickerController
     private function cancelFromOverlay(): void
     {
         $name = $this->pendingServer;
-        $this->cancelAuthentication();
-        $this->feedback = 'MCP authentication cancelled for '.$this->label($name ?? '').'.';
+        $this->pendingServer = null;
+        try {
+            $this->authProcess->requestCancellation();
+        } catch (\Throwable $error) {
+            $this->feedback = $this->reportFailure($error);
+            $this->show();
+
+            return;
+        }
+        $this->feedback = ($this->clearing ? 'MCP credential clearing cancelled for ' : 'MCP authentication cancelled for ').$this->label($name ?? '').'.';
         $this->show();
     }
 
@@ -327,7 +367,7 @@ final class McpPickerController
 
     private function reportFailure(\Throwable $error): string
     {
-        $message = McpOAuthDiagnostic::terminalText(McpOAuthDiagnostic::sanitize('' !== $error->getMessage() ? $error->getMessage() : $error::class));
+        $message = McpOAuthDiagnostic::terminalText(McpOAuthDiagnostic::sanitize(ThrowableMessage::sanitize($error)));
         $this->logger->warning('MCP credential operation failed', [
             'component' => 'mcp', 'event_type' => 'oauth.tui_operation_failed',
             'run_id' => $this->state->sessionId, 'session_id' => $this->state->sessionId,

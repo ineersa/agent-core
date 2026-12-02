@@ -195,7 +195,8 @@ after signing in; you do not need to restart the session.
 In the terminal UI, use **Authenticate** in the `/mcp` server details or enter
 `/mcp auth <server>`. **Re-authenticate** and **Clear credentials** are available
 when a local credential file exists, even if it only contains a client registration.
-`/mcp logout <server>` also clears that file. Authenticate and clear cannot start
+`/mcp logout <server>` also clears that file. Clearing runs in the same cancellable
+overlay as authentication, including while it waits for the credential lock. Authenticate and clear cannot start
 during an active run. Successful operations request a reconnect for that server
 when reconnect is allowed; a public endpoint can stay connected after clearing.
 
@@ -211,7 +212,8 @@ then `{"type":"result","success":true,"message":"…"}` (or `success:false` with
 sanitized diagnostic on failure). The exit status still indicates success or
 failure. `--no-browser` suppresses browser launch, not the URL event. Treat the
 URL as transient and do not store or log it. Without `--machine-output`, normal
-human output is unchanged.
+human output is unchanged. `hatfield mcp:logout --machine-output <server>`
+emits just the final `result` event.
 
 The optional `oauth` object accepts `clientId`, `clientSecret`, `issuer`,
 `scopes` (a list of strings), and `redirectUri`. If you configure a `clientId`,

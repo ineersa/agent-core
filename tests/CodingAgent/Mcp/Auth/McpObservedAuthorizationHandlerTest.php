@@ -17,10 +17,17 @@ final class McpObservedAuthorizationHandlerTest extends TestCase
         $redirect = 'http://127.0.0.1:8765/callback';
         $callback = ['code' => 'fixture-code', 'state' => 'fixture-state'];
         $inner = $this->createMock(AuthorizationHandlerInterface::class);
-        $inner->expects($this->once())->method('authorize')->with($url, $redirect)->willReturn($callback);
+        $emitted = null;
+        $inner->expects($this->once())->method('authorize')->with($url, $redirect)->willReturnCallback(function () use (&$emitted, $url, $callback): array {
+            $this->assertSame($url, $emitted);
+
+            return $callback;
+        });
 
         $diagnostic = new McpOAuthDiagnostic();
-        $handler = new McpObservedAuthorizationHandler($inner, $diagnostic);
+        $handler = new McpObservedAuthorizationHandler($inner, $diagnostic, static function (string $url) use (&$emitted): void {
+            $emitted = $url;
+        });
         $this->assertSame($callback, $handler->authorize($url, $redirect));
         $this->assertSame('Provider refused <redacted>', $diagnostic->redact('Provider refused fixture-code'));
     }

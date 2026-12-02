@@ -28,9 +28,4 @@ final readonly class McpCredentialActions
     {
         return $this->storage->exists($definition);
     }
-
-    public function clear(McpServerDefinitionDTO $definition): void
-    {
-        $this->storage->remove($definition);
-    }
 }

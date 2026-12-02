@@ -89,26 +89,37 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertStringContainsString('Provider rejected <redacted>', implode("\n", $messages));
                 $this->assertStringNotContainsString('echoed-code', implode("\n", $messages));
                 $this->assertStringNotContainsString('echoed-code', json_encode($logger->records, \JSON_THROW_ON_ERROR));
-                $code = 'fixture-code';
                 $machine = $this->createStub(OutputInterface::class);
                 $events = [];
-                $machine->method('writeln')->willReturnCallback(static function (string $line) use (&$events, &$callback, $callbackPort, $code): void {
-                    $event = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-                    $events[] = $event;
-                    if ('authorization_url' !== $event['type']) {
-                        return;
-                    }
-                    parse_str((string) parse_url($event['url'], \PHP_URL_QUERY), $params);
-                    $callback = stream_socket_client('tcp://127.0.0.1:'.$callbackPort, timeout: 1);
-                    self::assertIsResource($callback);
-                    fwrite($callback, 'GET /callback?'.http_build_query(['state' => $params['state'], 'code' => $code])." HTTP/1.1\r\n\r\n");
+                $machine->method('writeln')->willReturnCallback(static function (string $line) use (&$events): void {
+                    $events[] = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
                 });
-                $this->assertSame(0, $auth('oauth', $machine, true, true));
+                $this->assertSame(1, $auth('missing', $machine, true, true));
+                $this->assertSame(1, $auth('local', $machine, true, true));
+                $this->assertSame(1, $auth('wrong-issuer', $machine, true, true));
+                $this->assertSame(0, $auth('public', $machine, true, true));
+                $this->assertSame([false, false, false, true], array_column($events, 'success'));
+                $this->assertSame(['result', 'result', 'result', 'result'], array_column($events, 'type'));
+                $this->assertStringContainsString('Unknown or disabled', $events[0]['message']);
+                $this->assertStringContainsString('must use HTTP', $events[1]['message']);
+                $this->assertStringContainsString('wrong-issuer.test', $events[2]['message']);
+                $events = [];
+                $occupied = stream_socket_server('tcp://127.0.0.1:'.$callbackPort);
+                $this->assertIsResource($occupied);
+                try {
+                    $this->assertSame(1, $auth('oauth', $machine, true, true));
+                } finally {
+                    fclose($occupied);
+                }
+                $this->assertSame(['authorization_url', 'result'], array_column($events, 'type'));
+                $this->assertStringContainsString('/authorize?', $events[0]['url']);
+                $this->assertFalse($events[1]['success']);
+                $this->assertStringContainsString('Could not listen', $events[1]['message']);
+
+                $code = 'fixture-code';
+                $this->assertSame(0, $auth('oauth', $output, true));
                 $this->assertIsResource($callback);
                 fclose($callback);
-                $this->assertSame(['authorization_url', 'result'], array_column($events, 'type'));
-                $this->assertSame(['type' => 'result', 'success' => true, 'message' => 'Authenticated MCP server: oauth'], $events[1]);
-                $this->assertStringNotContainsString($code, json_encode($events, \JSON_THROW_ON_ERROR));
 
                 $this->assertStringNotContainsString('oauth-fixture: /register', stream_get_contents($stderr));
             });

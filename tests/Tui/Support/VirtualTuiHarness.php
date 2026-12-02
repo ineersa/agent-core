@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Support;
 
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\DefaultTheme;
@@ -48,7 +49,7 @@ final class VirtualTuiHarness
             displayConfig: $displayConfig ?? new TuiTranscriptConfig(),
             displayState: $displayState ?? new TranscriptDisplayState(),
         );
-        $this->tui = new Tui(terminal: $this->terminal);
+        $this->tui = new SessionTui(terminal: $this->terminal);
         $this->screen->mount($this->tui);
     }
 

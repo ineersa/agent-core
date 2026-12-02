@@ -16,8 +16,12 @@ use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Command\McpReconnectAction;
+use Ineersa\Tui\Command\NoOp;
+use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
+use Ineersa\Tui\Listener\McpCommandHandler;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
@@ -34,6 +38,7 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Tui\Terminal\ScreenBuffer;
 
 #[CoversClass(McpPickerController::class)]
 final class McpPickerControllerTest extends TestCase
@@ -106,7 +111,7 @@ final class McpPickerControllerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
         $client = $this->createMock(AgentSessionClient::class);
-        $client->expects($this->once())->method('refreshMcpCatalog')->with('run', $name);
+        $client->expects($this->never())->method('refreshMcpCatalog');
         $paths = new SettingsPathResolver($this->projectRoot, $this->homeDir);
         $loader = TestMcpConfigLoaderFactory::create($paths, $this->projectRoot);
         $storage = new McpCredentialStorage($paths, new Filesystem());
@@ -114,30 +119,114 @@ final class McpPickerControllerTest extends TestCase
         $storage->forServer($definition)->saveClientRegistration('https://example.test', new ClientRegistration('fixture-client'));
         $provider = $this->provider($store);
         $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, new McpReconnectAction($provider, $client, $state, new NullLogger()), new McpCredentialActions($loader, $storage), new McpAuthProcess(TestProcessRuntime::source()));
+        $clock = new MockClock();
+        Clock::set($clock);
         $picker->open();
         $harness->sendInput("\r");
         $this->assertStringContainsString('Re-authenticate', $harness->plainScreenText());
         $this->assertStringContainsString('Clear credentials', $harness->plainScreenText());
         $state->activity = RunActivityStateEnum::Running;
         $this->assertStringContainsString('while a run is active', $picker->authenticate($name) ?? '');
-        $this->assertStringContainsString('while a run is active', $picker->clearCredentials($name));
+        $this->assertStringContainsString('while a run is active', $picker->clearCredentials($name) ?? '');
         $this->assertTrue($storage->exists($definition));
         $state->activity = RunActivityStateEnum::Idle;
-        $harness->sendInput("\x1b[B\x1b[B\r");
-        $this->assertFalse($storage->exists($definition));
-        $this->assertStringContainsString('Sent reconnect request', $harness->plainScreenText());
+        $storage->remove($definition);
+        $clock->sleep(3);
+        $picker->tick();
         $this->assertStringNotContainsString('Clear credentials', $harness->plainScreenText());
         $harness->stopInputLoop();
     }
 
+    public function testClearWaitsOffLoopForSdkLockAndReconnectsAfterRelease(): void
+    {
+        if (\function_exists('posix_geteuid') && 0 === posix_geteuid()) {
+            $this->markTestSkipped('The cancellable child is not started as root.');
+        }
+        $name = 'browser';
+        $this->writeMcpJson([$name => ['url' => 'https://example.test']]);
+        $paths = new SettingsPathResolver($this->projectRoot, $this->homeDir);
+        $loader = TestMcpConfigLoaderFactory::create($paths, $this->projectRoot);
+        $storage = new McpCredentialStorage($paths, new Filesystem());
+        $definition = $loader->load()->servers[$name];
+        $sdkStorage = $storage->forServer($definition);
+        $sdkStorage->saveClientRegistration('https://example.test', new ClientRegistration('fixture-client'));
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        $state = new TuiSessionState('run');
+        $harness = new VirtualTuiHarness(sessionId: 'run');
+        $harness->startInputLoop();
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->once())->method('refreshMcpCatalog')->with('run', $name);
+        $locator = $this->createStub(AppExecutableLocator::class);
+        $console = TestProcessRuntime::source()->executableCommand();
+        $locator->method('command')->willReturn(['env', 'HOME='.$this->homeDir, 'APP_ENV=prod', 'HATFIELD_CACHE_DIR='.$this->projectRoot.'/.hatfield/cache', ...$console]);
+        $process = new McpAuthProcess(new RuntimeProcessConfig($locator, $this->projectRoot));
+        $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, new McpReconnectAction($provider, $client, $state, new NullLogger()), new McpCredentialActions($loader, $storage), $process);
+        $handler = new McpCommandHandler($picker, new McpReconnectAction($provider, $client, $state, new NullLogger()));
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $this->assertIsResource($socket);
+        $holder = new Process([\PHP_BINARY, '-r', <<<'PHP'
+            require $argv[1].'/vendor/autoload.php';
+            $paths = new Ineersa\CodingAgent\Config\SettingsPathResolver($argv[2], $argv[3]);
+            $loader = Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory::create($paths, $argv[2]);
+            $storage = new Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage($paths, new Symfony\Component\Filesystem\Filesystem());
+            $storage->forServer($loader->load()->servers['browser'])->synchronize(static function () use ($argv): void {
+                $peer = stream_socket_client($argv[4]);
+                stream_set_timeout($peer, 5);
+                fwrite($peer, "locked\n");
+                fgets($peer);
+                fclose($peer);
+            });
+            PHP, '--', TestProcessRuntime::source()->runtimeCwd(), $this->projectRoot, $this->homeDir, 'tcp://'.stream_socket_get_name($socket, false)], env: ['HATFIELD_SESSION_ID' => false], timeout: 6);
+        $peer = null;
+        try {
+            $holder->start();
+            $peer = stream_socket_accept($socket, 3);
+            $this->assertIsResource($peer, $holder->getErrorOutput());
+            stream_set_timeout($peer, 3);
+            $this->assertSame("locked\n", fgets($peer));
+            $this->assertInstanceOf(NoOp::class, $handler->handle(new SlashCommand('mcp', 'logout '.$name, '/mcp logout '.$name)));
+            $picker->tick();
+            $this->assertStringContainsString('Clearing credentials', $harness->plainScreenText());
+            $this->assertStringContainsString('already pending', $picker->authenticate($name) ?? '');
+            $harness->sendInput("\x1b");
+            $this->assertStringContainsString('clearing cancelled', $harness->plainScreenText());
+            $this->assertTrue($storage->exists($definition));
+            $picker->close();
+            $this->assertInstanceOf(NoOp::class, $handler->handle(new SlashCommand('mcp', 'logout '.$name, '/mcp logout '.$name)));
+            $picker->tick();
+            fwrite($peer, "release\n");
+            $this->assertSame(0, $holder->wait());
+            $child = new \ReflectionProperty(McpAuthProcess::class, 'child')->getValue($process);
+            $this->assertInstanceOf(Process::class, $child);
+            $child->setTimeout(5);
+            $this->assertSame(0, $child->wait(), $child->getErrorOutput().$child->getOutput());
+            $picker->tick();
+            $this->assertFalse($storage->exists($definition));
+            $this->assertStringContainsString('Sent reconnect request', $harness->plainScreenText());
+        } finally {
+            if (\is_resource($peer)) {
+                fclose($peer);
+            }
+            fclose($socket);
+            $holder->stop(0);
+            $picker->close();
+            $harness->stopInputLoop();
+        }
+    }
+
     #[TestWith(['escape'])]
+    #[TestWith(['ignore TERM'])]
     #[TestWith(['session cleanup'])]
+    #[TestWith(['normal quit'])]
     #[TestWith(['success'])]
     #[TestWith(['failure'])]
     public function testPendingOverlayUsesTransientUrlAndHandlesChildTermination(string $outcome): void
     {
         if (\function_exists('posix_geteuid') && 0 === posix_geteuid()) {
             $this->markTestSkipped('The cancellable child is not started as root.');
+        }
+        if ('ignore TERM' === $outcome && !\function_exists('pcntl_signal')) {
+            $this->markTestSkipped('Requires pcntl for the TERM-ignoring fixture.');
         }
         $socket = stream_socket_server('tcp://127.0.0.1:0');
         $this->assertIsResource($socket);
@@ -148,12 +237,14 @@ final class McpPickerControllerTest extends TestCase
         // Blocking on the socket keeps the child pending without timing assumptions.
         $script = '$socket = stream_socket_client($argv[1]);'
             .'if (false !== getenv("HATFIELD_SESSION_ID")) {fwrite($socket, "tagged\\n"); exit(1);}'
+            .'if ($argv[3] === "ignore TERM") {pcntl_signal(SIGTERM, SIG_IGN);}'
             .'echo $argv[2], PHP_EOL; fwrite($socket, "ready\\n");'
             .'stream_set_timeout($socket, 3); $mode = trim((string) fgets($socket));'
+            .'if ($argv[3] === "ignore TERM") {fwrite($socket, "survived\\n");}'
             .'if ($mode === "success") {echo json_encode(["type" => "result", "success" => true, "message" => "Authenticated MCP server: browser"]), PHP_EOL; exit(0);}'
             .'if ($mode === "failure") {echo json_encode(["type" => "result", "success" => false, "message" => "Provider refused consent: code=fixture-secret"]), PHP_EOL; exit(1);}';
         $locator = $this->createStub(AppExecutableLocator::class);
-        $locator->method('command')->willReturn([\PHP_BINARY, '-r', $script, '--', 'tcp://'.$endpoint, json_encode(['type' => 'authorization_url', 'url' => $url], \JSON_THROW_ON_ERROR)]);
+        $locator->method('command')->willReturn([\PHP_BINARY, '-r', $script, '--', 'tcp://'.$endpoint, json_encode(['type' => 'authorization_url', 'url' => $url], \JSON_THROW_ON_ERROR), $outcome]);
         $process = new McpAuthProcess(new RuntimeProcessConfig($locator, $this->projectRoot));
         $this->writeMcpJson(['browser' => ['url' => 'https://example.test']]);
         $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
@@ -176,7 +267,12 @@ final class McpPickerControllerTest extends TestCase
             $harness->sendInput("\r");
             $this->assertStringContainsString('Authenticate', $harness->plainScreenText());
             $this->assertStringNotContainsString('Clear credentials', $harness->plainScreenText());
-            $harness->sendInput("\x1b[B\r");
+            if ('success' === $outcome) {
+                $handler = new McpCommandHandler($picker, new McpReconnectAction($provider, $client, $state, new NullLogger()));
+                $this->assertInstanceOf(NoOp::class, $handler->handle(new SlashCommand('mcp', 'auth browser', '/mcp auth browser')));
+            } else {
+                $harness->sendInput("\x1b[B\r");
+            }
             $peer = stream_socket_accept($socket, 2);
             $this->assertIsResource($peer);
             try {
@@ -185,9 +281,20 @@ final class McpPickerControllerTest extends TestCase
                 $this->assertSame('MCP authentication is already pending.', $picker->authenticate('browser'));
                 $picker->tick();
                 $this->assertStringContainsString('If the browser did not open, visit: '.$url, $harness->plainScreenText());
-                if ('escape' === $outcome) {
+                if (\in_array($outcome, ['escape', 'ignore TERM'], true)) {
                     $harness->sendInput("\x1b");
                     $this->assertStringContainsString('MCP authentication cancelled', $harness->plainScreenText());
+                    $picker->tick(); // A later tick escalates cancellation without waiting.
+                } elseif ('normal quit' === $outcome) {
+                    $tui = $harness->tui();
+                    $this->assertInstanceOf(SessionTui::class, $tui);
+                    $tui->setSensitiveOverlayCleanup($picker->hideAuthorizationUrl(...));
+                    $tui->stop();
+                    $terminal = $harness->terminal();
+                    $buffer = new ScreenBuffer(width: $terminal->getColumns(), height: $terminal->getRows());
+                    $buffer->write($terminal->getOutput());
+                    $this->assertStringNotContainsString($url, $buffer->getScreen());
+                    $picker->close();
                 } elseif ('session cleanup' === $outcome) {
                     $picker->close();
                     $this->assertStringNotContainsString('Authenticating MCP server', $harness->plainScreenText());

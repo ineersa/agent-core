@@ -117,6 +117,15 @@ final class ConsoleEntrypointUxTest extends TestCase
         $this->assertStringContainsString('Command "auth:codex" is not defined.', $process->getOutput().$process->getErrorOutput());
     }
 
+    #[Test]
+    public function cwdLikeServerArgumentAfterDelimiterDoesNotChangeWorkingDirectory(): void
+    {
+        $server = '--cwd='.$this->projectDir.'/nonexistent';
+        $process = $this->runConsole(['mcp:auth', '--machine-output', '--', $server]);
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame(['type' => 'result', 'success' => false, 'message' => 'Unknown or disabled MCP server: '.$server], json_decode($process->getOutput(), true, flags: \JSON_THROW_ON_ERROR));
+    }
+
     /**
      * @param list<string> $args
      */

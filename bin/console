@@ -81,6 +81,9 @@ $args = $_SERVER['argv'] ?? [];
 $cwdValue = null;
 $cwdIndex = null;
 foreach ($args as $i => $arg) {
+    if ('--' === $arg) {
+        break;
+    }
     if (str_starts_with($arg, '--cwd=')) {
         $cwdValue = substr($arg, 6);
         $cwdIndex = $i;

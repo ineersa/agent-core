@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Mcp\Auth\McpObservedAuthorizationHandler;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
-use Mcp\Client\Auth\AuthorizationServerMetadata;
 use Mcp\Client\Auth\LoopbackAuthorizationHandler;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\Argument;
@@ -50,16 +49,11 @@ final readonly class McpAuthCommand
                 return Command::FAILURE;
             }
 
-            $emitUrl = static function (string $url) use ($output): void {
-                if (!AuthorizationServerMetadata::isTransportSecure($url)) {
-                    throw new \RuntimeException('The authorization URL must use HTTPS or HTTP on a loopback address.');
-                }
-                self::event($output, ['type' => 'authorization_url', 'url' => $url]);
-            };
+            $emitUrl = static fn (string $url) => self::event($output, ['type' => 'authorization_url', 'url' => $url]);
             $handler = new McpObservedAuthorizationHandler(new LoopbackAuthorizationHandler(
-                openBrowser: $noBrowser ? ($machineOutput ? $emitUrl : static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW)) : null,
+                openBrowser: $noBrowser ? ($machineOutput ? static function (): void {} : static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW)) : null,
                 timeout: McpSdkClientFactory::INTERACTIVE_TIMEOUT_SECONDS,
-            ), new McpOAuthDiagnostic(), $machineOutput && !$noBrowser ? $emitUrl : null);
+            ), new McpOAuthDiagnostic(), $machineOutput ? $emitUrl : null);
             $client = $this->clients->create($definition, $handler);
             try {
                 $client->connect();
