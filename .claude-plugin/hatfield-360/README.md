@@ -33,7 +33,15 @@ until acknowledged, without replaying historical prompts or turn events.
   abrupt process death cannot run a hook. Hook `transcript_path` is forwarded
   unchanged, never guessed or read by the reporter.
 
-Frames are capped at 64 KiB. Reply, prompt, input and error text retain up to
+Frames are capped at 64 KiB.
+
+The fixed, locally validated `worker.capabilities` probe precedes all other new
+kinds. An `invalid` refusal of that probe disables worker events until the next
+selection, logging `worker_events_unsupported` once with the app error; legacy
+snapshots and notifications continue. A later event's `invalid` refusal is a
+single report failure, not a version signal. Transport failures remain retryable.
+
+Reply, prompt, input and error text retain up to
 4000 Unicode characters with explicit `totalLength` and `truncated` metadata.
 The app can read the original transcript when available; it must mark missing
 content as unavailable. Prompt/tool-input content is sent only to the app, not

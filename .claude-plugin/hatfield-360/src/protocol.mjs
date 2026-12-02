@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { diagnostic } from './state.mjs';
+import { capabilities } from './worker-events.mjs';
+
+export class WorkerEventsUnsupportedError extends Error {}
 
 export const id = value => typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(value);
 export const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
@@ -37,10 +40,15 @@ export function request(endpoint, message, deadline) {
 }
 
 export async function send(endpoint, credential, state, kind, fields, deadline) {
+    if (kind === 'worker.capabilities' && (Object.keys(fields).length !== 1 || !Array.isArray(fields.events) || fields.events.length !== capabilities.length || !capabilities.every((event, index) => fields.events[index] === event))) {
+        diagnostic('report_failed', new Error('Invalid local worker capabilities'));
+        return false;
+    }
     const reply = await request(endpoint, {
         kind, ...credential, eventId: randomUUID(), sessionId: state.session,
         sequence: state.sequence, sessionEpoch: state.epoch, ...fields,
     }, deadline);
+    if (kind === 'worker.capabilities' && reply?.ok === false && reply.error === 'invalid') throw new WorkerEventsUnsupportedError(reply.error);
     if (typeof reply?.error === 'string') diagnostic('report_failed', new Error(reply.error));
     return reply?.ok === true && ['accepted', 'duplicate'].includes(reply.status);
 }

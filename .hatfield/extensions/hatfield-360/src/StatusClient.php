@@ -9,6 +9,7 @@ use Amp\CancelledException;
 use Amp\Socket\DnsSocketConnector;
 use Amp\TimeoutCancellation;
 use Ineersa\HatfieldExt\Hatfield360\Exception\ReportFailedException;
+use Ineersa\HatfieldExt\Hatfield360\Exception\WorkerEventsUnsupportedException;
 use Symfony\Component\Uid\Uuid;
 
 final readonly class StatusClient
@@ -93,6 +94,9 @@ final readonly class StatusClient
             'sessionEpoch' => $sessionEpoch,
         ] + $fields);
 
+        if ('worker.capabilities' === $kind && false === ($reply['ok'] ?? null) && 'invalid' === ($reply['error'] ?? null)) {
+            throw new WorkerEventsUnsupportedException($reply['error']);
+        }
         if (\is_string($reply['error'] ?? null)) {
             throw new ReportFailedException($reply['error']);
         }

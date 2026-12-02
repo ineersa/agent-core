@@ -67,6 +67,12 @@ The extension reports events; only the app decides notices. A selected session
 advertises `turn.ended`, `input.requested`, `input.resolved`, `prompt.submitted`,
 `session.ended` and `session.transcript`. Unacknowledged capabilities and
 transcript paths are retried on later idle ticks with capped outage backoff.
+The fixed `worker.capabilities` payload is the first new-kind probe. An app's
+`invalid` refusal disables worker events until the next session selection and
+logs `worker_events_unsupported` once with the actual error. Snapshots and
+notifications continue unchanged. Other worker events require an accepted probe;
+a later event's `invalid` refusal does not disable reporting. Transport failures
+remain retryable, with their actual error logged once per outage transition.
 Turn reports distinguish completed, cancelled and failed, retain the assistant
 reply (including the last available message on failure/cancellation), and report
 known pending background jobs, subagents and schedules. Empty known inventory

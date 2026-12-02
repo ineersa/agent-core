@@ -10,6 +10,7 @@ use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\NullRunOperationalStatusReader;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ExtensionsConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -37,10 +38,12 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\InputResolvedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\HatfieldExt\Hatfield360\EventSchema;
 use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
+use Ineersa\HatfieldExt\Hatfield360\StatusClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\MockClock;
@@ -202,6 +205,69 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 putenv(false === $value ? $key : $key.'='.$value);
             }
             TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testCapabilityRefusalDisablesOnlyWorkerEventsAndFailuresLogOncePerOutage(): void
+    {
+        foreach ([true, false] as $refuseProbe) {
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $values = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+            $previous = [];
+            foreach ($values as $key => $value) {
+                $previous[$key] = getenv($key);
+                putenv($key.'='.$value);
+            }
+            $server = listen('unix://'.$directory.'/s');
+            try {
+                $extension = new Hatfield360Extension(new MockClock());
+                $logger = new TestLogger();
+                $extension->setLogger($logger);
+                $session = $this->createStub(SessionContextInterface::class);
+                $session->method('getSessionId')->willReturn('42');
+                $session->method('getBackgroundSnapshot')->willReturn(new BackgroundSnapshotDTO('42', 0, 0, []));
+                $session->method('getSessionEventsPath')->willReturn('/tmp/42/events.jsonl');
+                (new \ReflectionProperty($extension, 'session'))->setValue($extension, $session);
+                (new \ReflectionProperty($extension, 'client'))->setValue($extension, StatusClient::fromEnvironment());
+                $drain = new \ReflectionProperty($extension, 'drain');
+                $extension->onSessionSelected(new SessionSelectedEvent('42', false));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('worker.capabilities', $this->acceptFrame($server, reply: $refuseProbe ? '{"ok":false,"error":"invalid"}' : '{"ok":true,"status":"accepted"}', includeWorker: true)['kind']);
+                if (!$refuseProbe) {
+                    $this->assertSame('session.transcript', $this->acceptFrame($server, includeWorker: true)['kind']);
+                }
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                foreach (['first', 'second'] as $text) {
+                    $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', $text));
+                    if (!$refuseProbe) {
+                        $this->assertSame('prompt.submitted', $this->acceptFrame($server, reply: '{"ok":false,"error":"invalid"}', includeWorker: true)['kind']);
+                        $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                    }
+                }
+                $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                $extension->onUserPromptSubmitted(new UserPromptSubmittedEvent('42', 'still available'));
+                if (!$refuseProbe) {
+                    $this->assertSame('prompt.submitted', $this->acceptFrame($server, includeWorker: true)['kind']);
+                    $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                }
+                $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => \in_array($record['message'], ['hatfield_360.worker_events_unsupported', 'hatfield_360.report_failed'], true)));
+                $this->assertCount(1, $warnings);
+                $this->assertSame($refuseProbe ? 'hatfield_360.worker_events_unsupported' : 'hatfield_360.report_failed', $warnings[0]['message']);
+                $this->assertSame('invalid', $warnings[0]['context']['error']);
+                $extension->onSessionSelected(new SessionSelectedEvent('42', true));
+                $this->assertSame('session.snapshot', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('worker.capabilities', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $this->assertSame('session.transcript', $this->acceptFrame($server, includeWorker: true)['kind']);
+                $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+            } finally {
+                $server->close();
+                foreach ($previous as $key => $value) {
+                    putenv(false === $value ? $key : $key.'='.$value);
+                }
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
         }
     }
 

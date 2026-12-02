@@ -29,6 +29,7 @@ enum MailErrorCodeEnum: string
     case SessionOpen = 'session-open';
     case SessionClosedWorker = 'session-closed-worker';
     case SessionOtherLead = 'session-other-lead';
+    case OwnershipConflict = 'ownership-conflict';
 
     public function description(): string
     {
@@ -55,6 +56,7 @@ enum MailErrorCodeEnum: string
             self::SessionOpen => "That conversation is open in a pane now, so it can't be opened as a worker. Message that peer instead, or ask the user to close its pane.",
             self::SessionClosedWorker => 'That conversation is one of your closed workers. Reopen it with resume_worker; list_peers with show "closed" shows its name.',
             self::SessionOtherLead => "That conversation is another lead's worker, so you can't open it.",
+            self::OwnershipConflict => "This conversation's workers belong to another live lead. Your existing worker group remains owned by this pane; resume its conversation to use those tools.",
         };
     }
 }

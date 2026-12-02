@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { object } from './attention.mjs';
 import { launch } from './launch.mjs';
 import { observe, snapshot, text } from './lifecycle.mjs';
-import { send } from './protocol.mjs';
+import { send, WorkerEventsUnsupportedError } from './protocol.mjs';
 import { diagnostic, privateDirectory, withState } from './state.mjs';
 import { startTitleLookup, titleFor } from './title.mjs';
 import { pendingWork, workerEvents } from './worker-events.mjs';
@@ -82,9 +82,20 @@ async function report() {
         const frames = terminal ? [...reports, { kind, fields }] : [{ kind, fields }, ...reports];
         let sent = true;
         for (const [index, report] of frames.entries()) {
+            // The legacy frame remains available even when the fixed probe is
+            // refused. Other worker kinds require an acknowledged capability.
+            if (report.kind !== kind && (state.workerEventsUnsupported === true || report.kind !== 'worker.capabilities' && state.capabilitiesReported !== true)) continue;
             if (index > 0) ++state.sequence;
             if (!await save(state)) return false;
-            const accepted = await send(endpoint, credential, state, report.kind, report.fields, deadline);
+            let accepted;
+            try { accepted = await send(endpoint, credential, state, report.kind, report.fields, deadline); }
+            catch (error) {
+                if (!(error instanceof WorkerEventsUnsupportedError)) throw error;
+                state.workerEventsUnsupported = true;
+                diagnostic('worker_events_unsupported', error);
+                if (!await save(state)) return false;
+                continue;
+            }
             if (accepted && report.kind === 'session.snapshot') state.snapshotReported = true;
             if (accepted && report.kind === 'worker.capabilities') state.capabilitiesReported = true;
             if (accepted && report.kind === 'session.transcript') state.transcriptReported = report.fields.path;

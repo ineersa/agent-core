@@ -519,6 +519,43 @@ final class Hatfield360ClaudeHookTest extends TestCase
         }
     }
 
+    public function testOnlyAnInvalidCapabilityProbeDisablesWorkerEvents(): void
+    {
+        foreach ([true, false] as $refuseProbe) {
+            $this->workerReports = [];
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $server = listen('unix://'.$directory.'/s');
+            $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+            $invalid = '{"ok":false,"error":"invalid"}';
+            $accepted = '{"ok":true,"status":"accepted"}';
+            $session = ['session_id' => 'skew'];
+            $prompt = $session + ['prompt_id' => '44444444-4444-4444-8444-111111111111'];
+            try {
+                $process = $this->launch($environment, $session + ['hook_event_name' => 'SessionStart', 'source' => 'startup', 'transcript_path' => '/tmp/skew.jsonl']);
+                $this->assertSame('session.snapshot', $this->exchange($server, $process, workerReply: $refuseProbe ? $invalid : $accepted)['kind']);
+                $this->assertSame($refuseProbe ? ['worker.capabilities'] : ['worker.capabilities', 'session.transcript'], array_column($this->workerReports, 'kind'));
+                $this->assertSame($refuseProbe ? 1 : 0, substr_count($process->getErrorOutput(), 'worker_events_unsupported'));
+                if ($refuseProbe) {
+                    $this->assertStringContainsString('invalid', $process->getErrorOutput());
+                }
+                $before = \count($this->workerReports);
+                $submitted = $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'hello']), workerReply: $invalid);
+                $this->assertSame('session.snapshot', $submitted['kind']);
+                $this->assertCount($before + ($refuseProbe ? 0 : 1), $this->workerReports);
+                $ended = $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'Stop', 'stop_hook_active' => false, 'last_assistant_message' => 'reply', 'background_tasks' => []]));
+                $this->assertSame('completed', $ended['turn']['status']);
+                $this->assertSame($refuseProbe ? ['worker.capabilities'] : ['worker.capabilities', 'session.transcript', 'prompt.submitted', 'turn.ended'], array_column($this->workerReports, 'kind'));
+                $this->exchange($server, $this->launch($environment, $prompt + ['hook_event_name' => 'SessionEnd', 'reason' => 'clear']));
+                $before = \count($this->workerReports);
+                $this->exchange($server, $this->launch($environment, ['session_id' => 'next', 'hook_event_name' => 'SessionStart', 'source' => 'clear']));
+                $this->assertSame('worker.capabilities', $this->workerReports[$before]['kind'], 'A new selection probes again.');
+            } finally {
+                $server->close();
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
+        }
+    }
+
     public function testAbsentEndpointDoesNotWaitForTheStateLock(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
@@ -1014,7 +1051,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
     }
 
     /** @return array<array-key, mixed> */
-    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null, ?string $expectedOutputError = null): array
+    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null, ?string $expectedOutputError = null, string $workerReply = '{"ok":true,"status":"accepted"}'): array
     {
         try {
             $deadline = new TimeoutCancellation(2);
@@ -1039,7 +1076,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
                     if ($skip) {
                         if (isset($frame['kind'])) {
                             $this->workerReports[] = $frame;
-                            $socket->write("{\"ok\":true,\"status\":\"accepted\"}\n");
+                            $socket->write($workerReply."\n");
                         }
                         continue;
                     }
@@ -1078,7 +1115,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
                             continue;
                         }
                         $this->workerReports[] = $extra;
-                        $next->write("{\"ok\":true,\"status\":\"accepted\"}\n");
+                        $next->write($workerReply."\n");
                     } finally {
                         if (!$defer) {
                             $next->close();

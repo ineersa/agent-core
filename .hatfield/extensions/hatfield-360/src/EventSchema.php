@@ -55,6 +55,11 @@ final class EventSchema
             && '' !== $fields['title'] && '' !== $fields['body'];
     }
 
+    public static function isWorkerEvent(string $kind): bool
+    {
+        return \in_array($kind, ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.transcript'], true);
+    }
+
     public static function id(mixed $value): bool
     {
         return \is_string($value) && 1 === preg_match('/\A[a-zA-Z0-9_.:-]{1,128}\z/', $value);

@@ -36,6 +36,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
+use Ineersa\HatfieldExt\Hatfield360\Exception\WorkerEventsUnsupportedException;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Psr\Log\NullLogger;
@@ -66,6 +67,8 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     private bool $closing = false;
     private bool $capabilitiesConfirmed = false;
     private bool $capabilitiesPending = false;
+    private bool $workerEventsUnsupported = false;
+    private bool $reportOutage = false;
     private ?string $transcriptConfirmed = null;
     private bool $transcriptPending = false;
     private bool $snapshotConfirmed = false;
@@ -205,6 +208,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $this->response = null;
         $this->capabilitiesConfirmed = false;
         $this->capabilitiesPending = false;
+        $this->workerEventsUnsupported = false;
         $this->transcriptConfirmed = null;
         $this->transcriptPending = false;
         $this->snapshotConfirmed = false;
@@ -411,6 +415,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
 
     private function reportMetadata(bool $beforeTerminal = false): void
     {
+        if ($this->workerEventsUnsupported) {
+            return;
+        }
         if (!$beforeTerminal && null !== $this->metadataRetryAt && $this->clock->now() < $this->metadataRetryAt) {
             return;
         }
@@ -701,6 +708,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     /** @param array<string, mixed> $fields */
     private function enqueue(string $kind, int $sequence, array $fields): void
     {
+        if ($this->workerEventsUnsupported && EventSchema::isWorkerEvent($kind)) {
+            return;
+        }
         // A notice is an ordering barrier: retain its preceding snapshot and
         // coalesce only adjacent unsent snapshots on either side of it.
         $last = array_key_last($this->pending);
@@ -712,20 +722,44 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             try {
                 while (null !== ($event = array_shift($this->pending))) {
                     [$kind, $sessionId, $sequence, $epoch, $fields] = $event;
+                    // Capabilities are the fixed, locally validated probe. Never
+                    // send another worker kind before the app accepts that probe.
+                    if (EventSchema::isWorkerEvent($kind) && ($this->workerEventsUnsupported || ('worker.capabilities' !== $kind && !$this->capabilitiesConfirmed))) {
+                        if ($this->epoch === $epoch && 'session.transcript' === $kind) {
+                            $this->transcriptPending = false;
+                        }
+                        continue;
+                    }
                     $eligible = $this->epoch === $epoch;
                     $sent = false;
                     $failed = false;
+                    $outageStarted = !$this->reportOutage;
                     if ($eligible) {
                         try {
                             $client = $this->client ??= ($this->closing ? null : HatfieldProcessIdentityProvider::register());
                             // Manual registration can yield while selection changes.
                             $eligible = $this->epoch === $epoch;
                             $sent = $eligible && null !== $client && $client->send($kind, $sessionId, $sequence, $epoch, $fields);
+                        } catch (WorkerEventsUnsupportedException $exception) {
+                            if ($this->epoch === $epoch) {
+                                $this->workerEventsUnsupported = true;
+                                $this->capabilitiesPending = false;
+                            }
+                            $this->logger?->warning('hatfield_360.worker_events_unsupported', ['component' => 'hatfield_360', 'event_type' => 'worker_events_unsupported', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
+                            continue;
                         } catch (\Throwable $exception) {
                             // Degrade only this item; a newer selection or notice may already be queued.
-                            $this->logger?->warning('hatfield_360.report_failed', ['component' => 'hatfield_360', 'event_type' => 'report_failed', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
+                            // Repeated attempts in the same outage retain the first
+                            // diagnostic rather than logging the same failure again.
+                            if ($outageStarted) {
+                                $this->logger?->warning('hatfield_360.report_failed', ['component' => 'hatfield_360', 'event_type' => 'report_failed', 'run_id' => $sessionId, 'session_id' => $sessionId, 'error' => $exception->getMessage()]);
+                            }
+                            $this->reportOutage = true;
                             $failed = true;
                         }
+                    }
+                    if ($sent) {
+                        $this->reportOutage = false;
                     }
                     $metadata = \in_array($kind, ['worker.capabilities', 'session.transcript'], true);
                     if ($metadata && $this->epoch === $epoch) {
@@ -762,7 +796,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                             $this->logDrop($sessionId);
                         }
                         $this->snapshotOutage = !$sent;
-                    } elseif ('session.snapshot' !== $kind && !$metadata && ($failed || ($eligible && !$sent))) {
+                    } elseif ('session.snapshot' !== $kind && !$metadata && $outageStarted && ($failed || ($eligible && !$sent))) {
                         $this->logDrop($sessionId);
                     }
                     if ('notification' === $kind) {
