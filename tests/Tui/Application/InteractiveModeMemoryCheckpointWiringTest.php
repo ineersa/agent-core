@@ -35,6 +35,7 @@ use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Application\SessionTui;
@@ -43,6 +44,7 @@ use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Extension\TuiSessionContextDecorator;
 use Ineersa\Tui\Listener\QuitListener;
 use Ineersa\Tui\Listener\ReloadCommandHandler;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
@@ -341,6 +343,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             catalogRegistrars: [],
             compositionFactory: $composition,
             memorySnapshotLogger: $snapshot,
+            extensionSessionContext: new TuiSessionContextDecorator($this->createStub(SessionContextInterface::class)),
         );
     }
 

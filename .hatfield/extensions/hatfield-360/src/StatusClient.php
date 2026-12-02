@@ -12,14 +12,15 @@ use Ineersa\HatfieldExt\Hatfield360\Exception\ReportFailedException;
 use Ineersa\HatfieldExt\Hatfield360\Exception\WorkerEventsUnsupportedException;
 use Symfony\Component\Uid\Uuid;
 
-final readonly class StatusClient
+final class StatusClient
 {
     public const int MAX_FRAME_BYTES = 65_536;
+    private bool $contextSupported = false;
 
     private function __construct(
-        private string $endpoint,
-        private string $launchId,
-        #[\SensitiveParameter] private string $token,
+        private readonly string $endpoint,
+        private readonly string $launchId,
+        #[\SensitiveParameter] private readonly string $token,
     ) {
     }
 
@@ -71,9 +72,17 @@ final readonly class StatusClient
     /** @param array<array-key, mixed> $fields */
     public function send(string $kind, string $sessionId, int $sequence, int $sessionEpoch, array $fields = []): bool
     {
+        if ('worker.capabilities' === $kind) {
+            $this->contextSupported = false;
+        }
         $reply = $this->sendEvent($kind, $sessionId, $sequence, $sessionEpoch, (string) Uuid::v7(), $fields);
 
         return \in_array($reply, ['accepted', 'duplicate'], true);
+    }
+
+    public function supportsContext(): bool
+    {
+        return $this->contextSupported;
     }
 
     /** @param array<array-key, mixed> $fields */
@@ -99,6 +108,13 @@ final readonly class StatusClient
         }
         if (\is_string($reply['error'] ?? null)) {
             throw new ReportFailedException($reply['error']);
+        }
+
+        if ('worker.capabilities' === $kind) {
+            $this->contextSupported = true === ($reply['ok'] ?? null)
+                && \in_array($reply['status'] ?? null, ['accepted', 'duplicate'], true)
+                && \is_array($reply['capabilities'] ?? null)
+                && \in_array('snapshot.context', $reply['capabilities'], true);
         }
 
         return true === ($reply['ok'] ?? null) && \is_string($reply['status'] ?? null) ? $reply['status'] : null;

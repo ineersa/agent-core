@@ -61,6 +61,7 @@ function select(previous, hook, sequence) {
     if (previous && (!switches.includes(source) || source !== previous.switch ||
         !((source === 'clear' && prompt == null) || (uuid(prompt) && prompt.toLowerCase() === previous.boundaries.at(-1))))) return null;
     return { session, epoch: sequence, boundaries: previous?.boundaries ?? [], ended: false, switch: null,
+        model: text(hook.model, 200) && hook.model.trim() !== '' && !/\p{Surrogate}/u.test(hook.model) ? hook.model : null,
         title: null, turn: null, waits: {}, tools: {}, scripts: null, agents: {}, agentsUncertain: source === 'resume',
         // Jobs from before a clear or resume reappear after the next CronList.
         schedules: {}, wakeup: null, scheduleInventoryKnown: source === 'startup' };
@@ -143,5 +144,6 @@ export function observe(previous, hook, secret) {
 export function snapshot(state) {
     const count = state.agents === null ? null : Object.keys(state.agents).length;
     return { provider: 'claude', title: state.title, turn: state.turn, ...attentionFields(state),
+        ...(state.contextSupported === true && state.model != null ? { model: state.model } : {}),
         activeSubagents: count === 0 && state.agentsUncertain ? null : count, backgroundScripts: state.scripts, ...scheduleFields(state) };
 }

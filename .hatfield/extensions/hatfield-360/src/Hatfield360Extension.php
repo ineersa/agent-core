@@ -693,6 +693,17 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             'activeSubagents' => $children > 1024 ? null : $children,
             'backgroundScripts' => $scripts > 1024 ? null : $scripts, 'tool' => $this->tools[array_key_last($this->tools) ?? ''] ?? null,
         ];
+        if ($this->client?->supportsContext()) {
+            $usage = $session?->getContextUsage();
+            $model = $usage?->model;
+            $fields['model'] = null !== $model && mb_check_encoding($model, 'UTF-8') && mb_strlen($model, 'UTF-8') <= 200 ? $model : null;
+            $tokens = $usage?->contextTokens;
+            $window = $usage?->contextWindow;
+            $fields['context'] = null === $tokens || $tokens < 0 || $tokens > 9_007_199_254_740_991 ? null : [
+                'usedTokens' => $tokens,
+                'windowTokens' => null !== $window && EventSchema::sequence($window) ? $window : null,
+            ];
+        }
         if (!$emit) {
             return;
         }

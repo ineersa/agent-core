@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { object } from './attention.mjs';
@@ -52,6 +53,12 @@ async function report() {
     const title = notify || !endpointAvailable ? null : startTitleLookup(hook);
     return withState(dirname(endpoint), context, hook.hook_event_name === 'SubagentStart', deadline, async (previous, save, pendingStart) => {
         let state, kind, fields, registrySampled = false;
+        const negotiationKey = createHash('sha256').update(JSON.stringify([endpoint, context.name, context.secret])).digest('hex');
+        if (previous && previous.negotiationKey !== negotiationKey) {
+            previous.contextSupported = false;
+            previous.capabilitiesReported = false;
+            previous.workerEventsUnsupported = false;
+        }
         const before = previous ? structuredClone(previous) : null;
         if (notify) {
             if (!previous || previous.ended || !Number.isSafeInteger(previous.sequence + 1)) return false;
@@ -67,6 +74,7 @@ async function report() {
             fields = kind === 'session.snapshot' ? snapshot(state) : { reason: hook.reason ?? null, error: state.lastError ?? null };
         }
         const reports = notify ? [] : workerEvents(before, state, hook, fields);
+        state.negotiationKey = negotiationKey;
         // Reserve sequence and commit provider observations before I/O. A lost
         // acknowledgement is not permission to replay or reuse the sequence.
         if (!await save(state)) return false;
