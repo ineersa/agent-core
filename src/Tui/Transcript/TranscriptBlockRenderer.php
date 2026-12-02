@@ -16,6 +16,7 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
+use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 /**
  * Non-tool block rendering for the transcript widget tree.
@@ -88,7 +89,7 @@ final readonly class TranscriptBlockRenderer
         // All remaining kinds → existing TextWidget path.
         $prefix = $this->prefixFor($block);
         $color = $this->colorFor($block);
-        $displayText = $this->displayTextFor($block);
+        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
         $line = \sprintf('%s %s%s', $prefix, $displayText, $suffix);
 
@@ -173,7 +174,7 @@ final readonly class TranscriptBlockRenderer
     private function buildSystemWidget(TranscriptBlock $block, TuiTheme $theme): TextWidget
     {
         $prefix = $this->systemPrefixFor($block);
-        $displayText = $this->displayTextFor($block);
+        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
         $suffix = $this->systemStreamingSuffix($block);
         $line = \sprintf('%s %s%s', $prefix, $displayText, $suffix);
         $color = $this->systemColorFor($block);
@@ -332,7 +333,7 @@ final readonly class TranscriptBlockRenderer
         $system = TranscriptBlockKindEnum::System === $block->kind;
         $prefix = $system ? '' : trim($this->prefixFor($block));
         $color = $system ? ThemeColorEnum::SystemMessage : $this->colorFor($block);
-        $displayText = $this->displayTextFor($block);
+        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
         $text = $system ? $block->text : \sprintf('%s %s%s', $prefix, $displayText, $suffix);
         $mdWidget = $this->buildInsetMarkdownWidget($text, $theme, $color);

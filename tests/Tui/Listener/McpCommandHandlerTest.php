@@ -22,8 +22,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Thesis: /mcp lists config+catalog statuses; /mcp reconnect guards active runs
- * and polls for a generation change after refreshMcpCatalog.
+ * Thesis: /mcp reconnect guards active runs and dispatches without waiting for discovery.
  */
 #[CoversClass(McpCommandHandler::class)]
 final class McpCommandHandlerTest extends TestCase

@@ -22,6 +22,7 @@ use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\McpServerCompletionProvider;
+use Ineersa\Tui\Listener\CompletionListener;
 use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -63,6 +64,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
     {
         file_put_contents($this->projectRoot.'/.hatfield/mcp.json', json_encode([
             'mcpServers' => [
+                "browser\x1b[31m" => ['url' => 'https://example.test'],
                 'browser' => [
                     'enabled' => true,
                     'url' => 'https://example.test/browser',
@@ -172,9 +174,15 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $result = $router->route('/mcp reconnect unknown');
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('Unknown or disabled MCP server "unknown"', $result->text);
-        $router->route('/mcp reconnect bad');
+        (new CompletionListener(new McpServerCompletionProvider($provider)))->register($context);
+        $harness->sendInput('/mcp reconnect br');
+        $harness->sendInput("\t");
+        $harness->sendInput("\t");
+        $router->route($harness->screen()->editorWidget()->getText());
+        $harness->sendInput("\x1b");
+        $harness->screen()->clearEditor();
         $router->route('/mcp reconnect');
-        $this->assertSame([['mcp-virtual', 'bad'], ['mcp-virtual', 'bad'], ['mcp-virtual', null]], $requests->getArrayCopy());
+        $this->assertSame([['mcp-virtual', 'bad'], ['mcp-virtual', 'browser'], ['mcp-virtual', null]], $requests->getArrayCopy());
         file_put_contents($this->projectRoot.'/.hatfield/mcp.json', '{broken');
         $router->route('/mcp');
         $this->assertStringContainsString('Failed to load MCP config', $harness->plainScreenText());

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Handler;
 
+use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
+use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
@@ -20,7 +22,11 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -49,6 +55,7 @@ final class McpInitializeSessionHandler
         private readonly McpToolCatalogBuilder $catalogBuilder,
         private readonly RuntimeEventSinkInterface $sink,
         private readonly StdoutRuntimeEventSink $stdoutSink,
+        private readonly NormalizerInterface $normalizer,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
         private readonly bool $consumerStdoutEvents = false,
     ) {
@@ -263,16 +270,7 @@ final class McpInitializeSessionHandler
             ]);
         } catch (McpRefreshRefusedException $e) {
             $this->logger->warning('MCP catalog refresh refused', [...$logContext, 'error_message' => $e->getMessage()]);
-            $event = new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, [
-                'id' => '' !== trim($message->correlationId) ? $message->correlationId : Uuid::v7()->toRfc4122(),
-                'source' => 'runtime',
-                'kind' => 'mcp_refresh_refused',
-                'severity' => 'error',
-                'delivery' => 'transcript',
-                'text' => $e->getMessage(),
-                'metadata' => ['correlation_id' => $message->correlationId],
-            ]);
-            ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit($event);
+            $this->notifyRefreshFailure($message, $e, 'mcp_refresh_refused');
         } catch (\Throwable $e) {
             if (null !== $message->serverName) {
                 // Never invalidate unrelated entries on a targeted refusal/failure.
@@ -282,7 +280,7 @@ final class McpInitializeSessionHandler
             // Refresh failure — invalidate stale tools by writing an empty
             // catalog so readers never see previously-discovered tools that
             // may no longer be valid (config changed, server unreachable).
-            // Bump generation so TUI pollers (/mcp reconnect) observe the write.
+            // Bump generation so the open manager observes the invalidation.
             $previous = $this->catalogStore->read($message->runId);
             $failedGeneration = (null !== $previous ? $previous->generation : 0) + 1;
             $this->writeEmptyCatalogDiagnostic($message->runId, $failedGeneration);
@@ -293,6 +291,27 @@ final class McpInitializeSessionHandler
                 'error_message' => $this->sanitizeErrorMsg($e),
             ]);
         }
+    }
+
+    #[AsEventListener]
+    public function onRefreshWorkerFailure(WorkerMessageFailedEvent $event): void
+    {
+        $message = $event->getEnvelope()->getMessage();
+        if ($event->willRetry() || 'mcp' !== $event->getReceiverName()
+            || !$message instanceof McpRefreshCatalogCommand || null === $message->serverName) {
+            return;
+        }
+
+        $error = $event->getThrowable();
+        if ($error instanceof HandlerFailedException) {
+            $error = $error->getPrevious() ?? $error;
+        }
+        $this->logger->warning('MCP targeted refresh failed', [
+            'component' => 'mcp', 'event_type' => 'catalog.refresh_failed',
+            'run_id' => $message->runId, 'session_id' => $message->runId,
+            'correlation_id' => $message->correlationId, 'error_message' => $this->sanitizeErrorMsg($error),
+        ]);
+        $this->notifyRefreshFailure($message, $error, 'mcp_refresh_failed');
     }
 
     /**
@@ -311,6 +330,18 @@ final class McpInitializeSessionHandler
         ]);
 
         $this->connectionManager->disconnectAll($message->runId);
+    }
+
+    private function notifyRefreshFailure(McpRefreshCatalogCommand $message, \Throwable $error, string $kind): void
+    {
+        $notification = new ModelNotificationDTO(
+            id: '' !== trim($message->correlationId) ? $message->correlationId : Uuid::v7()->toRfc4122(),
+            source: 'runtime', kind: $kind, severity: 'error', delivery: 'transcript',
+            text: '' !== $error->getMessage() ? $error->getMessage() : $error::class,
+            metadata: ['correlation_id' => $message->correlationId],
+        );
+        $payload = ModelNotificationCodec::toEventSpecs($this->normalizer, [$notification])[0]['payload'];
+        ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit(new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, $payload));
     }
 
     /**

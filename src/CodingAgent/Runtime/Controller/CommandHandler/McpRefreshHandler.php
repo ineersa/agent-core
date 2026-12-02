@@ -47,18 +47,18 @@ final readonly class McpRefreshHandler
         }
 
         $serverName = $event->command->payload['serverName'] ?? null;
-        if (\array_key_exists('serverName', $event->command->payload)) {
-            $violations = $this->validator->validate($serverName, new Assert\Sequentially([
+        $violations = $this->validator->validate($event->command->payload, new Assert\Collection([
+            'serverName' => new Assert\Optional([new Assert\Sequentially([
                 new Assert\Type('string'),
                 new Assert\NotBlank(normalizer: 'trim'),
-            ]));
-        }
-        if (isset($violations) && \count($violations) > 0) {
+            ])]),
+        ]));
+        if (\count($violations) > 0) {
             $event->emit(new RuntimeEvent(
                 type: RuntimeEventTypeEnum::ProtocolError->value,
                 runId: $runId,
                 seq: 0,
-                payload: ['error' => 'mcp_refresh serverName: '.$violations->get(0)->getMessage()],
+                payload: ['error' => 'mcp_refresh '.$violations->get(0)->getPropertyPath().': '.$violations->get(0)->getMessage()],
             ));
 
             return;

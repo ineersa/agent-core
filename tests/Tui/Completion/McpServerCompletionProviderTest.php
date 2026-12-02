@@ -36,15 +36,15 @@ final class McpServerCompletionProviderTest extends TestCase
         parent::tearDown();
     }
 
-    public function testMatchesServerAndPreservesRawInsertionWithSafeDisplay(): void
+    public function testMatchesOnlyRoundTrippableServerNames(): void
     {
         $rawName = "browser\x1b[31m";
-        $this->writeMcpJson([$rawName => ['url' => 'https://example.test'], 'other' => ['url' => 'https://example.test']]);
+        $this->writeMcpJson([$rawName => ['url' => 'https://example.test'], 'browser' => ['url' => 'https://example.test'], 'browser ' => ['url' => 'https://example.test'], ' browser' => ['url' => 'https://example.test']]);
         $provider = new McpServerCompletionProvider($this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot)));
         $suggestions = $provider->getSuggestions(new CompletionContext('/mcp reconnect br'));
         $this->assertCount(1, $suggestions);
-        $this->assertSame('browser[31m', $suggestions[0]->display);
-        $this->assertSame($rawName, $suggestions[0]->insertText);
+        $this->assertSame('browser', $suggestions[0]->display);
+        $this->assertSame('browser', $suggestions[0]->insertText);
         $this->assertSame(\strlen('/mcp reconnect '), $suggestions[0]->replacementStart);
         $this->assertSame(2, $suggestions[0]->replacementLength);
         $this->assertSame([], $provider->getSuggestions(new CompletionContext('/mcp reconnect missing')));

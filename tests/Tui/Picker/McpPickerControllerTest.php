@@ -64,6 +64,16 @@ final class McpPickerControllerTest extends TestCase
         $this->assertStringContainsString('Error: oops[31m', $harness->plainScreenText());
         $harness->sendInput("\r");
         $this->assertStringContainsString('Queued', $harness->plainScreenText());
+        $this->writeMcpJson(['pending' => ['url' => 'https://example.test']]);
+        $picker->tick();
+        $harness->sendInput("\r");
+        $this->assertStringContainsString('pending —', $harness->plainScreenText());
+        $this->assertStringNotContainsString('Queued', $harness->plainScreenText());
+        $harness->sendInput("\x1b");
+        $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
+        $picker->tick();
+        $harness->sendInput("\x1b[A");
+        $harness->sendInput("\r");
         $writeTools = static function (array $names) use ($store, $name): void {
             $tools = array_map(static fn (string $tool): McpToolDefinitionDTO => new McpToolDefinitionDTO($tool, $name, $tool, '', []), $names);
             $store->write('run', new McpToolCatalogDTO(generation: 2, servers: [$name => new McpServerCatalogEntryDTO($name, 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools)]));

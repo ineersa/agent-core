@@ -72,6 +72,9 @@ final class McpPickerController
             $items[] = ['value' => $view->name, 'label' => $this->display($view->name).' — '.$this->status($view)];
         }
 
+        if (null === $server) {
+            $this->feedback = null;
+        }
         $this->serverName = $server?->name;
         $heading = 'MCP servers — Enter for details, Esc to close';
         if (null !== $this->snapshot?->configError) {

@@ -31,6 +31,11 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
 
 /**
  * Test thesis 1: Initialize with empty config emits structured info log and
@@ -91,6 +96,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
     }
 
@@ -288,6 +294,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -401,6 +408,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
 
         $command = new McpInitializeSessionCommand(
@@ -497,6 +505,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -574,6 +583,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -610,6 +620,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -713,6 +724,37 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame(8, $this->catalogStore->lastCatalog->generation);
     }
 
+    public function testTargetWriteFailureNotifiesOnlyAfterFinalWorkerFailure(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"first":{"url":"https://example.test"}}}');
+        $store = $this->createMock(McpToolCatalogStoreInterface::class);
+        $store->method('read')->willReturn(McpToolCatalogDTO::empty('run', 4));
+        $failure = new \RuntimeException('Catalog write failed: disk unavailable');
+        $store->expects($this->once())->method('write')->willThrowException($failure);
+        $manager = $this->createMock(McpConnectionManagerInterface::class);
+        $manager->expects($this->never())->method('disconnectAll');
+        $manager->method('discoverServer')->willReturn(['status' => 'failed', 'transport' => 'http', 'tools' => []]);
+        $handler = $this->handlerWithManager($manager, $store);
+        $message = new McpRefreshCatalogCommand('run', correlationId: 'write-1', serverName: 'first');
+        try {
+            $handler->onRefreshCatalog($message);
+            $this->fail('Worker must retain retry ownership');
+        } catch (\RuntimeException $caught) {
+            $this->assertSame($failure, $caught);
+        }
+        $envelope = new Envelope($message);
+        $wrapped = new HandlerFailedException($envelope, [$failure]);
+        $retry = new WorkerMessageFailedEvent($envelope, 'mcp', $wrapped);
+        $retry->setForRetry();
+        $handler->onRefreshWorkerFailure($retry);
+        $this->assertSame([], iterator_to_array($this->sink->drain('run')));
+        $handler->onRefreshWorkerFailure(new WorkerMessageFailedEvent($envelope, 'mcp', $wrapped));
+        [$event] = iterator_to_array($this->sink->drain('run'));
+        $this->assertSame('mcp_refresh_failed', $event->payload['kind']);
+        $this->assertSame('write-1', $event->payload['metadata']['correlation_id']);
+        $this->assertSame($failure->getMessage(), $event->payload['text']);
+    }
+
     private function handlerWithManager(McpConnectionManagerInterface $manager, ?McpToolCatalogStoreInterface $store = null): McpInitializeSessionHandler
     {
         return new McpInitializeSessionHandler(
@@ -723,6 +765,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
             new StdoutRuntimeEventSink(),
+            new Serializer([new ObjectNormalizer()]),
         );
     }
 }

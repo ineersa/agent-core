@@ -39,6 +39,18 @@ use Symfony\Component\Tui\Terminal\ScreenBuffer;
 
 final class TranscriptBlockRendererTest extends TestCase
 {
+    public function testLocalAndRuntimeSystemDiagnosticsStripTerminalControls(): void
+    {
+        $harness = new VirtualTuiHarness();
+        $local = new TranscriptBlock('local', TranscriptBlockKindEnum::System, 'run', 1, "Unknown \x1b[31mserver");
+        $remote = new TranscriptBlock('remote', TranscriptBlockKindEnum::System, 'run', 2, "Failure \x1b[32mserver", meta: ['kind' => 'mcp_refresh_refused', 'severity' => 'error']);
+        $harness->screen()->setTranscriptBlocks([$local, $remote]);
+        $frame = $harness->plainScreenText();
+        $this->assertStringContainsString('Unknown [31mserver', $frame);
+        $this->assertStringContainsString('Failure [32mserver', $frame);
+        $this->assertSame("Failure \x1b[32mserver", $remote->text);
+    }
+
     #[DataProvider('messageDeliveryModes')]
     public function testCommentaryAndAnswerRenderSeparatelyLiveAndAfterReplayWithThinkingHidden(bool $terminalOnly, bool $phaseOnComplete): void
     {

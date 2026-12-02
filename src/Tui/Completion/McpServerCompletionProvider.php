@@ -22,10 +22,15 @@ final readonly class McpServerCompletionProvider implements CompletionProvider
         [, $command, $prefix] = $matches;
         $suggestions = [];
         foreach ($this->statusProvider->build('')->servers as $server) {
-            if (str_starts_with($server->name, $prefix)) {
+            $name = $server->name;
+            // The editor rejects control-bearing inserts after removing the prefix;
+            // the slash parser also trims names at the argument boundaries.
+            if (str_starts_with($name, $prefix) && $name === trim($name)
+                && !StringUtils::hasControlChars($name)
+                && $name === StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($name))) {
                 $suggestions[] = new CompletionSuggestion(
-                    display: StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\n", "\t"], ' ', $server->name))),
-                    insertText: $server->name,
+                    display: $name,
+                    insertText: $name,
                     description: 'Reconnect MCP server',
                     replacementStart: \strlen($command),
                     replacementLength: \strlen($prefix),
