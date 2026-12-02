@@ -4,179 +4,164 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Tool;
 
+use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
-use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\CodingAgent\Config\ImageToolConfig;
+use Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor;
+use Ineersa\CodingAgent\Tool\ViewImageTool;
+use League\MimeTypeDetection\FinfoMimeTypeDetector;
+use League\MimeTypeDetection\GeneratedExtensionToMimeTypeMap;
 use Mcp\Server\Capability\Discovery\SchemaValidator;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
-use function Symfony\Component\String\u;
-
-/**
- * Maps MCP callTool results (content blocks + isError flag) to
- * normal Hatfield tool output strings or structured ToolCallException.
- *
- * Text content is returned as a string (joined by newlines when there
- * are multiple text blocks).  Non-text content produces a textual
- * diagnostic placeholder — raw binary/secrets are never included
- * in logs or tool output.
- *
- * SDK errors, isError=true responses, and missing clients become
- * ToolCallException so the existing ToolExecutor pipeline produces
- * a failed ToolCallResult.
- */
-final class McpResultMapper
+final readonly class McpResultMapper
 {
-    /** Maximum allowable length for error text extracted from MCP content. */
-    private const MAX_ERROR_TEXT_LENGTH = 500;
-
-    /**
-     * Map a raw MCP callTool result to a Hatfield tool output string.
-     *
-     * @param array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed} $rawResult
-     *
-     * @throws ToolCallException when isError is true
-     */
-    public function map(array $rawResult): string
-    {
-        if (true === $rawResult['isError']) {
-            $errorText = $this->extractErrorText($rawResult['content']);
-            throw new ToolCallException(error: '' !== $errorText ? \sprintf('MCP tool returned an error: %s', $errorText) : 'MCP tool returned an error (no detail available).', retryable: false, hint: 'The MCP server reported an error for this tool call.');
-        }
-
-        return $this->mergeTextContent($rawResult['content']);
-    }
-
-    /** @param array<string, mixed>|null $outputSchema */
-    public function mapStructuredContent(mixed $value, ?array $outputSchema): mixed
-    {
-        // Validate before PHP array normalization erases object/list distinctions.
-        // The SDK's default null logger keeps validation diagnostics out of runtime logs.
-        if (null !== $outputSchema) {
-            $errors = (new SchemaValidator())->validateAgainstJsonSchema($value, (object) $outputSchema);
-            if ([] !== $errors) {
-                $message = 'internal' === $errors[0]['keyword']
-                    ? 'MCP declared output schema could not be applied.'
-                    : 'MCP structured content does not match the declared output schema.';
-                throw new ToolCallException($message, retryable: false);
-            }
-        }
-
-        return (new Serializer([new ObjectNormalizer()]))->normalize($value);
+    public function __construct(
+        private ToolPayloadStoreInterface $payloads,
+        private ImageToolConfig $imageConfig,
+        private ImageAttachmentProcessor $imageProcessor,
+    ) {
     }
 
     /**
-     * Merge text content blocks into a single string.
-     *
-     * Non-text blocks produce a diagnostic placeholder.
-     * Empty successful content returns ''.
-     *
-     * @param list<array<string, mixed>> $content
+     * @param array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed, _meta?: mixed} $rawResult
+     * @param array<string, mixed>|null                                                                           $outputSchema
      */
-    private function mergeTextContent(array $content): string
+    public function map(array $rawResult, ToolContext $context, ?array $outputSchema = null): ToolResult
     {
-        if ([] === $content) {
-            return '';
+        unset($rawResult['_meta']);
+        // A server-reported tool error is data, not a successful output subject to its schema.
+        if (!$rawResult['isError'] && \array_key_exists('structuredContent', $rawResult) && null !== $outputSchema) {
+            $this->validateStructuredContent($rawResult['structuredContent'], $outputSchema);
         }
 
-        $parts = [];
-
-        foreach ($content as $block) {
-            $type = \is_string($block['type'] ?? null) ? $block['type'] : 'unknown';
-
-            if ('text' === $type) {
-                $parts[] = \is_string($block['text'] ?? null) ? $block['text'] : '';
-            } elseif ('image' === $type) {
-                $parts[] = \sprintf(
-                    '[MCP image: %s, %d bytes]',
-                    \is_string($block['mimeType'] ?? null) ? $block['mimeType'] : 'unknown',
-                    \is_string($block['data'] ?? null) ? \strlen($block['data']) : 0,
+        $content = [];
+        $attachments = [];
+        $imageRefs = [];
+        foreach ($rawResult['content'] as $block) {
+            $type = $block['type'] ?? 'unknown';
+            $resource = 'resource' === $type && \is_array($block['resource'] ?? null) ? $block['resource'] : [];
+            $text = match ($type) {
+                'text' => $block['text'] ?? '',
+                'resource_link' => $this->resourceLink($block['uri'] ?? ''),
+                'resource' => $resource['text'] ?? (\array_key_exists('blob', $resource) ? null : $this->resourceLink($resource['uri'] ?? '')),
+                'image', 'audio' => null,
+                default => \sprintf('[MCP content: type="%s"]', $type),
+            };
+            $image = null;
+            if (null === $text) {
+                [$text, $attachment, $image] = $this->saveBinary(
+                    $type,
+                    'resource' === $type ? $resource['blob'] : ($block['data'] ?? null),
+                    ('resource' === $type ? $resource : $block)['mimeType'] ?? null,
+                    $context,
                 );
-            } elseif ('audio' === $type) {
-                $parts[] = \sprintf(
-                    '[MCP audio: %s, %d bytes]',
-                    \is_string($block['mimeType'] ?? null) ? $block['mimeType'] : 'unknown',
-                    \is_string($block['data'] ?? null) ? \strlen($block['data']) : 0,
-                );
-            } elseif ('resource' === $type) {
-                $resource = $block['resource'] ?? [];
-                $rawUri = \is_array($resource) && isset($resource['uri']) ? (string) $resource['uri'] : 'unknown';
-                $uri = $this->redactUriCredentials($rawUri);
-                $parts[] = \sprintf('[MCP resource: %s]', $uri);
-            } else {
-                $parts[] = \sprintf('[MCP content: type="%s"]', $type);
+                if (null !== $attachment) {
+                    $attachments[] = $attachment;
+                }
+            }
+            $content[] = ['type' => 'text', 'text' => $text];
+            if (null !== $image) {
+                $imageRefs[] = $image;
+                $content[] = $image;
             }
         }
 
-        return implode("\n", $parts);
+        // The generic model converter uses structured JSON when text is empty.
+        // Always give it presentation text rather than exposing the script envelope.
+        if (!array_any($content, static fn (array $part): bool => '' !== ($part['text'] ?? ''))) {
+            $content = [['type' => 'text', 'text' => $rawResult['isError'] ? 'MCP tool returned an error (no detail available).' : $context->toolName().' completed']];
+        }
+
+        return new ToolResult(
+            toolCallId: $context->toolCallId(),
+            toolName: $context->toolName(),
+            content: $content,
+            details: [] !== $attachments ? ['raw_result' => ['attachments' => $attachments, 'attachment_refs' => $imageRefs]] : null,
+            isError: $rawResult['isError'],
+            structuredContent: (new Serializer([new ObjectNormalizer()]))->normalize($rawResult),
+        );
     }
 
-    /**
-     * Extract a human-readable error string from error content blocks.
-     *
-     * Truncates to MAX_ERROR_TEXT_LENGTH and redacts common secret
-     * patterns so MCP server error text never exposes credentials
-     * or raw secrets to LLM-visible ToolCallException messages.
-     *
-     * @param list<array<string, mixed>> $content
-     */
-    private function extractErrorText(array $content): string
+    /** @param array<string, mixed> $outputSchema */
+    private function validateStructuredContent(mixed $value, array $outputSchema): void
     {
-        $texts = [];
+        // Validate the original JSON shape; the SDK's null logger keeps diagnostics private.
+        $errors = (new SchemaValidator())->validateAgainstJsonSchema($value, (object) $outputSchema);
+        if ([] !== $errors) {
+            $message = 'internal' === $errors[0]['keyword']
+                ? 'MCP declared output schema could not be applied.'
+                : 'MCP structured content does not match the declared output schema.';
+            throw new ToolCallException($message, retryable: false);
+        }
+    }
 
-        foreach ($content as $block) {
-            $type = \is_string($block['type'] ?? null) ? $block['type'] : 'unknown';
-            if ('text' === $type && \is_string($block['text'] ?? null)) {
-                $texts[] = $block['text'];
+    /** @return array{string, ?array<string, mixed>, ?array<string, mixed>} */
+    private function saveBinary(string $type, mixed $encoded, mixed $claimedMime, ToolContext $context): array
+    {
+        $bytes = \is_string($encoded) ? base64_decode($encoded, true) : false;
+        if (false === $bytes) {
+            return [\sprintf('[MCP %s block failed: invalid base64]', $type), null, null];
+        }
+
+        $size = \strlen($bytes);
+        // Only allow syntactically valid media types into presentation and extension lookup.
+        $mime = \is_string($claimedMime) && 1 === preg_match('~\A[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*\z~i', $claimedMime)
+            ? strtolower($claimedMime) : 'application/octet-stream';
+        $dimensions = false;
+        $note = null;
+        if ('image' === $type) {
+            $mime = (new FinfoMimeTypeDetector())->detectMimeTypeFromBuffer(substr($bytes, 0, 8192)) ?? 'application/octet-stream';
+            if ($size > $this->imageConfig->maxBytes) {
+                $note = \sprintf('image exceeds maximum allowed size of %d bytes', $this->imageConfig->maxBytes);
+            } elseif (!\in_array($mime, ViewImageTool::SUPPORTED_TYPES, true) || false === ($dimensions = @getimagesizefromstring($bytes))) {
+                $note = 'unsupported or invalid image; saved as binary';
+            } elseif ($dimensions[0] > $this->imageConfig->maxWidth || $dimensions[1] > $this->imageConfig->maxHeight) {
+                $note = \sprintf('image dimensions %dx%d exceed maximum allowed %dx%d', $dimensions[0], $dimensions[1], $this->imageConfig->maxWidth, $this->imageConfig->maxHeight);
             }
         }
 
-        $joined = implode('; ', $texts);
+        $extension = (new GeneratedExtensionToMimeTypeMap())->lookupExtension($mime);
+        // The generated map also contains aliases unsuitable for file suffixes.
+        if (null === $extension || 1 !== preg_match('/\A[a-z0-9]{1,10}\z/', $extension)) {
+            $extension = 'bin';
+        }
+        $path = $this->payloads->saveAttachment($context->runId(), $context->attachmentOwnerToolCallId(), static function ($handle) use ($bytes, $size): void {
+            if ($size !== fwrite($handle, $bytes)) {
+                throw new ToolCallException('Failed to write MCP tool attachment.', retryable: false);
+            }
+        }, $extension);
+        $attachment = ['type' => 'mcp_attachment', 'path' => $path, 'media_type' => $mime, 'bytes' => $size];
+        $image = null;
+        if (false !== $dimensions && null === $note) {
+            $processed = $this->imageProcessor->process($path, $mime, $dimensions[0], $dimensions[1]);
+            $image = ['type' => ToolResultType::IMAGE_REF] + array_intersect_key($processed, array_flip(['path', 'media_type', 'bytes', 'width', 'height']));
+            $attachment = $image + ['source_path' => $path];
+            $note = $processed['warning'] ?? null;
+        }
 
-        // Truncate long error messages — MCP servers may return
-        // arbitrary-length text that should not appear verbatim in
-        // LLM-visible exception messages.
-        $joined = u($joined)->truncate(self::MAX_ERROR_TEXT_LENGTH, '...')->toString();
+        $text = \sprintf('[MCP %s saved: %s (%s, %d bytes)%s]', $type, $path, $mime, $size, null !== $note ? '; '.$note : '');
 
-        // Redact common secret-bearing patterns (Bearer tokens,
-        // API keys, passwords).  Use the same patterns as the
-        // connection manager's SECRET_PATTERNS for consistency.
-        return McpConnectionManager::sanitizeLogMessage($joined);
+        return [$text, $attachment, $image];
     }
 
-    /**
-     * Redact credentials from a resource URI before including it
-     * in tool output.
-     */
-    private function redactUriCredentials(string $uri): string
+    private function resourceLink(string $uri): string
     {
-        $parts = @parse_url($uri);
-
-        if (false === $parts) {
-            return 'unknown';
+        $parts = parse_url($uri);
+        if (false === $parts || '' === $uri) {
+            return '[MCP resource: unknown]';
         }
 
-        $cleaned = '';
-        if (isset($parts['scheme'])) {
-            $cleaned .= $parts['scheme'].'://';
-        }
-        if (isset($parts['host'])) {
-            // Omit user:pass — never include credentials in tool output
-            $cleaned .= $parts['host'];
-        }
-        if (isset($parts['port'])) {
-            $cleaned .= ':'.$parts['port'];
-        }
-        if (isset($parts['path'])) {
-            $cleaned .= $parts['path'];
-        }
-        if (isset($parts['query'])) {
-            $cleaned .= '?'.$parts['query'];
-        }
-        if (isset($parts['fragment'])) {
-            $cleaned .= '#'.$parts['fragment'];
+        // User info, query parameters and fragments can carry signed credentials.
+        $prefix = isset($parts['scheme']) ? $parts['scheme'].':' : '';
+        if (isset($parts['host']) || str_starts_with($uri, $prefix.'//')) {
+            $prefix .= '//'.($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
         }
 
-        return '' !== $cleaned ? $cleaned : 'unknown';
+        return '[MCP resource: '.$prefix.($parts['path'] ?? '').']';
     }
 }

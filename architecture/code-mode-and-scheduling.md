@@ -150,7 +150,9 @@ command logs, not serialized results.
 `CodeModeNestedToolExecutor::returnsStructuredContent()` is the single rule that
 chooses a typed result's script value: structured content when the value is
 present, or when the tool declares an output schema and the call succeeded (a
-declared `null` stays `null`); otherwise the tool's text.
+declared `null` stays `null`); otherwise the tool's text. MCP calls always provide structured
+content: the complete result envelope, with server-declared output schemas
+validated before the script transport's associative-array normalization.
 
 ## Scheduling
 

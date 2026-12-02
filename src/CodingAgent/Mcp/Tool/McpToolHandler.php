@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 
 /**
  * Per-tool MCP execution handler.
@@ -32,7 +33,7 @@ final readonly class McpToolHandler
     /**
      * @param array<string, mixed> $arguments
      */
-    public function __invoke(array $arguments): mixed
+    public function __invoke(array $arguments): ToolResult
     {
         try {
             return $this->invoker->invoke(

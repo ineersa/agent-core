@@ -73,6 +73,11 @@ final class McpOAuthDiagnostic
         return self::sanitize(strtr($message, $this->known));
     }
 
+    public function redactToolOutput(string $message): string
+    {
+        return DiagnosticMessageSanitizer::redact(self::redactOAuthCredentials(strtr($message, $this->known)));
+    }
+
     public static function terminalText(string $text): string
     {
         return preg_replace('/[\x00-\x1f\x7f]/', ' ', $text) ?? $text;
@@ -84,13 +89,19 @@ final class McpOAuthDiagnostic
         if (null !== $secret && '' !== $secret) {
             $message = str_replace([$secret, rawurlencode($secret), urlencode($secret)], '<redacted>', $message);
         }
+
+        return DiagnosticMessageSanitizer::sanitize(self::redactOAuthCredentials($message));
+    }
+
+    private static function redactOAuthCredentials(string $message): string
+    {
         $message = self::redactUrlQueries($message);
         // OAuth authentication parameters are diagnostics, not Bearer credential material.
         $message = preg_replace('~\bBearer\s+(?=(?:error|error_description|scope|realm|resource_metadata)\s*=)~i', '', $message) ?? $message;
         $message = preg_replace('~\b(Basic)\s+[A-Za-z0-9+/]+={0,2}~i', '$1 <redacted>', $message) ?? $message;
         $message = preg_replace('~\b(code|code_verifier|code_challenge)\s*(?:["\']\s*:|=)\s*("[^"]*"|\'[^\']*\'|[^\s,)}]+)~i', '$1=<redacted>', $message) ?? $message;
 
-        return DiagnosticMessageSanitizer::sanitize($message);
+        return $message;
     }
 
     private static function redactUrlQueries(string $value): string

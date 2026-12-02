@@ -31,6 +31,37 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
 {
+    public function testRetainedTextAttachmentCanBeReadAndEnumerated(): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('attachments');
+        $store = $container->get(SessionToolPayloadStore::class);
+        $this->assertSame([], $store->attachmentReferences($run, 'call'));
+        $path = $store->saveAttachment($run, 'call', static fn ($handle) => fwrite($handle, 'hello'));
+        $this->assertStringEndsWith('.txt', $path);
+        $this->assertSame('hello', file_get_contents($path));
+        $this->assertSame([['path' => $path, 'byte_count' => 5]], $store->attachmentReferences($run, 'call'));
+        $this->assertSame([], $store->attachmentReferences($run, 'another-call'));
+    }
+
+    public function testRetainedBinaryAttachmentIsEnumeratedAndUnsafeExtensionsAreRejected(): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('binary attachments');
+        $store = $container->get(SessionToolPayloadStore::class);
+        $path = $store->saveAttachment($run, 'call', static fn ($handle) => fwrite($handle, "a\x00b"), 'abcd123456');
+        $this->assertStringEndsWith('.abcd123456', $path);
+        foreach (['', 'PNG', 'a/b', '123456789ab', "txt\n", 'é'] as $invalid) {
+            try {
+                $store->saveAttachment($run, 'call', static fn () => $this->fail('Invalid extension reached the writer.'), $invalid);
+                $this->fail('Invalid extension was accepted.');
+            } catch (ToolPayloadException $e) {
+                $this->assertSame('Invalid tool attachment extension.', $e->getMessage());
+            }
+        }
+        $this->assertSame([['path' => $path, 'byte_count' => 3]], $store->attachmentReferences($run, 'call'));
+    }
+
     public function testScopeReusesPathsButRevalidatesWriteAuthority(): void
     {
         $container = self::getContainer();

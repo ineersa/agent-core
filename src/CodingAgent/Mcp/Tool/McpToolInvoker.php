@@ -54,7 +54,7 @@ final readonly class McpToolInvoker
      *
      * @throws ToolCallException on MCP errors, timeouts, or missing live client
      */
-    public function invoke(string $serverName, string $mcpName, array $arguments, ?array $outputSchema = null): string|ToolResult
+    public function invoke(string $serverName, string $mcpName, array $arguments, ?array $outputSchema = null): ToolResult
     {
         $context = $this->contextAccessor->requireCurrent();
 
@@ -74,23 +74,9 @@ final readonly class McpToolInvoker
         }
 
         try {
-            $text = $this->resultMapper->map($rawResult);
-            $structured = \array_key_exists('structuredContent', $rawResult);
-            // A tool with an output schema always answers as a typed result, so
-            // a content-only success reaches scripts as null, not as text.
-            if (!$structured && null === $outputSchema) {
-                return $text;
-            }
-
-            return new ToolResult(
-                toolCallId: $context->toolCallId(),
-                toolName: $context->toolName(),
-                content: [['type' => 'text', 'text' => $text]],
-                structuredContent: $structured ? $this->resultMapper->mapStructuredContent($rawResult['structuredContent'], $outputSchema) : null,
-            );
+            return $this->resultMapper->map($rawResult, $context, $outputSchema);
         } catch (ToolCallException $e) {
-            // MCP isError or mapping failure — already a ToolCallException.
-            // Do not re-wrap; let the handler add server/tool context.
+            // Preserve the mapper's typed output-schema failure.
             throw $e;
         } catch (\Throwable $e) {
             throw $this->failure($e, 'tool.map_failed', $serverName, $mcpName);

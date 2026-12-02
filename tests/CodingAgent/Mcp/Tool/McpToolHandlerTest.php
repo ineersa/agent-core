@@ -9,15 +9,16 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -52,7 +53,7 @@ final class McpToolHandlerTest extends TestCase
             static fn () => $handler(['text' => 'hello']),
         );
 
-        $this->assertSame('hello from mcp', $result);
+        $this->assertSame([['type' => 'text', 'text' => 'hello from mcp']], $result->content);
     }
 
     // ── Test thesis 2: Handler re-wraps invoker exceptions ──
@@ -149,7 +150,7 @@ final class McpToolHandlerTest extends TestCase
         return new McpToolInvoker(
             $connectionManager,
             $this->contextAccessor,
-            new McpResultMapper(),
+            McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)),
             $this->logger,
         );
     }
@@ -184,7 +185,7 @@ final class McpToolHandlerTest extends TestCase
         return new McpToolInvoker(
             $connectionManager,
             $this->contextAccessor,
-            new McpResultMapper(),
+            McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)),
             $this->logger,
         );
     }

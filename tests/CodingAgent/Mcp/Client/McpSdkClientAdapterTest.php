@@ -13,9 +13,9 @@ use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledExcepti
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
 use Mcp\Schema\Content\AudioContent;
-use Mcp\Schema\Content\Content;
 use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\ImageContent;
+use Mcp\Schema\Content\ResourceLink;
 use Mcp\Schema\Content\TextContent;
 use Mcp\Schema\Result\CallToolResult;
 use Mcp\Schema\Result\ListToolsResult;
@@ -295,29 +295,18 @@ class McpSdkClientAdapterTest extends TestCase
         $this->assertArrayHasKey('blob', $result['content'][3]['resource']);
     }
 
-    public function testCallToolThrowsForUnsupportedContentType(): void
+    public function testCallToolPreservesResourceLinkFieldsAndOriginalJsonShape(): void
     {
-        // Create an anonymous subclass of Content with an unsupported type
-        $unknownContent = new class extends Content {
-            public function __construct()
-            {
-                parent::__construct('custom-unknown-type');
-            }
-
-            public function jsonSerialize(): array
-            {
-                return ['type' => 'custom-unknown-type'];
-            }
-        };
-
+        $value = (object) ['empty' => new \stdClass(), 'list' => [], 'numeric' => (object) ['0' => 'value']];
         $sdkClient = $this->createStub(SdkClient::class);
-        $sdkClient->method('callTool')->willReturn(new CallToolResult([$unknownContent]));
-
+        $sdkClient->method('callTool')->willReturn(new CallToolResult([
+            new ResourceLink('https://example.test/data', 'data', title: 'Data', description: 'Daily report', size: 42),
+        ], structuredContent: $value, meta: ['hidden' => true]));
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Unsupported MCP content type: "custom-unknown-type"');
-
-        $adapter->callTool('bad');
+        $result = $adapter->callTool('fixture');
+        $this->assertArrayNotHasKey('_meta', $result);
+        $this->assertSame($value, $result['structuredContent']);
+        $this->assertSame([['type' => 'resource_link', 'uri' => 'https://example.test/data', 'name' => 'data', 'title' => 'Data', 'description' => 'Daily report', 'size' => 42]], $result['content']);
     }
 }

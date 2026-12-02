@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
@@ -51,6 +54,23 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         if (isset($this->tmpDir) && is_dir($this->tmpDir)) {
             TestDirectoryIsolation::removeDirectory($this->tmpDir);
         }
+    }
+
+    public function testOversizedMcpEnvelopeIsRetainedWithoutPuttingBinaryInTheNotice(): void
+    {
+        $payloads = $this->createStub(ToolPayloadStoreInterface::class);
+        $resultProcessor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 256)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads, $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $rawBinary = base64_encode(str_repeat("a\x00", 400));
+        $payloads->method('saveAttachment')->willReturn($this->tmpDir.'/audio.wav');
+        $mapped = McpResultMapperFixture::create($payloads)->map(['content' => [['type' => 'audio', 'data' => $rawBinary, 'mimeType' => 'audio/wav']], 'isError' => false], new ToolContext('test-run', 1, 'call-1', 'mcp_fixture', new NullCancellationToken(), null));
+        $processed = $resultProcessor->process($mapped, new ToolCall('call-1', 'mcp_fixture', [], 0, runId: 'test-run'));
+
+        $this->assertNull($processed->structuredContent);
+        $this->assertSame([['type' => 'text', 'text' => 'mcp_fixture completed']], $processed->content);
+        $this->assertStringNotContainsString($rawBinary, $processed->details['model_notifications'][0]['text']);
+        $saved = file_get_contents($processed->details['output_cap']['saved_path']);
+        $this->assertStringContainsString($rawBinary, $saved);
+        $this->assertStringContainsString('audio/wav, 800 bytes', $saved);
     }
 
     public function testStructuredOnlyOverflowRetainsArtifactAndDropsCanonicalMap(): void

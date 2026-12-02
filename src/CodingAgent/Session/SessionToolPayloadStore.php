@@ -123,11 +123,15 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         return $reference;
     }
 
-    public function saveAttachment(string $runId, string $toolCallId, callable $write): string
+    public function saveAttachment(string $runId, string $toolCallId, callable $write, string $extension = 'txt'): string
     {
-        return $this->withStorage($runId, function () use ($runId, $toolCallId, $write): string {
+        if (1 !== preg_match('/\A[a-z0-9]{1,10}\z/', $extension)) {
+            throw new ToolPayloadException('Invalid tool attachment extension.');
+        }
+
+        return $this->withStorage($runId, function () use ($runId, $toolCallId, $write, $extension): string {
             // Transcript references outlive disposable batch bodies, until permanent session deletion.
-            $path = \dirname($this->root($runId)).'/tool-attachments/'.hash('sha256', $toolCallId).'/'.bin2hex(random_bytes(16)).'.txt';
+            $path = \dirname($this->root($runId)).'/tool-attachments/'.hash('sha256', $toolCallId).'/'.bin2hex(random_bytes(16)).'.'.$extension;
             if (is_link(\dirname($path)) || is_link(\dirname($path, 2))) {
                 throw new ToolPayloadException('Tool attachment directory cannot be a symbolic link.');
             }
@@ -152,7 +156,7 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
                 throw new ToolPayloadException('Tool attachment directory cannot be a symbolic link.');
             }
             $references = [];
-            $paths = glob($directory.'/*.txt');
+            $paths = glob($directory.'/*');
             foreach (false === $paths ? [] : $paths as $path) {
                 if (is_link($path) || !is_file($path)) {
                     throw new ToolPayloadException('Invalid retained tool attachment.');

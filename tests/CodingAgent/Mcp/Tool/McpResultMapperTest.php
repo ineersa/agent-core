@@ -4,301 +4,156 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Tool;
 
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
+use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
-use PHPUnit\Framework\TestCase;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionToolPayloadStore;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
-/**
- * Test thesis 1: Text content is returned as a string; multiple text blocks
- * are joined by newlines.
- *
- * Test thesis 2: isError=true becomes ToolCallException.
- *
- * Test thesis 3: Non-text content (image/audio/resource) produces diagnostic
- * placeholders without raw binary.
- *
- * Test thesis 4: Empty content throws ToolCallException.
- */
-final class McpResultMapperTest extends TestCase
+final class McpResultMapperTest extends IsolatedKernelTestCase
 {
-    private McpResultMapper $mapper;
+    private const string PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1kAAAAASUVORK5CYII=';
 
-    protected function setUp(): void
+    public function testValidatesOriginalJsonBeforeNormalizingCompleteEnvelope(): void
     {
-        $this->mapper = new McpResultMapper();
-    }
-
-    public function testValidatesOriginalJsonBeforeNormalizingObjects(): void
-    {
+        $raw = ['content' => [], 'isError' => false, 'structuredContent' => (object) ['empty' => new \stdClass(), 'list' => [], 'numeric' => (object) ['0' => 'zero']], '_meta' => ['private' => true]];
         $schema = ['type' => 'object', 'properties' => [
             'empty' => ['const' => new \stdClass()],
             'list' => ['const' => []],
             'numeric' => ['type' => 'object'],
         ]];
-        $this->assertSame(
-            ['empty' => [], 'list' => [], 'numeric' => ['zero']],
-            $this->mapper->mapStructuredContent((object) ['empty' => new \stdClass(), 'list' => [], 'numeric' => (object) ['0' => 'zero']], $schema),
-        );
-        $this->assertSame(['x' => null], $this->mapper->mapStructuredContent((object) ['x' => null], null));
-        $this->assertSame([1, false, 'text'], $this->mapper->mapStructuredContent([1, false, 'text'], []));
-        $this->assertNull($this->mapper->mapStructuredContent(null, ['type' => 'null']));
+        $result = $this->mapper()->map($raw, $this->context(), $schema);
+        $this->assertSame(['content' => [], 'isError' => false, 'structuredContent' => ['empty' => [], 'list' => [], 'numeric' => ['zero']]], $result->structuredContent);
+        $this->assertSame('fixture completed', MessageContentText::join($result->content, textPartsOnly: true));
     }
 
-    public function testRejectsShapeMismatchWithoutExposingPayloadOrSchema(): void
-    {
-        $this->expectExceptionMessage('MCP structured content does not match the declared output schema.');
-        $this->expectException(ToolCallException::class);
-        $this->mapper->mapStructuredContent((object) ['secret' => [], 'value' => 'private payload'], ['properties' => ['secret' => ['const' => new \stdClass()]]]);
-    }
-
-    public function testRejectsUnresolvableSchemaWithoutExposingPayloadOrSchema(): void
+    #[DataProvider('invalidSchemas')]
+    public function testRejectsInvalidOutputWithoutExposingPayloadOrSchema(array $schema, string $message): void
     {
         $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessageMatches('/^MCP declared output schema could not be applied\.$/');
-
-        $this->mapper->mapStructuredContent((object) ['value' => 'private payload'], ['$ref' => '#/$defs/private-missing-definition']);
+        $this->expectExceptionMessage($message);
+        $this->mapper()->map(['content' => [], 'isError' => false, 'structuredContent' => (object) ['secret' => [], 'value' => 'private payload']], $this->context(), $schema);
     }
 
-    // ── Test thesis 1: Text content → string ──
-
-    public function testMapsSingleTextBlock(): void
+    public static function invalidSchemas(): iterable
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'text', 'text' => 'Hello MCP'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertSame('Hello MCP', $result);
+        yield 'shape mismatch' => [['properties' => ['secret' => ['const' => new \stdClass()]]], 'MCP structured content does not match the declared output schema.'];
+        yield 'unresolvable schema' => [['$ref' => '#/$defs/private-missing-definition'], 'MCP declared output schema could not be applied.'];
     }
 
-    public function testJoinsMultipleTextBlocksWithNewline(): void
+    public function testReportedErrorIsDataAndKeepsAllItsText(): void
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'text', 'text' => 'First line'],
-                ['type' => 'text', 'text' => 'Second line'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertSame("First line\nSecond line", $result);
+        $raw = ['content' => [['type' => 'text', 'text' => str_repeat('詳細', 600)], ['type' => 'text', 'text' => 'Last detail']], 'isError' => true, 'structuredContent' => []];
+        $result = $this->mapper()->map($raw, $this->context(), ['type' => 'object']);
+        $this->assertTrue($result->isError);
+        $this->assertSame($raw, $result->structuredContent);
+        $this->assertSame($raw['content'], $result->content);
+        $this->assertSame('call', $result->toolCallId);
+        $this->assertSame('fixture', $result->toolName);
     }
 
-    // ── Test thesis 2: isError → ToolCallException ──
-
-    public function testIsErrorTrueThrowsToolCallException(): void
+    public function testTextResourcesAndRedactedLinksHaveNativeText(): void
     {
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('MCP tool returned an error');
-
-        $this->mapper->map([
-            'content' => [
-                ['type' => 'text', 'text' => 'Something went wrong'],
-            ],
-            'isError' => true,
-        ]);
+        $raw = ['content' => [
+            ['type' => 'text', 'text' => 'First'],
+            ['type' => 'resource', 'resource' => ['uri' => 'file:///readme.md', 'text' => 'Resource body']],
+            ['type' => 'resource_link', 'uri' => 'https://user:pass@example.test:8080/path?token=secret#credential'],
+            ['type' => 'resource_link', 'uri' => 'https://example.test:notaport/path'],
+            ['type' => 'resource_link', 'uri' => 'file:///readme.md'],
+        ], 'isError' => false];
+        $result = $this->mapper()->map($raw, $this->context());
+        $this->assertSame("First\nResource body\n[MCP resource: https://example.test:8080/path]\n[MCP resource: unknown]\n[MCP resource: file:///readme.md]", MessageContentText::join($result->content, textPartsOnly: true));
+        $this->assertSame($raw, $result->structuredContent);
     }
 
-    public function testIsErrorTrueExtractsTextFromErrorBlocks(): void
+    public function testBinaryAttachmentsUseDecodedBytesAndDoNotExposeBase64AsText(): void
     {
-        try {
-            $this->mapper->map([
-                'content' => [
-                    ['type' => 'text', 'text' => 'Error detail'],
-                ],
-                'isError' => true,
-            ]);
-            $this->fail('Expected ToolCallException');
-        } catch (ToolCallException $e) {
-            $this->assertStringContainsString('Error detail', $e->getMessage());
-            $this->assertFalse($e->retryable());
-        }
+        [$store, $run] = $this->storage();
+        $raw = ['content' => [
+            ['type' => 'audio', 'data' => base64_encode("a\x00udio"), 'mimeType' => 'audio/wav'],
+            ['type' => 'resource', 'resource' => ['uri' => 'file:///blob', 'blob' => base64_encode("\xffblob"), 'mimeType' => 'application/x-unknown-fixture']],
+            ['type' => 'image', 'data' => '!not-base64!', 'mimeType' => 'image/png'],
+        ], 'isError' => false];
+        $result = McpResultMapperFixture::create($store)->map($raw, $this->context($run));
+        $attachments = $result->details['raw_result']['attachments'];
+        $this->assertCount(2, $attachments);
+        $this->assertCount(2, $store->attachmentReferences($run, 'owner'));
+        $this->assertSame([], $store->attachmentReferences($run, 'call'));
+        $this->assertStringEndsWith('.wav', $attachments[0]['path']);
+        $this->assertStringEndsWith('.bin', $attachments[1]['path']);
+        $this->assertSame("a\x00udio", file_get_contents($attachments[0]['path']));
+        $this->assertSame("\xffblob", file_get_contents($attachments[1]['path']));
+        $text = MessageContentText::join($result->content, textPartsOnly: true);
+        $this->assertStringContainsString($attachments[0]['path'].' (audio/wav, 6 bytes)', $text);
+        $this->assertStringContainsString($attachments[1]['path'].' (application/x-unknown-fixture, 5 bytes)', $text);
+        $this->assertStringContainsString('[MCP image block failed: invalid base64]', $text);
+        $this->assertStringNotContainsString($raw['content'][0]['data'], $text);
+        $this->assertStringNotContainsString($raw['content'][1]['resource']['blob'], $text);
+        $this->assertStringNotContainsString('!not-base64!', $text);
+        $this->assertSame($raw, $result->structuredContent);
+        $message = new AgentMessage('tool', $result->content, toolCallId: $result->toolCallId, toolName: $result->toolName, details: $result->details, structuredContent: $result->structuredContent);
+        $wire = self::getContainer()->get(AgentMessageConverter::class)->toMessageBagForTarget([$message], 'target')->getMessages()[0];
+        $this->assertSame($text, $wire->asText());
     }
 
-    // ── Test thesis 3: Non-text content → diagnostic placeholders ──
-
-    public function testMapsImageContentToPlaceholder(): void
+    public function testDetectsImageFromBytesAndReturnsAnImageRef(): void
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'image', 'data' => 'fakebytes', 'mimeType' => 'image/png'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('[MCP image:', $result);
-        $this->assertStringContainsString('image/png', $result);
-        $this->assertStringNotContainsString('fakebytes', $result, 'Raw binary should not appear in output');
+        [$store, $run] = $this->storage();
+        $raw = ['content' => [['type' => 'image', 'data' => self::PNG, 'mimeType' => 'image/jpeg']], 'isError' => false];
+        $result = McpResultMapperFixture::create($store)->map($raw, $this->context($run));
+        $image = $result->content[1];
+        $this->assertSame(ToolResultType::IMAGE_REF, $image['type']);
+        $this->assertSame([1, 1], [$image['width'], $image['height']]);
+        $this->assertSame('image/png', $image['media_type']);
+        $this->assertStringEndsWith('.png', $image['path']);
+        $this->assertSame(base64_decode(self::PNG), file_get_contents($image['path']));
+        $this->assertSame([$image], $result->details['raw_result']['attachment_refs']);
+        $this->assertStringNotContainsString(self::PNG, MessageContentText::join($result->content, textPartsOnly: true));
     }
 
-    public function testMapsAudioContentToPlaceholder(): void
+    #[DataProvider('unattachedImages')]
+    public function testUnattachedImageKeepsItsSourceAndExplainsWhy(string $encoded, ImageToolConfig $config, string $reason): void
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'audio', 'data' => 'soundbytes', 'mimeType' => 'audio/wav'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('[MCP audio:', $result);
-        $this->assertStringContainsString('audio/wav', $result);
+        [$store, $run] = $this->storage();
+        $result = McpResultMapperFixture::create($store, $config)->map(['content' => [['type' => 'image', 'data' => $encoded, 'mimeType' => 'image/png']], 'isError' => false], $this->context($run));
+        $this->assertCount(1, $result->content);
+        $this->assertStringContainsString($reason, $result->content[0]['text']);
+        $this->assertSame([], $result->details['raw_result']['attachment_refs']);
+        $this->assertSame(base64_decode($encoded), file_get_contents($result->details['raw_result']['attachments'][0]['path']));
     }
 
-    public function testMapsResourceContentToPlaceholder(): void
+    public static function unattachedImages(): iterable
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'resource', 'resource' => ['uri' => 'file:///tmp/out.txt']],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('[MCP resource:', $result);
-        $this->assertStringContainsString('file:///tmp/out.txt', $result);
+        yield 'unsupported' => [base64_encode('plain text'), new ImageToolConfig(), 'text/plain, 10 bytes); unsupported or invalid image'];
+        yield 'too many bytes' => [self::PNG, new ImageToolConfig(maxBytes: 8), 'exceeds maximum allowed size of 8 bytes'];
+        yield 'too large' => [self::PNG, new ImageToolConfig(maxWidth: 0), 'dimensions 1x1 exceed maximum allowed 0x2000'];
     }
 
-    public function testMapsUnknownContentTypeToPlaceholder(): void
+    private function context(string $run = 'run'): ToolContext
     {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'custom_binary'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('[MCP content:', $result);
-        $this->assertStringContainsString('custom_binary', $result);
+        return new ToolContext($run, 1, 'call', 'fixture', new NullCancellationToken(), null, attachmentOwnerToolCallId: 'owner');
     }
 
-    // ── Test thesis 4: Empty content handling ──
-
-    public function testEmptyContentWithIsErrorFalseReturnsEmptyString(): void
+    private function mapper(): McpResultMapper
     {
-        $result = $this->mapper->map([
-            'content' => [],
-            'isError' => false,
-        ]);
-
-        $this->assertSame('', $result);
+        return McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class));
     }
 
-    public function testEmptyContentWithIsErrorTrueThrowsToolCallException(): void
+    /** @return array{SessionToolPayloadStore, string} */
+    private function storage(): array
     {
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('MCP tool returned an error');
+        $container = self::getContainer();
 
-        $this->mapper->map([
-            'content' => [],
-            'isError' => true,
-        ]);
-    }
-
-    // ── Sanitization: error text is truncated and redacted ──
-
-    public function testTruncatesLongErrorText(): void
-    {
-        $longText = str_repeat('x', 600);
-
-        try {
-            $this->mapper->map([
-                'content' => [
-                    ['type' => 'text', 'text' => $longText],
-                ],
-                'isError' => true,
-            ]);
-            $this->fail('Expected ToolCallException');
-        } catch (ToolCallException $e) {
-            $this->assertStringEndsWith('...', $e->getMessage());
-            $this->assertLessThanOrEqual(600, \strlen($e->getMessage()));
-        }
-    }
-
-    public function testTruncatesMultibyteErrorTextWithoutSplittingCodePoints(): void
-    {
-        $box = "\u{2500}";
-        $this->assertTrue(mb_check_encoding($box, 'UTF-8'));
-        $longText = str_repeat($box, 600);
-
-        try {
-            $this->mapper->map([
-                'content' => [
-                    ['type' => 'text', 'text' => $longText],
-                ],
-                'isError' => true,
-            ]);
-            $this->fail('Expected ToolCallException');
-        } catch (ToolCallException $e) {
-            $this->assertTrue(mb_check_encoding($e->getMessage(), 'UTF-8'));
-            $this->assertStringEndsWith('...', $e->getMessage());
-            $this->assertStringContainsString($box, $e->getMessage());
-        }
-    }
-
-    public function testRedactsBearerTokenInErrorText(): void
-    {
-        try {
-            $this->mapper->map([
-                'content' => [
-                    ['type' => 'text', 'text' => 'Authorization: Bearer sk-abc123secret'],
-                ],
-                'isError' => true,
-            ]);
-            $this->fail('Expected ToolCallException');
-        } catch (ToolCallException $e) {
-            $this->assertStringContainsString('redacted', $e->getMessage());
-            $this->assertStringNotContainsString('sk-abc123secret', $e->getMessage());
-        }
-    }
-
-    public function testRedactsApiKeyInErrorText(): void
-    {
-        try {
-            $this->mapper->map([
-                'content' => [
-                    ['type' => 'text', 'text' => 'Failed with api_key=abcdef123456'],
-                ],
-                'isError' => true,
-            ]);
-            $this->fail('Expected ToolCallException');
-        } catch (ToolCallException $e) {
-            $this->assertStringContainsString('redacted', $e->getMessage());
-            $this->assertStringNotContainsString('abcdef123456', $e->getMessage());
-        }
-    }
-
-    // ── URI redaction ──
-
-    public function testRedactsCredentialsFromResourceUri(): void
-    {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'resource', 'resource' => ['uri' => 'https://user:pass@example.com/file.txt']],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('[MCP resource:', $result);
-        $this->assertStringContainsString('example.com', $result);
-        $this->assertStringNotContainsString('user:pass', $result, 'Credentials must not appear in tool output');
-    }
-
-    // ── Mixed content produces correct output ──
-
-    public function testMixedContentProducesCombinedOutput(): void
-    {
-        $result = $this->mapper->map([
-            'content' => [
-                ['type' => 'text', 'text' => 'Hello'],
-                ['type' => 'image', 'data' => 'pngbytes', 'mimeType' => 'image/png'],
-                ['type' => 'text', 'text' => 'World'],
-            ],
-            'isError' => false,
-        ]);
-
-        $this->assertStringContainsString('Hello', $result);
-        $this->assertStringContainsString('[MCP image:', $result);
-        $this->assertStringContainsString('World', $result);
+        return [$container->get(SessionToolPayloadStore::class), $container->get(HatfieldSessionStore::class)->createSession('MCP attachments')];
     }
 }

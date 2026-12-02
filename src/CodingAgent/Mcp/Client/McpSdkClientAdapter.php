@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
@@ -15,13 +16,9 @@ use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledExcepti
 use Mcp\Client\Exception\RequestException as SdkRequestException;
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
-use Mcp\Schema\Content\AudioContent;
-use Mcp\Schema\Content\BlobResourceContents;
 use Mcp\Schema\Content\Content;
 use Mcp\Schema\Content\EmbeddedResource;
-use Mcp\Schema\Content\ImageContent;
 use Mcp\Schema\Content\TextContent;
-use Mcp\Schema\Content\TextResourceContents;
 use Mcp\Schema\JsonRpc\Error as SdkError;
 
 /**
@@ -157,99 +154,34 @@ final class McpSdkClientAdapter implements McpClientInterface
             throw $this->safeFailure($e);
         }
 
-        $content = [];
-        foreach ($result->content as $item) {
-            $mapped = $this->mapContent($item);
-            if ($result->isError && $item instanceof TextContent && null !== $this->diagnostic) {
-                $mapped['text'] = $this->diagnostic->redact($item->text);
-            }
-            $content[] = $mapped;
-        }
-
         return [
-            'content' => $content,
+            'content' => array_map(fn (Content $item): array => $this->mapContent($item, $result->isError), $result->content),
             'isError' => $result->isError,
             ...($result->hasStructuredContent() ? ['structuredContent' => $result->structuredContent] : []),
         ];
     }
 
-    /**
-     * Map a single SDK Content object to a PHP-native array.
-     *
-     * Handles all currently known MCP content types.
-     * Throws for unsupported types to avoid silent data loss.
-     *
-     * @return array<string, mixed>
-     */
-    private function mapContent(Content $item): array
+    /** @return array<string, mixed> */
+    private function mapContent(Content $item, bool $isError): array
     {
-        if ($item instanceof TextContent) {
-            return [
-                'type' => 'text',
-                'text' => $item->text,
-            ];
+        $content = $item->jsonSerialize();
+        if ($isError && $item instanceof TextContent) {
+            $content['text'] = $this->diagnostic?->redactToolOutput($item->text) ?? DiagnosticMessageSanitizer::redact($item->text);
         }
-
-        if ($item instanceof ImageContent) {
-            return [
-                'type' => 'image',
-                'data' => $item->data,
-                'mimeType' => $item->mimeType,
-            ];
-        }
-
-        if ($item instanceof AudioContent) {
-            return [
-                'type' => 'audio',
-                'data' => $item->data,
-                'mimeType' => $item->mimeType,
-            ];
-        }
-
         if ($item instanceof EmbeddedResource) {
-            return $this->mapEmbeddedResource($item);
+            $content['resource'] = $item->resource->jsonSerialize();
+        }
+        unset($content['_meta'], $content['resource']['_meta']);
+
+        // Decode SDK metadata DTOs to JSON objects, not associative arrays.
+        // The large text and base64 strings need no serialization round trip.
+        foreach ($content as $key => $value) {
+            if ('resource' !== $key && (\is_object($value) || \is_array($value))) {
+                $content[$key] = json_decode(json_encode($value, \JSON_THROW_ON_ERROR), flags: \JSON_THROW_ON_ERROR);
+            }
         }
 
-        throw new \RuntimeException(\sprintf('Unsupported MCP content type: "%s". Cannot safely map to native array.', $item->type));
-    }
-
-    /**
-     * Map an EmbeddedResource to a PHP-native array, resolving the nested
-     * TextResourceContents or BlobResourceContents.
-     *
-     * TODO Phase 3: preserve EmbeddedResource annotations and nested resource
-     * _meta fields in the native return shape. These metadata fields are
-     * intentionally not mapped in Phase 0 to keep the boundary minimal.
-     *
-     * @return array<string, mixed>
-     */
-    private function mapEmbeddedResource(EmbeddedResource $item): array
-    {
-        $entry = ['type' => 'resource'];
-
-        $resource = $item->resource;
-
-        if ($resource instanceof TextResourceContents) {
-            $entry['resource'] = [
-                'uri' => $resource->uri,
-                'text' => $resource->text,
-            ];
-            if (null !== $resource->mimeType) {
-                $entry['resource']['mimeType'] = $resource->mimeType;
-            }
-        } elseif ($resource instanceof BlobResourceContents) {
-            $entry['resource'] = [
-                'uri' => $resource->uri,
-                'blob' => $resource->blob,
-            ];
-            if (null !== $resource->mimeType) {
-                $entry['resource']['mimeType'] = $resource->mimeType;
-            }
-        } else {
-            throw new \RuntimeException(\sprintf('Unsupported embedded resource type: "%s".', $resource::class));
-        }
-
-        return $entry;
+        return $content;
     }
 
     private function safeMessage(\Throwable $error): string
