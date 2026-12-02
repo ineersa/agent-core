@@ -21,6 +21,7 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionContextUsageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
@@ -265,6 +266,11 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
             public function getBackgroundSnapshot(): BackgroundSnapshotDTO
             {
                 return new BackgroundSnapshotDTO('', null, null);
+            }
+
+            public function getContextUsage(): ?SessionContextUsageDTO
+            {
+                return null;
             }
 
             public function sendMessage(SessionMessageDTO $message): void

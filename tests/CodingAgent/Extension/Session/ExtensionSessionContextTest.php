@@ -33,6 +33,7 @@ final class ExtensionSessionContextTest extends IsolatedKernelTestCase
     public function testResolvesTheSelectedCanonicalEventsPath(): void
     {
         [$context, $events] = $this->context($this->createStub(AgentSessionClient::class), null, []);
+        $this->assertNull($context->getContextUsage());
         $this->assertNull($context->getSessionEventsPath());
         $sessions = self::getContainer()->get(HatfieldSessionStore::class);
         $runId = $sessions->createSession('path proof');
@@ -41,6 +42,7 @@ final class ExtensionSessionContextTest extends IsolatedKernelTestCase
             ['run_id' => $runId, 'predecessor_seq' => 0],
         );
         $events->select($runId, false);
+        $this->assertNull($context->getContextUsage());
         $path = $context->getSessionEventsPath();
         $this->assertSame($sessions->resolveSessionsBasePath().'/'.$runId.'/events.jsonl', $path);
         $this->assertSame(self::getContainer()->get(SessionRunEventStore::class)->historySource($runId)->path, $path);

@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionContextUsageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
@@ -85,6 +86,12 @@ final readonly class ExtensionSessionContext implements SessionContextInterface
             \count(array_filter($snapshot->work, static fn (BackgroundWorkDTO $work): bool => !$work->terminal && \in_array($work->kind, ['bash', 'code_mode'], true))),
             $snapshot->schedules,
         );
+    }
+
+    public function getContextUsage(): ?SessionContextUsageDTO
+    {
+        // Interactive usage belongs to the TUI projection, not the runtime process.
+        return null;
     }
 
     public function sendMessage(SessionMessageDTO $message): void

@@ -696,12 +696,24 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         if (!$emit) {
             return;
         }
+        // Usage enriches existing deliveries; it must not create a new polling cadence.
         $fingerprint = hash('sha256', serialize($fields));
         $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
         if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
             return;
         }
         $this->lastSnapshotFingerprint = $fingerprint;
+        if ($this->client?->supportsContext()) {
+            $usage = $session?->getContextUsage();
+            $model = $usage?->model;
+            $fields['model'] = null !== $model && mb_check_encoding($model, 'UTF-8') && mb_strlen($model, 'UTF-8') <= 200 ? $model : null;
+            $tokens = $usage?->contextTokens;
+            $window = $usage?->contextWindow;
+            $fields['context'] = null === $tokens || $tokens < 0 || $tokens > 9_007_199_254_740_991 ? null : [
+                'usedTokens' => $tokens,
+                'windowTokens' => null !== $window && EventSchema::sequence($window) ? $window : null,
+            ];
+        }
         $this->enqueue('session.snapshot', $selection && self::$sequence === $epoch ? $epoch : ++self::$sequence, $fields);
     }
 

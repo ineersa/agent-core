@@ -123,6 +123,41 @@ final class Hatfield360ClaudeHookTest extends TestCase
         }
     }
 
+    public function testModelIsReportedOnlyFromSessionStartAfterNegotiation(): void
+    {
+        foreach ([['claude-opus', true], [null, true], [42, true], ['', true], ['claude-opus', false]] as [$model, $supported]) {
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $server = listen('unix://'.$directory.'/s');
+            try {
+                $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+                $base = ['session_id' => 'session', 'cwd' => $directory];
+                $reply = json_encode(['ok' => true, 'status' => 'accepted', 'capabilities' => $supported ? ['snapshot.context'] : []], \JSON_THROW_ON_ERROR);
+                $first = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'SessionStart', 'source' => 'startup', 'model' => $model]), workerReply: $reply);
+                $this->assertArrayNotHasKey('model', $first);
+                $next = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '55555555-5555-4555-8555-555555555555', 'model' => 'ignored-not-session-start']));
+                if ($supported && 'claude-opus' === $model) {
+                    $this->assertSame($model, $next['model']);
+                } else {
+                    $this->assertArrayNotHasKey('model', $next);
+                }
+                $this->assertArrayNotHasKey('context', $first);
+                $this->assertArrayNotHasKey('context', $next);
+                if ($supported && 'claude-opus' === $model) {
+                    $environment['H360_STATUS_TOKEN'] = str_repeat('b', 64);
+                    $before = \count(array_filter($this->workerReports, static fn (array $frame): bool => 'worker.capabilities' === $frame['kind']));
+                    $rotated = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '66666666-6666-4666-8666-666666666666']), workerReply: $reply);
+                    $this->assertArrayNotHasKey('model', $rotated);
+                    $this->assertSame($before + 1, \count(array_filter($this->workerReports, static fn (array $frame): bool => 'worker.capabilities' === $frame['kind'])));
+                    $renegotiated = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '77777777-7777-4777-8777-777777777777']));
+                    $this->assertSame($model, $renegotiated['model']);
+                }
+            } finally {
+                $server->close();
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
+        }
+    }
+
     public function testSeparateCliInvocationsShareOnlyLaunchCorrelation(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);

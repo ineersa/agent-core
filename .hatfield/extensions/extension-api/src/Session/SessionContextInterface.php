@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Hatfield\ExtensionApi\Session;
 
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionContextUsageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 
@@ -27,6 +28,9 @@ interface SessionContextInterface
 
     /** Reads background agents, scripts and schedules of the selected session. */
     public function getBackgroundSnapshot(): BackgroundSnapshotDTO;
+
+    /** Reads the selected session's model and latest context usage; null when no session is selected. */
+    public function getContextUsage(): ?SessionContextUsageDTO;
 
     /**
      * Delivers an automatic user-role message to the selected session as a

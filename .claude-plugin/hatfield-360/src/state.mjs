@@ -40,6 +40,9 @@ function read(path) {
         if (object(s) && !Object.hasOwn(s, 'schedules')) Object.assign(s, { schedules: {}, wakeup: null });
         if (!object(s) || !id(s.session) || !sequence(s.sequence) || !sequence(s.epoch) || s.epoch > s.sequence ||
             (s.capabilitiesReported !== undefined && typeof s.capabilitiesReported !== 'boolean') ||
+            (s.contextSupported !== undefined && typeof s.contextSupported !== 'boolean') ||
+            (s.negotiationKey !== undefined && !hash(s.negotiationKey)) ||
+            (s.model != null && (!text(s.model, 200) || s.model.trim() === '' || /\p{Surrogate}/u.test(s.model))) ||
             (s.workerEventsUnsupported !== undefined && typeof s.workerEventsUnsupported !== 'boolean') ||
             (s.snapshotReported !== undefined && typeof s.snapshotReported !== 'boolean') ||
             (s.scheduleInventoryKnown !== undefined && typeof s.scheduleInventoryKnown !== 'boolean') ||
