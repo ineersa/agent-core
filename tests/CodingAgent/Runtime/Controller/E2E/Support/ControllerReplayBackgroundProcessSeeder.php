@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support;
 
-use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
@@ -12,7 +11,6 @@ use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Symfony\Component\DependencyInjection\ContainerInterface;
-use Symfony\Component\HttpKernel\KernelInterface;
 
 /**
  * Seeds and inspects accepted process state in the isolated SQLite database
@@ -33,7 +31,7 @@ final class ControllerReplayBackgroundProcessSeeder
         string $sessionId,
         string $prefix,
     ): array {
-        return self::withContainer($isolatedProjectDir, $appDbEnvPath, static function (ContainerInterface $container) use ($sessionId, $prefix): array {
+        return ControllerReplayFixtureKernel::withContainer($isolatedProjectDir, $appDbEnvPath, static function (ContainerInterface $container) use ($sessionId, $prefix): array {
             /** @var StartupDatabaseMigrator $migrator */
             $migrator = $container->get(StartupDatabaseMigrator::class);
             $migrator();
@@ -84,7 +82,7 @@ final class ControllerReplayBackgroundProcessSeeder
         string $appDbEnvPath,
         int $id,
     ): bool {
-        return self::withContainer($isolatedProjectDir, $appDbEnvPath, static function (ContainerInterface $container) use ($id): bool {
+        return ControllerReplayFixtureKernel::withContainer($isolatedProjectDir, $appDbEnvPath, static function (ContainerInterface $container) use ($id): bool {
             /** @var StartupDatabaseMigrator $migrator */
             $migrator = $container->get(StartupDatabaseMigrator::class);
             $migrator();
@@ -94,124 +92,5 @@ final class ControllerReplayBackgroundProcessSeeder
 
             return null !== $store->snapshot($id);
         });
-    }
-
-    /**
-     * @template T
-     *
-     * @param callable(ContainerInterface): T $callback
-     *
-     * @return T
-     */
-    private static function withContainer(
-        string $isolatedProjectDir,
-        string $appDbEnvPath,
-        callable $callback,
-    ): mixed {
-        $saved = [
-            'cwd' => getcwd(),
-            'APP_ENV' => getenv('APP_ENV'),
-            'APP_DEBUG' => getenv('APP_DEBUG'),
-            'APP_SECRET' => getenv('APP_SECRET'),
-            'HATFIELD_CWD' => getenv('HATFIELD_CWD'),
-            'HOME' => getenv('HOME'),
-            'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => getenv('HATFIELD_CONTROLLER_TEST_DATABASE_PATH'),
-            'env' => [
-                'APP_ENV' => $_ENV['APP_ENV'] ?? null,
-                'APP_DEBUG' => $_ENV['APP_DEBUG'] ?? null,
-                'APP_SECRET' => $_ENV['APP_SECRET'] ?? null,
-                'HATFIELD_CWD' => $_ENV['HATFIELD_CWD'] ?? null,
-                'HOME' => $_ENV['HOME'] ?? null,
-                'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $_ENV['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'] ?? null,
-            ],
-            'server' => [
-                'APP_ENV' => $_SERVER['APP_ENV'] ?? null,
-                'APP_DEBUG' => $_SERVER['APP_DEBUG'] ?? null,
-                'APP_SECRET' => $_SERVER['APP_SECRET'] ?? null,
-                'HATFIELD_CWD' => $_SERVER['HATFIELD_CWD'] ?? null,
-                'HOME' => $_SERVER['HOME'] ?? null,
-                'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $_SERVER['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'] ?? null,
-            ],
-        ];
-
-        $kernel = null;
-        $keepStatic = null;
-        try {
-            if (class_exists(StaticDriver::class)) {
-                $keepStatic = StaticDriver::isKeepStaticConnections();
-                StaticDriver::setKeepStaticConnections(false);
-            }
-
-            if (!@chdir($isolatedProjectDir)) {
-                throw new \RuntimeException('Unable to chdir into isolated project: '.$isolatedProjectDir);
-            }
-
-            self::put('APP_ENV', 'test');
-            self::put('APP_DEBUG', '0');
-            self::put('APP_SECRET', 'test-secret');
-            self::put('HATFIELD_CWD', $isolatedProjectDir);
-            // Settings also search HOME/.hatfield; pin it to the isolated tree like the controller subprocess.
-            self::put('HOME', $isolatedProjectDir);
-            self::put('HATFIELD_CONTROLLER_TEST_DATABASE_PATH', $appDbEnvPath);
-
-            $kernel = new Kernel('test', false);
-            $kernel->boot();
-
-            $container = $kernel->getContainer();
-            if ($container->has('test.service_container')) {
-                $container = $container->get('test.service_container');
-            }
-
-            return $callback($container);
-        } finally {
-            if ($kernel instanceof KernelInterface) {
-                $kernel->shutdown();
-                // Kernel boot pushes one error handler; balance that exact push so this short-lived kernel does not leak it.
-                restore_exception_handler();
-            }
-            if (null !== $keepStatic && class_exists(StaticDriver::class)) {
-                StaticDriver::setKeepStaticConnections($keepStatic);
-            }
-
-            if (\is_string($saved['cwd']) && '' !== $saved['cwd']) {
-                @chdir($saved['cwd']);
-            }
-
-            self::restore('APP_ENV', $saved['APP_ENV'], $saved['env']['APP_ENV'], $saved['server']['APP_ENV']);
-            self::restore('APP_DEBUG', $saved['APP_DEBUG'], $saved['env']['APP_DEBUG'], $saved['server']['APP_DEBUG']);
-            self::restore('APP_SECRET', $saved['APP_SECRET'], $saved['env']['APP_SECRET'], $saved['server']['APP_SECRET']);
-            self::restore('HATFIELD_CWD', $saved['HATFIELD_CWD'], $saved['env']['HATFIELD_CWD'], $saved['server']['HATFIELD_CWD']);
-            self::restore('HOME', $saved['HOME'], $saved['env']['HOME'], $saved['server']['HOME']);
-            self::restore('HATFIELD_CONTROLLER_TEST_DATABASE_PATH', $saved['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'], $saved['env']['HATFIELD_CONTROLLER_TEST_DATABASE_PATH'], $saved['server']['HATFIELD_CONTROLLER_TEST_DATABASE_PATH']);
-        }
-    }
-
-    private static function put(string $key, string $value): void
-    {
-        $_ENV[$key] = $value;
-        $_SERVER[$key] = $value;
-        putenv($key.'='.$value);
-    }
-
-    private static function restore(string $key, mixed $getenvValue, mixed $envValue, mixed $serverValue): void
-    {
-        if (false === $getenvValue || null === $getenvValue) {
-            putenv($key);
-            unset($_ENV[$key], $_SERVER[$key]);
-        } else {
-            putenv($key.'='.$getenvValue);
-        }
-
-        if (null === $envValue) {
-            unset($_ENV[$key]);
-        } else {
-            $_ENV[$key] = $envValue;
-        }
-
-        if (null === $serverValue) {
-            unset($_SERVER[$key]);
-        } else {
-            $_SERVER[$key] = $serverValue;
-        }
     }
 }
