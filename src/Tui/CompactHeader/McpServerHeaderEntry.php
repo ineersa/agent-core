@@ -11,6 +11,7 @@ final readonly class McpServerHeaderEntry
         public ?int $toolCount,
         public bool $isConnected,
         public bool $isGlobal,
+        public bool $needsAuth,
     ) {
     }
 
@@ -19,6 +20,7 @@ final readonly class McpServerHeaderEntry
         return $this->name === $other->name
             && $this->toolCount === $other->toolCount
             && $this->isConnected === $other->isConnected
+            && $this->needsAuth === $other->needsAuth
             && $this->isGlobal === $other->isGlobal;
     }
 }

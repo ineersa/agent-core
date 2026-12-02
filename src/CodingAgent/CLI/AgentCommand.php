@@ -216,13 +216,19 @@ final class AgentCommand
             $this->applyResumeSelectionOverrides($sessionId, $model, $reasoning);
         }
 
-        $exitCode = $this->interactiveMode->run(
-            client: $client,
-            request: '' === $sessionId && '' === $prompt && ('' !== $model || '' !== $reasoning)
-                ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
-                : self::buildInitialRequest($prompt, $model, $reasoning),
-            sessionId: $sessionId,
-        );
+        try {
+            $exitCode = $this->interactiveMode->run(
+                client: $client,
+                request: '' === $sessionId && '' === $prompt && ('' !== $model || '' !== $reasoning)
+                    ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
+                    : self::buildInitialRequest($prompt, $model, $reasoning),
+                sessionId: $sessionId,
+            );
+        } catch (\Throwable $exception) {
+            $this->extensionEvents->close('failure', $exception->getMessage());
+
+            throw $exception;
+        }
         // Reload and session switches shut the client down, which clears the
         // selection, so only a final quit of a selected session closes it.
         $this->extensionEvents->close();
@@ -246,6 +252,7 @@ final class AgentCommand
             prompt: $prompt,
             model: '' !== $model ? $model : null,
             reasoning: '' !== $reasoning ? $reasoning : null,
+            localPromptText: $prompt,
         );
     }
 

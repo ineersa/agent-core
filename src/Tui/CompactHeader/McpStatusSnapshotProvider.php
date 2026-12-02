@@ -70,6 +70,7 @@ final class McpStatusSnapshotProvider
                 name: $entry->serverName,
                 toolCount: $connected ? \count($entry->tools) : null,
                 isConnected: $connected,
+                needsAuth: McpServerCatalogStatusEnum::NEEDS_AUTH === $entry->status,
                 isGlobal: ($definitions[$entry->serverName]->availability ?? McpServerAvailabilityEnum::All) === McpServerAvailabilityEnum::All,
             );
         }
@@ -109,7 +110,7 @@ final class McpStatusSnapshotProvider
             $views[] = new McpServerStatusView(
                 name: $name,
                 transport: $transport,
-                status: 'failed',
+                status: $entry->status->value,
                 errorMessage: $entry->errorMessage,
             );
         }

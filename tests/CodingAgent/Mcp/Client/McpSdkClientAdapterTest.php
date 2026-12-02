@@ -46,7 +46,7 @@ class McpSdkClientAdapterTest extends TestCase
                 return array_shift($pages);
             });
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
         $this->assertSame([
             ['name' => 'first', 'description' => 'First tool', 'inputSchema' => $schema, 'outputSchema' => $outputSchema],
@@ -67,7 +67,7 @@ class McpSdkClientAdapterTest extends TestCase
                 };
             });
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('MCP tools/list repeated cursor');
@@ -82,7 +82,7 @@ class McpSdkClientAdapterTest extends TestCase
             CallToolResult::error([new TextContent('something went wrong')]),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('failing');
 
         $this->assertTrue($result['isError']);
@@ -116,7 +116,7 @@ class McpSdkClientAdapterTest extends TestCase
                 return new CallToolResult([new TextContent('done')]);
             });
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), serverTimeoutSeconds: 0.5);
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null, serverTimeoutSeconds: 0.5);
         $this->assertFalse($adapter->callTool('slow', cancellationToken: $token, timeoutSeconds: 2)['isError']);
     }
 
@@ -129,7 +129,7 @@ class McpSdkClientAdapterTest extends TestCase
                 $this->throwException(new SdkTimeoutException('The request deadline expired.')),
             );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), serverTimeoutSeconds: 1.0);
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null, serverTimeoutSeconds: 1.0);
 
         try {
             $adapter->callTool('slow');
@@ -158,7 +158,7 @@ class McpSdkClientAdapterTest extends TestCase
             ),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('ok-tool');
 
         $this->assertFalse($result['isError']);
@@ -174,7 +174,7 @@ class McpSdkClientAdapterTest extends TestCase
             new CallToolResult([new TextContent('fallback')]),
             new CallToolResult([new TextContent('presentation')], structuredContent: null),
         );
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
         $this->assertArrayNotHasKey('structuredContent', $adapter->callTool('fixture'));
         $result = $adapter->callTool('fixture');
@@ -190,7 +190,7 @@ class McpSdkClientAdapterTest extends TestCase
             new CallToolResult([new TextContent('hello world')]),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('echo');
 
         $this->assertSame('text', $result['content'][0]['type']);
@@ -204,7 +204,7 @@ class McpSdkClientAdapterTest extends TestCase
             new CallToolResult([new ImageContent('base64data', 'image/png')]),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('screenshot');
 
         $this->assertSame('image', $result['content'][0]['type']);
@@ -219,7 +219,7 @@ class McpSdkClientAdapterTest extends TestCase
             new CallToolResult([new AudioContent('base64audio', 'audio/wav')]),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('listen');
 
         $this->assertSame('audio', $result['content'][0]['type']);
@@ -237,7 +237,7 @@ class McpSdkClientAdapterTest extends TestCase
         );
         $sdkClient->method('callTool')->willReturn(new CallToolResult([$resource]));
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('read');
 
         $this->assertSame('resource', $result['content'][0]['type']);
@@ -256,7 +256,7 @@ class McpSdkClientAdapterTest extends TestCase
         );
         $sdkClient->method('callTool')->willReturn(new CallToolResult([$resource]));
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('fetch');
 
         $this->assertSame('resource', $result['content'][0]['type']);
@@ -277,7 +277,7 @@ class McpSdkClientAdapterTest extends TestCase
             ]),
         );
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
         $result = $adapter->callTool('multi');
 
         $this->assertTrue($result['isError']);
@@ -313,7 +313,7 @@ class McpSdkClientAdapterTest extends TestCase
         $sdkClient = $this->createStub(SdkClient::class);
         $sdkClient->method('callTool')->willReturn(new CallToolResult([$unknownContent]));
 
-        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Unsupported MCP content type: "custom-unknown-type"');

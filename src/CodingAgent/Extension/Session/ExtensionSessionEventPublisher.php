@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionClosingEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionTitleChangedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -54,12 +55,21 @@ final class ExtensionSessionEventPublisher
         $this->sequence = 0;
     }
 
-    public function close(): void
+    /** @param 'graceful'|'failure' $reason */
+    public function close(string $reason = 'graceful', ?string $lastError = null): void
     {
         $sessionId = $this->sessionId;
         $this->clear();
         if ('' !== $sessionId) {
-            $this->dispatch($sessionId, new SessionClosingEvent($sessionId));
+            $this->dispatch($sessionId, new SessionClosingEvent($sessionId, $reason, $lastError));
+        }
+    }
+
+    /** Only the local interactive submission path calls this, never runtime message replay. */
+    public function promptSubmitted(string $sessionId, string $text): void
+    {
+        if ('' !== $sessionId && $sessionId === $this->sessionId) {
+            $this->dispatch($sessionId, new UserPromptSubmittedEvent($sessionId, $text));
         }
     }
 

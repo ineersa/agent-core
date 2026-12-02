@@ -16,8 +16,8 @@ This package is the stable surface extensions depend on. Host Hatfield provides 
 - `HatfieldExtensionInterface` — startup `register(ExtensionApiInterface $api)` entry for enabled extensions.
 - `ExtensionApiInterface` — tools, standalone tool invocation, owner notifications, recurring job sources, tool call/result/rewrite hooks, slash commands, prompt contributors, skills, settings/cwd access, after-turn-commit, session-start, session-deleted and before-compaction hooks, exec, session event reading, extension-agent jobs, and related types under `Agent\`, `Approval\`, `Command\`, `Compaction\`, `DTO\`, `Exec\`, `Lifecycle\`, `Path\`, `Prompt\`, `Scheduler\`, `Session\`, `Tool\`.
 - `Tui\TuiExtensionInterface` and `Tui\TuiExtensionContextInterface` — generic TUI extension registration and overlay/status APIs (`Tui\TuiProjectExtensionInterface` is deprecated).
-- `Session\SessionContextInterface` — the session selected in the interactive process: ID, title and background snapshot (`Session\DTO\BackgroundSnapshotDTO`, `Session\DTO\ScheduleDTO`).
-- `Session\Event\*` — live session, turn, assistant message, tool, input, child and background-job events for Symfony event subscribers.
+- `Session\SessionContextInterface` — the session selected in the interactive process: ID, title, absolute canonical event-log path and background snapshot (`Session\DTO\BackgroundSnapshotDTO`, `Session\DTO\ScheduleDTO`).
+- `Session\Event\*` — live session (including close reason and fatal diagnostic when known), local prompt (including command-line startup prompts, where launcher and user prompts are indistinguishable), turn (including canonical failure diagnostic), assistant message, tool, input (including request details), child and background-job events for Symfony event subscribers.
 
 **Approved Symfony TUI dependency:** generic TUI contracts intentionally depend on **Symfony TUI public widget types** (`Symfony\Component\Tui\Widget\AbstractWidget`, events, input) so extensions can mount their own overlays without Hatfield adding feature-shaped runtime ports. That is part of the public UI extension API — not a leak of Hatfield internals.
 

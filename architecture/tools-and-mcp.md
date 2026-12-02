@@ -206,3 +206,20 @@ configuration. Child scope intersects the resulting toolset with the stored
 launch policy; it does not resolve selectors again. Declaration projection and
 code-mode metadata use the same registered snapshot and final allowlist. Failed
 registration clears MCP-owned entries before the resolver delegates.
+
+## HTTP MCP OAuth
+
+HTTP transports without a configured Authorization header use the SDK OAuth
+client. The CLI runs SDK metadata discovery, registration and loopback login;
+the consumer uses a noninteractive authorization handler and delegates silent
+refresh to the SDK. Without a per-server credential file, 401 and 403
+`insufficient_scope` challenges raise `needs_auth` before discovery or
+registration. A plain 403 remains a failure. A file left by an abandoned CLI
+login can contain just registration data; it admits SDK discovery, but the
+consumer still refuses any interactive authorization. Discovery and refresh
+HTTP requests are bounded by the server timeouts.
+
+The SDK store writes owner-only credential files below `~/.hatfield/mcp-auth/`
+keyed by a hash of the server name and URL. Logout deletes only the selected
+file; SDK lock files are retained. The catalog and TUI carry the status and a
+sanitized diagnostic, never credentials or the browser authorization URL.

@@ -20,6 +20,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCancelledEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnCompletedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\TurnStartedEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /** Records every public session event in dispatch order. */
@@ -34,7 +35,7 @@ final class SessionEventRecorder implements EventSubscriberInterface
             SessionSelectedEvent::class, SessionClosingEvent::class, SessionTitleChangedEvent::class, TurnStartedEvent::class, TurnCompletedEvent::class,
             TurnFailedEvent::class, TurnCancelledEvent::class, AssistantMessageCompletedEvent::class, ToolStartedEvent::class,
             ToolFinishedEvent::class, InputRequestedEvent::class, InputResolvedEvent::class, ChildExecutionStartedEvent::class,
-            ChildExecutionEndedEvent::class, BackgroundJobStartedEvent::class, BackgroundJobEndedEvent::class,
+            ChildExecutionEndedEvent::class, BackgroundJobStartedEvent::class, BackgroundJobEndedEvent::class, UserPromptSubmittedEvent::class,
         ], 'record');
     }
 

@@ -26,6 +26,8 @@ final readonly class StartRunRequest
         public array $options = [],
         public ?string $model = null,
         public ?string $reasoning = null,
+        // Original text from an accepted local interactive submission, never sent over the wire.
+        public ?string $localPromptText = null,
     ) {
     }
 }

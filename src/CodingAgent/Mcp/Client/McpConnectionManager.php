@@ -6,8 +6,11 @@ namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
+use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -106,6 +109,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         ]);
 
         $clientKey = $this->clientKey($runId, $serverName);
+        $client = null;
 
         try {
             // Disconnect any existing client for this run/server before
@@ -138,11 +142,27 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             ]);
         } catch (\Throwable $e) {
             // Record discovery failure without exposing raw config or env values.
+            $sanitize = 'http' === $transport && !McpAuthenticatorFactory::hasAuthorizationHeader($server)
+                ? static fn (string $message): string => McpOAuthDiagnostic::sanitize($message, $server)
+                : self::sanitizeLogMessage(...);
+            $message = $e instanceof McpInteractionRequiredException ? $e->getMessage() : $sanitize($e->getMessage());
+            unset($this->clients[$clientKey]);
+            if (null !== $client) {
+                try {
+                    $client->disconnect();
+                } catch (\Throwable $cleanupError) {
+                    $this->logger->warning('MCP discovery disconnect failed', [
+                        'component' => 'mcp', 'event_type' => 'discovery.disconnect_failed',
+                        'run_id' => $runId, 'session_id' => $runId, 'server_name' => $serverName,
+                        'error_message' => $sanitize($cleanupError->getMessage()),
+                    ]);
+                }
+            }
             $result = [
-                'status' => 'failed',
+                'status' => $e instanceof McpInteractionRequiredException ? 'needs_auth' : 'failed',
                 'transport' => $transport,
                 'tools' => [],
-                'errorMessage' => self::sanitizeLogMessage($e->getMessage()),
+                'errorMessage' => $message,
             ];
 
             $this->logger->warning('MCP server discovery failed', [
@@ -154,7 +174,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                 'server_name' => $serverName,
                 'transport' => $transport,
                 'error_class' => $e::class,
-                'error_message' => self::sanitizeLogMessage($e->getMessage()),
+                'error_message' => $message,
             ]);
         }
 

@@ -6,14 +6,18 @@ namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Ineersa\CodingAgent\CLI\AgentCommand;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\SessionEventRecorder;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionClosingEvent;
+use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Theme\ThemePalette;
@@ -27,6 +31,7 @@ use Symfony\Component\Console\Command\InvokableCommand;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\DependencyInjection\Container;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /**
  * @covers \Ineersa\CodingAgent\CLI\AgentCommand
@@ -105,6 +110,7 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
 
         $this->assertNotNull($request);
         $this->assertSame('hello', $request->prompt);
+        $this->assertSame('hello', $request->localPromptText);
         $this->assertSame('llama_cpp_test/test', $request->model);
         $this->assertNull($request->reasoning);
     }
@@ -149,6 +155,31 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         $id = $this->sessionStore->createSession(draft: true);
         $this->expectExceptionMessage('Session not found: "'.$id.'"');
         $this->invokePublicAgentCommand(['command' => 'agent', '--resume' => $id]);
+    }
+
+    #[Test]
+    public function publicStartupAbortClosesTheSelectedSessionWithTheOriginalError(): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        $publisher = self::getContainer()->get(ExtensionSessionEventPublisher::class);
+        $recorder = new SessionEventRecorder();
+        $dispatcher->addSubscriber($recorder);
+        $publisher->select($this->sessionId, true);
+        try {
+            $this->invokePublicAgentCommand(['command' => 'agent', '--resume' => $this->sessionId]);
+            $this->fail('Armed InteractiveMode abort must propagate');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('is not registered', $exception->getMessage());
+            $publisher->close();
+            $this->assertEquals([
+                new SessionSelectedEvent($this->sessionId, true),
+                new SessionClosingEvent($this->sessionId, 'failure', $exception->getMessage()),
+            ], $recorder->events);
+        } finally {
+            $dispatcher->removeSubscriber($recorder);
+            $this->restoreArmedSharedState();
+        }
     }
 
     #[Test]

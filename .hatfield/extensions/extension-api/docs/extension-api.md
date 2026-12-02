@@ -119,6 +119,21 @@ resolution does not depend on process CWD.
 
 Treat this package as a published API. Additive methods may appear; do not rely on host-private classes.
 
+### Live session metadata and events
+
+`session()->getSessionEventsPath(): ?string` returns the absolute path to the selected session's canonical `events.jsonl`, using the configured sessions directory. It returns `null` when no session is selected; the accessor does not open, create, or modify the file.
+
+The following `Ineersa\Hatfield\ExtensionApi\Session\Event` additions are observed in the interactive process:
+
+| Event | Additional data |
+| --- | --- |
+| `InputRequestedEvent` | For approvals, `toolName` (`?string`) and `arguments` (`?array`, keyed by argument name). For questions, `question` (`?string`) and `options` (`?array`, an ordered list of `['label' => string, 'description' => string]`, including Yes/No for boolean confirmations). Fields are `null` when not applicable or not supplied. This includes observed child requests when details are available; `childRunId` still identifies the child. |
+| `TurnFailedEvent` | `errorMessage` (`?string`), the canonical user-facing `AgentEnd.error` when supplied, passed through without further rewriting. It may already be redacted, control-normalized and length-capped upstream; it is not necessarily raw provider text. A failed turn does not mean the interactive session closed. |
+| `SessionClosingEvent` | `reason` (`?string`) is `'graceful'` for a normal quit or `'failure'` for a fatal interactive/controller failure. `lastError` (`?string`) carries the original fatal error when supplied. Reload and session switch are not closes. Signal shutdown or abrupt process exit may send no event; detect those outside the app. |
+| `UserPromptSubmittedEvent` | `sessionId` and `text` (both `string`). Emitted for locally submitted interactive chat prompts, including the prompt given on the command line at startup (a launcher’s initial prompt is indistinguishable from the user’s), and not for automatic messages, schedules, mail, replay, shell/slash commands or approval/question answers. Published after local validation and canonical selection, before transport dispatch or queuing. It reports submission, not that the model consumed the prompt. |
+
+Existing constructors still work; the newly added constructor parameters default to `null`. Extensions subscribing to prompt or input events should treat prompt text and arguments as potentially sensitive and avoid logging or exposing them by default.
+
 ### Permanent session deletion
 
 Register `AfterSessionDeletedHookInterface` with `registerSessionDeletedHook()`. The host calls `onAfterSessionDeleted()` only after the local metadata transaction and filesystem removal succeed. Its data-only `DTO\AfterSessionDeletedHookContextDTO` carries the normalized `runId`, stored `cwd`, and nullable `parentRunId`, captured before deletion. Do not look up deleted identity or substitute the attached session. Ordinary shutdown, switching sessions, missing sessions and failed deletion do not call this hook. Hook exceptions are logged and isolated; they cannot undo local deletion or prevent subsequent hooks. Callbacks run synchronously; bound external requests and do not dispatch into the deleted session's queue. There is no durable retry or eventual-delivery guarantee.

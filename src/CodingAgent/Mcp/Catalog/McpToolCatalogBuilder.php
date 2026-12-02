@@ -29,9 +29,9 @@ final class McpToolCatalogBuilder
      * Applies tool name mapping (server_tool), include/exclude filters,
      * and cross-catalog duplicate detection.
      *
-     * @param array<string, array{status: 'connected'|'failed', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
-     * @param array<string, McpServerCatalogEntryDTO>                                                                          $unchangedServers reserve existing names during targeted refresh
-     * @param int                                                                                                              $generation       Monotonic catalog generation (defaults to 1 for initialize)
+     * @param array<string, array{status: 'connected'|'failed'|'needs_auth', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
+     * @param array<string, McpServerCatalogEntryDTO>                                                                                       $unchangedServers reserve existing names during targeted refresh
+     * @param int                                                                                                                           $generation       Monotonic catalog generation (defaults to 1 for initialize)
      */
     public function build(
         McpConfigDTO $config,
@@ -70,11 +70,11 @@ final class McpToolCatalogBuilder
                     discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                 );
             } else {
-                // Failed server — record with no tools and diagnostic-safe error
+                // Unavailable server — record its distinct status with no tools.
                 $servers[$serverName] = new McpServerCatalogEntryDTO(
                     serverName: $serverName,
                     transport: $result['transport'],
-                    status: McpServerCatalogStatusEnum::FAILED,
+                    status: McpServerCatalogStatusEnum::from($result['status']),
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
                     discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                     tools: [],
@@ -121,6 +121,7 @@ final class McpToolCatalogBuilder
                 'excludeTools' => $server->excludeTools,
                 'description' => trim($server->description ?? ''),
                 'discovery' => $server->discovery->value,
+                'oauthHash' => null === $server->oauth ? null : hash('sha256', json_encode($server->oauth, \JSON_THROW_ON_ERROR)),
                 // Include keys only (not values) for change detection
                 // on env/headers — values are hashed separately.
                 'envKeys' => array_keys($server->env),
