@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Client;
 
+use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
+use Mcp\Client\Auth\AuthorizationHandlerInterface;
 use Mcp\Client\Client as SdkClient;
 use Mcp\Client\Transport\HttpTransport;
 use Mcp\Client\Transport\StdioTransport;
@@ -37,6 +40,10 @@ final class McpSdkClientFactory
      */
     private const CLIENT_VERSION = '0.1.0';
 
+    public function __construct(private readonly McpAuthenticatorFactory $authenticatorFactory)
+    {
+    }
+
     /**
      * Create a client adapter for the given server definition.
      *
@@ -45,15 +52,17 @@ final class McpSdkClientFactory
      *
      * @param McpServerDefinitionDTO $server Resolved server definition with interpolated values
      */
-    public function create(McpServerDefinitionDTO $server): McpClientInterface
+    public function create(McpServerDefinitionDTO $server, ?AuthorizationHandlerInterface $handler = null): McpClientInterface
     {
-        $transport = $this->createTransport($server);
+        $diagnostic = new McpOAuthDiagnostic();
+        $diagnostic->observe($server->oauth?->clientSecret);
+        $transport = $this->createTransport($server, $handler, $diagnostic);
         $client = $this->createSdkClient($server);
 
-        return new McpSdkClientAdapter($client, $transport, $server->timeoutMs / 1000);
+        return new McpSdkClientAdapter($client, $transport, McpTransportTypeEnum::HTTP === $server->transportType && !McpAuthenticatorFactory::hasAuthorizationHeader($server) ? $diagnostic : null, $server->timeoutMs / 1000);
     }
 
-    private function createTransport(McpServerDefinitionDTO $server): TransportInterface
+    private function createTransport(McpServerDefinitionDTO $server, ?AuthorizationHandlerInterface $handler, McpOAuthDiagnostic $diagnostic): TransportInterface
     {
         if (null === $server->transportType) {
             throw new \RuntimeException(\sprintf('MCP server "%s": cannot create transport — no transport type resolved.', $server->name));
@@ -69,10 +78,14 @@ final class McpSdkClientFactory
         }
 
         // Avoid Amp auto-discovery: the SDK can resume an Amp I/O suspension with an MCP timeout error.
+        $timeout = min($server->startupTimeoutMs, $server->timeoutMs) / 1000;
+        $oauthHttp = new Psr18Client(new CurlHttpClient(['timeout' => $timeout, 'max_duration' => $timeout]));
+
         return new HttpTransport(
             endpoint: $server->url ?? throw new \RuntimeException('HTTP transport requires a URL.'),
             headers: $server->headers,
             httpClient: new Psr18Client(new CurlHttpClient()),
+            auth: $this->authenticatorFactory->create($server, $oauthHttp, $handler, $diagnostic),
         );
     }
 

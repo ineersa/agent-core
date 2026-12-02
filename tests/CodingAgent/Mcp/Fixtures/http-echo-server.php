@@ -24,6 +24,54 @@ require_once $autoloadPath;
 $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
 $path = parse_url($requestUri, \PHP_URL_PATH) ?? '/';
 
+$origin = 'http://'.$_SERVER['HTTP_HOST'];
+if ('/step-up' === $path) {
+    header('WWW-Authenticate: Bearer error="insufficient_scope"');
+    http_response_code(403);
+    exit;
+}
+if ('/forbidden' === $path) {
+    header('WWW-Authenticate: Bearer error="access_denied", error_description="denied code=fixture-code client_secret=fixture-secret token=fixture-token", resource_metadata="https://example.test/authorize?state=fixture-state"');
+    http_response_code(403);
+    exit;
+}
+if ('/oauth' === $path) {
+    if ('Bearer fixture-echo-access' === ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+        header('WWW-Authenticate: Bearer error_description="Provider blocked fixture-echo-access"');
+        http_response_code(403);
+        exit;
+    }
+    if ('Bearer stored-access' !== ($_SERVER['HTTP_AUTHORIZATION'] ?? '') && 'Bearer refreshed-access' !== ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+        http_response_code(401);
+        header('WWW-Authenticate: Bearer resource_metadata="'.$origin.'/.well-known/oauth-protected-resource/oauth"');
+        exit;
+    }
+    $path = '/mcp';
+} elseif (in_array($path, ['/.well-known/oauth-protected-resource/oauth', '/.well-known/oauth-authorization-server', '/token', '/register'], true)) {
+    // stderr is captured by the existing integration harness; count requests, not wall-clock time.
+    error_log('oauth-fixture: '.$path);
+    header('Content-Type: application/json');
+    $payload = match ($path) {
+        '/.well-known/oauth-protected-resource/oauth' => ['resource' => $origin.'/oauth', 'authorization_servers' => [$origin]],
+        '/.well-known/oauth-authorization-server' => [
+            'issuer' => $origin, 'authorization_endpoint' => $origin.'/authorize',
+            'token_endpoint' => $origin.'/token', 'registration_endpoint' => $origin.'/register',
+            'token_endpoint_auth_methods_supported' => ['none'], 'code_challenge_methods_supported' => ['S256'],
+        ],
+        '/token' => 'echoed-code' === ($_POST['code'] ?? null)
+            ? ['error' => 'invalid_grant', 'error_description' => 'Provider rejected echoed-code']
+            : ('accepted-refresh' === ($_POST['refresh_token'] ?? null) || 'fixture-code' === ($_POST['code'] ?? null)
+            ? ['access_token' => 'refreshed-access', 'token_type' => 'Bearer', 'expires_in' => 3600]
+            : ['error' => 'invalid_grant', 'error_description' => 'Refresh revoked']),
+        '/register' => ['client_id' => 'fixture-dynamic-client', 'token_endpoint_auth_method' => 'none'],
+    };
+    if (isset($payload['error'])) {
+        http_response_code(400);
+    }
+    echo json_encode($payload, \JSON_THROW_ON_ERROR);
+    exit;
+}
+
 if ('/health' === $path) {
     http_response_code(200);
     header('Content-Type: application/json');

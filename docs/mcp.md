@@ -181,3 +181,23 @@ scoped metadata and bounded tool summaries; broad configured descriptions are
 suppressed there when catalog filtering or tool-level scope excludes capabilities.
 
 Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).
+
+## OAuth for HTTP servers
+
+HTTP servers without an explicit `Authorization` header use OAuth when the
+server requires it. Run `hatfield mcp:auth <server>` and finish signing in in
+your browser. The command prints the URL as well; use `--no-browser` to print
+it without opening a browser. The callback listens on
+`http://127.0.0.1:8765/callback` by default. Reconnect the server in `/mcp`
+after signing in; you do not need to restart the session.
+
+The optional `oauth` object accepts `clientId`, `clientSecret`, `issuer`,
+`scopes` (a list of strings), and `redirectUri`. If you configure a `clientId`,
+you must also set the expected `issuer`. Use `${NAME}` in `clientSecret` to
+read it from an environment variable. STDIO servers ignore this object.
+
+Credentials are stored in owner-only files under `~/.hatfield/mcp-auth/`.
+Run `hatfield mcp:logout <server>` to remove that server's local credentials,
+then reconnect. This does not revoke credentials at the provider. The session
+header and `/mcp` distinguish **Needs authentication** from a connection
+failure. The consumer can refresh tokens but never opens a browser.

@@ -57,6 +57,25 @@ class McpConfigLoaderTest extends TestCase
         putenv('MCP_EMPTY_VAR');
     }
 
+    public function testOauthConfigInterpolatesSecretAndIgnoresStdio(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', <<<'JSON'
+{"mcpServers":{"remote":{"url":"https://example.test/mcp","oauth":{"clientId":"app","clientSecret":"${MCP_TEST_TOKEN}","issuer":"https://issuer.test","scopes":["read"],"redirectUri":"http://127.0.0.1:8765/callback"}},"local":{"command":"cmd","oauth":{"clientSecret":"${MCP_EMPTY_VAR}"}}}}
+JSON);
+        $servers = $this->createLoader()->load()->servers;
+        $this->assertSame('app', $servers['remote']->oauth?->clientId);
+        $this->assertSame('test-token-value', $servers['remote']->oauth?->clientSecret);
+        $this->assertSame(['read'], $servers['remote']->oauth?->scopes);
+        $this->assertNull($servers['local']->oauth);
+    }
+
+    public function testConfiguredOauthClientRequiresIssuer(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"remote":{"url":"https://example.test/mcp","oauth":{"clientId":"app"}}}}');
+        $this->expectExceptionMessage('requires an issuer');
+        $this->createLoader()->load();
+    }
+
     public function testAvailabilityFieldDefaultsToAllAndParsesSpecific(): void
     {
         $json = <<<'JSON'

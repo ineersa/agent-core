@@ -73,6 +73,7 @@ final class CompactHeaderWidgetTest extends TestCase
                 new McpServerHeaderEntry('global-ok', 1, true, true),
                 new McpServerHeaderEntry('specific-ok', 2, true, false),
                 new McpServerHeaderEntry('fail', null, false, true),
+                new McpServerHeaderEntry('oauth', null, false, true, needsAuth: true),
             ],
         ));
 
@@ -84,6 +85,7 @@ final class CompactHeaderWidgetTest extends TestCase
         $this->assertStringContainsString('global-ok', $plain);
         $this->assertStringContainsString('specific-ok', $plain);
         $this->assertStringContainsString('fail', $plain);
+        $this->assertStringContainsString('oauth (needs auth)', $plain);
     }
 
     #[Test]

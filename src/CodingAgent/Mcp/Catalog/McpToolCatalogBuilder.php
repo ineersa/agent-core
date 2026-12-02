@@ -29,9 +29,9 @@ final class McpToolCatalogBuilder
      * Applies tool name mapping (server_tool), include/exclude filters,
      * and cross-catalog duplicate detection.
      *
-     * @param array<string, array{status: 'connected'|'failed', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
-     * @param array<string, McpServerCatalogEntryDTO>                                                                          $unchangedServers reserve existing names during targeted refresh
-     * @param int                                                                                                              $generation       Monotonic catalog generation (defaults to 1 for initialize)
+     * @param array<string, array{status: 'connected'|'failed'|'needs_auth', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
+     * @param array<string, McpServerCatalogEntryDTO>                                                                                       $unchangedServers reserve existing names during targeted refresh
+     * @param int                                                                                                                           $generation       Monotonic catalog generation (defaults to 1 for initialize)
      */
     public function build(
         McpConfigDTO $config,
@@ -74,7 +74,7 @@ final class McpToolCatalogBuilder
                 $servers[$serverName] = new McpServerCatalogEntryDTO(
                     serverName: $serverName,
                     transport: $result['transport'],
-                    status: McpServerCatalogStatusEnum::FAILED,
+                    status: McpServerCatalogStatusEnum::from($result['status']),
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
                     discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                     tools: [],

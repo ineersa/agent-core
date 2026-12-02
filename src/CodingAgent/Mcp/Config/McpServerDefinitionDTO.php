@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Config;
 
+use Ineersa\CodingAgent\Mcp\DTO\McpOAuthConfigDTO;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
@@ -91,6 +92,8 @@ final readonly class McpServerDefinitionDTO
 
         ?McpTransportTypeEnum $transportType = null,
         public ?string $description = null,
+        #[Assert\Valid]
+        public ?McpOAuthConfigDTO $oauth = null,
     ) {
         $hasCommand = null !== $this->command && '' !== $this->command;
         $hasUrl = null !== $this->url && '' !== $this->url;

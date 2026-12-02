@@ -197,6 +197,7 @@ final class McpPickerController
         return match ($server->status) {
             'connected' => 'Connected ('.\count($server->toolNames).' tools)',
             'failed' => 'Failed',
+            'needs_auth' => 'Needs authentication',
             default => 'Not initialized',
         };
     }

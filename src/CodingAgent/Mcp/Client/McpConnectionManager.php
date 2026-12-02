@@ -6,8 +6,10 @@ namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -139,10 +141,10 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         } catch (\Throwable $e) {
             // Record discovery failure without exposing raw config or env values.
             $result = [
-                'status' => 'failed',
+                'status' => $e instanceof McpInteractionRequiredException ? 'needs_auth' : 'failed',
                 'transport' => $transport,
                 'tools' => [],
-                'errorMessage' => self::sanitizeLogMessage($e->getMessage()),
+                'errorMessage' => McpOAuthDiagnostic::sanitize($e->getMessage(), $server),
             ];
 
             $this->logger->warning('MCP server discovery failed', [
@@ -154,7 +156,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                 'server_name' => $serverName,
                 'transport' => $transport,
                 'error_class' => $e::class,
-                'error_message' => self::sanitizeLogMessage($e->getMessage()),
+                'error_message' => McpOAuthDiagnostic::sanitize($e->getMessage(), $server),
             ]);
         }
 

@@ -13,5 +13,6 @@ enum McpServerCatalogStatusEnum: string
     case CONNECTED = 'connected';
 
     /** Server discovery failed — no tools available from this server. */
+    case NEEDS_AUTH = 'needs_auth';
     case FAILED = 'failed';
 }

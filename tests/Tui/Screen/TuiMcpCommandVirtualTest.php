@@ -75,6 +75,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
                     'enabled' => true,
                     'url' => 'https://example.test/browser',
                 ],
+                'oauth' => ['url' => 'https://example.test/oauth'],
                 'waiting' => ['url' => 'https://example.test/waiting'],
                 'bad' => [
                     'enabled' => true,
@@ -98,6 +99,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
                         new McpToolDefinitionDTO('browser_navigate', 'browser', 'navigate', 'Go', []),
                     ],
                 ),
+                'oauth' => new McpServerCatalogEntryDTO('oauth', 'http', McpServerCatalogStatusEnum::NEEDS_AUTH, tools: []),
                 'bad' => new McpServerCatalogEntryDTO(
                     serverName: 'bad',
                     transport: 'http',
@@ -147,6 +149,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $this->assertStringContainsString('browser', $screen);
         $this->assertStringContainsString('Connected', $screen);
         $this->assertStringContainsString('Failed', $screen);
+        $this->assertStringContainsString('Needs authentication', $screen);
         $this->assertStringContainsString('Not initialized', $screen);
 
         $harness->sendInput("\r");
