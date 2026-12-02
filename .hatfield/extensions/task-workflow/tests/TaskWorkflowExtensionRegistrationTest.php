@@ -39,8 +39,17 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
             $this->assertStringContainsString('general-purpose', $prompt);
             $this->assertStringContainsString('resume a relevant child', $prompt);
             $this->assertStringNotContainsString('implementation fork', $prompt);
+            $definition = 'Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.';
+            $restriction = "Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.";
+            $this->assertStringContainsString($definition, $prompt);
+            $this->assertStringContainsString($restriction, $prompt);
+            $this->assertStringContainsString('one writer per checkout', $prompt);
+            $this->assertStringContainsString('Never infer merge', $prompt);
+            $this->assertStringContainsString('Main (including a worker assigned the task)', $api->tools[4]->promptGuidelines[0]);
             $skill = $fixture->workspace->root.'/.hatfield/skills/'.TaskWorkflowSkillInstaller::SKILL_NAME.'/SKILL.md';
             $this->assertSame(file_get_contents(\dirname(__DIR__).'/skills/task-workflow/SKILL.md'), file_get_contents($skill));
+            $this->assertStringContainsString($definition, file_get_contents($skill));
+            $this->assertStringContainsString($restriction, file_get_contents($skill));
             $this->assertStringNotContainsString($fixture->workspace->root, file_get_contents($skill));
             $this->assertSame([\dirname($skill)], $api->skills);
             $this->assertDirectoryDoesNotExist($linked.'/.hatfield/skills/task-workflow');

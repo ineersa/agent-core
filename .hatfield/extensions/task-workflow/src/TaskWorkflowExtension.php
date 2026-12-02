@@ -136,7 +136,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             ], ['task', 'to']),
             handler: new MoveTaskHandler($store, $git, $worktrees, $pr, new HookRunner($exec), $states, $primary, $settings),
             promptSummary: 'move_task task to [from] — run a recoverable GitHub task transition',
-            promptGuidelines: ['Main alone calls transitions. Honor the requested delivery endpoint. Never infer merge authorization.', 'After a hook attempt, put its actual outcome into the current issue QA summary; unrun checks stay unrun.', 'If finalization fails, retain resources and use the reported state to retry the same operation.'],
+            promptGuidelines: ['Main (including a worker assigned the task) calls transitions, not its own forks or subagents. Honor the requested delivery endpoint. Never infer merge authorization.', 'After a hook attempt, put its actual outcome into the current issue QA summary; unrun checks stay unrun.', 'If finalization fails, retain resources and use the reported state to retry the same operation.'],
         ));
         foreach ([['tasks', null], ['tasks-todo', TaskStatusEnum::TODO], ['tasks-in-progress', TaskStatusEnum::IN_PROGRESS], ['tasks-code-review', TaskStatusEnum::CODE_REVIEW], ['tasks-done', TaskStatusEnum::DONE]] as [$name, $status]) {
             $api->registerCommand(new CommandDefinitionDTO(name: $name, description: 'List GitHub tasks'.(null === $status ? '' : ' in '.$status->value), usage: '/'.$name.' [page]'), new TasksCommandHandler($status, $store, $states, $settings, new TaskListFormatter()));

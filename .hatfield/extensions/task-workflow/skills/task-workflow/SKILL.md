@@ -32,6 +32,9 @@ readiness, exact blockers and unrun checks; initialization is not a lifecycle te
 
 ## Plan
 
+Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
+Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.
+
 Main alone manages tasks and transitions using the task tools, not manual status
 edits. Workflow is authoritative; native issue closure is not cleanup proof.
 Read the selected issue, relevant code, and project instructions.
