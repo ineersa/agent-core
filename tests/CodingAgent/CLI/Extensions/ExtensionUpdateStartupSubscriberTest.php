@@ -184,7 +184,8 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $this->assertSame('', $this->dispatch(''));
 
         putenv('HATFIELD_SESSION_ID');
-        $this->assertStringContainsString('Composer path escapes the extension installation', $this->dispatch(''));
+        // The console wraps the warning at the terminal width, so compare without whitespace.
+        $this->assertStringContainsString('Composerpathescapestheextensioninstallation', (string) preg_replace('/\s+/', '', $this->dispatch('')));
     }
 
     /** @param array<string, bool> $options */
