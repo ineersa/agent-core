@@ -225,12 +225,12 @@ QA-report object or permanent task-level validation-passed flag.
 ## Tools and commands
 
 - `create_task(title, body, project?)`: Markdown to a TODO issue; strips frontmatter.
-  Publication failures identify the created issue for recovery without duplicates.
+  Failed publication identifies the issue for recovery.
 - `read_task(task, artifact?, project?)`: current issue, development links and local
-  recovery. Use an issue number or canonical URL; `artifact` adds that document.
+  recovery by issue number/URL; `artifact` adds that document.
 - `task_list(status?, page?, perPage?, project?)`: defaults to active Workflow,
   including closed issues. Server-side field-ID filters paginate each status
-  independently (100 rows/page, 20 pages max), without scanning issue history.
+  independently (100 rows/page, 20 pages max), without history scans.
   Local workspaces are separately bounded, regardless of remote status edits.
 - `update_task(task, title?, body?, artifact?, comment?)`: edit current issue or
   explicitly selected artifact; optionally add intentional discussion. Does not
@@ -245,9 +245,10 @@ QA-report object or permanent task-level validation-passed flag.
   submitted-SHA checkpoint. It is not merge authorization or a review bypass.
 
 Leads use `project` (absolute checkout/subdirectory) in either host for another
-project's primary settings and read-only recovery. No target scripts or writes;
-only read-only Git discovery. Move/update reject it: workers own edits/transitions.
-Omitted or null means local.
+project's primary settings and read-only recovery; only read-only Git discovery.
+Move/update reject it: workers own edits/transitions. Omitted/null means local.
+Keep PHP temp files outside target checkouts and separate Git common directories;
+the latter are unguarded.
 
 `/tasks`, `/tasks-todo`, `/tasks-in-progress`, `/tasks-code-review`, `/tasks-done`
 accept an optional page. Native closure with active Workflow is displayed as

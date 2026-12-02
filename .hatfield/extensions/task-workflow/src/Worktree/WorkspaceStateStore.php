@@ -34,16 +34,12 @@ final class WorkspaceStateStore
     public function load(string $repository, int $issue): ?array
     {
         $path = $this->path($repository, $issue).'.json';
-        if (!is_file($path)) {
-            return null;
-        }
         $content = @file_get_contents($path);
         if (false === $content) {
             $error = error_get_last()['message'] ?? 'Workspace recovery read failed.';
-            // Finalization can unlink between stat and open. Recheck uncached:
-            // absence is normal for observers, but real I/O failures must surface.
-            clearstatcache(true, $path);
-            if (str_contains($error, 'No such file or directory') && !file_exists($path)) {
+            // Open directly: a failed stat cannot distinguish absence from denied
+            // access. Finalization may unlink; only ENOENT is normal for observers.
+            if (str_ends_with($error, 'No such file or directory')) {
                 return null;
             }
             throw new \RuntimeException($error);
@@ -121,8 +117,19 @@ final class WorkspaceStateStore
     {
         $directory = \dirname($this->path($repository, 1));
         $records = [];
-        $paths = glob($directory.'/*.json');
-        foreach (false === $paths ? [] : $paths as $path) {
+        $files = @scandir($directory);
+        if (false === $files) {
+            $error = error_get_last()['message'] ?? 'Workspace recovery enumeration failed.';
+            if (str_ends_with($error, 'No such file or directory')) {
+                return [];
+            }
+            throw new \RuntimeException($error);
+        }
+        foreach ($files as $file) {
+            if (!str_ends_with($file, '.json')) {
+                continue;
+            }
+            $path = $directory.'/'.$file;
             $issue = (int) basename($path, '.json');
             $record = $this->load($repository, $issue);
             if (null !== $record) {

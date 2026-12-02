@@ -25,7 +25,7 @@ final readonly class TaskProjectExecutor implements ExecInterface
             // ExecInterface exposes string overrides, not environment unsets. Refuse
             // inherited repository overrides rather than discover the wrong board.
             foreach (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'] as $variable) {
-                if (false !== getenv($variable) && '' !== getenv($variable)) {
+                if ('' !== (string) getenv($variable) || '' !== (string) ($_ENV[$variable] ?? '') || '' !== (string) ($_SERVER[$variable] ?? '')) {
                     throw new \RuntimeException('Unset '.$variable.' before cross-project task discovery.');
                 }
             }

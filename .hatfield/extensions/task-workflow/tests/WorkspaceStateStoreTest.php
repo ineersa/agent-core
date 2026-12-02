@@ -12,6 +12,42 @@ use PHPUnit\Framework\TestCase;
 
 final class WorkspaceStateStoreTest extends TestCase
 {
+    public function testPermissionFailuresAreNotReportedAsAbsent(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses file permission checks.');
+        }
+        $fixture = new WorkspaceFixture();
+        $path = null;
+        try {
+            $store = new WorkspaceStateStore($fixture->git, $fixture->root);
+            $record = $store->initialize('owner/repo', 1, 'url', '', '');
+            $path = substr($record['data_dir'], 0, -5).'.json';
+            $this->assertStringStartsWith(realpath($fixture->directory).'/', realpath($path));
+            chmod($path, 0o000);
+            foreach ([false, true] as $directoryDenied) {
+                if ($directoryDenied) {
+                    chmod($path, 0o600);
+                    chmod(\dirname($path), 0o000);
+                }
+                foreach ($directoryDenied ? ['load', 'records'] : ['load'] as $operation) {
+                    try {
+                        'load' === $operation ? $store->load('owner/repo', 1) : $store->records('owner/repo');
+                        $this->fail('Expected permission error');
+                    } catch (\RuntimeException $exception) {
+                        $this->assertStringContainsString('Permission denied', $exception->getMessage());
+                    }
+                }
+            }
+        } finally {
+            if (null !== $path) {
+                chmod(\dirname($path), 0o755);
+                chmod($path, 0o600);
+            }
+            $fixture->close();
+        }
+    }
+
     #[RunInSeparateProcess]
     public function testDisappearanceAfterStatIsAbsentNotMalformedJson(): void
     {

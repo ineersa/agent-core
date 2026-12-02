@@ -82,7 +82,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         }
         $states = new WorkspaceStateStore($git, $primary, $this->clock);
         $store = new GitHubTaskStore($exec, $primary, $settings);
-        $projects = new TaskProjectResolver($exec, $primary);
+        $projects = new TaskProjectResolver($exec, $api->getCwd());
         $pr = new PrManager($exec, $primary, $settings, $this->clock);
         $api->registerPromptContributor(new WorkflowPrompt($primary, $settings->repository));
         $statuses = array_map(static fn (TaskStatusEnum $status): string => $status->value, TaskStatusEnum::cases());

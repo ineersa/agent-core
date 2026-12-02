@@ -35,7 +35,7 @@ final class CrossProjectFixture
         $exec = new StubExec(function (string $command, array $args, ?ExecOptionsDTO $options): ExecResultDTO {
             if ('git' === $command) {
                 Assert::assertSame(['-C', $this->target->workspace->root], \array_slice($args, 0, 2));
-                Assert::assertContains(\array_slice($args, 2), [['rev-parse', '--is-inside-work-tree'], ['worktree', 'list', '--porcelain', '-z'], ['rev-parse', '--path-format=absolute', '--git-common-dir']]);
+                Assert::assertContains(\array_slice($args, 2), [['rev-parse', '--show-toplevel'], ['worktree', 'list', '--porcelain', '-z'], ['rev-parse', '--path-format=absolute', '--git-common-dir']]);
                 Assert::assertSame($this->caller->root, $options->cwd);
             } else {
                 Assert::assertSame('gh', $command);

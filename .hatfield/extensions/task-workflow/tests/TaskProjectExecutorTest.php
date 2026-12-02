@@ -14,6 +14,25 @@ use PHPUnit\Framework\TestCase;
 
 final class TaskProjectExecutorTest extends TestCase
 {
+    public function testDotenvOnlyGitDirectoryIsRefused(): void
+    {
+        $previous = $_ENV['GIT_DIR'] ?? null;
+        $_ENV['GIT_DIR'] = '/foreign-from-dotenv';
+        try {
+            $adapter = new TaskProjectExecutor(new StubExec(static function (): ExecResultDTO {
+                self::fail('Must not execute with foreign Dotenv context');
+            }), '/caller');
+            $this->expectExceptionMessage('Unset GIT_DIR');
+            $adapter->exec('git', ['rev-parse'], new ExecOptionsDTO(cwd: '/target'));
+        } finally {
+            if (null === $previous) {
+                unset($_ENV['GIT_DIR']);
+            } else {
+                $_ENV['GIT_DIR'] = $previous;
+            }
+        }
+    }
+
     public function testTargetQueriesUseCallerCwdAndInvocationControl(): void
     {
         $token = new class implements ToolCancellationTokenInterface {

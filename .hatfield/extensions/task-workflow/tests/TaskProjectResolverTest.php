@@ -6,15 +6,49 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
+use Ineersa\HatfieldExt\TaskWorkflow\Exception\GitHubTaskException;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskProjectNotConfiguredException;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskProjectNotGitException;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskProjectRepositoryMismatchException;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
+use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\CrossProjectFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\WorkspaceFixture;
 use PHPUnit\Framework\TestCase;
 
 final class TaskProjectResolverTest extends TestCase
 {
+    public function testNoncanonicalIssueRoutesAreRejectedOnce(): void
+    {
+        $fixture = new CrossProjectFixture();
+        try {
+            foreach (['https://github.com/acme/project/ISSUES/7', 'https://github.com/acme/project/issues/https://github.com/acme/project/issues/7'] as $reference) {
+                try {
+                    $fixture->resolver->resolve($fixture->target->workspace->root, $reference);
+                    $this->fail('Expected canonical URL refusal');
+                } catch (GitHubTaskException $exception) {
+                    $this->assertStringContainsString('canonical issue URL', $exception->getMessage());
+                }
+            }
+        } finally {
+            $fixture->close();
+        }
+    }
+
+    public function testLinkedCheckoutCannotContainPayloadTempDirectory(): void
+    {
+        $fixture = new WorkspaceFixture();
+        try {
+            $linked = $fixture->directory.'/linked';
+            $fixture->git->gitOk(['worktree', 'add', '-b', 'linked', $linked], $fixture->root);
+            $script = 'require $argv[1]; try { (new \\Ineersa\\HatfieldExt\\TaskWorkflow\\Settings\\TaskProjectResolver(new \\Ineersa\\HatfieldExt\\TaskWorkflow\\Claude\\ProcessExec(), $argv[2]))->resolve($argv[3]); } catch (\\Ineersa\\HatfieldExt\\TaskWorkflow\\Exception\\GitHubTaskException $e) { print $e->getMessage(); }';
+            $result = $fixture->exec(\PHP_BINARY, ['-d', 'sys_temp_dir='.$linked, '-r', $script, \dirname(__DIR__, 4).'/vendor/autoload.php', $fixture->root, $linked]);
+            $this->assertSame(0, $result->exitCode, $result->stderr);
+            $this->assertStringContainsString('outside the selected checkout', $result->stdout);
+        } finally {
+            $fixture->close();
+        }
+    }
+
     public function testResolvesPrimaryAndReadsSettingsWithoutWritingTarget(): void
     {
         $fixture = new WorkspaceFixture();
@@ -80,7 +114,7 @@ final class TaskProjectResolverTest extends TestCase
 
     public function testOperationalFailureIsNotMisclassifiedAsNotGit(): void
     {
-        $exec = new StubExec(static fn (): ExecResultDTO => new ExecResultDTO('', 'permission denied', 128));
+        $exec = new StubExec(static fn (): ExecResultDTO => new ExecResultDTO('', "fatal: cannot change to '/not a git repository': permission denied", 128));
         try {
             (new TaskProjectResolver($exec, '/caller'))->resolve('/target');
             $this->fail('Expected failure');
@@ -95,9 +129,24 @@ final class TaskProjectResolverTest extends TestCase
         $fixture = new WorkspaceFixture();
         try {
             $this->expectException(TaskProjectNotGitException::class);
-            (new TaskProjectResolver(new StubExec(static fn (): ExecResultDTO => new ExecResultDTO('', 'not a git repository', 128)), $fixture->root))->resolve($fixture->directory);
+            (new TaskProjectResolver(new StubExec(static fn (): ExecResultDTO => new ExecResultDTO('', 'fatal: not a git repository (or any of the parent directories): .git', 128)), $fixture->root))->resolve($fixture->directory);
         } finally {
             $fixture->close();
+        }
+    }
+
+    public function testInterruptedResultsAreNotNonGitRefusals(): void
+    {
+        foreach ([new ExecResultDTO('', 'killed', -1, cancelled: true), new ExecResultDTO('', 'deadline', -1, timedOut: true)] as $result) {
+            $exec = new StubExec(static fn (): ExecResultDTO => $result);
+            try {
+                (new TaskProjectResolver($exec, '/caller'))->resolve('/target');
+                $this->fail('Expected interruption');
+            } catch (\RuntimeException $exception) {
+                $this->assertNotInstanceOf(TaskProjectNotGitException::class, $exception);
+                $this->assertStringContainsString('interrupted', $exception->getMessage());
+                $this->assertStringContainsString($result->stderr, $exception->getMessage());
+            }
         }
     }
 }
