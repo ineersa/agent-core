@@ -85,7 +85,8 @@ final class CompactHeaderWidgetTest extends TestCase
         $this->assertStringContainsString('global-ok', $plain);
         $this->assertStringContainsString('specific-ok', $plain);
         $this->assertStringContainsString('fail', $plain);
-        $this->assertStringContainsString('oauth (needs auth)', $plain);
+        $this->assertStringContainsString('🔒 oauth (needs auth)', $plain);
+        $this->assertStringContainsString('🔒', $this->plainLines($this->renderWidget($widget, 20)));
     }
 
     #[Test]

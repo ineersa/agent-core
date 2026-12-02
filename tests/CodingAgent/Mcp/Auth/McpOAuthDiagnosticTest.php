@@ -9,6 +9,16 @@ use PHPUnit\Framework\TestCase;
 
 final class McpOAuthDiagnosticTest extends TestCase
 {
+    public function testBasicCredentialsEchoedByProviderAreRedacted(): void
+    {
+        $encoded = base64_encode(rawurlencode('client app').':'.rawurlencode('secret value'));
+        $diagnostic = new McpOAuthDiagnostic();
+        $diagnostic->observe('secret value');
+        $this->assertSame('Provider refused Basic <redacted>', $diagnostic->redact('Provider refused Basic '.$encoded));
+        $diagnostic->observeClientSecret('client app', 'secret value');
+        $this->assertSame('Provider refused <redacted>', $diagnostic->redact('Provider refused '.$encoded));
+    }
+
     public function testRedactsJsonFieldsQueriesAndUnlabeledKnownValues(): void
     {
         $diagnostic = new McpOAuthDiagnostic();

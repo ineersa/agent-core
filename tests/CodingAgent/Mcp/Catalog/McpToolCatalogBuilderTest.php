@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Mcp\Catalog;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
+use Ineersa\CodingAgent\Mcp\DTO\McpOAuthConfigDTO;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -28,65 +30,15 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->builder = new McpToolCatalogBuilder($this->logger);
     }
 
-    public function testBuildProducesFullCatalogShape(): void
+    public function testNeedsAuthenticationAndOauthHash(): void
     {
-        $config = new McpConfigDTO([
-            'first' => new McpServerDefinitionDTO(name: 'first'),
-            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: McpServerDiscoveryEnum::CodeMode, description: 'Reads fixture data'),
-            'broken' => new McpServerDefinitionDTO(name: 'broken'),
-        ]);
-
-        $outputSchema = ['type' => 'object', 'properties' => ['value' => ['type' => 'string']]];
-        $catalog = $this->builder->build($config, 'run-1', 'cfg-hash', [
-            'first' => self::connected('stdio', [
-                ['name' => 'get$data', 'description' => 'A', 'inputSchema' => ['type' => 'object'], 'outputSchema' => $outputSchema],
-                ['name' => '___'],
-                ['name' => ''],
-            ]),
-            'my server!' => self::connected('http', [
-                ['name' => 'read', 'description' => 'B', 'inputSchema' => []],
-            ]) + ['description' => 'Reads fixture data'],
-            'broken' => [
-                'status' => 'failed',
-                'transport' => 'http',
-                'tools' => [],
-                'errorMessage' => 'Connection refused',
-            ],
-        ]);
-
-        $array = $catalog->toArray();
-
-        // Root keys, metadata, and server ordering.
-        $this->assertSame(
-            ['schemaVersion', 'runId', 'generatedAt', 'generation', 'configHash', 'servers'],
-            array_keys($array),
-        );
-        $this->assertSame(1, $array['schemaVersion']);
-        $this->assertSame('run-1', $array['runId']);
-        $this->assertSame(1, $array['generation']);
-        $this->assertSame('cfg-hash', $array['configHash']);
-        $this->assertSame(['first', 'my server!', 'broken'], array_keys($array['servers']));
-
-        // Sanitized mapping, field fallbacks, empty-name skip.
-        $this->assertSame([
-            ['hatfieldName' => 'first_get_data', 'serverName' => 'first', 'mcpName' => 'get$data', 'description' => 'A', 'inputSchema' => ['type' => 'object'], 'outputSchema' => $outputSchema],
-            ['hatfieldName' => 'first_unknown', 'serverName' => 'first', 'mcpName' => '___', 'description' => '', 'inputSchema' => []],
-        ], $array['servers']['first']['tools']);
-        $this->assertSame('my_server_read', $array['servers']['my server!']['tools'][0]['hatfieldName']);
-
-        $this->assertSame('Reads fixture data', $array['servers']['my server!']['description']);
-        $this->assertSame('codemode', $array['servers']['my server!']['discovery']);
-
-        // Failed server entry with diagnostic-safe error.
-        $this->assertSame([
-            'serverName' => 'broken',
-            'transport' => 'http',
-            'status' => 'failed',
-            'errorMessage' => 'Connection refused',
-            'description' => null,
-            'discovery' => 'direct',
-            'tools' => [],
-        ], $array['servers']['broken']);
+        $config = static fn (string $secret): McpConfigDTO => new McpConfigDTO(['remote' => new McpServerDefinitionDTO('remote', url: 'https://example.test', oauth: new McpOAuthConfigDTO(clientSecret: $secret))]);
+        $hash = $this->builder->computeConfigHash($config('first-secret'));
+        $this->assertNotSame($hash, $this->builder->computeConfigHash($config('second-secret')));
+        $catalog = $this->builder->build($config('first-secret'), 'run', $hash, ['remote' => ['status' => 'needs_auth', 'transport' => 'http', 'tools' => [], 'errorMessage' => 'Login required']]);
+        $this->assertSame(McpServerCatalogStatusEnum::NEEDS_AUTH, $catalog->servers['remote']->status);
+        $this->assertSame('Login required', $catalog->servers['remote']->errorMessage);
+        $this->assertSame([], $catalog->servers['remote']->tools);
     }
 
     public function testBuildAppliesExcludesAndSkipsCrossServerCollisions(): void
@@ -171,6 +123,67 @@ final class McpToolCatalogBuilderTest extends TestCase
 
         $this->expectException(\JsonException::class);
         $this->builder->computeConfigHash($config);
+    }
+
+    public function testBuildProducesFullCatalogShape(): void
+    {
+        $config = new McpConfigDTO([
+            'first' => new McpServerDefinitionDTO(name: 'first'),
+            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: McpServerDiscoveryEnum::CodeMode, description: 'Reads fixture data'),
+            'broken' => new McpServerDefinitionDTO(name: 'broken'),
+        ]);
+
+        $outputSchema = ['type' => 'object', 'properties' => ['value' => ['type' => 'string']]];
+        $catalog = $this->builder->build($config, 'run-1', 'cfg-hash', [
+            'first' => self::connected('stdio', [
+                ['name' => 'get$data', 'description' => 'A', 'inputSchema' => ['type' => 'object'], 'outputSchema' => $outputSchema],
+                ['name' => '___'],
+                ['name' => ''],
+            ]),
+            'my server!' => self::connected('http', [
+                ['name' => 'read', 'description' => 'B', 'inputSchema' => []],
+            ]) + ['description' => 'Reads fixture data'],
+            'broken' => [
+                'status' => 'failed',
+                'transport' => 'http',
+                'tools' => [],
+                'errorMessage' => 'Connection refused',
+            ],
+        ]);
+
+        $array = $catalog->toArray();
+
+        // Root keys, metadata, and server ordering.
+        $this->assertSame(
+            ['schemaVersion', 'runId', 'generatedAt', 'generation', 'configHash', 'servers'],
+            array_keys($array),
+        );
+        $this->assertSame(1, $array['schemaVersion']);
+        $this->assertSame('run-1', $array['runId']);
+        $this->assertSame(1, $array['generation']);
+        $this->assertSame('cfg-hash', $array['configHash']);
+        $this->assertSame(['first', 'my server!', 'broken'], array_keys($array['servers']));
+
+        // Sanitized mapping, field fallbacks, empty-name skip.
+        $this->assertSame([
+            ['hatfieldName' => 'first_get_data', 'serverName' => 'first', 'mcpName' => 'get$data', 'description' => 'A', 'inputSchema' => ['type' => 'object'], 'outputSchema' => $outputSchema],
+            ['hatfieldName' => 'first_unknown', 'serverName' => 'first', 'mcpName' => '___', 'description' => '', 'inputSchema' => []],
+        ], $array['servers']['first']['tools']);
+        $this->assertSame('my_server_read', $array['servers']['my server!']['tools'][0]['hatfieldName']);
+
+        $this->assertSame('Reads fixture data', $array['servers']['my server!']['description']);
+        $this->assertSame('codemode', $array['servers']['my server!']['discovery']);
+
+        // Failed server entry with diagnostic-safe error.
+        $this->assertSame([
+            'serverName' => 'broken',
+            'transport' => 'http',
+            'status' => 'failed',
+            'errorMessage' => 'Connection refused',
+            'description' => null,
+            'discovery' => 'direct',
+            'tools' => [],
+        ], $array['servers']['broken']);
     }
 
     /**

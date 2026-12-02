@@ -37,6 +37,7 @@ final class McpAuthCommandTest extends TestCase
                 file_put_contents($root.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
                     'oauth' => ['url' => $remote, 'oauth' => ['issuer' => $origin, 'redirectUri' => 'http://127.0.0.1:'.$callbackPort.'/callback']],
                     'local' => ['command' => \PHP_BINARY],
+                    'public' => ['url' => $origin.'/mcp'],
                 ]], \JSON_THROW_ON_ERROR));
                 $auth = new McpAuthCommand($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
                 $output = $this->createStub(OutputInterface::class);
@@ -59,6 +60,9 @@ final class McpAuthCommandTest extends TestCase
                 });
                 $this->assertSame(1, $auth('missing', $output, true));
                 $this->assertSame(1, $auth('local', $output, true));
+                $this->assertSame(0, $auth('public', $output, true));
+                $this->assertStringContainsString('No authentication challenge required a browser login', implode("\n", $messages));
+                $this->assertStringNotContainsString('Authenticated MCP server: public', implode("\n", $messages));
                 $this->assertSame(1, $auth('oauth', $output, true));
                 $this->assertIsResource($callback);
                 fclose($callback);

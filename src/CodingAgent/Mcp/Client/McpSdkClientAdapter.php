@@ -11,6 +11,7 @@ use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
 use Mcp\Client\Client as SdkClient;
 use Mcp\Client\Exception\ConnectionException as SdkConnectionException;
 use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledException;
+use Mcp\Client\Exception\RequestException as SdkRequestException;
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
 use Mcp\Schema\Content\AudioContent;
@@ -20,6 +21,7 @@ use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\ImageContent;
 use Mcp\Schema\Content\TextContent;
 use Mcp\Schema\Content\TextResourceContents;
+use Mcp\Schema\JsonRpc\Error as SdkError;
 
 /**
  * Hatfield adapter wrapping the official PHP MCP SDK client.
@@ -98,6 +100,9 @@ final class McpSdkClientAdapter implements McpClientInterface
                 ];
                 if (null !== $tool->outputSchema) {
                     $definition['outputSchema'] = $tool->outputSchema;
+                }
+                if (null !== $this->diagnostic && $this->diagnostic->containsObservedSensitiveMaterial(json_encode($definition, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))) {
+                    throw new McpClientInvocationException('MCP server returned tool metadata containing OAuth credentials or an authorization URL.');
                 }
                 $tools[] = $definition;
             }
@@ -254,6 +259,16 @@ final class McpSdkClientAdapter implements McpClientInterface
     {
         if (null === $this->diagnostic || $error instanceof McpInteractionRequiredException) {
             return $error;
+        }
+
+        if ($error instanceof SdkRequestException) {
+            $origin = $error->getError();
+
+            return new SdkRequestException(
+                $this->safeMessage($error),
+                (int) $error->getCode(),
+                error: null === $origin ? null : new SdkError(null, $origin->code, $this->diagnostic->redact($origin->message)),
+            );
         }
 
         return new McpClientInvocationException($this->safeMessage($error), (int) $error->getCode());

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
+use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
@@ -140,11 +141,14 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             ]);
         } catch (\Throwable $e) {
             // Record discovery failure without exposing raw config or env values.
+            $message = 'http' === $transport && !McpAuthenticatorFactory::hasAuthorizationHeader($server)
+                ? McpOAuthDiagnostic::sanitize($e->getMessage(), $server)
+                : self::sanitizeLogMessage($e->getMessage());
             $result = [
                 'status' => $e instanceof McpInteractionRequiredException ? 'needs_auth' : 'failed',
                 'transport' => $transport,
                 'tools' => [],
-                'errorMessage' => McpOAuthDiagnostic::sanitize($e->getMessage(), $server),
+                'errorMessage' => $message,
             ];
 
             $this->logger->warning('MCP server discovery failed', [
@@ -156,7 +160,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                 'server_name' => $serverName,
                 'transport' => $transport,
                 'error_class' => $e::class,
-                'error_message' => McpOAuthDiagnostic::sanitize($e->getMessage(), $server),
+                'error_message' => $message,
             ]);
         }
 

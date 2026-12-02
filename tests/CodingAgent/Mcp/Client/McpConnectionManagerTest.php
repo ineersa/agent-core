@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Client;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
@@ -17,6 +20,8 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -258,11 +263,11 @@ class McpConnectionManagerTest extends TestCase
         $result = $this->manager->discoverServer('test-run', new McpServerDefinitionDTO(
             'target',
             command: \PHP_BINARY,
-            args: ['-r', 'fgets(STDIN); fwrite(STDERR, "fixture initialization failed"); exit(1);'],
+            args: ['-r', 'fgets(STDIN); fwrite(STDERR, "fixture initialization failed code:127 https://example.test/help?ref=stdio"); exit(1);'],
         ));
 
         $this->assertSame('failed', $result['status']);
-        $this->assertStringContainsString('fixture initialization failed', $result['errorMessage'] ?? '');
+        $this->assertStringContainsString('fixture initialization failed code:127 https://example.test/help?ref=stdio', $result['errorMessage'] ?? '');
         $this->assertSame('echo: ok', $this->manager->callTool('test-run', 'healthy', 'echo', ['text' => 'ok'])['content'][0]['text']);
         $disconnects = array_values(array_filter($this->logger->records, static fn (array $r): bool => ($r['context']['event_type'] ?? '') === 'server.disconnected'));
         $this->assertCount(1, $disconnects);
@@ -399,6 +404,16 @@ class McpConnectionManagerTest extends TestCase
             // Exercise the SDK's PSR-18 HTTP transport beyond the discovery handshake.
             $result = $this->manager->callTool('test-run-http', 'http-fixture', 'hello', ['name' => 'Ada'], new NullCancellationToken(), 2);
             $this->assertSame('Hello, Ada', $result['content'][0]['text']);
+            $accessor = new StackToolExecutionContextAccessor();
+            $invoker = new McpToolInvoker($this->manager, $accessor, new McpResultMapper(), new TestLogger());
+            try {
+                $accessor->with(new ToolContext('test-run-http', 1, 'call', 'fixture_add', new NullCancellationToken(), null), static fn () => $invoker->invoke('http-fixture', 'add', []));
+                $this->fail('Expected a semantic SDK request error.');
+            } catch (ToolCallException $e) {
+                $this->assertFalse($e->retryable());
+                $this->assertStringContainsString('Invalid params: add expects integers', $e->getMessage());
+                $this->assertSame(-32602, $e->getPrevious()?->getCode());
+            }
 
             // Verify structured logs — transport should be http
             $infoLogs = array_values(array_filter(
@@ -431,6 +446,9 @@ class McpConnectionManagerTest extends TestCase
             ]], \JSON_THROW_ON_ERROR));
             $results = $this->manager->discover('test-run-http');
             $this->assertSame('needs_auth', $results['oauth']['status']);
+            $this->assertStringContainsString('HTTP 401', $results['oauth']['errorMessage']);
+            $this->assertSame('needs_auth', $results['step-up']['status']);
+            $this->assertStringContainsString('HTTP 403 insufficient_scope', $results['step-up']['errorMessage']);
             $this->assertSame('failed', $results['forbidden']['status']);
             $this->assertStringContainsString('403', $results['forbidden']['errorMessage']);
             $this->assertSame('connected', $results['static']['status']);
@@ -462,6 +480,11 @@ class McpConnectionManagerTest extends TestCase
                 $this->assertStringNotContainsString('fixture-echo-access', $e->getMessage());
                 $this->assertNull($e->getPrevious());
             }
+            $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('fixture-metadata-secret', clientId: 'app'));
+            $metadata = $this->manager->discoverServer('test-run-http', $definition);
+            $this->assertSame('failed', $metadata['status']);
+            $this->assertSame([], $metadata['tools']);
+            $this->assertStringNotContainsString('fixture-metadata-secret', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
             $storage->remove($definition);
             $this->assertFalse($storage->exists($definition));
             $this->assertSame('needs_auth', $this->manager->discoverServer('test-run-http', $definition)['status']);

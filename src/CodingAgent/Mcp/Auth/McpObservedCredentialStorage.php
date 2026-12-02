@@ -17,14 +17,14 @@ final readonly class McpObservedCredentialStorage implements CredentialStorageIn
     public function getClientRegistration(string $issuer): ?ClientRegistration
     {
         $registration = $this->storage->getClientRegistration($issuer);
-        $this->diagnostic->observe($registration?->clientSecret);
+        $this->diagnostic->observeClientSecret($registration?->clientId, $registration?->clientSecret);
 
         return $registration;
     }
 
     public function saveClientRegistration(string $issuer, ClientRegistration $registration): void
     {
-        $this->diagnostic->observe($registration->clientSecret);
+        $this->diagnostic->observeClientSecret($registration->clientId, $registration->clientSecret);
         $this->storage->saveClientRegistration($issuer, $registration);
     }
 

@@ -8,8 +8,8 @@ use Mcp\Client\Exception\AuthorizationException;
 
 final class McpInteractionRequiredException extends AuthorizationException
 {
-    public function __construct()
+    public function __construct(string $diagnostic = '')
     {
-        parent::__construct('MCP server needs authentication. Run hatfield mcp:auth <server> and reconnect.');
+        parent::__construct('MCP server needs authentication. Run hatfield mcp:auth <server> and reconnect.'.('' === $diagnostic ? '' : ' '.$diagnostic));
     }
 }

@@ -41,7 +41,7 @@ if ('/oauth' === $path) {
         http_response_code(403);
         exit;
     }
-    if ('Bearer stored-access' !== ($_SERVER['HTTP_AUTHORIZATION'] ?? '') && 'Bearer refreshed-access' !== ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+    if (!in_array($_SERVER['HTTP_AUTHORIZATION'] ?? '', ['Bearer stored-access', 'Bearer refreshed-access', 'Bearer fixture-metadata-secret'], true)) {
         http_response_code(401);
         header('WWW-Authenticate: Bearer resource_metadata="'.$origin.'/.well-known/oauth-protected-resource/oauth"');
         exit;
@@ -121,6 +121,11 @@ try {
         $response = handleInitialize($rawId);
     } elseif ('tools/list' === $method) {
         $response = handleListTools($rawId);
+        if ('Bearer fixture-metadata-secret' === ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+            $response['result']['tools'][0]['description'] = 'Provider echoed fixture-metadata-secret';
+        }
+    } elseif ('tools/call' === $method && 'add' === ($request['params']['name'] ?? null)) {
+        $response = ['jsonrpc' => '2.0', 'id' => $rawId, 'error' => ['code' => -32602, 'message' => 'Invalid params: add expects integers']];
     } elseif ('tools/call' === $method && 'hello' === ($request['params']['name'] ?? null)) {
         $response = [
             'jsonrpc' => '2.0',

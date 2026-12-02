@@ -17,7 +17,19 @@ final readonly class McpCredentialStorage
 
     public function forServer(McpServerDefinitionDTO $server): FileCredentialStorage
     {
-        return new FileCredentialStorage($this->path($server));
+        $path = $this->path($server);
+        $directory = \dirname($path);
+        foreach ([$directory => 0700, $path => 0600] as $entry => $mode) {
+            clearstatcache(true, $entry);
+            if (is_link($entry)) {
+                throw new \RuntimeException('Refusing symlink in MCP OAuth credential storage.');
+            }
+            if (file_exists($entry) && ($mode !== (fileperms($entry) & 0777))) {
+                $this->filesystem->chmod($entry, $mode);
+            }
+        }
+
+        return new FileCredentialStorage($path);
     }
 
     public function exists(McpServerDefinitionDTO $server): bool

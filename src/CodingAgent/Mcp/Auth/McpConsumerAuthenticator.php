@@ -29,8 +29,10 @@ final readonly class McpConsumerAuthenticator implements AuthenticatorInterface
     public function handleChallenge(RequestInterface $request, ResponseInterface $response): bool
     {
         if (!$this->storage->exists($this->server)) {
-            if (401 === $response->getStatusCode() || (403 === $response->getStatusCode() && 'insufficient_scope' === AuthorizationChallenge::fromResponse($response)->getError())) {
-                throw new McpInteractionRequiredException();
+            $challenge = AuthorizationChallenge::fromResponse($response);
+            if (401 === $response->getStatusCode() || (403 === $response->getStatusCode() && 'insufficient_scope' === $challenge->getError())) {
+                $fields = array_intersect_key($challenge->parameters, array_flip(['error', 'error_description', 'scope']));
+                throw new McpInteractionRequiredException(McpOAuthDiagnostic::sanitize(\sprintf('HTTP %d %s', $response->getStatusCode(), implode('; ', $fields)), $this->server));
             }
 
             return false;

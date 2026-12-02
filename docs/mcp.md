@@ -63,6 +63,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `cwd` | Working directory for STDIO child; relative paths resolve against the project directory | inherit |
 | `url` | HTTP endpoint (implies HTTP transport) | — |
 | `headers` | HTTP request headers | `{}` |
+| `oauth` | HTTP OAuth client and issuer settings; see OAuth below | — |
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
@@ -71,7 +72,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the
-derived transport (`args`, `env` or `cwd` on an HTTP server; `headers` on a STDIO
+derived transport (`args`, `env` or `cwd` on an HTTP server; `headers` or `oauth` on a STDIO
 server) are ignored rather than rejected.
 
 `env` and `headers` values may reference environment variables as `${NAME}`. A

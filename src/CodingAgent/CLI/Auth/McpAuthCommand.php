@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\CLI\Auth;
 
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
+use Ineersa\CodingAgent\Mcp\Auth\McpObservedAuthorizationHandler;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
@@ -46,7 +47,10 @@ final readonly class McpAuthCommand
                 return Command::FAILURE;
             }
 
-            $handler = new LoopbackAuthorizationHandler(openBrowser: $noBrowser ? static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW) : null);
+            $handler = new McpObservedAuthorizationHandler(new LoopbackAuthorizationHandler(
+                openBrowser: $noBrowser ? static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW) : null,
+                timeout: McpSdkClientFactory::INTERACTIVE_TIMEOUT_SECONDS,
+            ), new McpOAuthDiagnostic());
             $client = $this->clients->create($definition, $handler);
             try {
                 $client->connect();
@@ -62,7 +66,7 @@ final readonly class McpAuthCommand
             return Command::FAILURE;
         }
 
-        $output->writeln('Authenticated MCP server: '.$label, OutputInterface::OUTPUT_RAW);
+        $output->writeln(($handler->receivedCode() ? 'Authenticated MCP server: ' : 'No authentication challenge required a browser login for MCP server: ').$label, OutputInterface::OUTPUT_RAW);
 
         return Command::SUCCESS;
     }

@@ -28,6 +28,7 @@ use Symfony\Component\HttpClient\Psr18Client;
  */
 final class McpSdkClientFactory
 {
+    public const int INTERACTIVE_TIMEOUT_SECONDS = 300;
     /**
      * Client name reported during MCP initialization.
      * Phase 1+ can wire the real app/package version from runtime configuration.
@@ -55,9 +56,9 @@ final class McpSdkClientFactory
     public function create(McpServerDefinitionDTO $server, ?AuthorizationHandlerInterface $handler = null): McpClientInterface
     {
         $diagnostic = new McpOAuthDiagnostic();
-        $diagnostic->observe($server->oauth?->clientSecret);
+        $diagnostic->observeClientSecret($server->oauth?->clientId, $server->oauth?->clientSecret);
         $transport = $this->createTransport($server, $handler, $diagnostic);
-        $client = $this->createSdkClient($server);
+        $client = $this->createSdkClient($server, null !== $handler);
 
         return new McpSdkClientAdapter($client, $transport, McpTransportTypeEnum::HTTP === $server->transportType && !McpAuthenticatorFactory::hasAuthorizationHeader($server) ? $diagnostic : null, $server->timeoutMs / 1000);
     }
@@ -89,14 +90,16 @@ final class McpSdkClientFactory
         );
     }
 
-    private function createSdkClient(McpServerDefinitionDTO $server): SdkClient
+    private function createSdkClient(McpServerDefinitionDTO $server, bool $interactive): SdkClient
     {
         // Use SDK builder's setClientInfo() which internally creates Implementation and ClientCapabilities objects.
-        // Passing the server's startupTimeoutMs/timeoutMs for init/request timeouts.
+        // Only interactive MCP calls get additional callback time; OAuth HTTP bounds are unchanged.
+        $callbackAllowance = $interactive ? self::INTERACTIVE_TIMEOUT_SECONDS : 0;
+
         return SdkClient::builder()
             ->setClientInfo(self::CLIENT_NAME, self::CLIENT_VERSION)
-            ->setInitTimeout(max(1, (int) ($server->startupTimeoutMs / 1000)))
-            ->setRequestTimeout(max(1, (int) ($server->timeoutMs / 1000)))
+            ->setInitTimeout($callbackAllowance + max(1, (int) ($server->startupTimeoutMs / 1000)))
+            ->setRequestTimeout($callbackAllowance + max(1, (int) ($server->timeoutMs / 1000)))
             ->build();
     }
 }
