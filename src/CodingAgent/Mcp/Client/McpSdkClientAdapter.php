@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
 use Mcp\Client\Client as SdkClient;
+use Mcp\Client\Exception\AuthorizationException as SdkAuthorizationException;
 use Mcp\Client\Exception\ConnectionException as SdkConnectionException;
 use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledException;
 use Mcp\Client\Exception\RequestException as SdkRequestException;
@@ -53,7 +54,10 @@ final class McpSdkClientAdapter implements McpClientInterface
             $this->client->connect($this->transport);
         } catch (SdkConnectionException $e) {
             if ($e->getPrevious() instanceof McpInteractionRequiredException) {
-                throw $e->getPrevious();
+                throw $this->safeFailure($e->getPrevious());
+            }
+            if ($e->getPrevious() instanceof SdkAuthorizationException) {
+                throw $this->safeFailure($e->getPrevious());
             }
 
             throw new McpClientConnectionException($this->safeMessage($e), $e->getCode(), $this->safePrevious($e));
@@ -101,7 +105,7 @@ final class McpSdkClientAdapter implements McpClientInterface
                 if (null !== $tool->outputSchema) {
                     $definition['outputSchema'] = $tool->outputSchema;
                 }
-                if (null !== $this->diagnostic && $this->diagnostic->containsObservedSensitiveMaterial(json_encode($definition, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))) {
+                if (null !== $this->diagnostic && $this->diagnostic->containsObservedSensitiveMaterial($definition)) {
                     throw new McpClientInvocationException('MCP server returned tool metadata containing OAuth credentials or an authorization URL.');
                 }
                 $tools[] = $definition;
@@ -155,7 +159,11 @@ final class McpSdkClientAdapter implements McpClientInterface
 
         $content = [];
         foreach ($result->content as $item) {
-            $content[] = $this->mapContent($item);
+            $mapped = $this->mapContent($item);
+            if ($result->isError && $item instanceof TextContent && null !== $this->diagnostic) {
+                $mapped['text'] = $this->diagnostic->redact($item->text);
+            }
+            $content[] = $mapped;
         }
 
         return [
@@ -257,8 +265,16 @@ final class McpSdkClientAdapter implements McpClientInterface
 
     private function safeFailure(\Throwable $error): \Throwable
     {
-        if (null === $this->diagnostic || $error instanceof McpInteractionRequiredException) {
+        if (null === $this->diagnostic) {
             return $error;
+        }
+
+        if ($error instanceof McpInteractionRequiredException) {
+            return McpInteractionRequiredException::fromRedactedMessage($this->safeMessage($error));
+        }
+
+        if ($error instanceof SdkAuthorizationException) {
+            return new SdkAuthorizationException($this->safeMessage($error), (int) $error->getCode());
         }
 
         if ($error instanceof SdkRequestException) {

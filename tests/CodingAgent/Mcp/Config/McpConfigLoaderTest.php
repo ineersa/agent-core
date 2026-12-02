@@ -66,6 +66,8 @@ JSON);
         $this->assertSame('app', $servers['remote']->oauth?->clientId);
         $this->assertSame('test-token-value', $servers['remote']->oauth?->clientSecret);
         $this->assertSame(['read'], $servers['remote']->oauth?->scopes);
+        $this->assertSame('https://issuer.test', $servers['remote']->oauth?->issuer);
+        $this->assertSame('http://127.0.0.1:8765/callback', $servers['remote']->oauth?->redirectUri);
         $this->assertNull($servers['local']->oauth);
     }
 

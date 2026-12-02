@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Support\Mcp;
 
+use Ineersa\CodingAgent\Tests\Support\OwnedProcessTree;
 use PHPUnit\Framework\Assert;
 
 final class McpHttpFixture
@@ -18,6 +19,11 @@ final class McpHttpFixture
         // Start PHP built-in server with the HTTP fixture script
         $fixtureScript = __DIR__.'/../../Mcp/Fixtures/http-echo-server.php';
         $host = '127.0.0.1';
+        if (0 === posix_geteuid()) {
+            Assert::markTestSkipped('HTTP fixture teardown requires an unprivileged user.');
+        }
+        $env = getenv();
+        unset($env['HATFIELD_SESSION_ID'], $env['PHP_CLI_SERVER_WORKERS']);
         $process = proc_open(
             [\PHP_BINARY, '-S', $host.':'.$port, $fixtureScript],
             [
@@ -26,6 +32,7 @@ final class McpHttpFixture
                 2 => ['pipe', 'w'],
             ],
             $pipes,
+            env_vars: $env,
         );
         Assert::assertIsResource($process, 'Failed to start HTTP fixture server');
 
@@ -37,7 +44,18 @@ final class McpHttpFixture
                 }
             }
             if (\is_resource($process)) {
-                @proc_terminate($process, \SIGTERM);
+                $status = proc_get_status($process);
+                if ($status['running']) {
+                    foreach (OwnedProcessTree::descendants(getmypid()) as $child) {
+                        if ($child['pid'] === $status['pid'] && OwnedProcessTree::canSignal($child)) {
+                            proc_terminate($process, \SIGTERM);
+                            proc_close($process);
+
+                            return;
+                        }
+                    }
+                    Assert::fail('Cannot verify ownership of the HTTP fixture; no signal sent.');
+                }
                 @proc_close($process);
             }
         };

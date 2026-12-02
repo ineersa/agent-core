@@ -42,8 +42,9 @@ final readonly class McpCredentialStorage
 
     public function remove(McpServerDefinitionDTO $server): void
     {
+        $storage = $this->forServer($server);
         if ($this->exists($server)) {
-            $this->forServer($server)->synchronize(fn () => $this->filesystem->remove($this->path($server)));
+            $storage->synchronize(fn () => $this->filesystem->remove($this->path($server)));
         }
     }
 

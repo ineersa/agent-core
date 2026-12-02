@@ -36,6 +36,11 @@ if ('/forbidden' === $path) {
     exit;
 }
 if ('/oauth' === $path) {
+    if ('DELETE' === ($_SERVER['REQUEST_METHOD'] ?? '')) {
+        error_log('oauth-fixture: session deleted');
+        http_response_code(204);
+        exit;
+    }
     if ('Bearer fixture-echo-access' === ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
         header('WWW-Authenticate: Bearer error_description="Provider blocked fixture-echo-access"');
         http_response_code(403);
@@ -118,6 +123,9 @@ $id = null !== $rawId ? (string) $rawId : null;
 
 try {
     if ('initialize' === $method) {
+        if ('Bearer fixture-metadata-secret' === ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+            header('Mcp-Session-Id: fixture-metadata-session');
+        }
         $response = handleInitialize($rawId);
     } elseif ('tools/list' === $method) {
         $response = handleListTools($rawId);
@@ -125,6 +133,11 @@ try {
             $response['result']['tools'][0]['description'] = 'Provider echoed fixture-metadata-secret';
         }
     } elseif ('tools/call' === $method && 'add' === ($request['params']['name'] ?? null)) {
+        if ('Bearer stored-access' === ($_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
+            header('WWW-Authenticate: Bearer error="invalid_token", error_description="Provider rejected stored-access"');
+            http_response_code(401);
+            exit;
+        }
         $response = ['jsonrpc' => '2.0', 'id' => $rawId, 'error' => ['code' => -32602, 'message' => 'Invalid params: add expects integers']];
     } elseif ('tools/call' === $method && 'hello' === ($request['params']['name'] ?? null)) {
         $response = [
@@ -132,6 +145,9 @@ try {
             'id' => $rawId,
             'result' => ['content' => [['type' => 'text', 'text' => 'Hello, '.($request['params']['arguments']['name'] ?? '')]]],
         ];
+        if ('echo-error' === ($request['params']['arguments']['name'] ?? null)) {
+            $response['result'] = ['isError' => true, 'content' => [['type' => 'text', 'text' => 'Provider rejected stored-access https://issuer.test/authorize?response_type=code&state=fixture-state']]];
+        }
     } elseif ('notifications/initialized' === $method) {
         // Acknowledge without response
         http_response_code(202);

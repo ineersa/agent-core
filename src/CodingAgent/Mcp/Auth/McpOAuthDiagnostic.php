@@ -21,15 +21,27 @@ final class McpOAuthDiagnostic
         $this->authorizationEndpoints[$endpoint.'?'] = true;
     }
 
-    public function containsObservedSensitiveMaterial(string $value): bool
+    public function containsObservedSensitiveMaterial(mixed $value): bool
     {
+        if (\is_array($value) || $value instanceof \stdClass) {
+            foreach ((array) $value as $key => $item) {
+                if ($this->containsObservedSensitiveMaterial($key) || $this->containsObservedSensitiveMaterial($item)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        if (!\is_string($value)) {
+            return false;
+        }
         foreach ($this->known + $this->authorizationEndpoints as $secret => $replacement) {
             if (str_contains($value, (string) $secret)) {
                 return true;
             }
         }
 
-        return false;
+        return self::redactUrlQueries($value) !== $value;
     }
 
     public function observe(?string $value): void
@@ -65,10 +77,26 @@ final class McpOAuthDiagnostic
         if (null !== $secret && '' !== $secret) {
             $message = str_replace([$secret, rawurlencode($secret), urlencode($secret)], '<redacted>', $message);
         }
-        $message = preg_replace('~(https?://[^\s<>"\'?]+)\?[^\s<>"\']*~i', '$1?<redacted>', $message) ?? $message;
+        $message = self::redactUrlQueries($message);
+        // OAuth authentication parameters are diagnostics, not Bearer credential material.
+        $message = preg_replace('~\bBearer\s+(?=(?:error|error_description|scope|realm|resource_metadata)\s*=)~i', '', $message) ?? $message;
         $message = preg_replace('~\b(Basic)\s+[A-Za-z0-9+/]+={0,2}~i', '$1 <redacted>', $message) ?? $message;
-        $message = preg_replace('~\b(code|code_verifier|code_challenge)\s*["\']?\s*[:=]\s*("[^"]*"|\'[^\']*\'|[^\s,)}]+)~i', '$1=<redacted>', $message) ?? $message;
+        $message = preg_replace('~\b(code|code_verifier|code_challenge)\s*(?:["\']\s*:|=)\s*("[^"]*"|\'[^\']*\'|[^\s,)}]+)~i', '$1=<redacted>', $message) ?? $message;
 
         return DiagnosticMessageSanitizer::sanitize($message);
+    }
+
+    private static function redactUrlQueries(string $value): string
+    {
+        return preg_replace_callback('~(https?://[^\s<>"\'?]+)\?([^\s<>"\'#]+)~i', static function (array $match): string {
+            parse_str($match[2], $query);
+            $query = array_change_key_case($query);
+            if ([] !== array_intersect_key($query, array_flip(['access_token', 'refresh_token', 'id_token', 'client_secret', 'code', 'code_verifier', 'state', 'error_description']))
+                || ('code' === ($query['response_type'] ?? null) && isset($query['code_challenge']))) {
+                return $match[1].'?<redacted>';
+            }
+
+            return $match[0];
+        }, $value) ?? $value;
     }
 }

@@ -43,7 +43,13 @@ final class McpCredentialStorageTest extends TestCase
             foreach ($files as $file) {
                 $this->assertSame(0600, fileperms($file) & 0777);
             }
-            $storage->remove($server);
+            chmod($directory, 0000);
+            try {
+                $storage->remove($server);
+                $this->assertSame(0700, fileperms($directory) & 0777);
+            } finally {
+                chmod($directory, 0700);
+            }
             $this->assertFalse($storage->exists($server));
             $this->assertTrue($storage->exists($peer));
         } finally {

@@ -118,6 +118,9 @@ final class TuiMcpCommandVirtualTest extends TestCase
             ),
         );
         $suggestions = (new McpServerCompletionProvider($provider))->getSuggestions(new CompletionContext('/mcp reconnect br'));
+        $header = array_column($provider->build('mcp-virtual')->headerEntries, 'needsAuth', 'name');
+        $this->assertTrue($header['oauth']);
+        $this->assertFalse($header['bad']);
         $this->assertSame(['browser'], array_column($suggestions, 'insertText'));
         $catalog = new SlashCommandCatalog();
         $state = new TuiSessionState('mcp-virtual', true);

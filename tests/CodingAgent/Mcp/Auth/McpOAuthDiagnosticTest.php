@@ -9,6 +9,18 @@ use PHPUnit\Framework\TestCase;
 
 final class McpOAuthDiagnosticTest extends TestCase
 {
+    public function testNestedMetadataKeysAndValuesAreCheckedBeforeEncoding(): void
+    {
+        $diagnostic = new McpOAuthDiagnostic();
+        $secret = "fixture\"\\\nsecret";
+        $diagnostic->observe($secret);
+        $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['schema' => (object) [$secret => true]]));
+        $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['schema' => (object) ['example' => $secret]]));
+        $this->assertTrue($diagnostic->containsObservedSensitiveMaterial(['docs' => 'https://issuer.test/login?response_type=code&code_challenge=xyz']));
+        $this->assertFalse($diagnostic->containsObservedSensitiveMaterial(['docs' => 'https://issuer.test/docs?ref=guide']));
+        $this->assertSame('code:127 https://issuer.test/docs?ref=guide', $diagnostic->redact('code:127 https://issuer.test/docs?ref=guide'));
+    }
+
     public function testBasicCredentialsEchoedByProviderAreRedacted(): void
     {
         $encoded = base64_encode(rawurlencode('client app').':'.rawurlencode('secret value'));

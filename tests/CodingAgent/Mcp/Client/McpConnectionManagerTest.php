@@ -20,12 +20,14 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Mcp\Client\Auth\AccessToken;
+use Mcp\Client\Exception\AuthorizationException;
 use Mcp\Client\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -450,6 +452,12 @@ class McpConnectionManagerTest extends TestCase
             $this->assertSame('needs_auth', $results['step-up']['status']);
             $this->assertStringContainsString('HTTP 403 insufficient_scope', $results['step-up']['errorMessage']);
             $this->assertSame('failed', $results['forbidden']['status']);
+            $this->assertStringContainsString('access_denied', $results['forbidden']['errorMessage']);
+            $this->assertStringContainsString('denied', $results['forbidden']['errorMessage']);
+            foreach (['fixture-code', 'fixture-secret', 'fixture-token', 'fixture-state'] as $secret) {
+                $this->assertStringNotContainsString($secret, $results['forbidden']['errorMessage']);
+                $this->assertStringNotContainsString($secret, json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
+            }
             $this->assertStringContainsString('403', $results['forbidden']['errorMessage']);
             $this->assertSame('connected', $results['static']['status']);
             $this->assertSame('connected', $results['peer']['status']);
@@ -460,6 +468,19 @@ class McpConnectionManagerTest extends TestCase
             $loader = TestMcpConfigLoaderFactory::create($paths, $this->projectDir);
             $definition = $loader->load()->servers['oauth'];
             $sdkStorage = $storage->forServer($definition);
+            $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('stored-access', clientId: 'app'));
+            $this->assertSame('connected', $this->manager->discoverServer('test-run-http', $definition)['status']);
+            $toolError = $this->manager->callTool('test-run-http', 'oauth', 'hello', ['name' => 'echo-error']);
+            $this->assertTrue($toolError['isError']);
+            $this->assertSame('Provider rejected <redacted> https://issuer.test/authorize?<redacted>', $toolError['content'][0]['text']);
+            $storage->remove($definition);
+            try {
+                $this->manager->callTool('test-run-http', 'oauth', 'add');
+                $this->fail('A live session challenged after logout must require interaction.');
+            } catch (McpInteractionRequiredException $e) {
+                $this->assertStringContainsString('Provider rejected <redacted>', $e->getMessage());
+                $this->assertStringNotContainsString('stored-access', $e->getMessage());
+            }
             foreach ([
                 ['stored-access', time() + 3600, null, 'connected'],
                 ['expired-access', time() - 10, 'accepted-refresh', 'connected'],
@@ -475,16 +496,24 @@ class McpConnectionManagerTest extends TestCase
             try {
                 $this->manager->callTool('test-run-http', 'oauth', 'hello');
                 $this->fail('Reconnect must surface the real authorization failure.');
-            } catch (McpClientConnectionException $e) {
+            } catch (AuthorizationException $e) {
                 $this->assertStringContainsString('blocked <redacted>', $e->getMessage());
                 $this->assertStringNotContainsString('fixture-echo-access', $e->getMessage());
                 $this->assertNull($e->getPrevious());
+            }
+            try {
+                $accessor->with(new ToolContext('test-run-http', 1, 'forbidden-call', 'fixture_hello', new NullCancellationToken(), null), static fn () => $invoker->invoke('forbidden', 'hello', []));
+                $this->fail('Expected a nonretryable authorization refusal.');
+            } catch (ToolCallException $e) {
+                $this->assertFalse($e->retryable());
+                $this->assertStringContainsString('access_denied', $e->getMessage());
             }
             $sdkStorage->saveToken($origin, $remote.'#authorization_code app', new AccessToken('fixture-metadata-secret', clientId: 'app'));
             $metadata = $this->manager->discoverServer('test-run-http', $definition);
             $this->assertSame('failed', $metadata['status']);
             $this->assertSame([], $metadata['tools']);
             $this->assertStringNotContainsString('fixture-metadata-secret', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
+            $this->assertStringContainsString('oauth-fixture: session deleted', stream_get_contents($stderr));
             $storage->remove($definition);
             $this->assertFalse($storage->exists($definition));
             $this->assertSame('needs_auth', $this->manager->discoverServer('test-run-http', $definition)['status']);

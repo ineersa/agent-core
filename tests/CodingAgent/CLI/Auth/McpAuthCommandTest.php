@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\CLI\Auth\McpAuthCommand;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
@@ -38,6 +39,7 @@ final class McpAuthCommandTest extends TestCase
                     'oauth' => ['url' => $remote, 'oauth' => ['issuer' => $origin, 'redirectUri' => 'http://127.0.0.1:'.$callbackPort.'/callback']],
                     'local' => ['command' => \PHP_BINARY],
                     'public' => ['url' => $origin.'/mcp'],
+                    'wrong-issuer' => ['url' => $remote, 'oauth' => ['issuer' => 'https://wrong-issuer.test']],
                 ]], \JSON_THROW_ON_ERROR));
                 $auth = new McpAuthCommand($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
                 $output = $this->createStub(OutputInterface::class);
@@ -51,6 +53,7 @@ final class McpAuthCommandTest extends TestCase
                         return;
                     }
                     parse_str((string) parse_url($message, \PHP_URL_QUERY), $params);
+                    self::assertSame('http://127.0.0.1:'.$callbackPort.'/callback', $params['redirect_uri']);
                     $callback = stream_socket_client('tcp://127.0.0.1:'.$callbackPort, timeout: 1);
                     self::assertIsResource($callback);
                     $query = ['state' => $params['state']] + ($callbackError
@@ -60,6 +63,8 @@ final class McpAuthCommandTest extends TestCase
                 });
                 $this->assertSame(1, $auth('missing', $output, true));
                 $this->assertSame(1, $auth('local', $output, true));
+                $this->assertSame(1, $auth('wrong-issuer', $output, true));
+                $this->assertStringContainsString('but only "https://wrong-issuer.test" is expected', implode("\n", $messages));
                 $this->assertSame(0, $auth('public', $output, true));
                 $this->assertStringContainsString('No authentication challenge required a browser login', implode("\n", $messages));
                 $this->assertStringNotContainsString('Authenticated MCP server: public', implode("\n", $messages));
@@ -69,6 +74,11 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertStringContainsString('Fixture provider refused consent', implode("\n", $messages));
                 $definition = $loader->load()->servers['oauth'];
                 $this->assertTrue($storage->exists($definition));
+                $beforeHandoff = stream_get_contents($stderr);
+                $this->assertSame(1, substr_count($beforeHandoff, 'oauth-fixture: /register'));
+                $manager = new McpConnectionManager($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
+                $this->assertSame('needs_auth', $manager->discoverServer('fixture-handoff', $definition)['status']);
+                $this->assertStringNotContainsString('oauth-fixture: /register', stream_get_contents($stderr));
 
                 $callbackError = false;
                 $this->assertSame(1, $auth('oauth', $output, true));
@@ -82,7 +92,7 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertIsResource($callback);
                 fclose($callback);
 
-                $this->assertSame(1, substr_count(stream_get_contents($stderr), 'oauth-fixture: /register'));
+                $this->assertStringNotContainsString('oauth-fixture: /register', stream_get_contents($stderr));
             });
         } finally {
             TestDirectoryIsolation::removeDirectory($root);
