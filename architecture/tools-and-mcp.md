@@ -148,6 +148,16 @@ relies on closing the response stream, which happens after every request. Blocki
 HTTP requests/body reads or that notification delay checks: this is not a hard
 wall-clock limit or a guarantee the server stopped/rolled back work.
 
+The SDK adapter keeps the server's JSON object/list shape for output-schema
+validation. `McpResultMapper` then produces a native `ToolResult`: the model
+gets text and processed image references; scripts get the normalized MCP
+result envelope without `_meta`, with binary fields replaced by original-file
+references. Without text, the model gets the server’s structured value as JSON
+when present. MCP `isError` is a result flag, not a
+transport exception. Binary sources are owned by the existing session payload
+store, including attachments from nested calls. The ordinary output cap still
+applies to both the native presentation and the retained structured value.
+
 Worker shutdown attempts graceful disconnect; it does not run after SIGKILL or an
 OOM kill. Unmanaged STDIO grandchildren can escape cleanup; MCP is a
 process/network trust boundary, not a sandbox.

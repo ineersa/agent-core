@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
@@ -17,6 +18,7 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Mcp\Client\Exception\ConnectionException;
 use Mcp\Client\Exception\RequestException;
 use Mcp\Schema\JsonRpc\Error;
@@ -31,7 +33,7 @@ final class McpToolInvokerTest extends TestCase
         $content = [['type' => 'text', 'text' => 'original presentation']];
         $manager->method('callTool')->willReturn(['content' => $content, 'isError' => false, 'structuredContent' => null]);
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
         $result = $accessor->with(
             new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null),
             static fn () => $invoker->invoke('fixture', 'tool', [], ['type' => 'null']),
@@ -42,24 +44,37 @@ final class McpToolInvokerTest extends TestCase
         $this->assertSame('fixture_tool', $result->toolName);
         $this->assertSame($content, $result->content);
         $this->assertNull($result->details);
-        $this->assertNull($result->structuredContent);
+        $this->assertSame(['content' => $content, 'isError' => false, 'structuredContent' => null], $result->structuredContent);
     }
 
-    public function testContentOnlySuccessWithOutputSchemaIsTypedWithNullStructuredContent(): void
+    public function testContentOnlySuccessReturnsCompleteEnvelopeWithOrWithoutOutputSchema(): void
     {
         $manager = $this->createStub(McpConnectionManagerInterface::class);
         $content = [['type' => 'text', 'text' => 'No records']];
         $manager->method('callTool')->willReturn(['content' => $content, 'isError' => false]);
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
         $context = new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null);
 
         $typed = $accessor->with($context, static fn () => $invoker->invoke('fixture', 'tool', [], ['type' => 'object']));
         $this->assertInstanceOf(ToolResult::class, $typed);
         $this->assertSame($content, $typed->content);
-        $this->assertNull($typed->structuredContent);
+        $this->assertSame(['content' => $content, 'isError' => false], $typed->structuredContent);
 
-        $this->assertSame('No records', $accessor->with($context, static fn () => $invoker->invoke('fixture', 'tool', [])));
+        $untyped = $accessor->with($context, static fn () => $invoker->invoke('fixture', 'tool', []));
+        $this->assertSame($typed->structuredContent, $untyped->structuredContent);
+    }
+
+    public function testInvalidDeclaredOutputIsNotWrappedAsTransportFailure(): void
+    {
+        $manager = $this->createStub(McpConnectionManagerInterface::class);
+        $manager->method('callTool')->willReturn(['content' => [], 'isError' => false, 'structuredContent' => []]);
+        $accessor = new StackToolExecutionContextAccessor();
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('MCP structured content does not match the declared output schema.');
+        $accessor->with(new ToolContext('run', 1, 'call', 'fixture_tool', new NullCancellationToken(), null),
+            static fn () => $invoker->invoke('fixture', 'tool', [], ['type' => 'object']));
     }
 
     public function testInvokePropagatesTokenBudgetAndMapsInterruption(): void
@@ -107,7 +122,7 @@ final class McpToolInvokerTest extends TestCase
         };
 
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
 
         try {
             $accessor->with(
@@ -177,8 +192,8 @@ final class McpToolInvokerTest extends TestCase
     {
         $manager = $this->createStub(McpConnectionManagerInterface::class);
         // Deliberately break the adapter contract at runtime to exercise the mapping catch.
-        $manager->method('callTool')->willReturn(['content' => null, 'isError' => false]);
-        $this->assertActionableFailure($manager, 'tool.map_failed', 'TypeError: '.McpResultMapper::class.'::mergeTextContent()');
+        $manager->method('callTool')->willReturn(['content' => [['type' => 'resource_link', 'uri' => []]], 'isError' => false]);
+        $this->assertActionableFailure($manager, 'tool.map_failed', 'TypeError: '.McpResultMapper::class.'::resourceLink()');
     }
 
     public function testInvokeKeepsInvocationFailuresRetryable(): void
@@ -205,7 +220,7 @@ final class McpToolInvokerTest extends TestCase
         };
 
         $accessor = new StackToolExecutionContextAccessor();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
         $token = new class implements CancellationTokenInterface {
             public function isCancellationRequested(): bool
             {
@@ -230,7 +245,7 @@ final class McpToolInvokerTest extends TestCase
     {
         $accessor = new StackToolExecutionContextAccessor();
         $logger = new TestLogger();
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), $logger);
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), $logger);
         try {
             $accessor->with(
                 new ToolContext('run-fail', 1, 'call-fail', 'fixture_tool', new NullCancellationToken(), null),

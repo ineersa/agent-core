@@ -13,6 +13,9 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadDataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Filesystem\Exception\IOExceptionInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -30,6 +33,7 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         private ValidatorInterface $validator,
         private Filesystem $filesystem,
         private ?array $runRoot = null,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -40,14 +44,14 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
             return $this;
         }
 
-        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $root]);
+        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $root], $this->logger);
     }
 
     public function forWorkspaceReplies(string $runId, string $workspace): self
     {
         $this->root($runId);
 
-        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $workspace.'/replies', 'workspace_replies' => true]);
+        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $workspace.'/replies', 'workspace_replies' => true], $this->logger);
     }
 
     public function publish(ExecuteToolCall|ExecuteShellToolCall|ToolCallResult $message): ToolPayloadReferenceDTO
@@ -123,20 +127,44 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         return $reference;
     }
 
-    public function saveAttachment(string $runId, string $toolCallId, callable $write): string
+    public function saveAttachment(string $runId, string $toolCallId, callable $write, string $extension = 'txt'): string
     {
-        return $this->withStorage($runId, function () use ($runId, $toolCallId, $write): string {
+        if (1 !== preg_match('/\A[a-z0-9]{1,10}\z/', $extension)) {
+            throw new ToolPayloadException('Invalid tool attachment extension.');
+        }
+
+        return $this->withStorage($runId, function () use ($runId, $toolCallId, $write, $extension): string {
             // Transcript references outlive disposable batch bodies, until permanent session deletion.
-            $path = \dirname($this->root($runId)).'/tool-attachments/'.hash('sha256', $toolCallId).'/'.bin2hex(random_bytes(16)).'.txt';
+            $path = \dirname($this->root($runId)).'/tool-attachments/'.hash('sha256', $toolCallId).'/'.bin2hex(random_bytes(16)).'.'.$extension;
             if (is_link(\dirname($path)) || is_link(\dirname($path, 2))) {
                 throw new ToolPayloadException('Tool attachment directory cannot be a symbolic link.');
             }
             $this->filesystem->mkdir(\dirname($path), 0700);
             $handle = fopen($path, 'xb');
+            if (false === $handle) {
+                throw new ToolPayloadException('Failed to open tool attachment for writing.');
+            }
             try {
-                $write($handle);
-            } finally {
-                fclose($handle);
+                try {
+                    $write($handle);
+                } finally {
+                    fclose($handle);
+                }
+            } catch (\Throwable $error) {
+                try {
+                    $this->filesystem->remove($path);
+                } catch (IOExceptionInterface $cleanupError) {
+                    $this->logger->warning('session.tool_attachment_cleanup_failed', [
+                        'run_id' => $runId,
+                        'session_id' => $runId,
+                        'component' => 'session',
+                        'event_type' => 'tool_attachment_cleanup_failed',
+                        'tool_call_id' => $toolCallId,
+                        'error_message' => $cleanupError->getMessage(),
+                    ]);
+                }
+
+                throw $error;
             }
 
             return $path;
@@ -152,7 +180,7 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
                 throw new ToolPayloadException('Tool attachment directory cannot be a symbolic link.');
             }
             $references = [];
-            $paths = glob($directory.'/*.txt');
+            $paths = glob($directory.'/*');
             foreach (false === $paths ? [] : $paths as $path) {
                 if (is_link($path) || !is_file($path)) {
                     throw new ToolPayloadException('Invalid retained tool attachment.');

@@ -229,3 +229,23 @@ Run `hatfield mcp:logout <server>` to remove that server's local credentials,
 then reconnect. This does not revoke credentials at the provider. The session
 header and `/mcp` distinguish **Needs authentication** from a connection
 failure. The consumer can refresh tokens but never opens a browser.
+
+## Tool results
+
+Hatfield displays MCP text and embedded text resources directly. Displayed
+resource links omit user information, query parameters, and fragments, which can
+contain credentials. An MCP tool error retains the server's diagnostic and marks
+the call as failed; connection and protocol failures are separate.
+
+Audio and embedded blobs are saved in the session's tool attachments. The result
+shows the path, MIME type, and decoded size. Images are also saved, detected from
+file bytes, and processed like `view_image` for visual input. Unsupported
+images and images that exceed the `tools.image` size or dimension limits remain
+available as files without being attached to the model request. Invalid base64
+produces a diagnostic for that block instead of a file.
+
+In [code mode](tools.md#code-mode), `tool()` returns the full MCP result without
+`_meta`, including content blocks, `isError`, and optional `structuredContent`.
+Binary blocks reference the saved original file by `path` and decoded size
+(`bytes`) instead of carrying inline payloads. Normal output caps still apply
+to model-facing results.

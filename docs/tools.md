@@ -113,18 +113,29 @@ any, or when the tool declares an output schema and the call succeeds (then
 `null` is returned as `null`). Otherwise it returns the tool's text, joined from
 its text parts.
 
-The same rule applies to MCP tools: one that declares an output schema returns
-its structured content (`null` when the server supplies none), and one without a
-schema returns structured content when supplied and MCP text otherwise. The output schema shown in a
-tool's description applies only to structured content, not to fallback text.
-Hatfield validates the original JSON against the declared schema, if any, before
-converting objects to associative PHP arrays. For example, read a returned object
-field as `$result['name']`. After conversion, `{}` and `[]` both become `[]`, and
-numeric object keys may become integer array keys, making an object look like a list.
-Model-facing MCP text remains separate from the value returned to the script.
+An MCP tool returns the complete MCP result as a PHP array, without `_meta`.
+Read `$result['content']` for the ordered protocol content blocks and
+`$result['isError']` for the server's outcome. If the server included a
+`structuredContent` field, it is available at `$result['structuredContent']`
+(including an explicit `null`). For example:
 
-Tool invocation failures, including MCP-reported errors, transport failures,
-cancellation, and schema mismatches, are catchable as `RuntimeException` inside
+```php
+$result = tool('catalog_lookup', ['id' => 'example']);
+return $result['isError'] ? $result['content'] : ($result['structuredContent'] ?? $result['content']);
+```
+
+The declared output schema applies to the server's `structuredContent` value,
+not to the result envelope. Hatfield validates the original JSON shape before
+converting objects to PHP arrays. Structured results reach scripts as PHP arrays,
+so an empty JSON object and empty list are both `[]`; a script that must send an
+empty object to another tool must construct it explicitly. Image and audio blocks
+replace `data` with `path` and `bytes`; embedded blobs replace `blob` with those
+fields inside `resource`. The path identifies the original decoded file. Invalid
+binary blocks become text diagnostics. When no text is available, the model sees
+the server’s `structuredContent` as JSON, if supplied.
+
+A server-reported tool error (`isError: true`) is still a result. Transport
+failures, cancellation, and schema mismatches throw `RuntimeException` inside
 the script. An invalid structured result never falls back to text.
 
 For MCP discovery inside scripts:
@@ -211,8 +222,9 @@ Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
 structured content, and `tool()` returns it as native PHP data. Read fields
 directly; do not decode JSON or TOON. For example,
 `return tool('read_task', ['task' => '711'])['task']['title'];`.
-Registered extension invocations expose the same field; MCP bridges return it as
-MCP `structuredContent`.
+Registered extension invocations expose the same field. For MCP calls, this field
+holds the complete normalized result envelope; the server value, when supplied,
+is nested inside it as `structuredContent`.
 
 `tool()` returns structured content as data even when the tool marks the outcome
 as an error. For example, an ambiguous `recall` result can carry candidate IDs

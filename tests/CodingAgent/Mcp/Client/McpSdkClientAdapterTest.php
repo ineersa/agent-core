@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Mcp\Client;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInterruptedException;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientAdapter;
 use Mcp\Client\CancellationTokenInterface as SdkCancellationTokenInterface;
@@ -13,10 +14,11 @@ use Mcp\Client\Exception\RequestCancelledException as SdkRequestCancelledExcepti
 use Mcp\Client\Exception\TimeoutException as SdkTimeoutException;
 use Mcp\Client\Transport\TransportInterface;
 use Mcp\Schema\Content\AudioContent;
-use Mcp\Schema\Content\Content;
 use Mcp\Schema\Content\EmbeddedResource;
 use Mcp\Schema\Content\ImageContent;
+use Mcp\Schema\Content\ResourceLink;
 use Mcp\Schema\Content\TextContent;
+use Mcp\Schema\Content\TextResourceContents;
 use Mcp\Schema\Result\CallToolResult;
 use Mcp\Schema\Result\ListToolsResult;
 use Mcp\Schema\Tool;
@@ -295,29 +297,40 @@ class McpSdkClientAdapterTest extends TestCase
         $this->assertArrayHasKey('blob', $result['content'][3]['resource']);
     }
 
-    public function testCallToolThrowsForUnsupportedContentType(): void
+    public function testErrorTextAndEmbeddedTextAreRedactedWithoutTruncation(): void
     {
-        // Create an anonymous subclass of Content with an unsupported type
-        $unknownContent = new class extends Content {
-            public function __construct()
-            {
-                parent::__construct('custom-unknown-type');
-            }
-
-            public function jsonSerialize(): array
-            {
-                return ['type' => 'custom-unknown-type'];
-            }
-        };
-
+        $secret = 'fixture-observed-secret';
+        $diagnostic = new McpOAuthDiagnostic();
+        $diagnostic->observe($secret);
+        $prefix = str_repeat('detail ', 100);
+        $text = $prefix.$secret.' and trailing detail';
+        $redacted = $prefix.'<redacted> and trailing detail';
+        $content = [new TextContent($text), new EmbeddedResource(new TextResourceContents('file:///fixture', 'text/plain', $text))];
         $sdkClient = $this->createStub(SdkClient::class);
-        $sdkClient->method('callTool')->willReturn(new CallToolResult([$unknownContent]));
+        $sdkClient->method('callTool')->willReturnOnConsecutiveCalls(new CallToolResult($content, isError: true), new CallToolResult($content));
+        $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), $diagnostic);
 
+        $error = $adapter->callTool('fixture');
+        $this->assertSame($redacted, $error['content'][0]['text']);
+        $this->assertSame($redacted, $error['content'][1]['resource']['text']);
+        $success = $adapter->callTool('fixture');
+        $this->assertSame($text, $success['content'][0]['text']);
+        $this->assertSame($text, $success['content'][1]['resource']['text']);
+    }
+
+    public function testCallToolPreservesResourceLinkFieldsAndOriginalJsonShape(): void
+    {
+        $value = (object) ['empty' => new \stdClass(), 'list' => [], 'numeric' => (object) ['0' => 'value']];
+        $sdkClient = $this->createStub(SdkClient::class);
+        $sdkClient->method('callTool')->willReturn(new CallToolResult([
+            new ResourceLink('https://example.test/data', 'data', title: 'Data', description: 'Daily report', size: 42, meta: ['block' => 'hidden']),
+            new EmbeddedResource(new TextResourceContents('file:///fixture', 'text/plain', 'body', ['resource' => 'hidden'])),
+        ], structuredContent: $value, meta: ['hidden' => true]));
         $adapter = new McpSdkClientAdapter($sdkClient, $this->createStub(TransportInterface::class), null);
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Unsupported MCP content type: "custom-unknown-type"');
-
-        $adapter->callTool('bad');
+        $result = $adapter->callTool('fixture');
+        $this->assertArrayNotHasKey('_meta', $result);
+        $this->assertSame($value, $result['structuredContent']);
+        $this->assertSame([['type' => 'resource_link', 'uri' => 'https://example.test/data', 'name' => 'data', 'title' => 'Data', 'description' => 'Daily report', 'size' => 42], ['type' => 'resource', 'resource' => ['text' => 'body', 'uri' => 'file:///fixture', 'mimeType' => 'text/plain']]], $result['content']);
     }
 }

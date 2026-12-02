@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Tool\CodeMode;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -41,6 +45,16 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         yield 'scalar' => [42];
         yield 'string' => ['text-shaped value'];
         yield 'attachment-shaped data' => [['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]];
+    }
+
+    public function testMcpErrorReturnsCompleteEnvelopeAsEncodableScriptData(): void
+    {
+        $raw = ['content' => [['type' => 'text', 'text' => 'Not found']], 'isError' => true, 'structuredContent' => (object) ['reason' => 'missing', 'empty' => new \stdClass()], '_meta' => ['not returned']];
+        $context = new ToolContext('run', 1, 'nested-call', 'fixture', new NullCancellationToken(), null);
+        $mapped = McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class))->map($raw, $context);
+        $value = $this->execute($mapped);
+
+        $this->assertSame(['content' => $raw['content'], 'isError' => true, 'structuredContent' => ['reason' => 'missing', 'empty' => []]], CodeModeValueCodec::assertEncodable($value, 'Nested tool result'));
     }
 
     public function testNullStructuredValueIsReturnedForToolWithOutputSchema(): void

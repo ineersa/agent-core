@@ -222,7 +222,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["data"]), $schemaError ?? null];';
+                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -385,9 +385,8 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $attachments = array_column($payloads->attachmentReferences($runId, 'attachment-owner'), 'path');
             $this->assertTrue(array_any($attachments, static fn (string $path): bool => str_contains((string) file_get_contents($path), str_repeat('x', 1100000)) && str_contains((string) file_get_contents($path), 'late-shutdown-diagnostics')));
             $this->assertSame(str_repeat('x', 1100000), $terminal['result'][4]);
-            // The fixture tool declares an output schema and answers this call
-            // with text only, so the script receives null, not the MCP text.
-            $this->assertNull($terminal['result'][5]);
+            // An MCP result without structuredContent still supplies its envelope.
+            $this->assertSame(['content' => [['type' => 'text', 'text' => 'echo: cold worker fixture']], 'isError' => false], $terminal['result'][5]);
             $this->assertSame(1_100_000, $terminal['result'][6]);
             $this->assertStringContainsString('does not match the declared output schema', $terminal['result'][7]);
             $this->assertSame([$outcome->deferredId], $owner->controllerInvocationIds($runId));

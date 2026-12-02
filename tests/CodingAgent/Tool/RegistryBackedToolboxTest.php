@@ -4,14 +4,21 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
@@ -150,6 +157,22 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertSame($handler::class, $tools[0]->getReference()->getClass());
         $this->assertSame('__invoke', $tools[0]->getReference()->getMethod());
         $this->assertTrue($tools[0]->getMetadataValue('raw_arguments', false));
+    }
+
+    public function testMcpProviderDescriptionAdvertisesEnvelopeWithAndWithoutSchema(): void
+    {
+        $invoker = new McpToolInvoker($this->createStub(McpConnectionManagerInterface::class), new StackToolExecutionContextAccessor(), McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
+        foreach ([null, ['type' => 'string']] as $schema) {
+            $registry = new ToolRegistry();
+            $registry->addDynamicTool('fixture', 'Fixture', new McpToolHandler('server', 'fixture', $invoker, $schema), [], outputJsonSchema: $schema);
+            $description = (new ToolNormalizer())->normalize($this->createToolbox($registry)->getTools()[0])['function']['description'];
+            $this->assertStringContainsString('tool() returns the complete MCP result envelope', $description);
+            $this->assertStringContainsString('isError', $description);
+            $this->assertStringNotContainsString('returns null', $description);
+            if (null !== $schema) {
+                $this->assertStringContainsString('Output schema (applies to the MCP structuredContent field): {"type":"string"}', $description);
+            }
+        }
     }
 
     public function testProviderDescriptionTracksOnlyVisibleOutputSchemaDefinitions(): void

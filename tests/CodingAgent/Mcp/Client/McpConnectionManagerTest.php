@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
@@ -21,10 +22,10 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Exception\McpInteractionRequiredException;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Mcp\Client\Auth\AccessToken;
 use Mcp\Client\Exception\AuthorizationException;
@@ -407,7 +408,7 @@ class McpConnectionManagerTest extends TestCase
             $result = $this->manager->callTool('test-run-http', 'http-fixture', 'hello', ['name' => 'Ada'], new NullCancellationToken(), 2);
             $this->assertSame('Hello, Ada', $result['content'][0]['text']);
             $accessor = new StackToolExecutionContextAccessor();
-            $invoker = new McpToolInvoker($this->manager, $accessor, new McpResultMapper(), new TestLogger());
+            $invoker = new McpToolInvoker($this->manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
             try {
                 $accessor->with(new ToolContext('test-run-http', 1, 'call', 'fixture_add', new NullCancellationToken(), null), static fn () => $invoker->invoke('http-fixture', 'add', []));
                 $this->fail('Expected a semantic SDK request error.');
