@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
@@ -42,6 +43,7 @@ final class ExtensionSessionContextTest extends IsolatedKernelTestCase
         $events->select($runId, false);
         $path = $context->getSessionEventsPath();
         $this->assertSame($sessions->resolveSessionsBasePath().'/'.$runId.'/events.jsonl', $path);
+        $this->assertSame(self::getContainer()->get(SessionRunEventStore::class)->historySource($runId)->path, $path);
         $this->assertStringStartsWith('/', $path);
         $this->assertStringContainsString(RunEventTypeEnum::RunStarted->value, (string) file_get_contents($path));
     }

@@ -352,7 +352,6 @@ final class SubmitListener implements TuiListenerRegistrar
                 // does not know about this run ID.  Start a fresh LLM run
                 // for this normal prompt.
                 $state->isShellRun = false;
-                $state->sessionId = $state->handle->runId;
                 $state->handle = null;
                 self::startRun($text, $state, $client, $sessionStore, null === $extensionEvents ? null : $submittedText);
             } elseif (null !== $state->handle) {
