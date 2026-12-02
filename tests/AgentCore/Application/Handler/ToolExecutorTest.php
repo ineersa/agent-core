@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
@@ -25,8 +26,8 @@ use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
-use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
+use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -73,12 +74,13 @@ final class ToolExecutorTest extends TestCase
             $refs = [['type' => 'image_ref', 'path' => $image, 'media_type' => 'image/png']];
             $accessor = new StackToolExecutionContextAccessor();
             $manager = $this->createMock(McpConnectionManagerInterface::class);
-            $manager->expects($this->once())->method('callTool')->willReturn([
+            $envelope = [
                 'content' => [['type' => 'text', 'text' => 'OK']],
                 'isError' => false,
-                'structuredContent' => (object) ['attachment_refs' => $refs, 'data' => 'structured'],
-            ]);
-            $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+                'structuredContent' => ['attachment_refs' => $refs, 'data' => 'structured'],
+            ];
+            $manager->expects($this->once())->method('callTool')->willReturn(array_replace($envelope, ['structuredContent' => (object) $envelope['structuredContent']]));
+            $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
             $toolbox = $this->createMock(ToolboxInterface::class);
             $toolbox->expects($this->exactly(2))->method('execute')->willReturnCallback(static fn (SymfonyToolCall $call): SymfonyToolResult => new SymfonyToolResult(
                 $call,
@@ -99,7 +101,7 @@ final class ToolExecutorTest extends TestCase
                 $result = $executor->execute($call);
                 $this->assertFalse($result->isError);
                 $this->assertSame($result, $store->findByRunToolCall('run', $name));
-                $this->assertSame($isImage ? null : ['attachment_refs' => $refs, 'data' => 'structured'], $result->structuredContent);
+                $this->assertSame($isImage ? null : $envelope, $result->structuredContent);
                 $this->assertSame($isImage, \array_key_exists('raw_result', $result->details ?? []));
                 $canonical = ToolCallResultFactory::fromExecuteToolCallAndToolResult(new ExecuteToolCall('run', 1, 'step', 1, $name, $name, $name, [], 0), $result);
                 $message = (new AgentMessageNormalizer())->toolMessage($canonical);
@@ -121,7 +123,7 @@ final class ToolExecutorTest extends TestCase
         $accessor = new StackToolExecutionContextAccessor();
         $manager = $this->createStub(McpConnectionManagerInterface::class);
         $manager->method('callTool')->willThrowException(new ConnectionException('The HTTP session has expired.'));
-        $invoker = new McpToolInvoker($manager, $accessor, new McpResultMapper(), new TestLogger());
+        $invoker = new McpToolInvoker($manager, $accessor, McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
         $toolbox = $this->createStub(ToolboxInterface::class);
         $toolbox->method('execute')->willReturnCallback(static fn (SymfonyToolCall $call): SymfonyToolResult => new SymfonyToolResult($call, $invoker->invoke('fixture', 'report', [])));
         $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));

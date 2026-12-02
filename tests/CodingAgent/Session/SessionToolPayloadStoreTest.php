@@ -53,7 +53,7 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $this->assertStringEndsWith('.abcd123456', $path);
         foreach (['', 'PNG', 'a/b', '123456789ab', "txt\n", 'é'] as $invalid) {
             try {
-                $store->saveAttachment($run, 'call', static fn () => $this->fail('Invalid extension reached the writer.'), $invalid);
+                $store->saveAttachment($run, 'call', static fn () => self::fail('Invalid extension reached the writer.'), $invalid);
                 $this->fail('Invalid extension was accepted.');
             } catch (ToolPayloadException $e) {
                 $this->assertSame('Invalid tool attachment extension.', $e->getMessage());
