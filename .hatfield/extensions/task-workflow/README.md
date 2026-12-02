@@ -209,12 +209,14 @@ integration repository, not setup of production work.
 
 ## Current content, not a diary
 
-Keep behavior, scope, acceptance criteria, plan, decisions, tests and actual QA
-in the issue body, updated in place. Bugs include expected/actual behavior,
-reproduction, root cause (or labeled uncertainty) and fix plan. Comments are for
-discussion; fold conclusions into the body. Optional artifacts extend design or
-research, not duplicate the plan. Address them by per-issue number or canonical
-URL, never display name.
+Keep intended behavior, scope, acceptance criteria, approach, consequential
+decisions with rationale, planned tests and actual QA in the issue body. Update
+changed understanding in place. For bugs include expected/actual behavior,
+reproduction, evidence-based root cause or labeled uncertainty, and the fix plan.
+Use comments for intentional discussion; fold accepted conclusions into the body.
+Keep small tasks concise. A linked artifact is optional extended design/research,
+not another mandatory copy of the plan. Artifacts are addressed by per-issue
+number or canonical URL, never by ambiguous display name.
 
 QA states what actually ran and remaining gaps. Unrun checks stay unrun; a passing
 hook does not imply manual acceptance checks happened. There is no machine-readable
@@ -242,12 +244,10 @@ QA-report object or permanent task-level validation-passed flag.
   identifies the inspected/reviewed completion revision, required without a local
   submitted-SHA checkpoint. It is not merge authorization or a review bypass.
 
-In either host, a lead assigns or observes another repository with `project`, an
-absolute checkout/subdirectory path. It resolves the primary checkout's own YAML
-settings and reads recovery records without writes or locks. Only read-only Git
-discovery runs there; no hooks, setup or mutating Git. Create changes GitHub only.
-Move/update reject `project`: its worker owns transitions and edits. Omit it for
-unchanged local behavior.
+Leads use `project` (absolute checkout/subdirectory) in either host for another
+project's primary settings and read-only recovery. No target scripts or writes;
+only read-only Git discovery. Move/update reject it: workers own edits/transitions.
+Omitted or null means local.
 
 `/tasks`, `/tasks-todo`, `/tasks-in-progress`, `/tasks-code-review`, `/tasks-done`
 accept an optional page. Native closure with active Workflow is displayed as

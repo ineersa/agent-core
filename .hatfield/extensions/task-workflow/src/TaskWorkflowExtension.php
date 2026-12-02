@@ -87,7 +87,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         $api->registerPromptContributor(new WorkflowPrompt($primary, $settings->repository));
         $statuses = array_map(static fn (TaskStatusEnum $status): string => $status->value, TaskStatusEnum::cases());
         $text = ['type' => 'string'];
-        $project = ['type' => 'string', 'minLength' => 1, 'description' => 'Absolute checkout path for a lead assigning or observing another project. Its worker runs transitions and edits.'];
+        $project = ['type' => ['string', 'null'], 'minLength' => 1, 'description' => 'Absolute checkout path for a lead assigning or observing another project; null means local. Its worker runs transitions and edits.'];
         $reference = ['type' => 'string', 'minLength' => 1, 'description' => 'Issue number or canonical GitHub issue URL.'];
         $schema = static fn (array $properties, array $required = []): array => ['type' => 'object', 'properties' => $properties, 'required' => $required, 'additionalProperties' => false];
         $api->registerTool(new ToolRegistrationDTO(

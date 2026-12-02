@@ -37,7 +37,18 @@ final class WorkspaceStateStore
         if (!is_file($path)) {
             return null;
         }
-        $record = json_decode((string) file_get_contents($path), true, 512, \JSON_THROW_ON_ERROR);
+        $content = @file_get_contents($path);
+        if (false === $content) {
+            $error = error_get_last()['message'] ?? 'Workspace recovery read failed.';
+            // Finalization can unlink between stat and open. Recheck uncached:
+            // absence is normal for observers, but real I/O failures must surface.
+            clearstatcache(true, $path);
+            if (str_contains($error, 'No such file or directory') && !file_exists($path)) {
+                return null;
+            }
+            throw new \RuntimeException($error);
+        }
+        $record = json_decode($content, true, 512, \JSON_THROW_ON_ERROR);
         if (!\is_array($record) || ($record['repository'] ?? null) !== $repository || ($record['issue'] ?? null) !== $issue) {
             throw new \RuntimeException('Invalid workspace recovery identity.');
         }

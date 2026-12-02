@@ -36,6 +36,7 @@ For a lead assigning or observing another repository, pass its absolute checkout
 path as `project` to `create_task`, `read_task` or `task_list`. The worker in that
 project owns transitions and edits; `move_task` and `update_task` reject `project`.
 Target settings and recovery records are read only; no target hooks run.
+Omitted or null `project` means the session's own project.
 
 Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
 Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.

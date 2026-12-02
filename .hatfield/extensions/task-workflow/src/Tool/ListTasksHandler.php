@@ -6,6 +6,7 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tool;
 
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
+use Ineersa\HatfieldExt\TaskWorkflow\Exec\GitExecutor;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\GitHubTaskStore;
@@ -25,8 +26,8 @@ final readonly class ListTasksHandler implements ContextualExtensionToolHandlerI
         $input = TaskInputMapper::map($arguments, 'list');
         $control = InvocationControl::fromContext($context);
         $target = null === $input->project ? null : $this->projects->resolve($input->project, control: $control);
-        $store = $target->store ?? $this->store;
-        $states = $target->states ?? $this->states;
+        $store = null === $target ? $this->store : new GitHubTaskStore($this->projects->executor($control), $target->root, $target->settings);
+        $states = null === $target ? $this->states : new WorkspaceStateStore(new GitExecutor($this->projects->executor($control)), $target->root);
         $settings = $target->settings ?? $this->settings;
         $statuses = null === $input->status ? [TaskStatusEnum::TODO, TaskStatusEnum::IN_PROGRESS, TaskStatusEnum::CODE_REVIEW] : [TaskStatusEnum::fromMixed($input->status)];
         $tasks = $store->list($statuses, $input->page, $input->perPage, $control);

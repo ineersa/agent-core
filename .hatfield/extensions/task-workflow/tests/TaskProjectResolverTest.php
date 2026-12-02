@@ -28,9 +28,12 @@ final class TaskProjectResolverTest extends TestCase
             $fixture->git->gitOk(['worktree', 'add', '-b', 'linked', $linked], $fixture->root);
             $exec = new StubExec(static function (string $command, array $args, ?ExecOptionsDTO $options) use ($fixture): ExecResultDTO {
                 self::assertSame('git', $command);
-                self::assertContains($args[0], ['worktree', 'rev-parse']);
-                if ('worktree' === $args[0]) {
-                    self::assertSame(['worktree', 'list', '--porcelain', '-z'], $args);
+                self::assertSame($fixture->directory, $options->cwd);
+                self::assertSame('-C', $args[0]);
+                $query = \array_slice($args, 2);
+                self::assertContains($query[0], ['worktree', 'rev-parse']);
+                if ('worktree' === $query[0]) {
+                    self::assertSame(['worktree', 'list', '--porcelain', '-z'], $query);
                 }
 
                 return $fixture->exec($command, $args, $options);
@@ -38,11 +41,12 @@ final class TaskProjectResolverTest extends TestCase
             $target = (new TaskProjectResolver($exec, $fixture->directory))->resolve($fixture->root.'/.hatfield');
             $this->assertSame('other/target', $target->settings->repository);
             $this->assertSame('Delivery', $target->settings->workflowField);
-            $this->assertNull($target->states->load('other/target', 7));
-            $this->assertSame([], $target->states->records('other/target'));
+            $this->assertSame($fixture->root, $target->root);
             $this->assertDirectoryDoesNotExist($fixture->root.'/.git/hatfield');
             $linkedTarget = (new TaskProjectResolver($exec, $fixture->directory))->resolve($linked);
             $this->assertSame('other/target', $linkedTarget->settings->repository);
+            $mixedCase = (new TaskProjectResolver($exec, $fixture->directory))->resolve($linked, 'https://github.com/Other/Target/issues/7');
+            $this->assertSame('7', $mixedCase->reference);
             $this->expectException(TaskProjectRepositoryMismatchException::class);
             (new TaskProjectResolver($exec, $fixture->directory))->resolve($fixture->root, 'https://github.com/wrong/repo/issues/7');
         } finally {
@@ -58,6 +62,31 @@ final class TaskProjectResolverTest extends TestCase
             (new TaskProjectResolver($fixture, $fixture->directory))->resolve($fixture->root);
         } finally {
             $fixture->close();
+        }
+    }
+
+    public function testBareRepositoryIsNotACheckout(): void
+    {
+        $fixture = new WorkspaceFixture();
+        try {
+            $bare = $fixture->directory.'/bare.git';
+            $fixture->git->gitOk(['init', '--bare', $bare], $fixture->root);
+            $this->expectException(TaskProjectNotGitException::class);
+            (new TaskProjectResolver($fixture, $fixture->root))->resolve($bare);
+        } finally {
+            $fixture->close();
+        }
+    }
+
+    public function testOperationalFailureIsNotMisclassifiedAsNotGit(): void
+    {
+        $exec = new StubExec(static fn (): ExecResultDTO => new ExecResultDTO('', 'permission denied', 128));
+        try {
+            (new TaskProjectResolver($exec, '/caller'))->resolve('/target');
+            $this->fail('Expected failure');
+        } catch (\RuntimeException $exception) {
+            $this->assertNotInstanceOf(TaskProjectNotGitException::class, $exception);
+            $this->assertStringContainsString('permission denied', $exception->getMessage());
         }
     }
 

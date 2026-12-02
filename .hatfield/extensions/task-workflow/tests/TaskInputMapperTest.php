@@ -35,6 +35,17 @@ final class TaskInputMapperTest extends TestCase
         }
     }
 
+    public function testNullProjectMeansOmittedAndInvalidShapeIsRejectedBeforeStat(): void
+    {
+        $this->assertNull(TaskInputMapper::map(['project' => null], 'list')->project);
+        try {
+            TaskInputMapper::map(['project' => 'nonexistent-relative-project'], 'list');
+            $this->fail('Expected path refusal');
+        } catch (TaskInputException $exception) {
+            $this->assertSame([['path' => 'project', 'message' => 'Project must be an absolute path.']], $exception->errors);
+        }
+    }
+
     public function testMapsSupportedInputsWithoutRewritingMarkdown(): void
     {
         $body = "# Free Markdown\n\n$(not shell)\n";

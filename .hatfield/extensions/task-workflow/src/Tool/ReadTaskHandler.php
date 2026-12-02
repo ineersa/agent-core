@@ -7,6 +7,7 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tool;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskTransitionException;
+use Ineersa\HatfieldExt\TaskWorkflow\Exec\GitExecutor;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskProjectResolver;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowSettings;
 use Ineersa\HatfieldExt\TaskWorkflow\Store\GitHubTaskStore;
@@ -25,10 +26,10 @@ final readonly class ReadTaskHandler implements ContextualExtensionToolHandlerIn
         $input = TaskInputMapper::map($arguments, 'read');
         $control = InvocationControl::fromContext($context);
         $target = null === $input->project ? null : $this->projects->resolve($input->project, $input->task, $control);
-        $store = $target->store ?? $this->store;
-        $states = $target->states ?? $this->states;
+        $store = null === $target ? $this->store : new GitHubTaskStore($this->projects->executor($control), $target->root, $target->settings);
+        $states = null === $target ? $this->states : new WorkspaceStateStore(new GitExecutor($this->projects->executor($control)), $target->root);
         $settings = $target->settings ?? $this->settings;
-        $task = $store->read($input->task, $control);
+        $task = $store->read($target->reference ?? $input->task, $control);
         $result = ['task' => $task, 'relationships' => array_map(get_object_vars(...), $store->relationships($task->number, $control)), 'local_workspace' => $states->load($settings->repository, $task->number)];
         if (null !== $input->artifact) {
             $result['artifact'] = $store->artifact($task->number, self::artifactNumber($input->artifact, $task->url), $control);

@@ -43,14 +43,15 @@ final class TaskInputMapper
         }
         $errors = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator()->validate($input, null, [$operation]);
         $result = [];
-        if (null !== $input->project && !is_dir($input->project)) {
-            $result[] = ['path' => 'project', 'message' => 'Project must be an existing directory.'];
-        }
         foreach ($errors as $error) {
             $result[] = ['path' => $error->getPropertyPath(), 'message' => (string) $error->getMessage()];
         }
         if ([] !== $result) {
             throw new TaskInputException($result);
+        }
+        // Reject nonlocal syntax before filesystem stat can invoke a stream wrapper.
+        if (null !== $input->project && !is_dir($input->project)) {
+            throw new TaskInputException([['path' => 'project', 'message' => 'Project must be an existing directory.']]);
         }
 
         return $input;

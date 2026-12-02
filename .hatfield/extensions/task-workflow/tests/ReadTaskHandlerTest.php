@@ -18,9 +18,13 @@ final class ReadTaskHandlerTest extends TestCase
     {
         $fixture = new CrossProjectFixture();
         try {
-            $record = $fixture->target->states->initialize('acme/project', 7, 'https://github.com/acme/project/issues/7', 'task/issue-7', '/fixture/worktree');
-            $result = (new ReadTaskHandler($fixture->localStore, $fixture->localStates, $fixture->localSettings, $fixture->resolver))(['project' => $fixture->target->workspace->root, 'task' => 'https://github.com/acme/project/issues/7'], new ToolInvocationContextDTO(runId: 'test'));
+            $fixture->target->setPr();
+            $fixture->target->states->initialize('acme/project', 7, 'https://github.com/acme/project/issues/7', 'task/issue-7', '/fixture/worktree');
+            $record = $fixture->target->states->beginCleanup('acme/project', 7, 'done');
+            $result = (new ReadTaskHandler($fixture->localStore, $fixture->localStates, $fixture->localSettings, $fixture->resolver))(['project' => $fixture->target->workspace->root, 'task' => 'https://github.com/Acme/Project/issues/7', 'artifact' => '2'], new ToolInvocationContextDTO(runId: 'test'));
             $this->assertSame('acme/project', $result->structuredContent['task']['repository']);
+            $this->assertSame('https://github.com/acme/project/pull/9', $result->structuredContent['relationships'][0]['url']);
+            $this->assertSame('Original plan', $result->structuredContent['artifact']['body']);
             $this->assertSame($record, $result->structuredContent['local_workspace']);
             $this->assertSame($record, $fixture->target->record());
             $this->assertSame([], glob($fixture->target->workspace->root.'/.git/hatfield/tasks/*/*.lock'));

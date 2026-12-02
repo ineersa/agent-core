@@ -21,7 +21,8 @@ final readonly class CreateTaskHandler implements ContextualExtensionToolHandler
     {
         $input = TaskInputMapper::map($arguments, 'create');
         $control = InvocationControl::fromContext($context);
-        $store = null === $input->project ? $this->store : $this->projects->resolve($input->project, control: $control)->store;
+        $target = null === $input->project ? null : $this->projects->resolve($input->project, control: $control);
+        $store = null === $target ? $this->store : new GitHubTaskStore($this->projects->executor($control), $target->root, $target->settings);
         $task = $store->create($input->title, $input->body, $control);
 
         return ToolResult::text('Created GitHub task with Workflow TODO.', ['task' => $task]);

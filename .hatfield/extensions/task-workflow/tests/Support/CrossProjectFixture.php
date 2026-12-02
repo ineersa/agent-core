@@ -34,8 +34,9 @@ final class CrossProjectFixture
         file_put_contents($root.'/.hatfield/settings.yaml', "extensions:\n  settings:\n    task_workflow:\n      repository: acme/project\n");
         $exec = new StubExec(function (string $command, array $args, ?ExecOptionsDTO $options): ExecResultDTO {
             if ('git' === $command) {
-                Assert::assertContains($args, [['worktree', 'list', '--porcelain', '-z'], ['rev-parse', '--path-format=absolute', '--git-common-dir']]);
-                Assert::assertSame($this->target->workspace->root, $options->cwd);
+                Assert::assertSame(['-C', $this->target->workspace->root], \array_slice($args, 0, 2));
+                Assert::assertContains(\array_slice($args, 2), [['rev-parse', '--is-inside-work-tree'], ['worktree', 'list', '--porcelain', '-z'], ['rev-parse', '--path-format=absolute', '--git-common-dir']]);
+                Assert::assertSame($this->caller->root, $options->cwd);
             } else {
                 Assert::assertSame('gh', $command);
                 Assert::assertSame($this->caller->root, $options->cwd);

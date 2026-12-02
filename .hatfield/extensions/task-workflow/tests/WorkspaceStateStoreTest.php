@@ -7,10 +7,33 @@ namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\WorkspaceFixture;
 use Ineersa\HatfieldExt\TaskWorkflow\Worktree\WorkspaceStateStore;
 use Ineersa\HatfieldExt\TaskWorkflow\Worktree\WorktreeManager;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 final class WorkspaceStateStoreTest extends TestCase
 {
+    #[RunInSeparateProcess]
+    public function testDisappearanceAfterStatIsAbsentNotMalformedJson(): void
+    {
+        require __DIR__.'/Support/WorkspaceReadRace.php';
+        $fixture = new WorkspaceFixture();
+        try {
+            $store = new WorkspaceStateStore($fixture->git, $fixture->root);
+            $record = $store->initialize('owner/repo', 1, 'url', '', '');
+            $path = substr($record['data_dir'], 0, -5).'.json';
+            $this->assertTrue(is_file($path));
+            $this->assertStringStartsWith(realpath($fixture->directory).'/', realpath($path));
+            $GLOBALS['taskWorkflowOwnedRacePath'] = $path;
+            $this->assertNull($store->load('owner/repo', 1));
+            $this->assertSame([], $store->records('owner/repo'));
+            file_put_contents($path, '{malformed');
+            $this->expectException(\JsonException::class);
+            $store->load('owner/repo', 1);
+        } finally {
+            $fixture->close();
+        }
+    }
+
     public function testSharedRecoverySurvivesRemovalAndInvalidatesSetupBeforeCleanup(): void
     {
         $fixture = new WorkspaceFixture();

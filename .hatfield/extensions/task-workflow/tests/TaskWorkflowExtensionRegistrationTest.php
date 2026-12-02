@@ -25,7 +25,7 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
             foreach ($api->tools as $tool) {
                 $properties = $tool->parametersJsonSchema['properties'];
                 if (\in_array($tool->name, ['create_task', 'read_task', 'task_list'], true)) {
-                    $this->assertSame('string', $properties['project']['type']);
+                    $this->assertSame(['string', 'null'], $properties['project']['type']);
                     $this->assertStringContainsString('Its worker runs transitions and edits', $properties['project']['description']);
                     $this->assertNotContains('project', $tool->parametersJsonSchema['required']);
                 } else {

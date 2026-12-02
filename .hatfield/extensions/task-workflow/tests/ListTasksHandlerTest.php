@@ -17,9 +17,16 @@ final class ListTasksHandlerTest extends TestCase
     {
         $fixture = new CrossProjectFixture();
         try {
+            $fixture->target->states->initialize('acme/project', 7, 'url', '', '/target-worktree');
+            $pending = $fixture->target->states->beginCleanup('acme/project', 7, 'done');
+            $fixture->localStates->initialize('caller/repo', 99, 'url', '', '/caller-worktree');
+            $fixture->localStates->beginCleanup('caller/repo', 99, 'cancel');
             $result = (new ListTasksHandler($fixture->localStore, $fixture->localStates, $fixture->localSettings, $fixture->resolver))(['project' => $fixture->target->workspace->root], new ToolInvocationContextDTO(runId: 'test'));
             $this->assertSame('https://github.com/acme/project/issues/7', $result->structuredContent['tasks'][0]['url']);
-            $this->assertDirectoryDoesNotExist($fixture->target->workspace->root.'/.git/hatfield');
+            $this->assertSame([7], array_column($result->structuredContent['local_workspaces'], 'issue'));
+            $this->assertSame('done', $result->structuredContent['local_workspaces'][0]['pending_operation']);
+            $this->assertSame($pending, $fixture->target->record());
+            $this->assertSame([], glob($fixture->target->workspace->root.'/.git/hatfield/tasks/*/*.lock'));
         } finally {
             $fixture->close();
         }
