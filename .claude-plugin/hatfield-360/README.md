@@ -4,8 +4,13 @@
 
 The adapter advertises turn-end, input-request/resolution, prompt, session-end
 and transcript events over the existing v1 status socket. The app alone chooses
-notices. Hooks run asynchronously, and reporting errors degrade locally without
-interrupting Claude. Transport failures retain their real error messages.
+notices. Hooks retain synchronous provider ordering and the existing bounds:
+8-second command timeout, 7000 ms whole-reporter budget, and at most 250 ms per
+local socket exchange. Missing sockets fail immediately; reporting failures
+degrade locally without failing Claude. Transport failures retain their real
+error messages; JSON parser failures log their class without private excerpts.
+Capabilities and transcript metadata are retried on later accepted observations
+until acknowledged, without replaying historical prompts or turn events.
 
 - `Stop` supplies completion and the assistant reply; `StopFailure` supplies
   failure and its original error. Claude has no reliable cancellation hook: no
@@ -126,7 +131,8 @@ events carry prompt arguments as described above. `AskUserQuestion`
 indicates question attention at its correlated pre-tool hook. `PermissionRequest`
 does not carry a tool-use ID, so it reports attention only when the current
 prompt has exactly one pending tool with the same name and exact
-bounded input fingerprint. The fingerprint is keyed and stays in private state.
+input fingerprint. The fingerprint is keyed and stays in private state; large
+arguments are hashed in full within the hook's 1 MiB input limit.
 Matching post-tool success/failure, a final response, or a new prompt clears the
 wait. The plugin never approves or denies a request. Esc and denials without
 matching terminal hooks cannot be recognized immediately.
@@ -174,9 +180,10 @@ non-empty, so sessions without schedules keep working with Hatfield 360 builds
 that predate the field.
 
 A launch lock serializes hooks and associated socket delivery in the private
-socket directory. A competing hook waits up to 650 ms with explicit credentials
-or 350 ms for a managed launch. Input is limited to 1 MiB. Reading stdin and each socket exchange are capped
-at 250 ms within a shared 900 ms Node budget, including any registration retry.
+socket directory. A competing hook has a five-second lock contention window,
+within the shared 7000 ms reporter budget. Input is limited to 1 MiB. Reading
+stdin and each socket exchange are capped at 250 ms within that same budget,
+including any registration retry.
 If a subagent start times out, subsequent snapshots conservatively report an unknown
 subagent count only for that admitted owner instance. A completed snapshot also
 reports an unknown count if a start has announced itself but is still waiting for

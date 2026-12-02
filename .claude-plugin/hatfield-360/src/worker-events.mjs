@@ -15,15 +15,26 @@ function waits(state) {
     return result;
 }
 
+/** Presence is knowable even when the sidebar cannot give an exact count. */
+export function pendingWork(state, hook, fields) {
+    const tasks = Array.isArray(hook.background_tasks) ? hook.background_tasks : null;
+    const crons = Array.isArray(hook.session_crons) ? hook.session_crons : null;
+    if (fields.activeSubagents > 0 || fields.backgroundScripts > 0 || (fields.schedules?.length ?? 0) > 0 ||
+        tasks?.some(task => object(task) && ['running', 'pending'].includes(task.status)) || (crons?.length ?? 0) > 0) return true;
+    const tasksKnown = tasks !== null && tasks.every(task => object(task) && typeof task.type === 'string' && typeof task.status === 'string' && ['completed', 'failed', 'cancelled'].includes(task.status));
+    const schedulesKnown = crons !== null || state.scheduleInventoryKnown === true;
+    return tasksKnown && schedulesKnown && fields.activeSubagents === 0 && fields.backgroundScripts === 0 ? false : null;
+}
+
 /** Maps accepted provider observations only; no notices or inferred cancellation. */
 export function workerEvents(previous, state, hook, fields) {
     const events = [];
     const add = (kind, data) => events.push({ kind, fields: data });
-    if (hook.hook_event_name === 'SessionStart') add('worker.capabilities', { events: capabilities });
-    if (typeof hook.transcript_path === 'string' && hook.transcript_path.startsWith('/') && !hook.transcript_path.includes('\0') && [...hook.transcript_path].length <= 4096 && hook.transcript_path !== previous?.transcriptPath) {
+    if (state.capabilitiesReported !== true) add('worker.capabilities', { events: capabilities });
+    if (typeof hook.transcript_path === 'string' && hook.transcript_path.startsWith('/') && !hook.transcript_path.includes('\0') && [...hook.transcript_path].length <= 4096) {
         state.transcriptPath = hook.transcript_path;
-        add('session.transcript', { path: hook.transcript_path });
     }
+    if (state.transcriptPath && state.transcriptPath !== state.transcriptReported) add('session.transcript', { path: state.transcriptPath });
     if (hook.hook_event_name === 'UserPromptSubmit' && typeof hook.prompt === 'string') {
         // This hook also receives schedules, background returns and cross-session
         // messages. The app excludes its own deliveries; no text heuristic can
@@ -46,11 +57,9 @@ export function workerEvents(previous, state, hook, fields) {
         // On StopFailure this field is the rendered API error, not a reply.
         const error = failed ? boundedText(hook.last_assistant_message ?? hook.error_details ?? hook.error) : null;
         if (error !== null) state.lastError = error;
-        const pending = fields.activeSubagents > 0 || fields.backgroundScripts > 0 || (fields.schedules?.length ?? 0) > 0;
-        const known = fields.activeSubagents != null && fields.backgroundScripts != null && state.schedules !== null;
         add('turn.ended', {
-            turnId: state.turn.id, reason: state.turn.status, pendingWork: pending ? true : known ? false : null,
-            response: boundedText(failed ? '' : hook.last_assistant_message ?? ''), cancelledBy: null,
+            turnId: state.turn.id, reason: state.turn.status, pendingWork: pendingWork(state, hook, fields),
+            response: failed ? null : boundedText(hook.last_assistant_message), cancelledBy: null,
             error,
         });
     }

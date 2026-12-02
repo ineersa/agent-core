@@ -79,6 +79,7 @@ export function launch(endpoint) {
             const registration = { kind: 'launch.register', bootstrapToken: secret, instanceId: instance, provider: 'claude', owner: identity };
             let reply = await request(endpoint, registration, deadline);
             if (!reply || ['unavailable', 'limit'].includes(reply.error)) reply = await request(endpoint, registration, deadline);
+            if (typeof reply?.error === 'string') throw new Error(reply.error);
             return reply?.ok === true && uuid(reply.launchId) && token(reply.token) ? { launchId: reply.launchId, token: reply.token } : null;
         },
     };

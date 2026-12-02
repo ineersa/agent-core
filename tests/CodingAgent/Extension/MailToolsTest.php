@@ -176,6 +176,10 @@ final class MailToolsTest extends TestCase
             $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
             self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($socket, $deadline));
             $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => true, 'worker' => 'heron', 'reading' => $reading], \JSON_THROW_ON_ERROR)."\n");
+            $missing = $this->accept($deadline, receive: false);
+            $missing->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+            self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($missing, $deadline));
+            $missing->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"worker\":\"heron\"}\n");
         });
         $api = new InMemoryExtensionApiBridge();
         (new MailTools($api, new NullLogger()))->register();
@@ -192,6 +196,13 @@ final class MailToolsTest extends TestCase
         $result = $tools['read_worker']($arguments, $context);
         $this->assertSame('original content', $result->content[0]['text']);
         $this->assertSame(['worker' => 'heron', 'reading' => $reading], $result->structuredContent);
+        $this->assertStringContainsString('nextCursor: next', $result->content[1]['text']);
+        try {
+            $tools['read_worker']($arguments, $context);
+            $this->fail('A successful result without reading must be refused.');
+        } catch (MailRefusedException $exception) {
+            $this->assertSame('Hatfield 360 read result is missing reading.', $exception->getMessage());
+        }
         $peer->await($deadline);
     }
 

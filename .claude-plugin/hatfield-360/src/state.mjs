@@ -8,7 +8,7 @@ import { text } from './lifecycle.mjs';
 import { validSchedules } from './schedule.mjs';
 
 const maxState = 180_000;
-export const diagnostic = (event_type, error) => process.stderr.write(JSON.stringify({ component: 'hatfield-360', event_type, ...(error ? { error: error.message } : {}) }) + '\n');
+export const diagnostic = (event_type, error) => process.stderr.write(JSON.stringify({ component: 'hatfield-360', event_type, ...(error ? { error_class: error.name, ...(error instanceof SyntaxError ? {} : { error: error.message }) } : {}) }) + '\n');
 
 // Fifty 100 ms intervals give the state lock a five-second contention window.
 // Pending-start locks are probes, not a second wait budget.
@@ -37,6 +37,9 @@ function read(path) {
         // State written before schedule tracking existed.
         if (object(s) && !Object.hasOwn(s, 'schedules')) Object.assign(s, { schedules: {}, wakeup: null });
         if (!object(s) || !id(s.session) || !sequence(s.sequence) || !sequence(s.epoch) || s.epoch > s.sequence ||
+            (s.capabilitiesReported !== undefined && typeof s.capabilitiesReported !== 'boolean') ||
+            (s.scheduleInventoryKnown !== undefined && typeof s.scheduleInventoryKnown !== 'boolean') ||
+            (s.transcriptReported !== undefined && (!text(s.transcriptReported, 4096) || !s.transcriptReported.startsWith('/') || s.transcriptReported.includes('\0'))) ||
             (s.transcriptPath !== undefined && (!text(s.transcriptPath, 4096) || !s.transcriptPath.startsWith('/') || s.transcriptPath.includes('\0'))) ||
             (s.lastError !== undefined && !(object(s.lastError) && text(s.lastError.text, 4000) && Number.isSafeInteger(s.lastError.totalLength) && s.lastError.totalLength >= [...s.lastError.text].length && s.lastError.truncated === (s.lastError.totalLength > [...s.lastError.text].length))) ||
             typeof s.ended !== 'boolean' || typeof s.agentsUncertain !== 'boolean' || !count(s.scripts) ||
@@ -106,8 +109,9 @@ export async function withState(directory, launch, start, deadline, callback) {
                 return false;
             }
             const previous = existsSync(path) ? read(path) : null;
+            let admitted = previous !== null;
             const persist = async state => {
-                if (!previous && launch.managed) {
+                if (!admitted && launch.managed) {
                     // Publish the first state under the admission lock, so the
                     // cap includes every admitted instance before any socket I/O.
                     const remaining = Math.max(0, Math.min(waitDeadline, deadline) - performance.now());
@@ -125,6 +129,7 @@ export async function withState(directory, launch, start, deadline, callback) {
                         }
                         if (readdirSync(directory).filter(name => /^node-claude-managed-.*\.json$/.test(name)).length >= 64) return false;
                         save(path, state);
+                        admitted = true;
                     } finally { await admission(); }
                 } else save(path, state);
                 return true;

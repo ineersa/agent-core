@@ -372,6 +372,7 @@ final class Hatfield360ExtensionTest extends TestCase
 
     public function testWorkerEventsPreserveAvailableContentAndMarkTruncation(): void
     {
+        $this->schedules = [];
         $extension = $this->extension();
         $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
         $extension->onInputRequested(new InputRequestedEvent('42', 2, 'question', InputRequestTypeEnum::Question));
@@ -383,14 +384,40 @@ final class Hatfield360ExtensionTest extends TestCase
         foreach ($pending as [$kind, , , , $fields]) {
             $events[$kind] = $fields;
         }
-        $this->assertSame(['requestId' => 'question', 'inputType' => 'question', 'tool' => null, 'prompt' => null], $events['input.requested']);
-        $this->assertSame(['requestId' => 'question'], $events['input.resolved']);
+        $requestId = $events['input.requested']['requestId'];
+        $this->assertNotSame('question', $requestId);
+        $this->assertSame(['requestId' => $requestId, 'inputType' => 'question', 'tool' => null, 'prompt' => null], $events['input.requested']);
+        $this->assertSame(['requestId' => $requestId], $events['input.resolved']);
+        $this->assertFalse($events['turn.ended']['pendingWork']);
         $this->assertSame('completed', $events['turn.ended']['reason']);
         $this->assertSame(['text' => str_repeat('😀', 4000), 'totalLength' => 4001, 'truncated' => true], $events['turn.ended']['response']);
         $this->assertNull($events['turn.ended']['error']);
         $this->assertNull($events['turn.ended']['cancelledBy']);
         $this->assertArrayNotHasKey('prompt.submitted', $events);
         $this->assertArrayNotHasKey('session.transcript', $events);
+    }
+
+    public function testChildWorkerWaitsHaveDistinctOccurrenceIdsAndRejectLateRequests(): void
+    {
+        $extension = $this->extension();
+        foreach (['a', 'b'] as $child) {
+            $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Question, $child));
+        }
+        $extension->onInputResolved(new InputResolvedEvent('42', 3, 'same-question', 'a'));
+        $extension->onChildExecutionEnded(new ChildExecutionEndedEvent('42', 4, 'b'));
+        $extension->onInputRequested(new InputRequestedEvent('42', 2, 'same-question', InputRequestTypeEnum::Question, 'b'));
+        $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+        $requests = $resolved = [];
+        foreach ($pending as [$kind, , , , $fields]) {
+            if ('input.requested' === $kind) {
+                $requests[] = $fields['requestId'];
+            } elseif ('input.resolved' === $kind) {
+                $resolved[] = $fields['requestId'];
+            }
+        }
+        $this->assertCount(2, $requests);
+        $this->assertCount(2, array_unique($requests));
+        $this->assertSame($requests, $resolved);
     }
 
     private function extension(?MockClock $clock = null): Hatfield360Extension

@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\Hatfield360;
 
-/** Strict mirror of the Hatfield 360 v1 event schema, excluding generated credentials and event ID. */
+/** Strict validation of the Hatfield 360 v1 events this adapter emits, excluding credentials and event ID. */
 final class EventSchema
 {
     private const array EVENTS = [
         'session.snapshot' => ['provider' => ['hatfield'], 'turn' => 'turn', 'attention' => 'attention', 'activeSubagents' => 'count', 'backgroundScripts' => 'count', 'tool' => 'tool'],
         'session.ended' => [],
         'worker.capabilities' => ['events' => 'capabilities'],
-        'turn.ended' => ['turnId' => 'id', 'reason' => ['completed', 'failed', 'cancelled'], 'pendingWork' => 'nullable-bool', 'response' => 'bounded-text', 'cancelledBy' => 'cancelled-by', 'error' => 'nullable-text'],
+        'turn.ended' => ['turnId' => 'id', 'reason' => ['completed', 'failed', 'cancelled'], 'pendingWork' => 'nullable-bool', 'response' => 'nullable-text', 'cancelledBy' => 'cancelled-by', 'error' => 'nullable-text'],
         'input.requested' => ['requestId' => 'id', 'inputType' => ['permission', 'question', 'external-input'], 'tool' => 'tool', 'prompt' => 'nullable-text'],
         'input.resolved' => ['requestId' => 'id'],
         'notification' => ['title' => 200, 'body' => 2000],
@@ -76,7 +76,6 @@ final class EventSchema
         return match ($rule) {
             'nullable-bool' => null === $value || \is_bool($value),
             'cancelled-by' => null === $value || \in_array($value, ['user', 'lead', 'app'], true),
-            'bounded-text' => self::boundedText($value),
             'nullable-text' => null === $value || self::boundedText($value),
             'capabilities' => \is_array($value) && array_is_list($value) && array_all($value, static fn (mixed $event): bool => \is_string($event)) && \count($value) === \count(array_unique($value)) && [] === array_diff($value, ['turn.ended', 'input.requested', 'input.resolved', 'prompt.submitted', 'session.ended', 'session.transcript']),
             'id' => self::id($value),

@@ -52,8 +52,11 @@ final readonly class StatusClient
             'owner' => ['pid' => $pid, 'pidNamespace' => $pidNamespace, 'startTicks' => $startTicks],
         ];
         $reply = self::request($endpoint, $request);
-        if (null === $reply || \in_array($reply['error'] ?? null, ['unavailable', 'limit'], true)) {
+        if (null === $reply || true === ($reply['retryable'] ?? false) || \in_array($reply['error'] ?? null, ['unavailable', 'limit'], true)) {
             $reply = self::request($endpoint, $request);
+        }
+        if (\is_string($reply['error'] ?? null)) {
+            throw new ReportFailedException($reply['error']);
         }
         $launchId = $reply['launchId'] ?? null;
         $token = $reply['token'] ?? null;
@@ -159,7 +162,7 @@ final readonly class StatusClient
             }
         } catch (CancelledException|StreamException|\JsonException $exception) {
             // Propagate the actual failure to the reporting boundary for local degradation logging.
-            return ['ok' => false, 'error' => $exception->getMessage()];
+            return ['ok' => false, 'error' => $exception->getMessage(), 'retryable' => true];
         }
 
         return null;

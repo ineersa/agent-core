@@ -14,13 +14,16 @@ final class Hatfield360WorkerEventsTest extends TestCase
     {
         $script = <<<'JS'
             import assert from 'node:assert/strict';
-            import { workerEvents, boundedText } from './.claude-plugin/hatfield-360/src/worker-events.mjs';
+            import { workerEvents, boundedText, pendingWork } from './.claude-plugin/hatfield-360/src/worker-events.mjs';
+            import { observe } from './.claude-plugin/hatfield-360/src/lifecycle.mjs';
             const state = { turn: { id: 'turn', status: 'completed' }, waits: {}, tools: {} };
             assert.deepEqual(boundedText('😀'.repeat(4001)), {text: '😀'.repeat(4000), totalLength: 4001, truncated: true});
             assert.equal(boundedText('\ud800'), null);
             let reports = workerEvents(null, state, {hook_event_name: 'SessionStart', transcript_path: '/tmp/transcript.jsonl'}, {});
             assert.equal(reports[0].kind, 'worker.capabilities');
             assert.deepEqual(reports[1], {kind: 'session.transcript', fields: {path: '/tmp/transcript.jsonl'}});
+            state.capabilitiesReported = true;
+            state.transcriptReported = state.transcriptPath;
             reports = workerEvents(state, structuredClone(state), {hook_event_name: 'UserPromptSubmit', prompt: 'user or automatic'}, {});
             assert.deepEqual(reports[0], {kind: 'prompt.submitted', fields: {origin: 'unknown', text: boundedText('user or automatic')}});
             const waiting = {...state, tools: {tool: {name: 'AskUserQuestion', wait: 12}}};
@@ -35,6 +38,29 @@ final class Hatfield360WorkerEventsTest extends TestCase
             reports = workerEvents(state, state, {hook_event_name: 'Stop', last_assistant_message: 'full reply'}, {backgroundScripts: 1});
             assert.equal(reports[0].fields.pendingWork, true);
             assert.deepEqual(reports[0].fields.response, boundedText('full reply'));
+            const empty = {activeSubagents: 0, backgroundScripts: 0};
+            assert.equal(pendingWork({scheduleInventoryKnown: true}, {background_tasks: []}, empty), false);
+            assert.equal(pendingWork({}, {background_tasks: []}, empty), null);
+            assert.equal(pendingWork({}, {background_tasks: [], session_crons: [{id: 'cron'}]}, empty), true);
+            for (const type of ['subagent', 'teammate', 'monitor', 'workflow', 'mcp']) {
+                assert.equal(pendingWork({}, {background_tasks: [{id: 'job', type, status: 'running'}]}, empty), true);
+            }
+            assert.equal(workerEvents(state, state, {hook_event_name: 'Stop'}, {})[0].fields.response, null);
+            const prompt_id = '44444444-4444-4444-8444-555555555555';
+            const base = {session_id: 's', prompt_id};
+            let active = observe(null, {session_id: 's', hook_event_name: 'SessionStart', source: 'startup'}, 'secret').state;
+            active = observe(active, {...base, hook_event_name: 'UserPromptSubmit'}, 'secret').state;
+            for (const [tool_name, tool_input, tool_response] of [['CronList', {}, {jobs: []}], ['Write', {content: 'x'.repeat(20000)}, {}]]) {
+                const tool = {...base, tool_name, tool_input, tool_use_id: tool_name};
+                active = observe(active, {...tool, hook_event_name: 'PreToolUse'}, 'secret').state;
+                active = observe(active, {...tool, hook_event_name: 'PermissionRequest'}, 'secret').state;
+                assert.equal(Object.values(active.tools)[0].wait > 0, true);
+                const before = structuredClone(active);
+                const hook = {...tool, hook_event_name: 'PostToolUse', tool_response};
+                active = observe(active, hook, 'secret').state;
+                assert.deepEqual(active.tools, {});
+                assert.equal(workerEvents(before, active, hook, {}).some(event => event.kind === 'input.resolved'), true);
+            }
             JS;
         $process = new Process(['node', '--input-type=module', '-e', $script], ProjectDir::get(), ['HATFIELD_SESSION_ID' => false], timeout: 10);
         $this->assertSame(0, $process->run(), $process->getErrorOutput());

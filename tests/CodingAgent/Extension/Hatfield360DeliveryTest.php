@@ -180,6 +180,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $end = $this->acceptFrame($server);
             $closing->await(new TimeoutCancellation(2));
             $this->assertSame('session.ended', $end['kind']);
+            $this->assertNull($end['reason']);
+            $this->assertNull($end['error']);
             $this->assertSame($missing['sessionId'], $end['sessionId']);
             $this->assertSame($missing['sessionEpoch'], $end['sessionEpoch']);
             $this->assertSame($missing['sequence'] + 2, $end['sequence'], 'Capabilities reserve a sequence before closing.');
@@ -441,6 +443,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
             $extension->onSessionSelected(new SessionSelectedEvent($selection = 'third', false));
             $attempt = $drain->getValue($extension);
             $this->assertSame('third', $this->acceptFrame($server)['sessionId']);
+            $this->assertSame('worker.capabilities', $this->acceptFrame($server, includeWorker: true)['kind']);
             $attempt->await(new TimeoutCancellation(2));
             $clock->modify('+30 seconds');
             $sample(0, 2);
@@ -457,7 +460,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
     }
 
     /** @return array<string, mixed> */
-    private function acceptFrame(ServerSocket $server, string $reply = '{"ok":true,"status":"accepted"}', ?\Closure $beforeReply = null, bool $waitForPeerClose = false): array
+    private function acceptFrame(ServerSocket $server, string $reply = '{"ok":true,"status":"accepted"}', ?\Closure $beforeReply = null, bool $waitForPeerClose = false, bool $includeWorker = false): array
     {
         $deadline = new TimeoutCancellation(2);
         do {
@@ -473,7 +476,10 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 $frame = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
                 $this->assertIsArray($frame);
                 $workerReport = \in_array($frame['kind'], ['worker.capabilities', 'turn.ended', 'input.requested', 'input.resolved'], true);
-                if ($workerReport) {
+                if ($workerReport && !$includeWorker) {
+                    if ('worker.capabilities' === $frame['kind']) {
+                        $this->assertSame(['turn.ended', 'input.requested', 'input.resolved', 'session.ended'], $frame['events']);
+                    }
                     $this->assertTrue(EventSchema::accepts($frame['kind'], $frame['sessionId'], $frame['sequence'], $frame['sessionEpoch'], array_diff_key($frame, array_flip(['version', 'kind', 'launchId', 'token', 'eventId', 'sessionId', 'sequence', 'sessionEpoch']))));
                     $connection->write("{\"ok\":true,\"status\":\"accepted\"}\n");
                     continue;

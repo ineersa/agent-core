@@ -65,12 +65,14 @@ never initiates manual Linux bootstrap.
 
 The extension reports events; only the app decides notices. A selected session
 advertises `turn.ended`, `input.requested`, `input.resolved` and `session.ended`.
+Unacknowledged capabilities are retried on later idle ticks.
 Turn reports distinguish completed, cancelled and failed, retain the assistant
 reply (including the last available message on failure/cancellation), and report
 known pending background jobs, subagents and schedules. Empty known inventory
 is false; unavailable inventory is null. Queued messages are not background work.
-Input requests carry their request ID and permission/question type; resolution
-carries the same ID, including waits belonging to child runs.
+Input requests carry an occurrence ID and permission/question type; resolution
+carries the same ID, including waits belonging to child runs. Identical questions
+in separate runs have different occurrence IDs; late terminal-child events are ignored.
 
 The current public Extension API does **not** supply input prompt content, tool
 arguments, turn error text, close reason/error, pane prompt submissions or the

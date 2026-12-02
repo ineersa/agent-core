@@ -62,7 +62,7 @@ function select(previous, hook, sequence) {
     return { session, epoch: sequence, boundaries: previous?.boundaries ?? [], ended: false, switch: null,
         title: null, turn: null, waits: {}, tools: {}, scripts: null, agents: {}, agentsUncertain: source === 'resume',
         // Jobs from before a clear or resume reappear after the next CronList.
-        schedules: {}, wakeup: null };
+        schedules: {}, wakeup: null, scheduleInventoryKnown: source === 'startup' };
 }
 
 export function observe(previous, hook, secret) {
@@ -115,7 +115,11 @@ export function observe(previous, hook, secret) {
     } else if (event === 'StopFailure' && typeof hook.error === 'string') {
         state.turn.status = 'failed';
         settleWakeup(state);
-    } else if (!observeScheduleTool(state, hook, secret, now) && !observeAttention(state, hook, sequence, secret)) return null;
+    } else {
+        const schedule = observeScheduleTool(state, hook, secret, now);
+        const attention = observeAttention(state, hook, sequence, secret);
+        if (!schedule && !attention) return null;
+    }
     if (state.ended || event === 'UserPromptSubmit' || state.turn?.status === 'failed' || refreshTitle && event === 'Stop') {
         state.waits = {};
         state.tools = {};

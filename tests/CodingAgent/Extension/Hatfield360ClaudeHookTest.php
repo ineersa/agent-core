@@ -136,9 +136,14 @@ final class Hatfield360ClaudeHookTest extends TestCase
         try {
             // This runs the standalone entry point in a fresh process for each
             // event, with the same autoload path a Composer-installed binary gets.
-            $startup = $this->launch($environment, ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'session_title' => 'Initial title']);
+            $startup = $this->launch($environment, ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'session_title' => 'Initial title', 'transcript_path' => '/tmp/claude-1.jsonl']);
             $first = $this->exchange($server, $startup);
             $this->assertSame('worker.capabilities', $this->workerReports[0]['kind']);
+            $this->assertSame('session.transcript', $this->workerReports[1]['kind']);
+            $this->assertSame('/tmp/claude-1.jsonl', $this->workerReports[1]['path']);
+            $saved = json_decode(file_get_contents($directory.'/node-claude-status-'.$environment['H360_STATUS_LAUNCH_ID'].'.json'), true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertTrue($saved['capabilitiesReported']);
+            $this->assertSame('/tmp/claude-1.jsonl', $saved['transcriptReported']);
             $switch = '44444444-4444-4444-8444-111111111111';
             $nextSwitch = '44444444-4444-4444-8444-222222222222';
             $outgoing = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionEnd', 'reason' => 'resume', 'prompt_id' => $switch];
@@ -519,7 +524,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444',
             'H360_STATUS_TOKEN' => str_repeat('a', 64),
         ];
-        $selection = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup'];
+        $selection = ['session_id' => 'claude-1', 'hook_event_name' => 'SessionStart', 'source' => 'startup', 'transcript_path' => '/tmp/claude-1.jsonl'];
         $prompt = ['session_id' => 'claude-1', 'hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '44444444-4444-4444-8444-555555555555'];
         try {
             // The first observations fail open while no socket is listening.
@@ -532,7 +537,8 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $first = $this->exchange($server, $this->launch($environment, $agent + ['hook_event_name' => 'SubagentStart']), reply: null);
             $this->assertSame('session.snapshot', $first['kind']);
             $this->assertSame(1, $first['sessionEpoch']);
-            $this->assertSame(4, $first['sequence']);
+            $this->assertSame(7, $first['sequence']);
+            $this->assertSame(['worker.capabilities', 'session.transcript'], array_column($this->workerReports, 'kind'), 'Unacknowledged metadata recovers with later observations.');
             $this->assertSame('working', $first['turn']['status']);
             $this->assertSame(1, $first['activeSubagents']);
             $latest = $this->exchange($server, $this->launch($environment, $agent + ['hook_event_name' => 'SubagentStop']));
@@ -700,7 +706,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $this->assertGreaterThan(0, $first['owner']['pid']);
             $reply = json_encode(['ok' => true, 'launchId' => '44444444-4444-4444-8444-444444444444', 'token' => str_repeat('a', 64)], \JSON_THROW_ON_ERROR);
             $this->assertSame($first, $this->exchange($server, $process, reply: $reply, finish: false));
-            $snapshot = $this->exchange($server, $process);
+            $snapshot = $this->exchange($server, $process, expectedOutputError: 'unauthorized');
             $this->assertSame('session.snapshot', $snapshot['kind']);
             $this->assertSame('working', $snapshot['turn']['status']);
             $this->assertSame(2, $snapshot['sequence']);
@@ -744,6 +750,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 $signalA = $barrier->accept(new TimeoutCancellation(2));
                 $this->assertNotNull($signalA);
                 $this->assertSame(1, $this->exchange($server, $ownerB, finish: false)['sequence']);
+                $this->assertSame('worker.capabilities', $this->workerReports[array_key_last($this->workerReports)]['kind'], 'The last admitted owner can save and report metadata.');
                 $this->assertSame($registrationB, $this->exchange($server, $ownerB, reply: $reply, finish: false));
                 $this->assertSame(0, $this->exchange($server, $ownerB, finish: false)['activeSubagents']);
                 $signalB = $barrier->accept(new TimeoutCancellation(2));
@@ -947,7 +954,17 @@ final class Hatfield360ClaudeHookTest extends TestCase
         $process = $this->launch($environment, $input);
         $this->assertSame(0, $process->wait(), $process->getErrorOutput());
         $this->assertSame('', $process->getOutput());
-        $this->assertSame(null === $diagnostic ? '' : json_encode(['component' => 'hatfield-360', 'event_type' => $diagnostic], \JSON_THROW_ON_ERROR)."\n", $process->getErrorOutput());
+        if (null === $diagnostic) {
+            $this->assertSame('', $process->getErrorOutput());
+        } else {
+            $record = json_decode($process->getErrorOutput(), true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertSame($diagnostic, $record['event_type']);
+            $this->assertSame('hatfield-360', $record['component']);
+            if (isset($record['error_class'])) {
+                $this->assertSame('SyntaxError', $record['error_class']);
+                $this->assertArrayNotHasKey('error', $record, 'Parser excerpts may contain private input.');
+            }
+        }
     }
 
     /** @param array<string, string> $environment @param array<string, mixed>|string $input */
@@ -973,7 +990,7 @@ final class Hatfield360ClaudeHookTest extends TestCase
     }
 
     /** @return array<array-key, mixed> */
-    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null): array
+    private function exchange(ServerSocket $server, Process $process, ?string $reply = '{"ok":true,"status":"accepted"}', bool $finish = true, ?\Closure $beforeReply = null, ?string $expectedOutputError = null): array
     {
         try {
             $deadline = new TimeoutCancellation(2);
@@ -1046,7 +1063,12 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 }
                 if ($finish) {
                     $this->assertSame(0, $process->wait(), $process->getErrorOutput());
-                    $this->assertSame('', $process->getOutput());
+                    $refusal = $expectedOutputError ?? (null === $reply ? null : (json_decode($reply, true)['error'] ?? null));
+                    if (\is_string($refusal)) {
+                        $this->assertStringContainsString($refusal, $process->getOutput().$process->getErrorOutput());
+                    } else {
+                        $this->assertSame('', $process->getOutput());
+                    }
                 }
             }
 

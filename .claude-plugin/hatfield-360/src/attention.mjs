@@ -7,7 +7,8 @@ export const object = value => value !== null && typeof value === 'object' && !A
 const fingerprint = (input, token) => {
     if (!object(input)) return null;
     const json = JSON.stringify(input);
-    return Buffer.byteLength(json) <= 16_384 ? createHmac('sha256', token).update(json).digest('hex') : null;
+    // Hook input is already capped at 1 MiB; hash all of it without retaining it.
+    return createHmac('sha256', token).update(json).digest('hex');
 };
 
 export function observeAttention(state, hook, sequence, token) {
