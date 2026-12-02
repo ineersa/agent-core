@@ -11,6 +11,22 @@ use Symfony\Component\Validator\Exception\ValidationFailedException;
 
 final class MailFrameValidatorTest extends TestCase
 {
+    public function testReadingPreservesFutureFieldsAndRejectsMalformedValues(): void
+    {
+        $validator = new MailFrameValidator();
+        $reading = ['view' => 'reply', 'content' => 'reply', 'nextCursor' => null, 'totalLength' => null, 'incomplete' => true, 'future' => 'retained'];
+        $frame = ['type' => 'result', 'id' => 1, 'ok' => true, 'worker' => 'heron', 'reading' => $reading];
+        $this->assertSame($reading, $validator->decode(json_encode($frame, \JSON_THROW_ON_ERROR))->reading);
+        foreach ([['view' => 'other'], ['content' => null], ['incomplete' => 'true'], ['totalLength' => -1], ['nextCursor' => 42]] as $invalid) {
+            try {
+                $validator->decode(json_encode(array_replace($frame, ['reading' => array_replace($reading, $invalid)]), \JSON_THROW_ON_ERROR));
+                $this->fail('Malformed reading must be rejected.');
+            } catch (ValidationFailedException $exception) {
+                $this->assertStringContainsString('reading', $exception->getMessage());
+            }
+        }
+    }
+
     public function testRecentCanBeEmptyOrAbsent(): void
     {
         $validator = new MailFrameValidator();

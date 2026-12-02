@@ -9,6 +9,23 @@ use PHPUnit\Framework\TestCase;
 
 final class EventSchemaTest extends TestCase
 {
+    public function testWorkerFramesValidateBoundedTextAndUnavailableFields(): void
+    {
+        $text = ['text' => str_repeat('😀', 4000), 'totalLength' => 4001, 'truncated' => true];
+        $turn = ['turnId' => 'turn', 'reason' => 'failed', 'pendingWork' => null, 'response' => $text, 'cancelledBy' => null, 'error' => null];
+        $this->assertTrue(EventSchema::accepts('turn.ended', 's', 2, 1, $turn));
+        foreach ([['truncated' => false], ['totalLength' => 3999], ['text' => str_repeat('😀', 4001)], ['extra' => true]] as $invalid) {
+            $this->assertFalse(EventSchema::accepts('turn.ended', 's', 2, 1, ['response' => array_replace($text, $invalid)] + $turn));
+        }
+        $this->assertTrue(EventSchema::accepts('worker.capabilities', 's', 2, 1, ['events' => ['turn.ended', 'input.requested']]));
+        foreach ([['unknown'], ['turn.ended', 'turn.ended'], [new \stdClass()]] as $events) {
+            $this->assertFalse(EventSchema::accepts('worker.capabilities', 's', 2, 1, ['events' => $events]));
+        }
+        $this->assertTrue(EventSchema::accepts('session.ended', 's', 2, 1, ['reason' => null, 'error' => $text]));
+        $this->assertTrue(EventSchema::accepts('input.requested', 's', 2, 1, ['requestId' => 'r', 'inputType' => 'question', 'tool' => null, 'prompt' => null]));
+        $this->assertTrue(EventSchema::accepts('input.resolved', 's', 3, 1, ['requestId' => 'r']));
+    }
+
     public function testScheduleAndTriggerBounds(): void
     {
         $snapshot = ['provider' => 'hatfield', 'turn' => ['id' => 't', 'status' => 'completed', 'trigger' => 'schedule'], 'attention' => null, 'activeSubagents' => 0, 'backgroundScripts' => 0, 'tool' => null];

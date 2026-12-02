@@ -29,6 +29,7 @@ enum MailErrorCodeEnum: string
     case SessionOpen = 'session-open';
     case SessionClosedWorker = 'session-closed-worker';
     case SessionOtherLead = 'session-other-lead';
+    case OwnershipConflict = 'ownership-conflict';
 
     public function description(): string
     {
@@ -39,7 +40,7 @@ enum MailErrorCodeEnum: string
             self::Invalid => 'The request was refused: text and prompts must be non-empty, and model and reasoning plain names.',
             self::RateLimited => 'Refused: you sent that peer more than 30 messages in 10 minutes. Stop and check whether you are in a loop.',
             self::LeadClosed => "Your lead's pane is closed, so the message can't be delivered or copied to it. It reaches the lead again once the user resumes the lead's conversation.",
-            self::NotALead => 'Workers cannot start, resume, stop or close workers.',
+            self::NotALead => 'Workers cannot start, resume, stop, close or read workers.',
             self::WorkersOff => 'Workers are turned off in Hatfield 360 Settings.',
             self::CapReached => 'You have as many open workers as Settings allows. Close one with close_worker first.',
             self::NoSession => "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",
@@ -55,6 +56,7 @@ enum MailErrorCodeEnum: string
             self::SessionOpen => "That conversation is open in a pane now, so it can't be opened as a worker. Message that peer instead, or ask the user to close its pane.",
             self::SessionClosedWorker => 'That conversation is one of your closed workers. Reopen it with resume_worker; list_peers with show "closed" shows its name.',
             self::SessionOtherLead => "That conversation is another lead's worker, so you can't open it.",
+            self::OwnershipConflict => "This conversation's workers belong to another live lead. Your existing worker group remains owned by this pane; resume its conversation to use those tools.",
         };
     }
 }

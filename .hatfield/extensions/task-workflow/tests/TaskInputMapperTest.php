@@ -10,6 +10,42 @@ use PHPUnit\Framework\TestCase;
 
 final class TaskInputMapperTest extends TestCase
 {
+    public function testProjectCannotBeUsedForTransitionsOrEdits(): void
+    {
+        foreach (['move', 'update'] as $operation) {
+            try {
+                TaskInputMapper::map(['project' => '/target'], $operation);
+                $this->fail('Expected refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertSame('project', $exception->errors[0]['path']);
+                $this->assertStringContainsString('session working in that project', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testProjectMustBeAnAbsoluteExistingDirectory(): void
+    {
+        foreach (['.', '', '/nonexistent-hatfield-project-path', 42] as $project) {
+            try {
+                TaskInputMapper::map(['project' => $project], 'list');
+                $this->fail('Expected refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertNotEmpty($exception->errors);
+            }
+        }
+    }
+
+    public function testNullProjectMeansOmittedAndInvalidShapeIsRejectedBeforeStat(): void
+    {
+        $this->assertNull(TaskInputMapper::map(['project' => null], 'list')->project);
+        try {
+            TaskInputMapper::map(['project' => 'nonexistent-relative-project'], 'list');
+            $this->fail('Expected path refusal');
+        } catch (TaskInputException $exception) {
+            $this->assertSame([['path' => 'project', 'message' => 'Project must be an absolute path.']], $exception->errors);
+        }
+    }
+
     public function testMapsSupportedInputsWithoutRewritingMarkdown(): void
     {
         $body = "# Free Markdown\n\n$(not shell)\n";

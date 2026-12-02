@@ -1,5 +1,53 @@
 # Hatfield 360 for Claude Code
 
+## Worker observability
+
+The adapter advertises turn-end, input-request/resolution, prompt, session-end
+and transcript events over the existing v1 status socket. The app alone chooses
+notices. Hooks retain synchronous provider ordering and the existing bounds:
+8-second command timeout, 7000 ms whole-reporter budget, and at most 250 ms per
+local socket exchange. Missing sockets fail immediately; reporting failures
+degrade locally without failing Claude. Transport failures retain their real
+error messages; JSON parser failures log their class without private excerpts.
+Capabilities and transcript metadata are retried on later accepted observations
+until acknowledged, without replaying historical prompts or turn events.
+
+- `Stop` supplies completion and the assistant reply; `StopFailure` supplies
+  failure and its original error. Claude has no reliable cancellation hook: no
+  cancelled turn or cancellation actor is inferred. Pending work means known
+  background jobs/subagents/schedules, not queued messages; unavailable inventory
+  is null, known empty inventory is false.
+- Permission requests include the tool name and JSON arguments; AskUserQuestion
+  includes its question/options arguments. Matching tool terminal hooks resolve
+  those waits. Elicitation carries its message and ElicitationResult resolves it.
+  Known children have separate input occurrences (up to 16 child input scopes),
+  without replacing the main turn; a child end clears its outstanding inputs.
+  Ambiguous permission correlations cannot be reported reliably. Notification
+  text alone is not a reliable request identity or resolution and is not inferred
+  as one.
+- UserPromptSubmit text is reported with `origin: unknown`: Claude also invokes
+  it for schedules, background returns and cross-session messages, without a
+  reliable origin field. The app excludes its own deliveries, not this plugin.
+  This is not a claim that every submitted prompt was typed by a person.
+- SessionEnd reports the provider reason and last observed StopFailure error;
+  abrupt process death cannot run a hook. Hook `transcript_path` is forwarded
+  unchanged, never guessed or read by the reporter.
+
+Frames are capped at 64 KiB.
+
+The fixed, locally validated `worker.capabilities` probe precedes all other new
+kinds. An `invalid` refusal of that probe disables worker events until the next
+selection, logging `worker_events_unsupported` once with the app error; legacy
+snapshots and notifications continue. A later event's `invalid` refusal is a
+single report failure, not a version signal. Transport failures remain retryable.
+
+Reply, prompt, input and error text retain up to
+4000 Unicode characters with explicit `totalLength` and `truncated` metadata.
+The app can read the original transcript when available; it must mark missing
+content as unavailable. Prompt/tool-input content is sent only to the app, not
+diagnostic logs. Live channel-to-UserPromptSubmit behavior and app-side exclusion
+require manual QA with the rebuilt app; fixture tests do not establish it.
+
 This plugin handles Claude hooks in Node.js and sends the Hatfield 360 v1
 JSON messages directly over the desktop app’s Unix socket. It does not need
 PHP, Composer or the Hatfield executable.
@@ -87,12 +135,14 @@ settling or going unknown before that response. Another hook can block the stop 
 keep the child working, so this heuristic can report completion early.
 Pending-start uncertainty remains sticky.
 A matching elicitation request/result pair with a server and elicitation ID
-reports external-input attention. Selected built-in tool hooks report only
-names, correlated by tool-use ID, never inputs or results. `AskUserQuestion`
+reports external-input attention. Tool snapshots report only
+names, correlated by tool-use ID, never inputs or results; separate worker input
+events carry prompt arguments as described above. `AskUserQuestion`
 indicates question attention at its correlated pre-tool hook. `PermissionRequest`
 does not carry a tool-use ID, so it reports attention only when the current
-prompt has exactly one pending supported tool with the same name and exact
-bounded input fingerprint. The fingerprint is keyed and stays in private state.
+prompt has exactly one pending tool with the same name and exact
+input fingerprint. The fingerprint is keyed and stays in private state; large
+arguments are hashed in full within the hook's 1 MiB input limit.
 Matching post-tool success/failure, a final response, or a new prompt clears the
 wait. The plugin never approves or denies a request. Esc and denials without
 matching terminal hooks cannot be recognized immediately.
@@ -131,8 +181,9 @@ results, as recorded with Claude Code 2.1.331:
   is removed when it runs. A wakeup run that finishes without scheduling
   another wakeup ends the loop.
 
-Only keyed hashes of prompts are stored, and only the label, recurrence and
-next time are sent; prompts and cron fields stay private. Hooks never see a
+Schedule tracking stores keyed prompt hashes; schedule snapshots send only the
+label, recurrence and next time. Separate worker prompt/input events can contain
+scheduled prompt text and tool arguments, as described above. Hooks never see a
 missed run or a recurring job's expiry, so expired jobs and one-shot jobs a day
 overdue are dropped on the next hook. A clear or resume starts an empty list
 until the next `CronList`. Snapshots include `schedules` only while the list is
@@ -140,9 +191,12 @@ non-empty, so sessions without schedules keep working with Hatfield 360 builds
 that predate the field.
 
 A launch lock serializes hooks and associated socket delivery in the private
-socket directory. A competing hook waits up to 650 ms with explicit credentials
-or 350 ms for a managed launch. Input is limited to 1 MiB. Reading stdin and each socket exchange are capped
-at 250 ms within a shared 900 ms Node budget, including any registration retry.
+socket directory. A competing hook has a five-second lock contention window,
+within the shared 7000 ms reporter budget. Input is limited to 1 MiB. Reading
+stdin and each socket exchange are capped at 250 ms within that same budget,
+including any registration retry.
+If the socket path is absent, optional title lookup, contended lock waits and
+network delivery are skipped; uncontended local observations are still saved.
 If a subagent start times out, subsequent snapshots conservatively report an unknown
 subagent count only for that admitted owner instance. A completed snapshot also
 reports an unknown count if a start has announced itself but is still waiting for
@@ -157,8 +211,10 @@ The reporter rejects reuse of recorded boundary prompt IDs, and fails closed on
 further switches after 128 boundaries in one launch. A missing or out-of-order
 boundary does not authorize a switch. Foreground hooks still require the current
 session and prompt; Esc is not inferred.
-State stores no credentials, prompts or results. Hook failures do not interrupt
-Claude; caught input/state exceptions log only a fixed diagnostic code to stderr.
+State stores no credentials or raw prompts, but retains the bounded reply tail,
+last observed provider error and transcript path. Hook failures do not interrupt
+Claude; diagnostics retain error classes and real messages, except JSON parser
+errors, which log only their class to avoid private input excerpts.
 
 ### Linux managed Claude launches
 

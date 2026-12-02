@@ -34,10 +34,17 @@ final class WorkspaceStateStore
     public function load(string $repository, int $issue): ?array
     {
         $path = $this->path($repository, $issue).'.json';
-        if (!is_file($path)) {
-            return null;
+        $content = @file_get_contents($path);
+        if (false === $content) {
+            $error = error_get_last()['message'] ?? 'Workspace recovery read failed.';
+            // Open directly: a failed stat cannot distinguish absence from denied
+            // access. Finalization may unlink; only ENOENT is normal for observers.
+            if (str_ends_with($error, 'No such file or directory')) {
+                return null;
+            }
+            throw new \RuntimeException($error);
         }
-        $record = json_decode((string) file_get_contents($path), true, 512, \JSON_THROW_ON_ERROR);
+        $record = json_decode($content, true, 512, \JSON_THROW_ON_ERROR);
         if (!\is_array($record) || ($record['repository'] ?? null) !== $repository || ($record['issue'] ?? null) !== $issue) {
             throw new \RuntimeException('Invalid workspace recovery identity.');
         }
@@ -110,8 +117,19 @@ final class WorkspaceStateStore
     {
         $directory = \dirname($this->path($repository, 1));
         $records = [];
-        $paths = glob($directory.'/*.json');
-        foreach (false === $paths ? [] : $paths as $path) {
+        $files = @scandir($directory);
+        if (false === $files) {
+            $error = error_get_last()['message'] ?? 'Workspace recovery enumeration failed.';
+            if (str_ends_with($error, 'No such file or directory')) {
+                return [];
+            }
+            throw new \RuntimeException($error);
+        }
+        foreach ($files as $file) {
+            if (!str_ends_with($file, '.json')) {
+                continue;
+            }
+            $path = $directory.'/'.$file;
             $issue = (int) basename($path, '.json');
             $record = $this->load($repository, $issue);
             if (null !== $record) {

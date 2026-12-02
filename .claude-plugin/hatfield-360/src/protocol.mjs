@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { performance } from 'node:perf_hooks';
+import { diagnostic } from './state.mjs';
+import { capabilities } from './worker-events.mjs';
+
+export class WorkerEventsUnsupportedError extends Error {}
 
 export const id = value => typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(value);
 export const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 export const token = value => typeof value === 'string' && /^[\da-f]{64}$/.test(value);
-const maxFrame = 16_384;
+const maxFrame = 65_536;
 
 export function request(endpoint, message, deadline) {
     const frame = JSON.stringify({ version: 1, ...message }) + '\n';
@@ -21,7 +25,7 @@ export function request(endpoint, message, deadline) {
         const timer = setTimeout(() => finish(null), remaining);
         let buffer = Buffer.alloc(0);
         socket.once('connect', () => socket.write(frame));
-        socket.once('error', () => finish(null));
+        socket.once('error', error => { diagnostic('report_failed', error); finish(null); });
         socket.once('end', () => finish(null));
         socket.on('data', chunk => {
             const end = chunk.indexOf(10);
@@ -30,15 +34,21 @@ export function request(endpoint, message, deadline) {
             buffer = Buffer.concat([buffer, part]);
             if (end < 0) return;
             try { finish(JSON.parse(buffer.toString('utf8'))); }
-            catch { finish(null); } // Invalid reply is a local delivery refusal.
+            catch (error) { diagnostic('report_failed', error); finish(null); }
         });
     });
 }
 
 export async function send(endpoint, credential, state, kind, fields, deadline) {
+    if (kind === 'worker.capabilities' && (Object.keys(fields).length !== 1 || !Array.isArray(fields.events) || fields.events.length !== capabilities.length || !capabilities.every((event, index) => fields.events[index] === event))) {
+        diagnostic('report_failed', new Error('Invalid local worker capabilities'));
+        return false;
+    }
     const reply = await request(endpoint, {
         kind, ...credential, eventId: randomUUID(), sessionId: state.session,
         sequence: state.sequence, sessionEpoch: state.epoch, ...fields,
     }, deadline);
+    if (kind === 'worker.capabilities' && reply?.ok === false && reply.error === 'invalid') throw new WorkerEventsUnsupportedError(reply.error);
+    if (typeof reply?.error === 'string') diagnostic('report_failed', new Error(reply.error));
     return reply?.ok === true && ['accepted', 'duplicate'].includes(reply.status);
 }

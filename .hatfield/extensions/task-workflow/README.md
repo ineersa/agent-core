@@ -224,18 +224,14 @@ QA-report object or permanent task-level validation-passed flag.
 
 ## Tools and commands
 
-- `create_task(title, body)`: prepared Markdown to a GitHub TODO issue. Frontmatter
-  is stripped defensively. The result identifies a created issue even if its final
-  Workflow publication fails, so recovery need not create a duplicate.
-- `read_task(task, artifact?)`: current issue, native development links and local
-  recovery. `task` is the immutable issue number or canonical URL. An explicit
-  artifact adds that document; comment history is not fetched unnecessarily.
-- `task_list(status?, page?, perPage?)`: defaults to active Workflow values,
-  including native-closed issues. Filtered page applies independently to each
-  requested status, up to `perPage` per status (maximum 100); at most 20 filtered
-  pages are traversed. Uses actual field IDs in server-side GraphQL filters,
-  never guessed field slugs or a scan of all historical issues. Local owned
-  workspaces are separately bounded and remain visible despite remote status edits.
+- `create_task(title, body, project?)`: Markdown to a TODO issue; strips frontmatter.
+  Failed publication identifies the issue for recovery.
+- `read_task(task, artifact?, project?)`: current issue, development links and local
+  recovery by issue number/URL; `artifact` adds that document.
+- `task_list(status?, page?, perPage?, project?)`: defaults to active Workflow,
+  including closed issues. Server-side field-ID filters paginate each status
+  independently (100 rows/page, 20 pages max), without history scans.
+  Local workspaces are separately bounded, regardless of remote status edits.
 - `update_task(task, title?, body?, artifact?, comment?)`: edit current issue or
   explicitly selected artifact; optionally add intentional discussion. Does not
   change Workflow. No agent metadata, PR mirrors, summary/validation appenders
@@ -247,6 +243,12 @@ QA-report object or permanent task-level validation-passed flag.
   Select ambiguous native PR/branch relationships explicitly. `acceptedHead`
   identifies the inspected/reviewed completion revision, required without a local
   submitted-SHA checkpoint. It is not merge authorization or a review bypass.
+
+Leads use `project` (absolute checkout/subdirectory) in either host for another
+project's primary settings and read-only recovery; only read-only Git discovery.
+Move/update reject it: workers own edits/transitions. Omitted/null means local.
+Keep PHP temp files outside target checkouts and separate Git common directories;
+the latter are unguarded.
 
 `/tasks`, `/tasks-todo`, `/tasks-in-progress`, `/tasks-code-review`, `/tasks-done`
 accept an optional page. Native closure with active Workflow is displayed as

@@ -24,6 +24,13 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
             $this->assertSame(['task_list', 'create_task', 'read_task', 'update_task', 'move_task'], array_column($api->tools, 'name'));
             foreach ($api->tools as $tool) {
                 $properties = $tool->parametersJsonSchema['properties'];
+                if (\in_array($tool->name, ['create_task', 'read_task', 'task_list'], true)) {
+                    $this->assertSame(['string', 'null'], $properties['project']['type']);
+                    $this->assertStringContainsString('Its worker runs transitions and edits', $properties['project']['description']);
+                    $this->assertNotContains('project', $tool->parametersJsonSchema['required']);
+                } else {
+                    $this->assertArrayNotHasKey('project', $properties);
+                }
                 foreach (['forkRun', 'summary', 'validation', 'workLog', 'prStatus', 'task_root', 'include_archive', 'cleanupWorktree'] as $removed) {
                     $this->assertArrayNotHasKey($removed, $properties);
                 }

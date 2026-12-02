@@ -28,6 +28,9 @@ final readonly class TaskInputDTO
         public ?string $comment = null,
         public ?string $artifact = null,
         public ?string $status = null,
+        #[Assert\Regex(pattern: '~^/~', message: 'Project must be an absolute path.', groups: ['create', 'read', 'list'])]
+        #[Assert\NotBlank(allowNull: true, groups: ['create', 'read', 'list'])]
+        public ?string $project = null,
         #[Assert\Range(min: 1, max: 10000, groups: ['list'])]
         public int $page = 1,
         #[Assert\Range(min: 1, max: 100, groups: ['list'])]

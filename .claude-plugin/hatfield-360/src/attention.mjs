@@ -1,14 +1,14 @@
 import { createHash, createHmac } from 'node:crypto';
 import { id } from './protocol.mjs';
 
-const names = ['Agent', 'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write'];
 const actions = ['accept', 'decline', 'cancel'];
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fingerprint = (input, token) => {
     if (!object(input)) return null;
     const json = JSON.stringify(input);
-    return Buffer.byteLength(json) <= 16_384 ? createHmac('sha256', token).update(json).digest('hex') : null;
+    // Hook input is already capped at 1 MiB; hash all of it without retaining it.
+    return createHmac('sha256', token).update(json).digest('hex');
 };
 
 export function observeAttention(state, hook, sequence, token) {
@@ -26,7 +26,7 @@ export function observeAttention(state, hook, sequence, token) {
         }
         return true;
     }
-    if (!names.includes(name)) return false;
+    if (!id(name)) return false;
     if (event === 'PermissionRequest') {
         const hash = fingerprint(hook.tool_input, token);
         if (hash === null) return false;
