@@ -9,6 +9,8 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * Builds /mcp status snapshots from mcp.json + session mcp-tools.json.
@@ -21,12 +23,23 @@ final class McpStatusSnapshotProvider
     public function __construct(
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly McpConfigLoader $mcpConfigLoader,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
     public function build(string $sessionId): McpStatusSnapshot
     {
-        $catalog = '' !== $sessionId ? $this->catalogStore->read($sessionId) : null;
+        $catalogError = null;
+        try {
+            $catalog = '' !== $sessionId ? $this->catalogStore->read($sessionId) : null;
+        } catch (\Throwable $e) {
+            $catalog = null;
+            $catalogError = '' !== $e->getMessage() ? $e->getMessage() : $e::class;
+            $this->logger->warning('MCP status catalog read failed', [
+                'component' => 'mcp', 'event_type' => 'catalog.status_read_failed',
+                'run_id' => $sessionId, 'session_id' => $sessionId, 'error_message' => $catalogError,
+            ]);
+        }
         $catalogServers = $catalog->servers ?? [];
         $configError = null;
         try {
@@ -98,10 +111,9 @@ final class McpStatusSnapshotProvider
 
         return new McpStatusSnapshot(
             servers: $views,
-            generation: null === $catalog ? 0 : $catalog->generation,
-            generatedAt: null === $catalog ? '' : $catalog->generatedAt,
             configError: $configError,
             headerEntries: $headerEntries,
+            catalogError: $catalogError,
             invalidated: null !== $catalog && $catalog->generation > 0 && [] === $catalogServers,
         );
     }

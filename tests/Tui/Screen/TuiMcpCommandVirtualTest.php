@@ -156,6 +156,11 @@ final class TuiMcpCommandVirtualTest extends TestCase
             ]),
         ]));
         $context->ticks->dispatch(new TickEvent());
+        $this->assertStringNotContainsString('Tool: bad_now_ok', $harness->plainScreenText());
+        $harness->sendInput("\x1b");
+        $harness->sendInput("\x1b");
+        $router->route('/mcp');
+        $harness->sendInput("\r");
         $this->assertStringContainsString('Tool: bad_now_ok', $harness->plainScreenText());
         $harness->sendInput("\x1b");
         $this->assertStringContainsString('Enter for details', $harness->plainScreenText());

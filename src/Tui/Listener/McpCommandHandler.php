@@ -10,6 +10,7 @@ use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandHandler;
 use Ineersa\Tui\Command\TranscriptMessage;
+use Ineersa\Tui\CompactHeader\McpStatusSnapshot;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -31,12 +32,7 @@ final class McpCommandHandler implements SlashCommandHandler
         Tui $tui,
         private readonly LoggerInterface $logger,
     ) {
-        $this->picker = new McpPickerController($tui, $screen, $state, $statusProvider, fn (string $name): string => $this->handleReconnect($name)->text);
-    }
-
-    public function tick(): null
-    {
-        return $this->picker->tick();
+        $this->picker = new McpPickerController($tui, $screen, $state, $statusProvider, fn (string $name, McpStatusSnapshot $snapshot): string => $this->handleReconnect($name, $snapshot)->text);
     }
 
     public function handle(SlashCommand $command): CommandResult
@@ -59,7 +55,7 @@ final class McpCommandHandler implements SlashCommandHandler
         );
     }
 
-    private function handleReconnect(?string $serverName): TranscriptMessage
+    private function handleReconnect(?string $serverName, ?McpStatusSnapshot $snapshot = null): TranscriptMessage
     {
         if ($this->state->activity->isActive()) {
             return new TranscriptMessage(
@@ -78,7 +74,7 @@ final class McpCommandHandler implements SlashCommandHandler
             );
         }
 
-        $snapshot = $this->statusProvider->build($sessionId);
+        $snapshot ??= $this->statusProvider->build($sessionId);
         if (null !== $serverName && null !== $snapshot->configError) {
             return new TranscriptMessage('Failed to load MCP config: '.$snapshot->configError, 'system', 'error');
         }
@@ -107,8 +103,8 @@ final class McpCommandHandler implements SlashCommandHandler
 
         return new TranscriptMessage(
             null === $serverName
-                ? 'Reconnect requested for all MCP servers. Check status in /mcp.'
-                : \sprintf('Reconnect requested for MCP server "%s".', $serverName),
+                ? 'Sent reconnect request for all MCP servers. Open /mcp to check current status.'
+                : \sprintf('Sent reconnect request for MCP server "%s". Reopen /mcp to check current status.', $serverName),
         );
     }
 }

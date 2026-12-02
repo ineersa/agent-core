@@ -134,8 +134,8 @@ Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerSh
 
 ## Slash commands
 
-- `/mcp` opens the server manager. Use Up/Down to select a server and Enter to see its transport, status, failure detail, and Hatfield tool names. Select **Reconnect** to retry that server. Esc goes back to the server list, then closes it. The manager updates as discovery finishes.
-- `/mcp reconnect <server>` retries only the named server. `/mcp reconnect` reconnects all configured servers. Both forms are refused during an active run or in a draft session.
+- `/mcp` opens the server manager. Use Up/Down to select a server and Enter to see its transport, status, failure detail, and Hatfield tool names. Select **Reconnect** to retry that server. Esc goes back to the server list, then closes it. The manager reads configuration and the current catalog once when opened; close and reopen it to see changes.
+- `/mcp reconnect <server>` requests a reconnect for one server; `/mcp reconnect` requests a reconnect for all configured servers. A sent request does not mean discovery has finished. Reopen `/mcp` to check the current status. Reconnect is refused during an active run, in a draft session, or in in-process mode (which has no MCP consumer).
 
 ## Operations tips
 

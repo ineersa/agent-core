@@ -42,7 +42,7 @@ final class McpPickerControllerTest extends TestCase
         parent::tearDown();
     }
 
-    public function testDetailFeedbackAndSameGenerationUpdatesKeepFocusAndToolSelection(): void
+    public function testSnapshotStaysFixedUntilReopened(): void
     {
         $name = "broken\x1b[31m";
         $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
@@ -58,44 +58,20 @@ final class McpPickerControllerTest extends TestCase
         $picker->open();
         $this->assertStringContainsString('MCP catalog invalidated', $harness->plainScreenText());
         $store->write('run', new McpToolCatalogDTO(generation: 2, servers: [$name => new McpServerCatalogEntryDTO($name, 'stdio', McpServerCatalogStatusEnum::FAILED, errorMessage: "oops\x1b[31m")]));
-        $picker->tick();
-        $this->assertStringContainsString('Discovery may still be in progress', $harness->plainScreenText());
+        $picker->open();
         $harness->sendInput("\r");
-        $this->assertStringContainsString('Error: oops[31m', $harness->plainScreenText());
+        $this->assertStringNotContainsString('oops', $harness->plainScreenText());
         $harness->sendInput("\r");
         $this->assertStringContainsString('Queued', $harness->plainScreenText());
-        $this->writeMcpJson(['pending' => ['url' => 'https://example.test']]);
-        $picker->tick();
+        $harness->sendInput("\x1b");
+        $harness->sendInput("\x1b");
+        $picker->open();
+        $this->assertStringContainsString('Not initialized', $harness->plainScreenText());
+        $this->assertStringNotContainsString('Discovery may still be in progress', $harness->plainScreenText());
         $harness->sendInput("\r");
-        $this->assertStringContainsString('pending —', $harness->plainScreenText());
+        $this->assertStringContainsString('Error: oops[31m', $harness->plainScreenText());
         $this->assertStringNotContainsString('Queued', $harness->plainScreenText());
         $harness->sendInput("\x1b");
-        $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
-        $picker->tick();
-        $harness->sendInput("\x1b[A");
-        $harness->sendInput("\r");
-        $writeTools = static function (array $names) use ($store, $name): void {
-            $tools = array_map(static fn (string $tool): McpToolDefinitionDTO => new McpToolDefinitionDTO($tool, $name, $tool, '', []), $names);
-            $store->write('run', new McpToolCatalogDTO(generation: 2, servers: [$name => new McpServerCatalogEntryDTO($name, 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools)]));
-        };
-        $writeTools(['alpha', 'beta']);
-        $picker->tick();
-        $list = $harness->tui()->getFocus();
-        $this->assertInstanceOf(SelectListWidget::class, $list);
-        $list->setSelectedIndex(2);
-        $otherFocus = $harness->screen()->editorWidget();
-        $harness->tui()->setFocus($otherFocus);
-        $writeTools(['beta', 'alpha', "gamma\x07"]);
-        $picker->tick();
-        $this->assertSame($otherFocus, $harness->tui()->getFocus());
-        $this->assertSame('tool:beta', $list->getSelectedItem()['value'] ?? null);
-        $this->assertStringContainsString('Tool: gamma', $harness->plainScreenText());
-        $harness->tui()->setFocus($list);
-        $harness->sendInput("\x1b");
-        $this->assertStringContainsString('Enter for details', $harness->plainScreenText());
-        $harness->sendInput("\x1b");
-        $this->assertFalse($harness->screen()->hasInputOverlay());
-        $picker->open();
         $harness->sendInput("\x1b");
         $this->writeMcpJson([]);
         $picker->open();

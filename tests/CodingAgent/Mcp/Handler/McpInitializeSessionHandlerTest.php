@@ -631,6 +631,12 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertNotNull($this->catalogStore->lastCatalog);
         $this->assertCount(0, $this->catalogStore->lastCatalog->servers);
         $this->assertSame(6, $this->catalogStore->lastCatalog->generation);
+        $events = iterator_to_array($this->sink->drain('test-run-fail-gen'));
+        $this->assertCount(1, $events);
+        [$event] = $events;
+        $this->assertSame('mcp_refresh_failed', $event->payload['kind']);
+        $this->assertSame('corr-fail-gen', $event->payload['metadata']['correlation_id']);
+        $this->assertStringContainsString('Syntax error', $event->payload['text']);
     }
 
     public function testTargetRefreshReplacesEntryInPlace(): void

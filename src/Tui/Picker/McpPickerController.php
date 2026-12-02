@@ -24,7 +24,7 @@ final class McpPickerController
     private ?string $feedback = null;
     private ?TextWidget $header = null;
 
-    /** @param \Closure(string): string $reconnect */
+    /** @param \Closure(string, McpStatusSnapshot): string $reconnect */
     public function __construct(
         private readonly Tui $tui,
         private readonly ChatScreen $screen,
@@ -41,24 +41,6 @@ final class McpPickerController
             $this->snapshot = $this->statusProvider->build($this->state->sessionId);
             $this->show();
         }
-    }
-
-    public function tick(): null
-    {
-        if ($this->overlay->isOpen()) {
-            $snapshot = $this->statusProvider->build($this->state->sessionId);
-            // Partial writes can share a generation, so compare their visible contents too.
-            if (serialize($snapshot) !== serialize($this->snapshot)) {
-                $selected = $this->overlay->listWidget()?->getSelectedItem()['value'] ?? null;
-                if ($snapshot->generation !== $this->snapshot?->generation) {
-                    $this->feedback = null;
-                }
-                $this->snapshot = $snapshot;
-                $this->show($selected);
-            }
-        }
-
-        return null;
     }
 
     private function show(?string $selected = null): void
@@ -79,6 +61,9 @@ final class McpPickerController
         $heading = 'MCP servers — Enter for details, Esc to close';
         if (null !== $this->snapshot?->configError) {
             $heading = 'Failed to load MCP config: '.$this->display($this->snapshot->configError).' (Esc to close)';
+        } elseif (null !== $this->snapshot?->catalogError) {
+            $heading = 'Failed to load MCP catalog: '.$this->display($this->snapshot->catalogError).' (Esc to close)';
+            $items = [];
         } elseif ([] === $items) {
             $heading = 'No MCP servers configured (see docs/mcp.md). Esc to close';
         } elseif (null !== $server) {
@@ -89,12 +74,8 @@ final class McpPickerController
             }
         }
 
-        if (null === $server && null === $this->snapshot?->configError && [] !== $items) {
-            if ($this->snapshot->invalidated) {
-                $heading .= "\nMCP catalog invalidated (failed discovery) — try /mcp reconnect.";
-            } elseif (0 < $this->snapshot->generation && \in_array('not_initialized', array_column($this->snapshot->servers, 'status'), true)) {
-                $heading .= "\nDiscovery may still be in progress.";
-            }
+        if (null === $server && null === $this->snapshot?->configError && $this->snapshot?->invalidated && [] !== $items) {
+            $heading .= "\nMCP catalog invalidated (failed discovery) — try /mcp reconnect.";
         }
 
         $list = $this->overlay->listWidget();
@@ -117,7 +98,7 @@ final class McpPickerController
                     $this->serverName = $value;
                     $this->show();
                 } elseif ('reconnect' === $value) {
-                    $this->feedback = ($this->reconnect)($this->serverName);
+                    $this->feedback = ($this->reconnect)($this->serverName, $this->snapshot ?? new McpStatusSnapshot([]));
                     $this->show($value);
                 }
             });

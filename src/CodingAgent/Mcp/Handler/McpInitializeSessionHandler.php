@@ -280,7 +280,7 @@ final class McpInitializeSessionHandler
             // Refresh failure — invalidate stale tools by writing an empty
             // catalog so readers never see previously-discovered tools that
             // may no longer be valid (config changed, server unreachable).
-            // Bump generation so the open manager observes the invalidation.
+            // Bump generation so catalog readers observe the invalidation.
             $previous = $this->catalogStore->read($message->runId);
             $failedGeneration = (null !== $previous ? $previous->generation : 0) + 1;
             $this->writeEmptyCatalogDiagnostic($message->runId, $failedGeneration);
@@ -290,6 +290,7 @@ final class McpInitializeSessionHandler
                 'error_class' => $e::class,
                 'error_message' => $this->sanitizeErrorMsg($e),
             ]);
+            $this->notifyRefreshFailure($message, $e, 'mcp_refresh_failed');
         }
     }
 

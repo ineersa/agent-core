@@ -167,14 +167,21 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
         $this->assertSame([], $bus->messages);
     }
 
-    public function testRefreshForwardsNamedAndAllCommands(): void
+    public function testRefreshRefusesNamedAndAllCommandsWithoutEnqueueing(): void
     {
         $bus = new TestMessageBus();
         $client = $this->client(commandBus: $bus, withMcp: true);
-        $client->refreshMcpCatalog('run', 'browser');
-        $client->refreshMcpCatalog('run');
-        $this->assertSame(['browser', null], array_column($bus->messages, 'serverName'));
-        $this->assertSame(['run', 'run'], array_column($bus->messages, 'runId'));
+        foreach (['browser', null] as $serverName) {
+            try {
+                $client->refreshMcpCatalog('run', $serverName);
+            } catch (\RuntimeException $error) {
+                $this->assertSame('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.', $error->getMessage());
+
+                continue;
+            }
+            $this->fail('In-process refresh must not report acceptance.');
+        }
+        $this->assertSame([], $bus->messages);
     }
 
     private function client(?InMemoryRuntimeEventSink $transientSink = null, ?TestMessageBus $commandBus = null, bool $withMcp = false): InProcessAgentSessionClient

@@ -120,8 +120,9 @@ sequenceDiagram
     MCP->>Manager: WorkerStoppedEvent: McpWorkerShutdownSubscriber disconnectAll
 ```
 
-The `/mcp` overlay reads through `McpStatusSnapshotProvider` and refreshes on the
-existing TUI tick. Reconnect requests go to the session's MCP consumer; the
+The `/mcp` overlay reads through `McpStatusSnapshotProvider` once per opening;
+it keeps that snapshot until closed and reopened, with no tick-based reads.
+Reconnect requests go to the session's MCP consumer; the
 picker never owns connections. A targeted reconnect preserves other entries and
 clients and keeps the target's position so unchanged tools do not reorder model
 declarations. Without a catalog, discovery builds a full snapshot.
