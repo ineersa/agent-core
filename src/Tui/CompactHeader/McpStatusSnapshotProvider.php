@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\CompactHeader;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
@@ -54,7 +55,7 @@ final class McpStatusSnapshotProvider
             $configError = $e::class.': '.$message;
             $this->logger->warning('MCP status config load failed', [
                 'component' => 'mcp', 'event_type' => 'catalog.status_config_failed',
-                'run_id' => $sessionId, 'session_id' => $sessionId, 'error_message' => $message,
+                'run_id' => $sessionId, 'session_id' => $sessionId, 'error_message' => DiagnosticMessageSanitizer::sanitize($message),
             ]);
         }
 

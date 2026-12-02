@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptPreviewsConfig;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
@@ -27,6 +28,7 @@ use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -36,6 +38,7 @@ use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Application\TuiSessionCompositionFactory;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
+use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\QuitListener;
 use Ineersa\Tui\Listener\ReloadCommandHandler;
@@ -303,6 +306,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             exportService: SessionEventsExportServiceFactory::create(),
             runtimeQuestionEventHandler: new RuntimeQuestionEventHandler(),
             questionPromptRenderer: new QuestionOverlayPromptRenderer(),
+            mcpStatusProvider: new McpStatusSnapshotProvider($this->createStub(McpToolCatalogStoreInterface::class), TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__)),
         );
         $themeRegistry = new ThemeRegistry(
             $appConfig,

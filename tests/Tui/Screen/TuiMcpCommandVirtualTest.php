@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Screen;
 
-use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
@@ -30,6 +29,8 @@ use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Tui\Event\TickEvent;
 
@@ -44,9 +45,12 @@ final class TuiMcpCommandVirtualTest extends TestCase
     private string $projectRoot;
     private string $homeDir;
 
+    private ClockInterface $originalClock;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->originalClock = Clock::get();
         $this->projectRoot = TestDirectoryIsolation::createProjectTempDir('mcp-virtual');
         $this->homeDir = TestDirectoryIsolation::createOsTempDir('mcp-home');
         TestDirectoryIsolation::createHatfieldTree($this->projectRoot, withSessions: true);
@@ -55,6 +59,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
 
     protected function tearDown(): void
     {
+        Clock::set($this->originalClock);
         TestDirectoryIsolation::removeDirectory($this->projectRoot);
         TestDirectoryIsolation::removeDirectory($this->homeDir);
         parent::tearDown();
@@ -116,7 +121,8 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $state = new TuiSessionState('mcp-virtual', true);
         $harness = new VirtualTuiHarness(sessionId: 'mcp-virtual');
         $clock = new MockClock();
-        $registrar = new McpCommandRegistrar($provider, new TestLogger(), $clock);
+        Clock::set($clock);
+        $registrar = new McpCommandRegistrar();
         $client = $this->createMock(AgentSessionClient::class);
         $requests = new \ArrayObject();
         $client->expects($this->exactly(3))->method('refreshMcpCatalog')->willReturnCallback(
@@ -130,7 +136,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
             ->withTui($harness->tui())
             ->withState($state)
             ->withScreen($harness->screen())
-            ->withSessionServices($this->createSessionServices(catalog: $catalog))
+            ->withSessionServices($this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state, client: $client, catalog: $catalog, mcpStatusProvider: $provider))
             ->build();
         $registrar->register($context);
 

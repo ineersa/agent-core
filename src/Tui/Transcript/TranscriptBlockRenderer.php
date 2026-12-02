@@ -89,7 +89,7 @@ final readonly class TranscriptBlockRenderer
         // All remaining kinds → existing TextWidget path.
         $prefix = $this->prefixFor($block);
         $color = $this->colorFor($block);
-        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
+        $displayText = $this->displayTextFor($block);
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
         $line = \sprintf('%s %s%s', $prefix, $displayText, $suffix);
 
@@ -333,7 +333,7 @@ final readonly class TranscriptBlockRenderer
         $system = TranscriptBlockKindEnum::System === $block->kind;
         $prefix = $system ? '' : trim($this->prefixFor($block));
         $color = $system ? ThemeColorEnum::SystemMessage : $this->colorFor($block);
-        $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
+        $displayText = $this->displayTextFor($block);
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
         $text = $system ? $block->text : \sprintf('%s %s%s', $prefix, $displayText, $suffix);
         $mdWidget = $this->buildInsetMarkdownWidget($text, $theme, $color);

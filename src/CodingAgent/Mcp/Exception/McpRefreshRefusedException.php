@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Exception;
 
-use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
-
-final class McpRefreshRefusedException extends UnrecoverableMessageHandlingException
+final class McpRefreshRefusedException extends \RuntimeException
 {
     public static function unknownServer(string $name): self
     {

@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
@@ -97,43 +98,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            if ($enabledCount > 0) {
-                // Publish a partial catalog after each server's discovery finishes
-                // so successful servers are visible before slow/failing servers.
-                $onServerDiscovered = function (array $cumulativeResults) use ($config, $message, $configHash, $nextGeneration): void {
-                    $partialCatalog = $this->catalogBuilder->build(
-                        $config,
-                        $message->runId,
-                        $configHash,
-                        $cumulativeResults,
-                        $nextGeneration,
-                    );
-                    $this->catalogStore->write($message->runId, $partialCatalog);
-
-                    $this->logger->debug('MCP partial catalog written', [
-                        'component' => 'mcp',
-                        'event_type' => 'catalog.partial_written',
-                        'mcp_event' => 'catalog.partial_written',
-                        'run_id' => $message->runId,
-                        'session_id' => $message->runId,
-                        'server_count' => \count($partialCatalog->servers),
-                        'tool_count' => $this->countTools($partialCatalog),
-                        'generation' => $partialCatalog->generation,
-                    ]);
-                };
-
-                $discoveryResults = $this->connectionManager->discover($message->runId, $onServerDiscovered);
-                $catalog = $this->catalogBuilder->build(
-                    $config,
-                    $message->runId,
-                    $configHash,
-                    $discoveryResults,
-                    $nextGeneration,
-                );
-            } else {
-                // No servers configured — write empty catalog.
-                $catalog = McpToolCatalogDTO::empty($message->runId, $nextGeneration, $configHash);
-            }
+            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -208,75 +173,12 @@ final class McpInitializeSessionHandler
                 throw McpRefreshRefusedException::unknownServer($serverName);
             }
 
-            $enabledCount = \count($config->servers);
             $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
             $nextGeneration = ($previous->generation ?? 0) + 1;
-
-            if (null !== $serverName && null !== $previous) {
-                $servers = $previous->servers;
-                $otherServers = $servers;
-                unset($otherServers[$serverName]);
-                $result = $this->connectionManager->discoverServer($message->runId, $config->servers[$serverName]);
-                // Keep declaration order stable even if listTools returns the
-                // same tools in a different order. New names follow existing ones.
-                $priorOrder = array_flip(array_column($servers[$serverName]->tools ?? [], 'mcpName'));
-                usort($result['tools'], static fn (array $a, array $b): int => ($priorOrder[$a['name']] ?? \PHP_INT_MAX) <=> ($priorOrder[$b['name']] ?? \PHP_INT_MAX));
-                $entry = $this->catalogBuilder->build(
-                    $config,
-                    $message->runId,
-                    $configHash,
-                    [$serverName => $result],
-                    $nextGeneration,
-                    $otherServers,
-                );
-                // Assignment replaces an existing key without moving it. Do not
-                // rebuild unchanged entries or claim every entry uses the new config.
-                $servers[$serverName] = $entry->servers[$serverName];
-                $catalog = new McpToolCatalogDTO(
-                    schemaVersion: $previous->schemaVersion,
-                    runId: $message->runId,
-                    generatedAt: $entry->generatedAt,
-                    generation: $nextGeneration,
-                    configHash: $previous->configHash,
-                    servers: $servers,
-                );
-            } else {
-                if ($enabledCount > 0) {
-                    $onServerDiscovered = function (array $cumulativeResults) use ($config, $message, $configHash, $nextGeneration): void {
-                        $partialCatalog = $this->catalogBuilder->build(
-                            $config,
-                            $message->runId,
-                            $configHash,
-                            $cumulativeResults,
-                            $nextGeneration,
-                        );
-                        $this->catalogStore->write($message->runId, $partialCatalog);
-
-                        $this->logger->debug('MCP partial catalog written', [
-                            'component' => 'mcp',
-                            'event_type' => 'catalog.partial_written',
-                            'mcp_event' => 'catalog.partial_written',
-                            'run_id' => $message->runId,
-                            'session_id' => $message->runId,
-                            'server_count' => \count($partialCatalog->servers),
-                            'tool_count' => $this->countTools($partialCatalog),
-                            'generation' => $partialCatalog->generation,
-                        ]);
-                    };
-
-                    $discoveryResults = $this->connectionManager->discover($message->runId, $onServerDiscovered);
-                    $catalog = $this->catalogBuilder->build(
-                        $config,
-                        $message->runId,
-                        $configHash,
-                        $discoveryResults,
-                        $nextGeneration,
-                    );
-                } else {
-                    $catalog = McpToolCatalogDTO::empty($message->runId, $nextGeneration, $configHash);
-                }
-            }
+            $catalog = null !== $serverName && null !== $previous
+                ? $this->discoverTarget($message->runId, $config, $configHash, $nextGeneration, $previous, $serverName)
+                : $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -329,6 +231,65 @@ final class McpInitializeSessionHandler
         ]);
 
         $this->connectionManager->disconnectAll($message->runId);
+    }
+
+    private function discoverTarget(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
+    {
+        $servers = $previous->servers;
+        $otherServers = $servers;
+        unset($otherServers[$serverName]);
+        $result = $this->connectionManager->discoverServer($runId, $config->servers[$serverName]);
+        // Keep declaration order stable even if listTools returns the
+        // same tools in a different order. New names follow existing ones.
+        $priorOrder = array_flip(array_column($servers[$serverName]->tools ?? [], 'mcpName'));
+        usort($result['tools'], static fn (array $a, array $b): int => ($priorOrder[$a['name']] ?? \PHP_INT_MAX) <=> ($priorOrder[$b['name']] ?? \PHP_INT_MAX));
+        $entry = $this->catalogBuilder->build(
+            $config,
+            $runId,
+            $configHash,
+            [$serverName => $result],
+            $nextGeneration,
+            $otherServers,
+        );
+        // Assignment replaces an existing key without moving it. Do not
+        // rebuild unchanged entries or claim every entry uses the new config.
+        $servers[$serverName] = $entry->servers[$serverName];
+
+        return new McpToolCatalogDTO(
+            schemaVersion: $previous->schemaVersion,
+            runId: $runId,
+            generatedAt: $entry->generatedAt,
+            generation: $nextGeneration,
+            configHash: $previous->configHash,
+            servers: $servers,
+        );
+    }
+
+    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration): McpToolCatalogDTO
+    {
+        if ([] === $config->servers) {
+            return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
+        }
+
+        // Publish each partial catalog so successes are visible before slow/failing servers finish.
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration): void {
+            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration);
+            $this->catalogStore->write($runId, $partial);
+
+            $this->logger->debug('MCP partial catalog written', [
+                'component' => 'mcp',
+                'event_type' => 'catalog.partial_written',
+                'mcp_event' => 'catalog.partial_written',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'server_count' => \count($partial->servers),
+                'tool_count' => $this->countTools($partial),
+                'generation' => $partial->generation,
+            ]);
+        };
+        $results = $this->connectionManager->discover($runId, $onServerDiscovered);
+
+        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration);
     }
 
     /** @param array<string, mixed> $logContext */

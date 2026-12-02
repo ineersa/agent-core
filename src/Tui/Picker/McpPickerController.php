@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Picker;
 
+use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\CompactHeader\McpServerStatusView;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshot;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
@@ -13,7 +14,6 @@ use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
-use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Tui\Event\SelectEvent;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\SelectListWidget;
@@ -31,15 +31,13 @@ final class McpPickerController
     private ?string $feedback = null;
     private ?TextWidget $header = null;
 
-    /** @param \Closure(string, McpStatusSnapshot): string $reconnect */
     public function __construct(
         private readonly Tui $tui,
         private readonly ChatScreen $screen,
         private readonly TuiSessionState $state,
         private readonly McpStatusSnapshotProvider $statusProvider,
-        private readonly \Closure $reconnect,
+        private readonly McpReconnectAction $reconnect,
         private readonly LoggerInterface $logger = new NullLogger(),
-        private readonly ClockInterface $clock = new Clock(),
     ) {
         $this->overlay = new PickerOverlay();
     }
@@ -47,7 +45,7 @@ final class McpPickerController
     public function open(): void
     {
         if (!$this->overlay->isOpen()) {
-            $this->lastBuildAt = (float) $this->clock->now()->format('U.u');
+            $this->lastBuildAt = (float) Clock::get()->now()->format('U.u');
             $this->snapshot = $this->buildSnapshot();
             $this->show();
         }
@@ -59,7 +57,7 @@ final class McpPickerController
             return null;
         }
 
-        $now = (float) $this->clock->now()->format('U.u');
+        $now = (float) Clock::get()->now()->format('U.u');
         if ($now - $this->lastBuildAt < self::REFRESH_INTERVAL_SECONDS) {
             return null;
         }
@@ -156,7 +154,7 @@ final class McpPickerController
                     $this->serverName = $value;
                     $this->show();
                 } elseif ('reconnect' === $value) {
-                    $this->feedback = ($this->reconnect)($this->serverName, $this->snapshot ?? new McpStatusSnapshot([]));
+                    $this->feedback = ($this->reconnect)($this->serverName, $this->snapshot)->text;
                     $this->show($value);
                 }
             });

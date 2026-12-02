@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Application;
 
+use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\Command\SlashCommandRegistry;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
+use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
@@ -46,6 +48,8 @@ final readonly class TuiSessionServices
         public TuiRuntimeEventApplier $parentEventApplier,
         public RuntimeEventPoller $parentPoller,
         public SubagentLiveChildViewPoller $childPoller,
+        public McpPickerController $mcpPicker,
+        public McpReconnectAction $mcpReconnect,
     ) {
     }
 }

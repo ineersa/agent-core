@@ -16,14 +16,17 @@ use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\CommandParser;
+use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SlashCommandRegistry;
 use Ineersa\Tui\Command\SubmissionRouter;
+use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Export\SessionEventsExportService;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
+use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
@@ -76,6 +79,7 @@ final class TuiSessionCompositionFactory
         private readonly SessionEventsExportService $exportService,
         private readonly RuntimeQuestionEventHandler $runtimeQuestionEventHandler,
         private readonly QuestionOverlayPromptRenderer $questionPromptRenderer,
+        private readonly McpStatusSnapshotProvider $mcpStatusProvider,
     ) {
     }
 
@@ -171,6 +175,9 @@ final class TuiSessionCompositionFactory
             },
         );
 
+        $mcpReconnect = new McpReconnectAction($this->mcpStatusProvider, $client, $state, $this->logger);
+        $mcpPicker = new McpPickerController($tui, $screen, $state, $this->mcpStatusProvider, $mcpReconnect, $this->logger);
+
         return new TuiSessionServices(
             switch: $switch,
             commandRegistry: $commandRegistry,
@@ -186,6 +193,8 @@ final class TuiSessionCompositionFactory
             parentEventApplier: $parentEventApplier,
             parentPoller: $parentPoller,
             childPoller: $childPoller,
+            mcpPicker: $mcpPicker,
+            mcpReconnect: $mcpReconnect,
         );
     }
 }
