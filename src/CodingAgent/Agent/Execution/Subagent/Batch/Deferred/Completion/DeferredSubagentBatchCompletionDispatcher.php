@@ -166,8 +166,11 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
 
         $fork = ChildLaunchToolName::FORK === $this->deferredToolCompletionRepository->findByDeferredId($lifecycleId)?->toolName;
         $details = $errorEnvelope['details'] ?? [];
-        if (\is_string($map['handoff'])) {
+        if (!$fork && \is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
+            if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
+                $details['handoff_summary'] = \sprintf("Subagent %s completed.\nArtifact: %s", $identity->displayName, $identity->artifactId);
+            }
         }
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(

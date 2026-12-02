@@ -267,10 +267,10 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         // Empty completion preserves useful progress, but not the Running… placeholder.
         $toolName = (string) ($existing?->meta['tool_name'] ?? $p['tool_name'] ?? '');
         if ('' === $result) {
-            $prior = $existing?->text ?? '';
+            $prior = $existing->text ?? '';
             $progress = $existing?->meta['subagent_progress'] ?? null;
             $placeholder = $progress instanceof SubagentProgressSnapshotDTO ? $this->subagentProgressFormatter->format($progress) : 'Running…';
-            $result = str_starts_with($prior, $placeholder) ? ltrim(substr($prior, \strlen($placeholder))) : $prior;
+            $result = str_starts_with($prior, $placeholder) ? substr($prior, \strlen($placeholder)) : $prior;
             if ('' === $result) {
                 $result = '' !== $toolName ? $toolName.' completed' : 'Completed';
             }
@@ -278,12 +278,10 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         $meta = [
             'tool_call_id' => $toolCallId,
             'is_error' => false,
+            'result' => $result,
             'backgrounded' => true === ($p['backgrounded'] ?? false),
             ...$this->terminalTimingMeta($p, $existing),
         ];
-        if ('' !== $result) {
-            $meta['result'] = $result;
-        }
         if (isset($p['details'])) {
             $meta['details'] = $p['details'];
         }
@@ -305,7 +303,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         $progress = $meta['subagent_progress'] ?? null;
         if ($progress instanceof SubagentProgressSnapshotDTO) {
             $widgetText = $this->subagentProgressFormatter->format($progress);
-            $displayText = '' !== $result ? $widgetText."\n\n".$result : $widgetText;
+            $displayText = $widgetText."\n\n".$result;
         }
 
         $state->upsertToolResultBlock($blockId, $event->runId(), $displayText, $meta, false);

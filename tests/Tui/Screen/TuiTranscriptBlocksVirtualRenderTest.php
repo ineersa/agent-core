@@ -519,7 +519,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
     }
 
     #[DataProvider('canonicalToolResults')]
-    public function testCanonicalToolResultsRenderWithoutScriptData(ToolResult $result, array $visible, bool $progress = false): void
+    public function testCanonicalToolResultsRenderWithoutScriptData(ToolResult $result, array $visible, bool $progress = false, bool $expanded = true, array $hidden = []): void
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
         $codec = new ToolExecutionEndPayloadCodec($serializer);
@@ -544,18 +544,40 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $this->assertNotNull($event);
         $this->assertArrayNotHasKey('structuredContent', $event->payload);
         $projector->accept($event);
-        $harness = new VirtualTuiHarness(rows: 40, sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(previewableBlocksExpanded: true));
+        $harness = new VirtualTuiHarness(rows: 40, columns: 150, sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(previewableBlocksExpanded: $expanded));
         $harness->screen()->setWorkingVisible(false);
         $harness->screen()->setTranscriptBlocks($projector->blocks());
         $screen = $harness->plainScreenText();
         foreach ($visible as $text) {
-            $this->assertStringContainsString($text, $screen);
+            $this->assertSame(1, substr_count($screen, $text), $text.' must render once');
+        }
+        foreach ($hidden as $text) {
+            $this->assertStringNotContainsString($text, $screen);
         }
         $this->assertStringNotContainsString('secret_script_data', $screen);
     }
 
     public static function canonicalToolResults(): iterable
     {
+        $ref = ['type' => 'image_ref', 'path' => '/archive/a.png', 'media_type' => 'image/png', 'width' => 2, 'height' => 3, 'bytes' => 75];
+        $oldImage = ['type' => 'view_image', ...array_diff_key($ref, ['type' => true]), 'processed_dimensions' => false, 'attachment_refs' => [$ref]];
+        yield 'canonical archived view image' => [new ToolResult('call', 'view_image', [
+            ['type' => 'text', 'text' => json_encode($oldImage, \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)],
+        ], details: ['raw_result' => $oldImage]), ['{"type":"view_image","path":"/archive/a.png"', 'media: image/png', 'size: 2x3']];
+        $handoff = implode("\n", array_map(static fn (int $line): string => 'Handoff detail line '.$line.'!', range(1, 12)));
+        $summary = "Subagent scout completed.\nArtifact: agent_done";
+        $result = new ToolResult('call', 'agent_resume', [['type' => 'text', 'text' => $summary."\n\nHandoff:\n\n".$handoff]],
+            details: ['handoff_markdown' => $handoff, 'handoff_summary' => $summary]);
+        yield 'collapsed handoff hides canonical duplicate' => [$result, ['Artifact: agent_done', 'Handoff detail line 1!'], false, false, ['Handoff detail line 12!', 'Handoff:']];
+        yield 'expanded handoff hides canonical duplicate' => [$result, ['Handoff detail line 12!'], false, true, ['Handoff:']];
+        foreach ([false, true] as $hasTail) {
+            $notice = 'Saved full output: /retained/bash.log';
+            $tail = 'unique bash tail';
+            $result = new ToolResult('call', 'bash', [['type' => 'text', 'text' => $notice.($hasTail ? "\n\n".$tail : '')]],
+                details: ['retained_log' => ['path' => '/retained/bash.log', 'tail' => $tail, 'exit_code' => 0, ...$hasTail ? [] : ['expanded_tail' => $tail]]]);
+            yield 'expanded retained log '.(int) $hasTail => [$result, [$notice, $tail]];
+            yield 'collapsed retained log '.(int) $hasTail => [$result, ['Retained log (Ctrl+O)', $tail], false, false, [$notice]];
+        }
         yield 'empty success' => [new ToolResult('call', 'custom_tool', [], structuredContent: ['secret_script_data' => true]), ['custom_tool completed']];
         yield 'subagent failure with progress' => [new ToolResult('call', 'subagent', [
             ['type' => 'text', 'text' => "Subagent scout failed: original worker failure\nArtifact: agent_failed"],
@@ -596,6 +618,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
                 'structuredContent' => ['secret_script_data' => true],
             ], new ToolContext(self::SESSION_ID, 1, 'call', 'mcp_fixture', new NullCancellationToken(), null));
             $this->testCanonicalToolResultsRenderWithoutScriptData($result, ['Original MCP text', 'media: image/png', 'size: 1x1', 'media: application/octet-stream']);
+            $this->testCanonicalToolResultsRenderWithoutScriptData($result, ['Original MCP text'], expanded: false);
         } finally {
             TestDirectoryIsolation::removeDirectory($tmp);
         }

@@ -566,9 +566,10 @@ final readonly class TranscriptToolRenderer
         }
         if ([] !== $attachmentLines) {
             $metadata = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(implode("\n", $attachmentLines)));
-            $body = '' === $body ? $metadata : $metadata."\n\n".$body;
+            $body = '' === $body ? $metadata : $body."\n\n".$metadata;
         }
-        if ('' === $body) {
+        $retained = $this->toolResultFacts->collapsedRetainedLog($resultBlock);
+        if ('' === $body && null === $retained) {
             return null;
         }
 
@@ -579,10 +580,20 @@ final readonly class TranscriptToolRenderer
             return null;
         }
 
-        $retained = !$this->displayState->previewableBlocksExpanded ? $this->toolResultFacts->collapsedRetainedLog($resultBlock) : null;
+        if (null !== $retained) {
+            if (!$this->displayState->previewableBlocksExpanded) {
+                $body = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($retained['output']));
+            } else {
+                $tail = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($resultBlock->meta['details']['retained_log']['expanded_tail'] ?? ''));
+                if ('' !== $tail) {
+                    $body = '' === $body ? $tail : $body."\n\n".$tail;
+                }
+                $retained = null;
+            }
+        }
 
         return new TranscriptBodyPreviewWidget(
-            body: null === $retained ? $body : StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($retained['output'])),
+            body: $body,
             previewLabel: $retained['label'] ?? null,
             lineLimit: $this->collapsedResultPreviewLineLimit(),
             fromEnd: $this->isBashToolName($toolName),

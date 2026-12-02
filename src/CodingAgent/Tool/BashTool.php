@@ -381,7 +381,8 @@ final class BashTool implements HatfieldToolProviderInterface
             // Model caps apply to the model-facing text, which bounds the
             // structured output too. The nested toolbox instead uses a
             // transport budget that includes envelope overhead.
-            $truncated = $tail->truncated || $tail->totalBytes >= BashLogWriter::PREFIX;
+            $tailInContent = $tail->totalBytes >= BashLogWriter::PREFIX;
+            $truncated = $tail->truncated || $tailInContent;
             if (!$truncated) {
                 $truncated = $programmatic
                     ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
@@ -389,7 +390,7 @@ final class BashTool implements HatfieldToolProviderInterface
             }
             if ($truncated) {
                 $map['output_truncated'] = true;
-                $map['output_path'] = $tail->totalBytes >= BashLogWriter::PREFIX && $scoped
+                $map['output_path'] = $tailInContent && $scoped
                     ? $entity->logPath
                     : $this->retainNativeLog($entity->logPath, $runId, $toolCallId, $retainedOutputPath);
                 $map['output'] = mb_strcut($tail->content, -768, null, 'UTF-8');
@@ -403,7 +404,7 @@ final class BashTool implements HatfieldToolProviderInterface
             // the model as the structured outcome map.
             $modelText = $render($text);
 
-            return $this->outcome($map, '' === $modelText ? '(no output)' : $modelText, 0 !== $exitCode);
+            return $this->outcome($map, '' === $modelText ? '(no output)' : $modelText, 0 !== $exitCode, $tailInContent);
         } catch (MalformedToolResultException|ToolCallException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
@@ -514,7 +515,7 @@ final class BashTool implements HatfieldToolProviderInterface
      *
      * @param array<string, mixed> $map
      */
-    private function outcome(array $map, string $text, bool $isError = false): ToolResult
+    private function outcome(array $map, string $text, bool $isError = false, bool $tailInContent = false): ToolResult
     {
         $details = match (true) {
             'backgrounded' === $map['state'] => ['backgrounded' => true],
@@ -522,6 +523,7 @@ final class BashTool implements HatfieldToolProviderInterface
                 'path' => $map['output_path'],
                 'tail' => $map['output'],
                 'exit_code' => $map['exit_code'],
+                ...$tailInContent ? [] : ['expanded_tail' => $map['output']],
             ]],
             default => null,
         };

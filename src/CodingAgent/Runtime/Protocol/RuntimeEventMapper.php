@@ -406,10 +406,18 @@ final class RuntimeEventMapper
         $display = [];
         if (\is_string($details['handoff_markdown'] ?? null)) {
             $display['handoff_markdown'] = $details['handoff_markdown'];
+            if (\is_string($details['handoff_summary'] ?? null)) {
+                $display['handoff_summary'] = $details['handoff_summary'];
+            }
         }
         $log = $details['retained_log'] ?? null;
         if (\is_string($log['path'] ?? null) && \is_string($log['tail'] ?? null) && \is_int($log['exit_code'] ?? null)) {
-            $display['retained_log'] = ['path' => $log['path'], 'tail' => $log['tail'], 'exit_code' => $log['exit_code']];
+            $display['retained_log'] = [
+                'path' => $log['path'],
+                'tail' => $log['tail'],
+                'exit_code' => $log['exit_code'],
+                ...\is_string($log['expanded_tail'] ?? null) ? ['expanded_tail' => $log['expanded_tail']] : [],
+            ];
         }
 
         // Attachments are display facts, never the tool's raw data or script value.

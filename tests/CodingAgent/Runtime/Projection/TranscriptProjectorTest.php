@@ -1170,6 +1170,15 @@ final class TranscriptProjectorTest extends TestCase
             'Must NOT leave Running… as final text');
     }
 
+    public function testEmptyCompletionPreservesWhitespaceFromOutputDelta(): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'call', 'tool_name' => 'bash']);
+        $this->accept('tool_execution.output_delta', ['tool_call_id' => 'call', 'delta' => "\n  indented\n"]);
+        $this->accept('tool_execution.completed', ['tool_call_id' => 'call']);
+
+        $this->assertSame("\n  indented\n", $this->projector->blocks()[0]->text);
+    }
+
     public function testToolExecutionCompletedWithResultPreservesResult(): void
     {
         // Live path or replay-with-result: actual result text must survive.

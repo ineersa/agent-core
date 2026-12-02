@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -19,6 +17,7 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
+use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 /**
  * Narrow composition seam for structured subagent tool-result widgets.
@@ -48,11 +47,8 @@ final readonly class SubagentResultRenderer
             return false;
         }
 
-        $toolName = $block->meta['tool_name'] ?? null;
-
-        return \in_array($toolName, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME], true)
-            || isset($block->meta['subagent_progress'])
-            || isset($block->meta['subagent_final']);
+        return isset($block->meta['details']['handoff_markdown'])
+            || ($block->meta['subagent_progress'] ?? null) instanceof SubagentProgressSnapshotDTO;
     }
 
     public function buildWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
@@ -191,8 +187,12 @@ final readonly class SubagentResultRenderer
         if ($block->streaming && isset($block->meta['subagent_progress'])) {
             return '';
         }
-        $result = $block->meta['result'] ?? null;
+        $details = $block->meta['details'] ?? [];
+        $result = isset($details['handoff_markdown']) && true !== ($block->meta['is_error'] ?? false)
+            ? ($details['handoff_summary'] ?? $block->meta['result'] ?? null)
+            : ($block->meta['result'] ?? null);
+        $text = \is_string($result) && '' !== $result ? $result : $block->text;
 
-        return \is_string($result) && '' !== $result ? $result : $block->text;
+        return StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($text));
     }
 }

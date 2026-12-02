@@ -74,6 +74,9 @@ final class SubagentResultRendererTest extends TestCase
         $meta['result'] = 'Use agent_retrieve with this artifact_id.';
         $collapsed->screen()->setTranscriptBlocks([$block->with(meta: $meta)]);
         $this->assertStringContainsString('Use agent_retrieve with this artifact_id.', $collapsed->plainScreenText());
+        $meta['result'] = "before\x07after";
+        $collapsed->screen()->setTranscriptBlocks([$block->with(meta: $meta)]);
+        $this->assertStringContainsString('beforeafter', $collapsed->plainScreenText());
         $this->assertStringNotContainsString('Ctrl+O to expand handoff', $collapsed->plainScreenText());
     }
 
@@ -84,7 +87,7 @@ final class SubagentResultRendererTest extends TestCase
         $harness->screen()->setTranscriptBlocks([new TranscriptBlock(
             id: 'resume', kind: TranscriptBlockKindEnum::ToolResult, runId: 'parent', seq: 1, text: '', meta: [
                 'tool_name' => 'agent_resume',
-                'result' => 'Retrieve this exact handoff: agent_retrieve artifact_id=agent_frozen mode=handoff_history handoff_id='.$id,
+                'result' => "Subagent scout failed: original worker error.\nArtifact: agent_frozen\n\n".'Retrieve this exact handoff: agent_retrieve artifact_id=agent_frozen mode=handoff_history handoff_id='.$id,
             ],
         )]);
         $this->assertStringContainsString('agent_retrieve artifact_id=agent_frozen mode=handoff_history handoff_id='.$id, $harness->plainScreenText());
@@ -524,9 +527,10 @@ final class SubagentResultRendererTest extends TestCase
             runId: 'r',
             seq: 0,
             text: '',
-            meta: ['tool_name' => 'subagent'],
+            meta: ['details' => ['handoff_markdown' => 'handoff']],
         );
         $this->assertTrue($renderer->supports($block));
+        $this->assertFalse($renderer->supports($block->with(meta: ['tool_name' => 'subagent'])));
     }
 
     public function testChildTranscriptCardContextUsageContract(): void
