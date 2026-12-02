@@ -148,11 +148,23 @@ final class ExtensionManager
             if (false === $installedRoot || false === $autoload || !is_file($autoload)) {
                 continue;
             }
-            // Whole-root aliases use the same lock; escaping vendor/autoload
-            // paths would instead read a different installation under that lock.
-            if (!Path::isBasePath($installedRoot, $autoload)) {
-                $diagnostics[] = 'Composer autoload path escapes the extension installation: '.$path.' resolves to '.$autoload.' (root: '.$installedRoot.').';
-                continue;
+            // Whole-root aliases use the same lock. Check both Composer's normal
+            // bootstrap and the maps used when Hatfield rebuilds a loader.
+            $composer = \dirname($autoload).'/composer';
+            $bootstrap = $composer.'/autoload_real.php';
+            // PHP evaluates __DIR__ in the resolved bootstrap file, not the link.
+            $resolvedBootstrap = realpath($bootstrap);
+            $bootstrapDirectory = false === $resolvedBootstrap ? $composer : \dirname($resolvedBootstrap);
+            foreach ([
+                $path, $composer, $bootstrap,
+                $bootstrapDirectory.'/ClassLoader.php', $bootstrapDirectory.'/platform_check.php', $bootstrapDirectory.'/autoload_static.php',
+                $composer.'/autoload_psr4.php', $composer.'/autoload_namespaces.php', $composer.'/autoload_classmap.php',
+            ] as $candidate) {
+                $resolved = realpath($candidate);
+                if (false !== $resolved && !Path::isBasePath($installedRoot, $resolved)) {
+                    $diagnostics[] = 'Composer autoload path escapes the extension installation: '.$candidate.' resolves to '.$resolved.' (root: '.$installedRoot.').';
+                    continue 2;
+                }
             }
             $autoloadPaths[$autoload] = $autoload;
         }

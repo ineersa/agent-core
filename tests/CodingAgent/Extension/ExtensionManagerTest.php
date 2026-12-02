@@ -254,6 +254,46 @@ PHP;
         $this->assertSame($diagnostics, $manager->loadExtensions());
     }
 
+    public static function generatedComposerRedirects(): iterable
+    {
+        yield 'Composer directory' => ['autoload_real.php', true];
+        yield 'redirect beside a relocated bootstrap' => ['autoload_static.php', false, true];
+        foreach (['autoload_real.php', 'ClassLoader.php', 'platform_check.php', 'autoload_static.php', 'autoload_psr4.php', 'autoload_namespaces.php', 'autoload_classmap.php'] as $file) {
+            yield $file => [$file, false];
+        }
+    }
+
+    #[DataProvider('generatedComposerRedirects')]
+    public function testEscapingGeneratedComposerPathsAreRejectedBeforeEntryPointRuns(string $file, bool $linkDirectory, bool $relocateBootstrap = false): void
+    {
+        $outside = $this->extensionsDir.'/outside';
+        mkdir($outside);
+        file_put_contents($outside.'/'.$file, '<?php');
+        $composer = \dirname($this->autoloadPath).'/composer';
+        if ($linkDirectory) {
+            symlink($outside, $composer);
+            $outsideTarget = $outside;
+        } else {
+            mkdir($composer);
+            $outsideTarget = $outside.'/'.$file;
+            if ($relocateBootstrap) {
+                $bootstrapDirectory = \dirname($composer).'/relocated';
+                mkdir($bootstrapDirectory);
+                file_put_contents($bootstrapDirectory.'/autoload_real.php', '<?php');
+                symlink($bootstrapDirectory.'/autoload_real.php', $composer.'/autoload_real.php');
+                $composer = $bootstrapDirectory;
+            }
+            symlink($outsideTarget, $composer.'/'.$file);
+        }
+        file_put_contents($this->autoloadPath, '<?php throw new \\RuntimeException("Composer entry point must not execute");');
+        $config = $this->createAppConfig($this->extensionsDir, ['Example\\MissingExtension']);
+        $manager = new ExtensionManager($config, new InMemoryExtensionApiBridge(), new NullLogger(), new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
+        $diagnostics = implode("\n", $manager->loadExtensions());
+        $this->assertStringContainsString('Composer autoload path escapes the extension installation', $diagnostics);
+        $this->assertStringContainsString($outsideTarget, $diagnostics);
+        $this->assertNotContains($this->autoloadPath, get_included_files());
+    }
+
     public function testLoadExtensionsSkipsMissingClass(): void
     {
         $config = $this->createAppConfig(
