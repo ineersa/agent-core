@@ -4,9 +4,17 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E;
 
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
+use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
+use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFixtureKernel;
 use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\Process\Process;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Yaml\Yaml;
 
 final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
@@ -38,15 +46,24 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
             'env' => ['MCP_FIXTURE_REVERSE_AUDIT' => $audit],
             'discovery' => $mode,
         ]]], \JSON_THROW_ON_ERROR));
-        // Seed and initialize the same isolated session through the actual SDK
-        // discovery handler; process completion proves the catalog is published.
-        $seed = new Process([\PHP_BINARY, __DIR__.'/Support/BootstrapSessionSeed.php', $this->projectDir, 'mcp'], $this->tempDir,
-            array_merge($this->controllerSubprocessEnv(), ['APP_ENV' => 'test', 'APP_DEBUG' => '1', 'HATFIELD_CWD' => $this->tempDir, 'HOME' => $this->tempDir,
-                'HATFIELD_SESSION_ID' => false, 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite',
-            ]));
-        $seed->setTimeout(5);
-        $seed->mustRun();
-        $this->runId = json_decode(trim($seed->getOutput()), true, flags: \JSON_THROW_ON_ERROR)['run_id'];
+        // Seed synchronously through the test container; no timed kernel-boot subprocess.
+        $this->runId = ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite', static function (ContainerInterface $container): string {
+            ($container->get(StartupDatabaseMigrator::class))();
+            $sessions = $container->get(HatfieldSessionStore::class);
+            $runId = $sessions->createSession('bootstrap fixture');
+            $sessions->updateMetadata($runId, ['model' => 'llama_cpp/flash']);
+            try {
+                ($container->get(McpInitializeSessionHandler::class))(new McpInitializeSessionCommand($runId));
+                $server = $container->get(McpToolCatalogStoreInterface::class)->read($runId)?->servers['fixture'] ?? null;
+                if (McpServerCatalogStatusEnum::CONNECTED !== $server?->status || !\in_array('fixture_reverse', array_column($server->tools, 'hatfieldName'), true)) {
+                    throw new \RuntimeException('The isolated session did not publish the real MCP fixture catalog: '.($server?->errorMessage ?? 'missing catalog or reverse tool'));
+                }
+            } finally {
+                $container->get(McpConnectionManagerInterface::class)->disconnectAll($runId);
+            }
+
+            return $runId;
+        });
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
         $this->writeCommand(['v' => 1, 'id' => 'mcp-start', 'type' => 'start_run', 'runId' => $this->runId,

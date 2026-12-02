@@ -35,6 +35,7 @@ use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Tui\Application\InteractiveMode;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Application\SessionTui;
@@ -43,6 +44,7 @@ use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Extension\TuiSessionContextDecorator;
 use Ineersa\Tui\Listener\QuitListener;
 use Ineersa\Tui\Listener\ReloadCommandHandler;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
@@ -93,6 +95,52 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         }
         $this->tempDirs = [];
         parent::tearDown();
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testContextUsageIsBoundDuringIterationAndClearedOnExit(bool $throw): void
+    {
+        $selected = '';
+        $inner = $this->createStub(SessionContextInterface::class);
+        $inner->method('getSessionId')->willReturnCallback(static function () use (&$selected): string { return $selected; });
+        $contextApi = new TuiSessionContextDecorator($inner);
+        $calls = 0;
+        $mode = $this->createInteractiveMode($this->throwingSnapshot($calls), [
+            new class($contextApi, $selected, $throw) implements TuiListenerRegistrar {
+                public function __construct(private TuiSessionContextDecorator $api, private string &$selected, private bool $throw)
+                {
+                }
+
+                public function register(TuiRuntimeContext $context): void
+                {
+                    $this->selected = $context->state->sessionId;
+                    $context->state->footerModel = 'bound-model';
+                    Assert::assertSame('bound-model', $this->api->getContextUsage()?->model);
+                    if ($this->throw) {
+                        throw new \RuntimeException('binding failure fixture');
+                    }
+                    $context->ticks->add(static function () use ($context): ?bool {
+                        $context->tui->stop();
+
+                        return null;
+                    });
+                }
+            },
+        ], contextApi: $contextApi);
+        $errorLog = $this->redirectErrorLog();
+        try {
+            try {
+                $mode->run($this->createStub(AgentSessionClient::class));
+                $this->assertFalse($throw);
+            } catch (\RuntimeException $exception) {
+                $this->assertTrue($throw);
+                $this->assertSame('binding failure fixture', $exception->getMessage());
+            }
+            $this->assertNull($contextApi->getContextUsage());
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
     }
 
     #[TestWith([false])]
@@ -269,6 +317,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         ProcessMemorySnapshotLogger $snapshot,
         array $extraRegistrars,
         TuiTranscriptConfig $transcript = new TuiTranscriptConfig(),
+        ?TuiSessionContextDecorator $contextApi = null,
     ): InteractiveMode {
         $cwd = TestDirectoryIsolation::createProjectTempDir('interactive-mem-');
         $this->tempDirs[] = $cwd;
@@ -341,6 +390,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             catalogRegistrars: [],
             compositionFactory: $composition,
             memorySnapshotLogger: $snapshot,
+            extensionSessionContext: $contextApi ?? new TuiSessionContextDecorator($this->createStub(SessionContextInterface::class)),
         );
     }
 

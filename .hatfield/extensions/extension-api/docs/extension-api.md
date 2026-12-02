@@ -123,6 +123,8 @@ Treat this package as a published API. Additive methods may appear; do not rely 
 
 `session()->getSessionEventsPath(): ?string` returns the absolute path to the selected session's canonical `events.jsonl`, using the configured sessions directory. It returns `null` when no session is selected; the accessor does not open, create, or modify the file.
 
+`session()->getContextUsage(): ?SessionContextUsageDTO` reads the selected interactive session's model and context usage from the same live projection as the footer and `/usage`. The data-only DTO lives in `Ineersa\Hatfield\ExtensionApi\Session\DTO` and contains `model: ?string` (the footer model name), `contextTokens: ?int` (latest-turn input tokens, not cumulative billing tokens), and `contextWindow: ?int`. Unknown fields are `null`; no measurement is fabricated before usage arrives. It returns `null` when no matching interactive session state is selected, including outside the interactive process. Reads do not poll providers or read transcripts.
+
 The following `Ineersa\Hatfield\ExtensionApi\Session\Event` additions are observed in the interactive process:
 
 | Event | Additional data |

@@ -12,6 +12,17 @@ error messages; JSON parser failures log their class without private excerpts.
 Capabilities and transcript metadata are retried on later accepted observations
 until acknowledged, without replaying historical prompts or turn events.
 
+Model reporting uses the optional non-empty `model` string in the
+[SessionStart hook input](https://code.claude.com/docs/en/hooks#sessionstart-input).
+It is remembered for that session, not inferred from transcripts or later hooks.
+Once the app acknowledges `snapshot.context` on the existing capabilities probe,
+ordinary snapshots include that supplied model. Older apps and sessions without
+a supplied model receive no model field. Context use is unavailable: hooks do
+not supply live context-window usage, so the plugin never reports `context`,
+parses tokens from transcripts, calls an API, or installs a status-line script.
+This behavior was implemented from the hook documentation and synthetic tests;
+Claude model reporting has not been verified against a live hook payload.
+
 - `Stop` supplies completion and the assistant reply; `StopFailure` supplies
   failure and its original error. Claude has no reliable cancellation hook: no
   cancelled turn or cancellation actor is inferred. Pending work means known

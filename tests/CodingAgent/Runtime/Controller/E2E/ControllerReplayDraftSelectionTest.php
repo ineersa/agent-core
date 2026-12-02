@@ -4,17 +4,47 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E;
 
+use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
+use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFixtureKernel;
+use Ineersa\Tui\Application\SessionInitializer;
+use Ineersa\Tui\Listener\FooterStateInitializer;
+use Ineersa\Tui\Picker\ModelPickerController;
+use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Process\Process;
 
 #[Group('controller-replay')]
 final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCase
 {
+    private ?Process $signalProcess = null;
+
+    protected function tearDown(): void
+    {
+        if (null !== $this->signalProcess && $this->signalProcess->isRunning()) {
+            $this->signalProcess->stop();
+        }
+        parent::tearDown();
+    }
+
     public function testControllerUsesTheDraftSelectionShownInThePickerInsteadOfTheDefault(): void
     {
-        $seed = $this->runDraftFixture();
-        $draft = json_decode(trim($seed->getOutput()), true, 32, \JSON_THROW_ON_ERROR);
+        $draft = ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite', static function (ContainerInterface $container): array {
+            ($container->get(StartupDatabaseMigrator::class))();
+            $state = $container->get(SessionInitializer::class)->initializeDraft(new StartRunRequest('', model: 'selected_provider/chosen', reasoning: 'high'));
+            $store = $container->get(HatfieldSessionStore::class);
+            $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $state, new DefaultTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
+            $container->get(FooterStateInitializer::class)->initialize($state);
+            $reasoning = $store->findSession($state->sessionId)?->reasoning;
+            $store->promoteDraft($state->sessionId, 'Check selection.', null);
+
+            return ['id' => $state->sessionId, 'items' => array_column($items, 'label'), 'model' => $store->findSession($state->sessionId)?->model, 'reasoning' => $reasoning, 'footerReasoning' => $state->footerReasoning];
+        });
         $this->runId = $draft['id'];
         $this->assertSame('selected_provider/chosen', $draft['model']);
         $this->assertSame('off', $draft['reasoning']);
@@ -39,7 +69,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
     #[TestWith(['SIGINT'])]
     public function testCatchableSignalDiscardsTheOwnedDraft(string $signal): void
     {
-        $fixture = $this->runDraftFixture($signal);
+        $fixture = $this->runSignalFixture($signal);
         $this->assertStringContainsString('Draft discarded after signal.', $fixture->getOutput());
     }
 
@@ -78,15 +108,19 @@ ai:
 YAML;
     }
 
-    private function runDraftFixture(string ...$args): Process
+    private function runSignalFixture(string $signal): Process
     {
-        $seed = new Process([\PHP_BINARY, __DIR__.'/Support/DraftSessionSeed.php', $this->projectDir, ...$args], $this->tempDir, array_merge($this->controllerSubprocessEnv(), [
+        $process = new Process([\PHP_BINARY, __DIR__.'/Support/DraftSignalProcess.php', $this->projectDir, $signal], $this->tempDir, array_merge($this->controllerSubprocessEnv(), [
             'APP_ENV' => 'test', 'APP_DEBUG' => '1', 'HATFIELD_CWD' => $this->tempDir, 'HOME' => $this->tempDir,
             'HATFIELD_SESSION_ID' => false, 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite',
         ]));
-        $seed->setTimeout(8);
-        $seed->mustRun();
+        // Real SIGTERM during postPersist and SIGINT in Revolt must prove persisted
+        // draft cleanup in a child: no lower layer proves signal delivery. Child
+        // exit synchronizes this test; only the lane's outer cap is a safety cap.
+        $this->signalProcess = $process;
+        $process->setTimeout(null);
+        $process->mustRun();
 
-        return $seed;
+        return $process;
     }
 }

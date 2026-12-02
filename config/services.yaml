@@ -306,6 +306,11 @@ services:
   Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface:
     alias: Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext
 
+  Ineersa\Tui\Extension\TuiSessionContextDecorator:
+    decorates: Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface
+    arguments:
+      $inner: '@Ineersa\Tui\Extension\TuiSessionContextDecorator.inner'
+
   Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber:
     arguments:
       $cwd: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").cwd'

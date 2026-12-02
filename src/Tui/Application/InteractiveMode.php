@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Extension\TuiSessionContextDecorator;
 use Ineersa\Tui\Listener\SlashCommandCatalogRegistrar;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
@@ -81,6 +82,7 @@ final readonly class InteractiveMode
         private iterable $catalogRegistrars,
         private TuiSessionCompositionFactory $compositionFactory,
         private ProcessMemorySnapshotLogger $memorySnapshotLogger,
+        private TuiSessionContextDecorator $extensionSessionContext,
     ) {
     }
 
@@ -192,169 +194,174 @@ final readonly class InteractiveMode
             // switch service, and parent/child transcript projectors — nothing
             // is reused from the previous iteration.
             $services = $this->compositionFactory->create($tui, $screen, $state, $client);
-            $tui->setSensitiveOverlayCleanup($services->mcpPicker->hideAuthorizationUrl(...));
+            $this->extensionSessionContext->bindState($state);
+            try {
+                $tui->setSensitiveOverlayCleanup($services->mcpPicker->hideAuthorizationUrl(...));
 
-            // Resume mounts only a restoring notice. The owner's sealed transfer
-            // replaces it atomically through the tick poller after validation.
-            $state->replaceTranscript(
-                $this->sessionInit->buildInitialTranscript($state),
-            );
+                // Resume mounts only a restoring notice. The owner's sealed transfer
+                // replaces it atomically through the tick poller after validation.
+                $state->replaceTranscript(
+                    $this->sessionInit->buildInitialTranscript($state),
+                );
 
-            // Seed session-scoped prompt history from the rebuilt transcript
-            // (UserMessage blocks); grown by SubmitListener on each submit.
-            $services->promptHistory->seedFrom($state->transcript);
+                // Seed session-scoped prompt history from the rebuilt transcript
+                // (UserMessage blocks); grown by SubmitListener on each submit.
+                $services->promptHistory->seedFrom($state->transcript);
 
-            // Set initial transcript
-            $screen->setTranscriptBlocks($state->transcript);
-            $this->memorySnapshotLogger->checkpoint(
-                eventType: 'tui.resume.mounted',
-                component: 'tui',
-                fields: [
-                    'session_id' => $state->sessionId,
-                    'run_id' => $state->sessionId,
-                    'resuming' => $state->resuming,
-                    'last_seq' => $state->lastSeq,
-                    'activity' => $state->activity->value,
-                ] + ProcessMemorySnapshotLogger::parentTranscriptScope(
-                    $state->visibleQuestionOwnerRunId(),
-                    $state->subagentLiveView->active,
-                ) + ProcessMemorySnapshotLogger::transcriptScalars($state->transcript),
-            );
+                // Set initial transcript
+                $screen->setTranscriptBlocks($state->transcript);
+                $this->memorySnapshotLogger->checkpoint(
+                    eventType: 'tui.resume.mounted',
+                    component: 'tui',
+                    fields: [
+                        'session_id' => $state->sessionId,
+                        'run_id' => $state->sessionId,
+                        'resuming' => $state->resuming,
+                        'last_seq' => $state->lastSeq,
+                        'activity' => $state->activity->value,
+                    ] + ProcessMemorySnapshotLogger::parentTranscriptScope(
+                        $state->visibleQuestionOwnerRunId(),
+                        $state->subagentLiveView->active,
+                    ) + ProcessMemorySnapshotLogger::transcriptScalars($state->transcript),
+                );
 
-            // ── Force a full-screen clear on session switches ──
-            //
-            // requestRender(true) resets ScreenWriter's previous-dirty
-            // tracking so the first render clears the screen atomically
-            // inside TUI synchronized output.  The old TUI has already
-            // restored the terminal to its initial state via stop() so
-            // no separate stty manipulation or out-of-band escape writes
-            // are needed.
-            if ($needsTerminalClear) {
-                $tui->requestRender(true);
-            }
+                // ── Force a full-screen clear on session switches ──
+                //
+                // requestRender(true) resets ScreenWriter's previous-dirty
+                // tracking so the first render clears the screen atomically
+                // inside TUI synchronized output.  The old TUI has already
+                // restored the terminal to its initial state via stop() so
+                // no separate stty manipulation or out-of-band escape writes
+                // are needed.
+                if ($needsTerminalClear) {
+                    $tui->requestRender(true);
+                }
 
-            // ── Start or resume the run ──
-            $this->startOrResumeRun($client, $state, $screen);
+                // ── Start or resume the run ──
+                $this->startOrResumeRun($client, $state, $screen);
 
-            // Passive resume does not poll runtime events immediately; clear any
-            // optimistic Working... left from a prior in-session submit so terminal
-            // cancelled/completed/failed sessions do not show ◐ Working... until tick.
-            if ($state->resuming) {
-                $screen->setWorkingMessage($state->bootstrapError ?? 'Restoring session...');
-            }
+                // Passive resume does not poll runtime events immediately; clear any
+                // optimistic Working... left from a prior in-session submit so terminal
+                // cancelled/completed/failed sessions do not show ◐ Working... until tick.
+                if ($state->resuming) {
+                    $screen->setWorkingMessage($state->bootstrapError ?? 'Restoring session...');
+                }
 
-            // ── Register listeners (DI-driven, stateless registrars) ──
-            $ticks = new TuiTickDispatcher();
-            $lifecycle = new TuiSessionLifecycleDispatcher();
+                // ── Register listeners (DI-driven, stateless registrars) ──
+                $ticks = new TuiTickDispatcher();
+                $lifecycle = new TuiSessionLifecycleDispatcher();
 
-            $context = new TuiRuntimeContext(
-                tui: $tui,
-                client: $client,
-                state: $state,
-                screen: $screen,
-                sessionStore: $this->sessionStore,
-                ticks: $ticks,
-                switch: $services->switch,
-                lifecycle: $lifecycle,
-                historyProvider: $this->historyProvider,
-                sessionServices: $services,
-            );
+                $context = new TuiRuntimeContext(
+                    tui: $tui,
+                    client: $client,
+                    state: $state,
+                    screen: $screen,
+                    sessionStore: $this->sessionStore,
+                    ticks: $ticks,
+                    switch: $services->switch,
+                    lifecycle: $lifecycle,
+                    historyProvider: $this->historyProvider,
+                    sessionServices: $services,
+                );
 
-            foreach ($this->listenerRegistrars as $registrar) {
-                $registrar->register($context);
-            }
+                foreach ($this->listenerRegistrars as $registrar) {
+                    $registrar->register($context);
+                }
 
-            // Install single Symfony tick callback that multiplexes to all registered handlers
-            $tui->onTick(static function (TickEvent $event) use ($tui, $ticks, $readShutdownSignal): ?bool {
+                // Install single Symfony tick callback that multiplexes to all registered handlers
+                $tui->onTick(static function (TickEvent $event) use ($tui, $ticks, $readShutdownSignal): ?bool {
+                    if (null !== $readShutdownSignal()) {
+                        $tui->stop();
+
+                        return null;
+                    }
+
+                    return $ticks->dispatch($event);
+                });
+
+                // ── Dispatch session lifecycle start event ──
+                // Must happen AFTER listener registrars have run so that
+                // subscribers to $context->lifecycle are already wired.
+                $this->dispatchSessionLifecycleStart($lifecycle, $isDraft, $targetSessionId);
+
+                $tui->setFocus($screen->editorWidget());
+                $tui->run();
+                $services->parentEventApplier->releaseBootstrap();
+
+                // ── Consume exit intent and dispatch session ended ──
+                $reloadIntent = $services->switch->consumePendingReload();
+                $switchTarget = $services->switch->consumePendingSwitch();
+                $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
+                $this->deleteDraft($state);
+                $state->draft = false;
                 if (null !== $readShutdownSignal()) {
-                    $tui->stop();
-
-                    return null;
+                    break;
                 }
 
-                return $ticks->dispatch($event);
-            });
-
-            // ── Dispatch session lifecycle start event ──
-            // Must happen AFTER listener registrars have run so that
-            // subscribers to $context->lifecycle are already wired.
-            $this->dispatchSessionLifecycleStart($lifecycle, $isDraft, $targetSessionId);
-
-            $tui->setFocus($screen->editorWidget());
-            $tui->run();
-            $services->parentEventApplier->releaseBootstrap();
-
-            // ── Consume exit intent and dispatch session ended ──
-            $reloadIntent = $services->switch->consumePendingReload();
-            $switchTarget = $services->switch->consumePendingSwitch();
-            $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
-            $this->deleteDraft($state);
-            $state->draft = false;
-            if (null !== $readShutdownSignal()) {
-                break;
-            }
-
-            // ── Full-process settings reload (/reload) ──
-            //
-            // Not a same-process session switch: hand the typed intent to the
-            // process-global relay (it must survive container recreation),
-            // shut the session client down synchronously (controller +
-            // consumers stopped before a fresh controller is spawned), and
-            // return the dedicated exit code so bin/console's outer bootstrap
-            // loop rebuilds kernel + container and relaunches this session.
-            // The terminal was already restored by Tui::run()'s finally.
-            // Clear the visible screen + scrollback here (same as /resume)
-            // so the user sees a blank terminal before the fresh boot redraws.
-            if (null !== $reloadIntent) {
-                $this->clearScreenForNextSession($tui->getTerminal());
-                ProcessReloadState::set($reloadIntent);
-                $client->shutdown();
-
-                return ProcessReloadState::EXIT_CODE;
-            }
-
-            // ── After event loop exits: check for pending switch ──
-            if (null !== $switchTarget) {
-                // Clear before the next same-process session iteration so the
-                // user sees a blank screen while the next TUI boots. See
-                // clearScreenForNextSession() for the escape-sequence rationale.
+                // ── Full-process settings reload (/reload) ──
                 //
-                // This does NOT affect picker-open rendering (triggered via
-                // PickerOverlay::mount()) — that code path never reaches this
-                // write because $switchTarget is consumed AFTER the picker
-                // callback runs.  The picker-open flicker fix (b50cb2540) is
-                // preserved unchanged.
-                $this->clearScreenForNextSession($tui->getTerminal());
+                // Not a same-process session switch: hand the typed intent to the
+                // process-global relay (it must survive container recreation),
+                // shut the session client down synchronously (controller +
+                // consumers stopped before a fresh controller is spawned), and
+                // return the dedicated exit code so bin/console's outer bootstrap
+                // loop rebuilds kernel + container and relaunches this session.
+                // The terminal was already restored by Tui::run()'s finally.
+                // Clear the visible screen + scrollback here (same as /resume)
+                // so the user sees a blank terminal before the fresh boot redraws.
+                if (null !== $reloadIntent) {
+                    $this->clearScreenForNextSession($tui->getTerminal());
+                    ProcessReloadState::set($reloadIntent);
+                    $client->shutdown();
 
-                // Hard session boundary: stop the previous controller/consumers
-                // and clear client-local buffers/child observation before the
-                // next draft or resume attaches. /new must not keep the old
-                // runtime alive under the next draft; /resume then
-                // attach() starts a fresh session-scoped controller.
-                $client->shutdown();
+                    return ProcessReloadState::EXIT_CODE;
+                }
 
-                $needsTerminalClear = true;
-                if ($switchTarget->isDraft) {
-                    $isDraft = true;
-                    $targetSessionId = '';
-                    $targetRequest = $switchTarget->request;
+                // ── After event loop exits: check for pending switch ──
+                if (null !== $switchTarget) {
+                    // Clear before the next same-process session iteration so the
+                    // user sees a blank screen while the next TUI boots. See
+                    // clearScreenForNextSession() for the escape-sequence rationale.
+                    //
+                    // This does NOT affect picker-open rendering (triggered via
+                    // PickerOverlay::mount()) — that code path never reaches this
+                    // write because $switchTarget is consumed AFTER the picker
+                    // callback runs.  The picker-open flicker fix (b50cb2540) is
+                    // preserved unchanged.
+                    $this->clearScreenForNextSession($tui->getTerminal());
+
+                    // Hard session boundary: stop the previous controller/consumers
+                    // and clear client-local buffers/child observation before the
+                    // next draft or resume attaches. /new must not keep the old
+                    // runtime alive under the next draft; /resume then
+                    // attach() starts a fresh session-scoped controller.
+                    $client->shutdown();
+
+                    $needsTerminalClear = true;
+                    if ($switchTarget->isDraft) {
+                        $isDraft = true;
+                        $targetSessionId = '';
+                        $targetRequest = $switchTarget->request;
+                    } else {
+                        $isDraft = false;
+                        $targetSessionId = $switchTarget->sessionId;
+                        $targetRequest = null;
+                    }
                 } else {
-                    $isDraft = false;
-                    $targetSessionId = $switchTarget->sessionId;
-                    $targetRequest = null;
+                    // ── Normal exit (Ctrl+D) — cursor cleanup ──
+                    //
+                    // Terminal::stop() leaves the cursor wherever the old TUI
+                    // last positioned it (typically the editor area at the
+                    // bottom).  Write a carriage-return + newline so the shell
+                    // prompt appears at the beginning of the next line below
+                    // the TUI content, rather than at the previous cursor
+                    // position.  This eliminates the "cursor jumps to bottom"
+                    // symptom the user reported.
+                    $tui->getTerminal()->write("\r\n");
+                    break; // Normal exit — no pending switch
                 }
-            } else {
-                // ── Normal exit (Ctrl+D) — cursor cleanup ──
-                //
-                // Terminal::stop() leaves the cursor wherever the old TUI
-                // last positioned it (typically the editor area at the
-                // bottom).  Write a carriage-return + newline so the shell
-                // prompt appears at the beginning of the next line below
-                // the TUI content, rather than at the previous cursor
-                // position.  This eliminates the "cursor jumps to bottom"
-                // symptom the user reported.
-                $tui->getTerminal()->write("\r\n");
-                break; // Normal exit — no pending switch
+            } finally {
+                $this->extensionSessionContext->bindState(null);
             }
         }
 
