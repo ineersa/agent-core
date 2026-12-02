@@ -578,7 +578,12 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
             yield 'expanded retained log '.(int) $hasTail => [$result, [$notice, $tail]];
             yield 'collapsed retained log '.(int) $hasTail => [$result, ['Retained log (Ctrl+O)', $tail], false, false, [$notice]];
         }
-        yield 'empty success' => [new ToolResult('call', 'custom_tool', [], structuredContent: ['secret_script_data' => true]), ['custom_tool completed']];
+        yield 'empty success' => [new ToolResult('call', 'custom_tool', []), ['custom_tool completed']];
+        $taskList = new ToolResult('call', 'task_list', [], structuredContent: [
+            'tasks' => [['number' => 1, 'title' => 'Inspect queue']],
+        ]);
+        yield 'collapsed structured-only task list' => [$taskList, ['tasks:', 'number: 1'], false, false, ['task_list completed']];
+        yield 'expanded structured-only task list' => [$taskList, ['tasks:', 'number: 1', 'Inspect queue'], false, true, ['task_list completed']];
         yield 'subagent failure with progress' => [new ToolResult('call', 'subagent', [
             ['type' => 'text', 'text' => "Subagent scout failed: original worker failure\nArtifact: agent_failed"],
         ], structuredContent: ['status' => 'failed', 'message' => 'secret_script_data', 'handoff' => null]), ['scout [failed]', 'original worker failure'], true];

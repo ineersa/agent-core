@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Projection;
 
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
@@ -19,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -2181,13 +2186,23 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(0, $blocks[0]->seq);
     }
 
-    public function testEmptyCompletionDoesNotUseStructuredValue(): void
+    public function testStructuredOnlyResultIsNotHiddenBehindACompletionLabel(): void
     {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $toolResult = new ToolCallResult('run', 1, 'step', 1, 'key', 'tc_s', 0, [
+            'tool_name' => 'task_list',
+            'content' => [],
+            'structuredContent' => ['tasks' => [['number' => 1]]],
+        ]);
         $this->accept('tool_execution.started', ['tool_call_id' => 'tc_s', 'tool_name' => 'task_list']);
-        $this->accept('tool_execution.completed', ['tool_call_id' => 'tc_s', 'structuredContent' => ['tasks' => [['number' => 1]]]]);
+        $completed = $mapper->toRuntimeEvent(new RunEvent('run', 2, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($toolResult)));
+        $this->assertNotNull($completed);
+        $this->projector->accept($completed);
 
-        $result = array_values(array_filter($this->projector->blocks(), static fn ($block): bool => 'tool_result_tc_s' === $block->id))[0];
-        $this->assertSame('task_list completed', $result->text);
+        $result = $this->projector->blocks()[0];
+        $this->assertSame("tasks:\n  -\n    number: 1", $result->text);
         $this->assertArrayNotHasKey('structuredContent', $result->meta);
     }
 

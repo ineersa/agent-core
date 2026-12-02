@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
@@ -36,6 +37,26 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertNotNull($event);
         $this->assertSame(RuntimeEventTypeEnum::ToolExecutionCompleted->value, $event->type);
         $this->assertSame("first\nlast", $event->payload['result'] ?? null);
+        $this->assertArrayNotHasKey('structuredContent', $event->payload);
+    }
+
+    #[TestWith([[], '{}'])]
+    #[TestWith([false, 'false'])]
+    #[TestWith([0, '0'])]
+    #[TestWith(['', "''"])]
+    public function testEmptyTextRendersStructuredResultAsYaml(mixed $structured, string $expected): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $result = new ToolCallResult('run', 1, 'step', 1, 'key', 'call-1', 0, [
+            'content' => [],
+            'structuredContent' => $structured,
+        ]);
+        $event = $mapper->toRuntimeEvent(new RunEvent('run', 4, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)));
+
+        $this->assertNotNull($event);
+        $this->assertSame($expected, $event->payload['result'] ?? null);
         $this->assertArrayNotHasKey('structuredContent', $event->payload);
     }
 

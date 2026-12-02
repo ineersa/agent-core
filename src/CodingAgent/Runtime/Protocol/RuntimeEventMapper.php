@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Translates AgentCore RunEvent domain events into stable RuntimeEvent DTOs.
@@ -388,7 +389,12 @@ final class RuntimeEventMapper
         $content = $result->result['content'] ?? null;
         $text = MessageContentText::join(\is_array($content) ? $content : [], textPartsOnly: true);
         if (!$result->isError) {
-            return $text;
+            $structured = $result->result['structuredContent'] ?? null;
+            if ('' !== $text || null === $structured) {
+                return $text;
+            }
+
+            return [] === $structured ? '{}' : trim(Yaml::dump($structured, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
         }
 
         $error = $result->error['message'] ?? null;
