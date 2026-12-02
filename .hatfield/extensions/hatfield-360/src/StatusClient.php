@@ -114,6 +114,8 @@ final class StatusClient
             $this->contextSupported = true === ($reply['ok'] ?? null)
                 && \in_array($reply['status'] ?? null, ['accepted', 'duplicate'], true)
                 && \is_array($reply['capabilities'] ?? null)
+                && array_is_list($reply['capabilities'])
+                && array_all($reply['capabilities'], static fn (mixed $capability): bool => \is_string($capability))
                 && \in_array('snapshot.context', $reply['capabilities'], true);
         }
 
@@ -171,9 +173,9 @@ final class StatusClient
                     $reply .= $chunk;
                     $end = strpos($reply, "\n");
                     if (false !== $end) {
-                        $decoded = json_decode(substr($reply, 0, $end), true, flags: \JSON_THROW_ON_ERROR);
+                        $decoded = json_decode(substr($reply, 0, $end), flags: \JSON_THROW_ON_ERROR);
 
-                        return \is_array($decoded) ? $decoded : null;
+                        return $decoded instanceof \stdClass ? get_object_vars($decoded) : null;
                     }
                 }
             } finally {

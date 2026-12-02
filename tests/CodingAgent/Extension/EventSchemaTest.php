@@ -9,6 +9,23 @@ use PHPUnit\Framework\TestCase;
 
 final class EventSchemaTest extends TestCase
 {
+    public function testContextAndModelBounds(): void
+    {
+        $snapshot = ['provider' => 'hatfield', 'turn' => null, 'attention' => null, 'activeSubagents' => null, 'backgroundScripts' => null, 'tool' => null];
+        foreach ([null, ['usedTokens' => 0, 'windowTokens' => null], ['usedTokens' => 9_007_199_254_740_991, 'windowTokens' => 9_007_199_254_740_991]] as $context) {
+            $this->assertTrue(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['context' => $context]));
+        }
+        foreach ([[], ['usedTokens' => 0], ['usedTokens' => 0, 'windowTokens' => null, 'extra' => true], ['usedTokens' => -1, 'windowTokens' => null], ['usedTokens' => 9_007_199_254_740_992, 'windowTokens' => null], ['usedTokens' => 0.5, 'windowTokens' => null], ['usedTokens' => '0', 'windowTokens' => null], ['usedTokens' => 1, 'windowTokens' => 0], ['usedTokens' => 1, 'windowTokens' => 9_007_199_254_740_992]] as $context) {
+            $this->assertFalse(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['context' => $context]));
+        }
+        foreach ([null, '', str_repeat('🦊', 200)] as $model) {
+            $this->assertTrue(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['model' => $model]));
+        }
+        foreach ([1, str_repeat('🦊', 201), "\xED\xA0\x80"] as $model) {
+            $this->assertFalse(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['model' => $model]));
+        }
+    }
+
     public function testWorkerFramesValidateBoundedTextAndUnavailableFields(): void
     {
         $text = ['text' => str_repeat('😀', 4000), 'totalLength' => 4001, 'truncated' => true];

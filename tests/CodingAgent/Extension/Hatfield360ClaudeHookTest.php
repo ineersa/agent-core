@@ -142,6 +142,15 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 }
                 $this->assertArrayNotHasKey('context', $first);
                 $this->assertArrayNotHasKey('context', $next);
+                if ($supported && 'claude-opus' === $model) {
+                    $environment['H360_STATUS_TOKEN'] = str_repeat('b', 64);
+                    $before = \count(array_filter($this->workerReports, static fn (array $frame): bool => 'worker.capabilities' === $frame['kind']));
+                    $rotated = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '66666666-6666-4666-8666-666666666666']), workerReply: $reply);
+                    $this->assertArrayNotHasKey('model', $rotated);
+                    $this->assertSame($before + 1, \count(array_filter($this->workerReports, static fn (array $frame): bool => 'worker.capabilities' === $frame['kind'])));
+                    $renegotiated = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => '77777777-7777-4777-8777-777777777777']));
+                    $this->assertSame($model, $renegotiated['model']);
+                }
             } finally {
                 $server->close();
                 TestDirectoryIsolation::removeDirectory($directory);

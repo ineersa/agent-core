@@ -1,8 +1,7 @@
 import { dirname } from 'node:path';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { object } from './attention.mjs';
+import { digest, object } from './attention.mjs';
 import { launch } from './launch.mjs';
 import { observe, snapshot, text } from './lifecycle.mjs';
 import { send, WorkerEventsUnsupportedError } from './protocol.mjs';
@@ -53,7 +52,7 @@ async function report() {
     const title = notify || !endpointAvailable ? null : startTitleLookup(hook);
     return withState(dirname(endpoint), context, hook.hook_event_name === 'SubagentStart', deadline, async (previous, save, pendingStart) => {
         let state, kind, fields, registrySampled = false;
-        const negotiationKey = createHash('sha256').update(JSON.stringify([endpoint, context.name, context.secret])).digest('hex');
+        const negotiationKey = digest(JSON.stringify([endpoint, context.name, context.secret]));
         if (previous && previous.negotiationKey !== negotiationKey) {
             previous.contextSupported = false;
             previous.capabilitiesReported = false;

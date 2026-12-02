@@ -15,6 +15,55 @@ use function Amp\Socket\listen;
 
 final class StatusClientTest extends TestCase
 {
+    public function testContextCapabilityRequiresAListAndResetsOnEveryProbe(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('h360-status', 0o700);
+        $previous = [];
+        foreach (['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)] as $key => $value) {
+            $previous[$key] = getenv($key);
+            putenv($key.'='.$value);
+        }
+        $server = listen('unix://'.$directory.'/s');
+        try {
+            $client = StatusClient::fromEnvironment();
+            $this->assertNotNull($client);
+            $this->assertFalse($client->supportsContext());
+            foreach ([
+                '{"ok":true,"status":"accepted","capabilities":["snapshot.context"]}' => true,
+                '{"ok":true,"status":"accepted"}' => false,
+                '{"ok":true,"status":"duplicate","capabilities":["snapshot.context"]}' => true,
+                '{"ok":true,"status":"accepted","capabilities":{"unrelated":"snapshot.context"}}' => false,
+                '{"ok":true,"status":"accepted","capabilities":{"0":"snapshot.context"}}' => false,
+                '{"ok":true,"status":"stale","capabilities":["snapshot.context"]}' => false,
+            ] as $reply => $supported) {
+                $deadline = new TimeoutCancellation(2);
+                $peer = async(function () use ($server, $deadline, $reply, $client): void {
+                    $socket = $server->accept($deadline);
+                    $this->assertNotNull($socket);
+                    try {
+                        $frame = '';
+                        while (!str_contains($frame, "\n")) {
+                            $frame .= $socket->read($deadline);
+                        }
+                        $this->assertFalse($client->supportsContext(), 'Support is cleared before awaiting the probe reply.');
+                        $socket->write($reply."\n");
+                    } finally {
+                        $socket->close();
+                    }
+                });
+                $client->send('worker.capabilities', 'session', 2, 1, ['events' => []]);
+                $this->assertSame($supported, $client->supportsContext());
+                $peer->await($deadline);
+            }
+        } finally {
+            $server->close();
+            foreach ($previous as $key => $value) {
+                putenv(false === $value ? $key : $key.'='.$value);
+            }
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
     public function testLargeWorkerFrameAndOriginalRefusalReachTheBoundary(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360-status', 0o700);

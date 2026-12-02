@@ -239,6 +239,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 $this->assertArrayNotHasKey('model', $first);
                 $this->assertSame('worker.capabilities', $this->acceptFrame($server, reply: $reply, includeWorker: true)['kind']);
                 $drain->getValue($extension)?->await(new TimeoutCancellation(2));
+                (new \ReflectionMethod($extension, 'snapshot'))->invoke($extension, deduplicate: true);
+                $this->assertNull($drain->getValue($extension), 'Negotiation alone must not enqueue another snapshot.');
                 foreach ([1, 2] as $turn) {
                     $extension->onSessionTitleChanged(new SessionTitleChangedEvent('42', 'title-'.$turn));
                     $frame = $this->acceptFrame($server, includeWorker: true);
@@ -251,6 +253,8 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                     }
                     $drain->getValue($extension)?->await(new TimeoutCancellation(2));
                     $usage = null;
+                    (new \ReflectionMethod($extension, 'snapshot'))->invoke($extension, deduplicate: true);
+                    $this->assertNull($drain->getValue($extension), 'Usage alone must not enqueue another snapshot.');
                 }
             } finally {
                 $server->close();

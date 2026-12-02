@@ -693,6 +693,16 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             'activeSubagents' => $children > 1024 ? null : $children,
             'backgroundScripts' => $scripts > 1024 ? null : $scripts, 'tool' => $this->tools[array_key_last($this->tools) ?? ''] ?? null,
         ];
+        if (!$emit) {
+            return;
+        }
+        // Usage enriches existing deliveries; it must not create a new polling cadence.
+        $fingerprint = hash('sha256', serialize($fields));
+        $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
+        if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
+            return;
+        }
+        $this->lastSnapshotFingerprint = $fingerprint;
         if ($this->client?->supportsContext()) {
             $usage = $session?->getContextUsage();
             $model = $usage?->model;
@@ -704,15 +714,6 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                 'windowTokens' => null !== $window && EventSchema::sequence($window) ? $window : null,
             ];
         }
-        if (!$emit) {
-            return;
-        }
-        $fingerprint = hash('sha256', serialize($fields));
-        $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
-        if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
-            return;
-        }
-        $this->lastSnapshotFingerprint = $fingerprint;
         $this->enqueue('session.snapshot', $selection && self::$sequence === $epoch ? $epoch : ++self::$sequence, $fields);
     }
 
