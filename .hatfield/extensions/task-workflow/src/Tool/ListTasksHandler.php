@@ -25,9 +25,9 @@ final readonly class ListTasksHandler implements ContextualExtensionToolHandlerI
         $input = TaskInputMapper::map($arguments, 'list');
         $control = InvocationControl::fromContext($context);
         $target = null === $input->project ? null : $this->projects->resolve($input->project, control: $control);
-        $store = $target?->store ?? $this->store;
-        $states = $target?->states ?? $this->states;
-        $settings = $target?->settings ?? $this->settings;
+        $store = $target->store ?? $this->store;
+        $states = $target->states ?? $this->states;
+        $settings = $target->settings ?? $this->settings;
         $statuses = null === $input->status ? [TaskStatusEnum::TODO, TaskStatusEnum::IN_PROGRESS, TaskStatusEnum::CODE_REVIEW] : [TaskStatusEnum::fromMixed($input->status)];
         $tasks = $store->list($statuses, $input->page, $input->perPage, $control);
         $rows = array_map(static fn ($task): array => [

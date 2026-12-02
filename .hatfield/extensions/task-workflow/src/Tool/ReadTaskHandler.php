@@ -25,9 +25,9 @@ final readonly class ReadTaskHandler implements ContextualExtensionToolHandlerIn
         $input = TaskInputMapper::map($arguments, 'read');
         $control = InvocationControl::fromContext($context);
         $target = null === $input->project ? null : $this->projects->resolve($input->project, $input->task, $control);
-        $store = $target?->store ?? $this->store;
-        $states = $target?->states ?? $this->states;
-        $settings = $target?->settings ?? $this->settings;
+        $store = $target->store ?? $this->store;
+        $states = $target->states ?? $this->states;
+        $settings = $target->settings ?? $this->settings;
         $task = $store->read($input->task, $control);
         $result = ['task' => $task, 'relationships' => array_map(get_object_vars(...), $store->relationships($task->number, $control)), 'local_workspace' => $states->load($settings->repository, $task->number)];
         if (null !== $input->artifact) {

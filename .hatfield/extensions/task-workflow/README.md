@@ -12,16 +12,6 @@ common directory are shared by worktrees, not a task store.
 
 ## Project setup
 
-A lead can pass `project: /absolute/path/to/checkout` to `create_task`, `read_task`
-or `task_list` to assign or observe work in another repository (both hosts). A
-path inside a checkout or linked worktree resolves to its primary checkout and
-that checkout's own `.hatfield/settings.yaml`, not the caller's repository settings.
-Reads include available local recovery records without locking or writing them.
-Only read-only Git discovery runs there: no hooks, setup, mutating Git or worktree
-creation. Create remains lock-free and changes GitHub only. `move_task` and
-`update_task` reject `project`; transitions and edits belong to its worker session.
-Omit `project` for unchanged local behavior.
-
 After installing/enabling the extension, ask **“set up task workflow”** or follow
 the steps below. The bundled skill works before repository configuration; task
 tools/commands require loaded configuration. Setup must not create, migrate,
@@ -219,14 +209,12 @@ integration repository, not setup of production work.
 
 ## Current content, not a diary
 
-Keep intended behavior, scope, acceptance criteria, approach, consequential
-decisions with rationale, planned tests and actual QA in the issue body. Update
-changed understanding in place. For bugs include expected/actual behavior,
-reproduction, evidence-based root cause or labeled uncertainty, and the fix plan.
-Use comments for intentional discussion; fold accepted conclusions into the body.
-Keep small tasks concise. A linked artifact is optional extended design/research,
-not another mandatory copy of the plan. Artifacts are addressed by per-issue
-number or canonical URL, never by ambiguous display name.
+Keep behavior, scope, acceptance criteria, plan, decisions, tests and actual QA
+in the issue body, updated in place. Bugs include expected/actual behavior,
+reproduction, root cause (or labeled uncertainty) and fix plan. Comments are for
+discussion; fold conclusions into the body. Optional artifacts extend design or
+research, not duplicate the plan. Address them by per-issue number or canonical
+URL, never display name.
 
 QA states what actually ran and remaining gaps. Unrun checks stay unrun; a passing
 hook does not imply manual acceptance checks happened. There is no machine-readable
@@ -234,18 +222,14 @@ QA-report object or permanent task-level validation-passed flag.
 
 ## Tools and commands
 
-- `create_task(title, body)`: prepared Markdown to a GitHub TODO issue. Frontmatter
-  is stripped defensively. The result identifies a created issue even if its final
-  Workflow publication fails, so recovery need not create a duplicate.
-- `read_task(task, artifact?)`: current issue, native development links and local
-  recovery. `task` is the immutable issue number or canonical URL. An explicit
-  artifact adds that document; comment history is not fetched unnecessarily.
-- `task_list(status?, page?, perPage?)`: defaults to active Workflow values,
-  including native-closed issues. Filtered page applies independently to each
-  requested status, up to `perPage` per status (maximum 100); at most 20 filtered
-  pages are traversed. Uses actual field IDs in server-side GraphQL filters,
-  never guessed field slugs or a scan of all historical issues. Local owned
-  workspaces are separately bounded and remain visible despite remote status edits.
+- `create_task(title, body, project?)`: Markdown to a TODO issue; strips frontmatter.
+  Publication failures identify the created issue for recovery without duplicates.
+- `read_task(task, artifact?, project?)`: current issue, development links and local
+  recovery. Use an issue number or canonical URL; `artifact` adds that document.
+- `task_list(status?, page?, perPage?, project?)`: defaults to active Workflow,
+  including closed issues. Server-side field-ID filters paginate each status
+  independently (100 rows/page, 20 pages max), without scanning issue history.
+  Local workspaces are separately bounded, regardless of remote status edits.
 - `update_task(task, title?, body?, artifact?, comment?)`: edit current issue or
   explicitly selected artifact; optionally add intentional discussion. Does not
   change Workflow. No agent metadata, PR mirrors, summary/validation appenders
@@ -257,6 +241,13 @@ QA-report object or permanent task-level validation-passed flag.
   Select ambiguous native PR/branch relationships explicitly. `acceptedHead`
   identifies the inspected/reviewed completion revision, required without a local
   submitted-SHA checkpoint. It is not merge authorization or a review bypass.
+
+In either host, a lead assigns or observes another repository with `project`, an
+absolute checkout/subdirectory path. It resolves the primary checkout's own YAML
+settings and reads recovery records without writes or locks. Only read-only Git
+discovery runs there; no hooks, setup or mutating Git. Create changes GitHub only.
+Move/update reject `project`: its worker owns transitions and edits. Omit it for
+unchanged local behavior.
 
 `/tasks`, `/tasks-todo`, `/tasks-in-progress`, `/tasks-code-review`, `/tasks-done`
 accept an optional page. Native closure with active Workflow is displayed as
