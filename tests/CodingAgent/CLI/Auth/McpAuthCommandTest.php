@@ -90,9 +90,25 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertStringNotContainsString('echoed-code', implode("\n", $messages));
                 $this->assertStringNotContainsString('echoed-code', json_encode($logger->records, \JSON_THROW_ON_ERROR));
                 $code = 'fixture-code';
-                $this->assertSame(0, $auth('oauth', $output, true));
+                $machine = $this->createStub(OutputInterface::class);
+                $events = [];
+                $machine->method('writeln')->willReturnCallback(static function (string $line) use (&$events, &$callback, $callbackPort, $code): void {
+                    $event = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+                    $events[] = $event;
+                    if ('authorization_url' !== $event['type']) {
+                        return;
+                    }
+                    parse_str((string) parse_url($event['url'], \PHP_URL_QUERY), $params);
+                    $callback = stream_socket_client('tcp://127.0.0.1:'.$callbackPort, timeout: 1);
+                    self::assertIsResource($callback);
+                    fwrite($callback, 'GET /callback?'.http_build_query(['state' => $params['state'], 'code' => $code])." HTTP/1.1\r\n\r\n");
+                });
+                $this->assertSame(0, $auth('oauth', $machine, true, true));
                 $this->assertIsResource($callback);
                 fclose($callback);
+                $this->assertSame(['authorization_url', 'result'], array_column($events, 'type'));
+                $this->assertSame(['type' => 'result', 'success' => true, 'message' => 'Authenticated MCP server: oauth'], $events[1]);
+                $this->assertStringNotContainsString($code, json_encode($events, \JSON_THROW_ON_ERROR));
 
                 $this->assertStringNotContainsString('oauth-fixture: /register', stream_get_contents($stderr));
             });

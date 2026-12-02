@@ -34,8 +34,17 @@ final class McpCommandHandler implements SlashCommandHandler
             return ($this->reconnect)($matches[1] ?? null);
         }
 
+        if (preg_match('/^auth\s+(.+)$/D', $args, $matches)) {
+            $refusal = $this->picker->authenticate($matches[1]);
+
+            return null === $refusal ? new NoOp() : new TranscriptMessage($refusal, 'system', 'error');
+        }
+        if (preg_match('/^logout\s+(.+)$/D', $args, $matches)) {
+            return new TranscriptMessage($this->picker->clearCredentials($matches[1]));
+        }
+
         return new TranscriptMessage(
-            "Usage:\n- `/mcp` — open the MCP server manager\n- `/mcp reconnect [server]` — reconnect one named server or all servers",
+            "Usage:\n- `/mcp` — open the MCP server manager\n- `/mcp reconnect [server]` — reconnect one named server or all servers\n- `/mcp auth <server>` — authenticate a server\n- `/mcp logout <server>` — clear local server credentials",
             'system',
             'markdown',
         );

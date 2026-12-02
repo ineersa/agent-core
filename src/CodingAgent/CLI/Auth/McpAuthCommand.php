@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Mcp\Auth\McpObservedAuthorizationHandler;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
+use Mcp\Client\Auth\AuthorizationServerMetadata;
 use Mcp\Client\Auth\LoopbackAuthorizationHandler;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\Argument;
@@ -31,26 +32,34 @@ final readonly class McpAuthCommand
         OutputInterface $output,
         #[Option(description: 'Print the authorization URL without opening a browser')]
         bool $noBrowser = false,
+        #[Option(description: 'Emit authorization URL and result as JSON Lines on stdout')]
+        bool $machineOutput = false,
     ): int {
         $label = McpOAuthDiagnostic::terminalText($server);
         $definition = null;
         try {
             $definition = $this->config->load()->servers[$server] ?? null;
             if (null === $definition) {
-                $output->writeln('Unknown or disabled MCP server: '.$label, OutputInterface::OUTPUT_RAW);
+                self::result($output, $machineOutput, false, 'Unknown or disabled MCP server: '.$label);
 
                 return Command::FAILURE;
             }
             if (McpTransportTypeEnum::HTTP !== $definition->transportType || McpAuthenticatorFactory::hasAuthorizationHeader($definition)) {
-                $output->writeln('Server must use HTTP without a configured Authorization header.', OutputInterface::OUTPUT_RAW);
+                self::result($output, $machineOutput, false, 'Server must use HTTP without a configured Authorization header.');
 
                 return Command::FAILURE;
             }
 
+            $emitUrl = static function (string $url) use ($output): void {
+                if (!AuthorizationServerMetadata::isTransportSecure($url)) {
+                    throw new \RuntimeException('The authorization URL must use HTTPS or HTTP on a loopback address.');
+                }
+                self::event($output, ['type' => 'authorization_url', 'url' => $url]);
+            };
             $handler = new McpObservedAuthorizationHandler(new LoopbackAuthorizationHandler(
-                openBrowser: $noBrowser ? static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW) : null,
+                openBrowser: $noBrowser ? ($machineOutput ? $emitUrl : static fn (string $url) => $output->writeln($url, OutputInterface::OUTPUT_RAW)) : null,
                 timeout: McpSdkClientFactory::INTERACTIVE_TIMEOUT_SECONDS,
-            ), new McpOAuthDiagnostic());
+            ), new McpOAuthDiagnostic(), $machineOutput && !$noBrowser ? $emitUrl : null);
             $client = $this->clients->create($definition, $handler);
             try {
                 $client->connect();
@@ -61,13 +70,28 @@ final readonly class McpAuthCommand
         } catch (\Throwable $e) {
             $message = McpOAuthDiagnostic::sanitize($e->getMessage(), $definition);
             $this->logger->warning('MCP authorization failed', ['component' => 'mcp', 'event_type' => 'oauth.authorization_failed', 'error_class' => $e::class, 'error_message' => $message]);
-            $output->writeln(McpOAuthDiagnostic::terminalText($message), OutputInterface::OUTPUT_RAW);
+            self::result($output, $machineOutput, false, McpOAuthDiagnostic::terminalText($message));
 
             return Command::FAILURE;
         }
 
-        $output->writeln(($handler->receivedCode() ? 'Authenticated MCP server: ' : 'No authentication challenge required a browser login for MCP server: ').$label, OutputInterface::OUTPUT_RAW);
+        self::result($output, $machineOutput, true, ($handler->receivedCode() ? 'Authenticated MCP server: ' : 'No authentication challenge required a browser login for MCP server: ').$label);
 
         return Command::SUCCESS;
+    }
+
+    private static function result(OutputInterface $output, bool $machine, bool $success, string $message): void
+    {
+        if ($machine) {
+            self::event($output, ['type' => 'result', 'success' => $success, 'message' => $message]);
+        } else {
+            $output->writeln($message, OutputInterface::OUTPUT_RAW);
+        }
+    }
+
+    /** @param array<string, string|bool> $event */
+    private static function event(OutputInterface $output, array $event): void
+    {
+        $output->writeln(json_encode($event, \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE), OutputInterface::OUTPUT_RAW);
     }
 }

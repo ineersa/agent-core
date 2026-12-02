@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
+use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
@@ -24,6 +25,7 @@ use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\Tui\Application\TuiSessionServices;
 use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\CommandParser;
@@ -36,6 +38,8 @@ use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
+use Ineersa\Tui\Picker\McpAuthProcess;
+use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Picker\SessionPickerController;
@@ -192,7 +196,7 @@ trait TuiSessionServicesFactoryTrait
             parentEventApplier: $parentApplier,
             parentPoller: $parentPoller,
             childPoller: $childPoller,
-            mcpPicker: new McpPickerController($tui, $screen, $state, $mcpStatusProvider, $mcpReconnect),
+            mcpPicker: new McpPickerController($tui, $screen, $state, $mcpStatusProvider, $mcpReconnect, new McpCredentialActions(TestMcpConfigLoaderFactory::create(new SettingsPathResolver(__DIR__, __DIR__), __DIR__), new McpCredentialStorage(new SettingsPathResolver(__DIR__, __DIR__), new Filesystem())), new McpAuthProcess(TestProcessRuntime::source())),
             mcpReconnect: $mcpReconnect,
         );
     }

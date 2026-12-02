@@ -10,8 +10,12 @@ final class McpObservedAuthorizationHandler implements AuthorizationHandlerInter
 {
     private bool $receivedCode = false;
 
-    public function __construct(private readonly AuthorizationHandlerInterface $handler, private readonly McpOAuthDiagnostic $diagnostic)
-    {
+    /** @param (\Closure(string): void)|null $onAuthorizationUrl */
+    public function __construct(
+        private readonly AuthorizationHandlerInterface $handler,
+        private readonly McpOAuthDiagnostic $diagnostic,
+        private readonly ?\Closure $onAuthorizationUrl = null,
+    ) {
     }
 
     public function receivedCode(): bool
@@ -22,6 +26,9 @@ final class McpObservedAuthorizationHandler implements AuthorizationHandlerInter
     public function authorize(string $authorizationUrl, string $redirectUri): array
     {
         $this->diagnostic->observeAuthorizationUrl($authorizationUrl);
+        if (null !== $this->onAuthorizationUrl) {
+            ($this->onAuthorizationUrl)($authorizationUrl);
+        }
         $callback = $this->handler->authorize($authorizationUrl, $redirectUri);
         $this->receivedCode = isset($callback['code']);
         $this->diagnostic->observe($callback['code'] ?? null);

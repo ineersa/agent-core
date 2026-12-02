@@ -192,6 +192,27 @@ it without opening a browser. The callback listens on
 `http://127.0.0.1:8765/callback` by default. Reconnect the server in `/mcp`
 after signing in; you do not need to restart the session.
 
+In the terminal UI, use **Authenticate** in the `/mcp` server details or enter
+`/mcp auth <server>`. **Re-authenticate** and **Clear credentials** are available
+when a local credential file exists, even if it only contains a client registration.
+`/mcp logout <server>` also clears that file. Authenticate and clear cannot start
+during an active run. Successful operations request a reconnect for that server
+when reconnect is allowed; a public endpoint can stay connected after clearing.
+
+The authorization overlay always shows a fallback URL once the provider supplies
+one. It is not kept in the transcript or session history. Press Esc or select
+**Cancel authentication** to stop a pending login. Normal exit, reload, and
+session switch also stop it. If the parent is forcibly killed, the child can
+remain until its own interactive timeout.
+
+`hatfield mcp:auth --machine-output <server>` writes JSON Lines to stdout:
+an `{"type":"authorization_url","url":"…"}` event when a browser login is needed,
+then `{"type":"result","success":true,"message":"…"}` (or `success:false` with a
+sanitized diagnostic on failure). The exit status still indicates success or
+failure. `--no-browser` suppresses browser launch, not the URL event. Treat the
+URL as transient and do not store or log it. Without `--machine-output`, normal
+human output is unchanged.
+
 The optional `oauth` object accepts `clientId`, `clientSecret`, `issuer`,
 `scopes` (a list of strings), and `redirectUri`. If you configure a `clientId`,
 you must also set the expected `issuer`. Use `${NAME}` in `clientSecret` to
