@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ef94889177239ce4ed2d848a9b16adca",
+    "content-hash": "2703fa31d80effaece226871e82c4e7b",
     "packages": [
         {
             "name": "amphp/amp",
@@ -3845,16 +3845,16 @@
         },
         {
             "name": "mcp/sdk",
-            "version": "dev-fix/preserve-client-structured-json",
+            "version": "dev-hatfield-integration",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/php-sdk.git",
-                "reference": "0ec2028a5e353e5b61f67c079778df423dbf9e12"
+                "reference": "c5896eca6b1e74f91e18654fb842ec358fc8ef29"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/php-sdk/zipball/0ec2028a5e353e5b61f67c079778df423dbf9e12",
-                "reference": "0ec2028a5e353e5b61f67c079778df423dbf9e12",
+                "url": "https://api.github.com/repos/ineersa/php-sdk/zipball/c5896eca6b1e74f91e18654fb842ec358fc8ef29",
+                "reference": "c5896eca6b1e74f91e18654fb842ec358fc8ef29",
                 "shasum": ""
             },
             "require": {
@@ -3872,10 +3872,16 @@
                 "psr/http-server-middleware": "^1.0",
                 "psr/log": "^1.0 || ^2.0 || ^3.0",
                 "symfony/deprecation-contracts": "^2.5 || ^3.0",
+                "symfony/polyfill-mbstring": "^1.0",
                 "symfony/uid": "^5.4 || ^6.4 || ^7.3 || ^8.0"
             },
             "conflict": {
                 "phpstan/phpstan": "2.3.0"
+            },
+            "replace": {
+                "mcp/client": "self.version",
+                "mcp/schema": "self.version",
+                "mcp/server": "self.version"
             },
             "require-dev": {
                 "amphp/amp": "^3.0",
@@ -3956,9 +3962,9 @@
             ],
             "description": "Model Context Protocol SDK for Client and Server applications in PHP",
             "support": {
-                "source": "https://github.com/ineersa/php-sdk/tree/fix/preserve-client-structured-json"
+                "source": "https://github.com/ineersa/php-sdk/tree/hatfield-integration"
             },
-            "time": "2026-11-23T01:21:15+00:00"
+            "time": "2026-12-02T21:21:41+00:00"
         },
         {
             "name": "monolog/monolog",
@@ -14191,7 +14197,7 @@
     "aliases": [
         {
             "package": "mcp/sdk",
-            "version": "dev-fix/preserve-client-structured-json",
+            "version": "dev-hatfield-integration",
             "alias": "0.10.0",
             "alias_normalized": "0.10.0.0"
         },
