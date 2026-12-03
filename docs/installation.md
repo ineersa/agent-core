@@ -139,7 +139,8 @@ Startup waits up to 60 seconds for active Hatfield automatic installations befor
 loading extensions, even when automatic updates are off. A lock timeout stops
 startup. This coordination applies across projects sharing a user installation;
 it does not protect already-running sessions' later lazy loads or coordinate with
-external Composer commands.
+external Composer commands. Running sessions do not block updates,
+but can mix old and new extension code afterwards; restart them after an update.
 
 Headless/controller commands, workers, child runs and `--no-interaction`
 invocations do not check for updates. Same-process `/reload` does not check again

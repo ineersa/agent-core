@@ -31,8 +31,9 @@ set. Resolution and pre-write validation failures warn and degrade to the
 installed versions; installation failures or lock timeouts abort startup. A
 partially failed update is not rolled back or treated as atomic.
 
-`ExtensionManager` holds shared locks while loading installed extensions, whether
-or not the updater ran. Both paths use a 60-second acquisition budget and the
+`ExtensionManager` holds shared locks only while loading installed extensions,
+whether or not the updater ran. Every lock is released explicitly when its
+operation ends, so running sessions and their children hold none. Both paths use a 60-second acquisition budget and the
 same dedicated Symfony flock store under `~/.hatfield/tmp/extension-update-locks`,
 shared across projects and source/PHAR installations for the same user. This
 coordinates startup loading, not later lazy class loads or external Composer
