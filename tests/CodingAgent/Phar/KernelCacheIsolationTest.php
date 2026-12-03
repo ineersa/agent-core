@@ -64,10 +64,13 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
         $otherProject = TestDirectoryIsolation::createProjectTempDir('kernel-cache-root');
         $cwd = getcwd();
         $env = getenv('HATFIELD_CWD');
+        $cacheRoot = getenv('HATFIELD_CACHE_DIR');
         $envArray = $_ENV;
         $serverArray = $_SERVER;
         $other = new Kernel('test', false);
         try {
+            // Workers share one cache root; the project-local default is what separates projects.
+            putenv('HATFIELD_CACHE_DIR');
             chdir($otherProject);
             $other->boot();
             $second = $other->getContainer();
@@ -77,6 +80,7 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
             $other->shutdown();
             chdir($cwd);
             putenv(false === $env ? 'HATFIELD_CWD' : 'HATFIELD_CWD='.$env);
+            putenv(false === $cacheRoot ? 'HATFIELD_CACHE_DIR' : 'HATFIELD_CACHE_DIR='.$cacheRoot);
             $_ENV = $envArray;
             $_SERVER = $serverArray;
             TestDirectoryIsolation::removeDirectory($otherProject);

@@ -44,14 +44,10 @@ $lane = getenv('HATFIELD_QA_LANE') ?: '';
 
 $root = dirname(__DIR__);
 
-// ── Per-worker (+ per-lane) DB / cache paths ──
+// ── Per-worker (+ per-lane) DB path ──
 $dbPath = ParaTestWorkerIsolation::appDatabaseFilename($qaRunId, $lane, $token);
 putenv("HATFIELD_TEST_DATABASE_PATH={$dbPath}");
 $_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
-
-$cacheDir = ParaTestWorkerIsolation::cacheDirectory($qaRunId, $lane, $token);
-putenv("HATFIELD_CACHE_DIR={$cacheDir}");
-$_ENV['HATFIELD_CACHE_DIR'] = $cacheDir;
 
 // ── Isolated HOME for Symfony kernel (never use developer ~/.hatfield) ──
 $qaTestHome = ParaTestWorkerIsolation::createHome(getenv('HATFIELD_QA_TEST_HOME') ?: '');
@@ -60,6 +56,15 @@ foreach (['HOME', 'HATFIELD_QA_TEST_HOME'] as $name) {
     $_ENV[$name] = $qaTestHome;
     $_SERVER[$name] = $qaTestHome;
 }
+
+// ── Per-process container cache ──
+// Must be absolute: Kernel resolves a relative cache root against the runtime
+// cwd, so every isolated test cwd would compile its own container again.
+// Inside the disposable HOME it is also removed with the QA run.
+$cacheDir = $qaTestHome.'/'.ParaTestWorkerIsolation::cacheDirectory($qaRunId, $lane, $token);
+putenv("HATFIELD_CACHE_DIR={$cacheDir}");
+$_ENV['HATFIELD_CACHE_DIR'] = $cacheDir;
+
 $homeShell = 'HOME='.escapeshellarg($qaTestHome).' HATFIELD_QA_TEST_HOME='.escapeshellarg($qaTestHome);
 
 // ── Ensure per-worker DB schema ──
