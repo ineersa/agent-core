@@ -8,6 +8,9 @@ use Ineersa\CodingAgent\CLI\ReloadArgvBuilder;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Handler\StreamHandler;
+use Monolog\Logger;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputOption;
@@ -48,9 +51,13 @@ require_once __DIR__.'/../vendor/autoload.php';
 
 // Keep immutable installed code alive for every entry path, including internal
 // workers that exit before Kernel boot. This variable lives until process exit.
-$installedArtifactLock = $isPhar
-    ? (new InstalledArtifactCache())->acquireArtifact((new PharExecutableLocator())->path())
-    : null;
+$installedArtifactLock = null;
+if ($isPhar) {
+    $bootstrapHandler = new StreamHandler('php://stderr');
+    $bootstrapHandler->setFormatter(new JsonFormatter());
+    $installedArtifactLock = (new InstalledArtifactCache(new Logger('installed_artifact', [$bootstrapHandler])))
+        ->acquireArtifact((new PharExecutableLocator())->path());
+}
 
 // Amp SQLite workers relaunch the same Hatfield executable with this flag.
 // Handle them before Kernel boot so fused natives do not need a second PHP CLI.

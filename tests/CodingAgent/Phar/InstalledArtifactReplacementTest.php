@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Phar;
 
+use Ineersa\CodingAgent\Build\InstalledArtifactCache;
+use Ineersa\CodingAgent\Tests\Support\InstalledArtifactFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
@@ -42,14 +43,14 @@ final class InstalledArtifactReplacementTest extends TestCase
 
     private function exerciseReplacement(string $prefix): void
     {
-        require_once ProjectDir::get().'/.castor/distribution.php';
-        $root = TestDirectoryIsolation::createProjectTempDir('installed-replacement');
+        $fixture = new InstalledArtifactFixture();
+        $root = $fixture->root;
+        $publisher = new InstalledArtifactCache();
         $process = null;
         $pipes = [];
         try {
-            $this->assertSame($root, realpath($root));
-            mkdir($root.'/home');
-            mkdir($root.'/cache');
+            $fixture->directory('home');
+            $fixture->directory('cache');
             $env = array_merge(getenv(), ['HOME' => $root.'/home', 'XDG_CACHE_HOME' => $root.'/cache', 'HATFIELD_CACHE_DIR' => $root.'/cache']);
             unset($env['HATFIELD_SESSION_ID']);
             $builder = <<<'PHP'
@@ -71,14 +72,13 @@ echo LateLoaded::VERSION, "\n";
 CODE;
 $p->setStub('<?php Phar::mapPhar("probe"); require "phar://probe/main.php"; __HALT_COMPILER();');
 PHP;
-            file_put_contents($root.'/build.php', $builder);
+            $fixture->write('build.php', $builder);
             foreach (['old' => 1, 'new' => 2000] as $version => $padding) {
-                (new Process([\PHP_BINARY, '-d', 'phar.readonly=0', $root.'/build.php', $root.'/'.$version.'.phar', $version, (string) $padding, ProjectDir::get()], $root, $env))->mustRun();
-                file_put_contents($root.'/'.$version, $prefix.file_get_contents($root.'/'.$version.'.phar'));
-                chmod($root.'/'.$version, 0755);
+                (new Process([\PHP_BINARY, '-d', 'phar.readonly=0', $fixture->path('build.php'), $fixture->path($version.'.phar'), $version, (string) $padding, ProjectDir::get()], $root, $env))->mustRun();
+                $fixture->write($version, $prefix.file_get_contents($root.'/'.$version.'.phar'), true);
             }
-            $path = $root.'/bin/hatfield';
-            distribution_install_local_binary($root.'/old', $path);
+            $path = $fixture->path('bin/hatfield');
+            $publisher->publish($fixture->path('old'), $fixture->path('bin'));
             $physicalOld = realpath($path);
             $command = '' === $prefix ? [\PHP_BINARY, $path] : [$path];
             // Pipe barrier, not a timing window: replacement occurs only after the
@@ -87,7 +87,7 @@ PHP;
             $this->assertIsResource($process);
             stream_set_timeout($pipes[1], 10);
             $this->assertSame($physicalOld."\n", fgets($pipes[1]));
-            distribution_install_local_binary($root.'/new', $path);
+            $publisher->publish($fixture->path('new'), $fixture->path('bin'));
             $physicalNew = realpath($path);
             $this->assertNotSame($physicalOld, $physicalNew);
             $fresh = new Process($command, $root, $env);
@@ -115,7 +115,7 @@ PHP;
             if (\is_resource($process)) {
                 proc_close($process);
             }
-            TestDirectoryIsolation::removeDirectory($root);
+            $fixture->close();
         }
     }
 }

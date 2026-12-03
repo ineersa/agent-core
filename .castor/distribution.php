@@ -1586,15 +1586,12 @@ function package_local(
     try {
         distribution_build(output: $build->path);
         distribution_build_static(target: $target, output: $build->path);
-        $backup = distribution_install_local_binary($build->path.'/'.distribution_artifact_name($target), $destination);
+        distribution_install_local_binary($build->path.'/'.distribution_artifact_name($target), $destination);
     } finally {
         $build->remove();
     }
 
     echo "Installed {$destination}. Existing versioned sessions keep their artifact; restart pre-versioned sessions.\n";
-    if (null !== $backup) {
-        echo "Previous version retained at {$backup}.\n";
-    }
     distribution_cleanup_installed($destination);
 }
 
@@ -1612,59 +1609,16 @@ function distribution_cleanup_installed(string $destination): void
     }
 }
 
-/** Publish immutable code and switch the stable symlink, retaining its previous target. */
-function distribution_install_local_binary(string $artifact, string $destination): ?string
+/** Invoke the candidate's single lock-coordinated publisher before changing anything. */
+function distribution_install_local_binary(string $artifact, string $destination): void
 {
-    if (!is_file($artifact) || !is_executable($artifact)) {
-        throw new RuntimeException('Local build did not produce an executable: '.$artifact);
+    if ('hatfield' !== basename($destination)) {
+        throw new RuntimeException('The stable installed command must be named hatfield: '.$destination);
     }
-
-    $filesystem = new Filesystem();
-    $dir = dirname($destination);
-    $filesystem->mkdir($dir);
-    if ((file_exists($destination) || is_link($destination)) && !is_file($destination)) {
-        throw new RuntimeException('Cannot back up non-file install destination: '.$destination);
-    }
-    $versions = $dir.'/.hatfield-versions';
-    if (is_link($versions)) {
-        throw new RuntimeException('Refusing symlinked version directory: '.$versions);
-    }
-    $filesystem->mkdir($versions);
-    $hash = hash_file('sha256', $artifact);
-    $version = $versions.'/'.$hash;
-    $staged = $filesystem->tempnam($dir, '.hatfield-', '.tmp');
-    $previous = is_link($destination) ? readlink($destination) : false;
-    try {
-        $filesystem->copy($artifact, $staged, true);
-        $filesystem->chmod($staged, 0755);
-        if (file_exists($version) || is_link($version)) {
-            if (is_link($version) || hash_file('sha256', $version) !== $hash) {
-                throw new RuntimeException('Immutable artifact differs or is a symlink: '.$version);
-            }
-        } else {
-            // Filesystem::hardlink removes existing targets; POSIX link is deliberately
-            // no-clobber so concurrent publication cannot mutate a running artifact.
-            if (!@link($staged, $version)) {
-                $error = error_get_last()['message'] ?? 'link() failed';
-                clearstatcache(true, $version);
-                if (is_link($version) || !is_file($version) || hash_file('sha256', $version) !== $hash) {
-                    throw new RuntimeException($error.'; unable to publish immutable artifact: '.$version);
-                }
-            }
-        }
-        $filesystem->remove($staged);
-        $target = '.hatfield-versions/'.$hash;
-        if (false !== $previous && preg_match('#^\.hatfield-versions/[a-f0-9]{64}$#D', $previous) && $previous !== $target) {
-            $filesystem->symlink(basename($previous), $staged);
-            $filesystem->rename($staged, $versions.'/previous', true);
-        }
-        $filesystem->symlink($target, $staged);
-        $filesystem->rename($staged, $destination, true);
-
-        return is_link($versions.'/previous') ? realpath($versions.'/previous') ?: null : null;
-    } finally {
-        $filesystem->remove($staged);
-    }
+    $publish = new Process([$artifact, 'install:publish', '--source='.$artifact, '--install-dir='.dirname($destination)]);
+    $publish->mustRun(static function (string $type, string $buffer): void {
+        echo $buffer;
+    });
 }
 
 #[AsTask(name: 'distribution:checksums', description: 'Generate SHA256SUMS for artifacts in dist dir')]

@@ -4,15 +4,34 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Build;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use SplFileInfo;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validation;
 
-/** Lifetime locks live outside removable identities and are never unlinked. */
+/** Lifetime locks and publication coordination stay outside removable identities. */
 final class InstalledArtifactCache
 {
+    private const string IDENTITY = '/^[a-f0-9]{64}-[a-f0-9]{64}$/D';
+    private const string VERSION = '/^[a-f0-9]{64}$/D';
+    private const string PART = '/^part-[a-f0-9]{32}[A-Za-z0-9]{6}$/D';
+
+    /** @var list<array{action: string, path: string, identity: string, reason: string}> */
+    private array $events = [];
+
+    public function __construct(
+        private readonly LoggerInterface $logger = new NullLogger(),
+        private readonly Filesystem $filesystem = new Filesystem(),
+    ) {
+    }
+
     public function root(): string
     {
         $override = getenv('HATFIELD_CACHE_DIR');
@@ -37,11 +56,11 @@ final class InstalledArtifactCache
 
     public function acquireCache(string $root, string $environment, string $identity): SharedLockInterface
     {
-        $lock = $this->lock($root.'/.locks', $identity);
+        $lock = $this->lock($root.'/.locks', $environment.'/'.$identity);
         $lock->acquireRead(true);
-        // Cleanup may have finished just before our shared acquisition. Recreate
-        // only AFTER acquiring protection, never before waiting for the collector.
-        (new Filesystem())->mkdir($root.'/'.$environment.'/'.$identity);
+        // A collector may finish before this acquisition. Recreate only AFTER
+        // shared protection, never before waiting for the collector.
+        $this->filesystem->mkdir($root.'/'.$environment.'/'.$identity);
 
         return $lock;
     }
@@ -50,15 +69,230 @@ final class InstalledArtifactCache
     {
         $resolved = realpath($artifact);
         $artifact = false !== $resolved ? $resolved : $artifact;
-        if ('.hatfield-versions' !== basename(\dirname($artifact)) || !preg_match('/^[a-f0-9]{64}$/D', basename($artifact))) {
+        if ('.hatfield-versions' !== basename(\dirname($artifact)) || !preg_match(self::VERSION, basename($artifact))) {
             return null;
         }
-        // Install-local lock namespace: independent of HOME, cache override and
-        // environment, so a process using another cache root still protects code.
-        $lock = $this->lock(\dirname($artifact).'/.locks', $this->identity($artifact));
-        $lock->acquireRead(true);
+        $directory = \dirname($artifact).'/.locks';
+        try {
+            $lock = $this->lock($directory, $this->identity($artifact));
+            $lock->acquireRead(true);
 
-        return $lock;
+            return $lock;
+        } catch (\Throwable $exception) {
+            if (is_writable(is_dir($directory) ? $directory : \dirname($directory))) {
+                throw $exception;
+            }
+            // Shared/admin installs must still run. Artifact reclamation is disabled
+            // for non-owned installs and for root, so these lockless readers are safe.
+            $session = getenv('HATFIELD_SESSION_ID');
+            $this->logger->warning('installed_artifact.lock_unavailable', [
+                'component' => 'installed_artifact', 'event_type' => 'installed_artifact.lock_unavailable',
+                'identity' => basename($artifact), 'reason' => $exception->getMessage(),
+                'session_id' => false === $session ? null : $session, 'run_id' => false === $session ? null : $session,
+            ]);
+
+            return null;
+        }
+    }
+
+    /** Publish only complete immutable bytes; the stable pointer is switched last. */
+    public function publish(string $source, string $installDirectory): string
+    {
+        if (!is_file($source) || is_link($source) || !is_readable($source) || !is_executable($source)) {
+            throw new \RuntimeException('Install source must be a readable executable regular file: '.$source);
+        }
+        $this->createInstallDirectory($installDirectory);
+        $installDirectory = $this->resolvedRoot($installDirectory);
+        $versions = $installDirectory.'/.hatfield-versions';
+        if (is_link($versions)) {
+            throw new \RuntimeException('Refusing symlinked version directory: '.$versions);
+        }
+        $this->filesystem->mkdir($versions);
+        $versions = $this->resolvedRoot($versions);
+        $publication = $this->lock($versions.'/.locks', 'publication');
+        $publication->acquire(true);
+        try {
+            $destination = $installDirectory.'/hatfield';
+            if ((file_exists($destination) || is_link($destination)) && !is_file($destination)) {
+                throw new \RuntimeException('Install destination is not a regular executable or symlink to one: '.$destination);
+            }
+            $current = $this->currentVersion($installDirectory, $versions);
+            $previous = $this->previousVersion($versions, $current);
+            $hash = hash_file('sha256', $source);
+            if (false === $hash) {
+                throw new \RuntimeException('Unable to hash install source: '.$source);
+            }
+            $version = $versions.'/'.$hash;
+            if (file_exists($version) || is_link($version)) {
+                if (!$this->directEntry($versions, $version, false) || hash_file('sha256', $version) !== $hash || !is_executable($version)) {
+                    throw new \RuntimeException('Existing immutable artifact is not the expected executable regular file: '.$version);
+                }
+            } else {
+                $staged = $this->stage($versions);
+                try {
+                    $this->filesystem->copy($source, $staged, true);
+                    $this->filesystem->chmod($staged, 0755);
+                    if (hash_file('sha256', $staged) !== $hash) {
+                        throw new \RuntimeException('Install source changed while staging: '.$source);
+                    }
+                    // Filesystem::hardlink removes an existing target first. POSIX
+                    // link is intentionally no-clobber; publication mutex excludes
+                    // legitimate competing publishers, so any failure is an error.
+                    if (!@link($staged, $version)) {
+                        throw new \RuntimeException((error_get_last()['message'] ?? 'link() failed').'; publishing '.$version);
+                    }
+                } finally {
+                    $this->remove($versions, $staged, false, false, 'publication_staging');
+                }
+            }
+            if ($current !== $hash) {
+                // Recovery is tied to the actual stable link, not write order:
+                // before switch preserve previous; after switch preserve from.
+                $record = ['from' => $current, 'previous' => $previous, 'to' => $hash];
+                $this->writePublication($versions, $record);
+                $next = $versions.'/next';
+                if (file_exists($next) || is_link($next)) {
+                    if (!is_link($next) || !preg_match('#^\.hatfield-versions/[a-f0-9]{64}$#D', (string) readlink($next)) || realpath(\dirname($next)) !== $versions) {
+                        throw new \RuntimeException('Refusing unknown publication pointer: '.$next);
+                    }
+                    $this->filesystem->remove($next);
+                    $this->event('remove', $next, 'replace_owned_publication_pointer');
+                }
+                $this->filesystem->symlink('.hatfield-versions/'.$hash, $next);
+                // A relative target is interpreted at its FINAL location.
+                $this->filesystem->rename($next, $destination, true);
+            }
+
+            return $version;
+        } finally {
+            $publication->release();
+        }
+    }
+
+    /**
+     * SplFileInfo carries the directory's filesystem metadata, including ownership.
+     *
+     * @return list<array{action: string, path: string, identity: string, reason: string}>
+     */
+    public function cleanup(string $root, ?\SplFileInfo $installDirectory = null, bool $dryRun = false): array
+    {
+        $this->events = [];
+        $root = $this->resolvedRoot($root);
+        // Validate every requested root before making ANY deletion.
+        $install = null === $installDirectory ? null : $this->resolvedRoot($installDirectory->getPathname());
+        $versions = null;
+        if (null !== $install && (file_exists($install.'/.hatfield-versions') || is_link($install.'/.hatfield-versions'))) {
+            $versions = $this->resolvedRoot($install.'/.hatfield-versions');
+        }
+        foreach (new \DirectoryIterator($root) as $environment) {
+            if ($environment->isDot()) {
+                continue;
+            }
+            $parent = $environment->getPathname();
+            if ('.locks' === $environment->getFilename() || !$this->directEntry($root, $parent, true)) {
+                $this->event('skip', $parent, 'not_environment_directory');
+                continue;
+            }
+            foreach (new \DirectoryIterator($parent) as $entry) {
+                if ($entry->isDot()) {
+                    continue;
+                }
+                $path = $entry->getPathname();
+                if (!preg_match(self::IDENTITY, $entry->getFilename()) || !$this->directEntry($parent, $path, true)) {
+                    $this->event('skip', $path, 'not_identity_directory');
+                    continue;
+                }
+                $lock = $this->lock($root.'/.locks', $environment->getFilename().'/'.$entry->getFilename());
+                if (!$lock->acquire()) {
+                    $this->event('skip', $path, 'live_cache_holder');
+                    continue;
+                }
+                try {
+                    if (!$this->directEntry($root, $parent, true)) {
+                        $this->event('skip', $path, 'environment_parent_changed');
+                        continue;
+                    }
+                    // Pre-lock identities have no holder: first cleanup assumes
+                    // those sessions restarted, and does not protect them.
+                    $this->remove($parent, $path, true, $dryRun, 'unheld_cache_identity');
+                } finally {
+                    $lock->release();
+                }
+            }
+        }
+        if (null !== $install && null !== $versions && null !== $installDirectory) {
+            $this->cleanupArtifacts($installDirectory, $install, $versions, $dryRun);
+        }
+
+        return $this->events;
+    }
+
+    private function cleanupArtifacts(\SplFileInfo $metadata, string $install, string $versions, bool $dryRun): void
+    {
+        $uid = posix_geteuid();
+        if (0 === $uid || $metadata->getOwner() !== $uid) {
+            $this->event('skip', $versions, 'shared_or_root_owned_install');
+
+            return;
+        }
+        $publication = $this->lock($versions.'/.locks', 'publication');
+        if (!$publication->acquire()) {
+            $this->event('skip', $versions, 'publication_in_progress');
+
+            return;
+        }
+        try {
+            $current = $this->currentVersion($install, $versions);
+            try {
+                $previous = $this->previousVersion($versions, $current, true);
+            } catch (\Throwable $exception) {
+                $this->event('skip', $versions, 'publication_state_refused: '.$exception->getMessage());
+
+                return;
+            }
+            foreach (new \DirectoryIterator($versions) as $entry) {
+                if ($entry->isDot()) {
+                    continue;
+                }
+                $path = $entry->getPathname();
+                $name = $entry->getFilename();
+                $part = (bool) preg_match(self::PART, $name);
+                if ((!$part && !preg_match(self::VERSION, $name)) || !$this->directEntry($versions, $path, false)) {
+                    $this->event('skip', $path, 'not_version_file');
+                    continue;
+                }
+                if ($part) {
+                    $this->remove($versions, $path, false, $dryRun, 'interrupted_publication_staging');
+                    continue;
+                }
+                // Current + previous protect startup before shared locking. Starts
+                // spanning TWO installs and direct old-path launches are unsupported.
+                if ($name === $current || $name === $previous) {
+                    $this->event('skip', $path, 'current_or_previous_version');
+                    continue;
+                }
+                if (hash_file('sha256', $path) !== $name) {
+                    $this->event('skip', $path, 'content_hash_mismatch');
+                    continue;
+                }
+                $lock = $this->lock($versions.'/.locks', $this->identity($path));
+                if (!$lock->acquire()) {
+                    $this->event('skip', $path, 'live_artifact_holder');
+                    continue;
+                }
+                try {
+                    if (!$this->directEntry($install, $versions, true)) {
+                        $this->event('skip', $path, 'versions_parent_changed');
+                        continue;
+                    }
+                    $this->remove($versions, $path, false, $dryRun, 'unheld_old_version');
+                } finally {
+                    $lock->release();
+                }
+            }
+        } finally {
+            $publication->release();
+        }
     }
 
     private function identity(string $artifact): string
@@ -72,95 +306,56 @@ final class InstalledArtifactCache
         return $hash.'-'.hash('sha256', $path);
     }
 
-    public function cleanup(string $root, ?string $installDirectory = null): void
-    {
-        if (is_dir($root)) {
-            $root = $this->resolvedRoot($root);
-            foreach (new \DirectoryIterator($root) as $environment) {
-                if ($environment->isDot() || !$environment->isDir() || $environment->isLink() || str_starts_with($environment->getFilename(), '.')) {
-                    continue;
-                }
-                foreach (new \DirectoryIterator($environment->getPathname()) as $entry) {
-                    if (!preg_match('/^[a-f0-9]{64}-[a-f0-9]{64}$/D', $entry->getFilename()) || !$entry->isDir() || $entry->isLink()) {
-                        continue;
-                    }
-                    $lock = $this->lock($root.'/.locks', $entry->getFilename());
-                    if (!$lock->acquire()) {
-                        continue;
-                    }
-                    try {
-                        // Legacy caches have no holder: the first cleanup assumes
-                        // pre-lock sessions were restarted; they are NOT protected.
-                        $this->removeContained($root, $entry->getPathname());
-                    } finally {
-                        $lock->release();
-                    }
-                }
-            }
-        }
-        if (null !== $installDirectory && is_dir($installDirectory.'/.hatfield-versions')) {
-            $this->cleanupArtifacts($installDirectory);
-        }
-    }
-
-    private function cleanupArtifacts(string $installDirectory): void
-    {
-        $installDirectory = $this->resolvedRoot($installDirectory);
-        $root = $this->resolvedRoot($installDirectory.'/.hatfield-versions');
-        foreach (new \DirectoryIterator($root) as $entry) {
-            if (!$entry->isFile() || $entry->isLink() || !preg_match('/^[a-f0-9]{64}$/D', $entry->getFilename())) {
-                continue;
-            }
-            $path = $entry->getPathname();
-            if (hash_file('sha256', $path) !== $entry->getFilename()) {
-                continue; // Unknown/corrupt files are not ours to delete.
-            }
-            $lock = $this->lock($root.'/.locks', $this->identity($path));
-            if (!$lock->acquire()) {
-                continue;
-            }
-            try {
-                clearstatcache(true);
-                // Retain current AND previous for startup before shared locking.
-                // A start spanning two installs is not protected; launching old
-                // artifact paths directly is unsupported. No launcher handshake.
-                if ($path !== realpath($installDirectory.'/hatfield') && $path !== realpath($root.'/previous')) {
-                    $this->removeContained($root, $path);
-                }
-            } finally {
-                $lock->release();
-            }
-        }
-    }
-
     private function lock(string $directory, string $identity): SharedLockInterface
     {
-        $filesystem = new Filesystem();
-        $filesystem->mkdir($directory);
-        $this->resolvedRoot($directory);
+        $this->filesystem->mkdir($directory);
+        $resolved = realpath($directory);
+        if (false === $resolved) {
+            throw new \RuntimeException('Unable to resolve lock directory: '.$directory);
+        }
 
-        return (new LockFactory(new FlockStore($directory)))->createLock($identity);
+        // Startup may use ordinary OS aliases (/var on macOS). Deletion has
+        // separate strict root checks; lock acquisition is not deletion.
+        return (new LockFactory(new FlockStore($resolved)))->createLock($identity);
     }
 
     private function resolvedRoot(string $root): string
     {
-        $absolute = Path::makeAbsolute($root, (string) getcwd());
         $resolved = realpath($root);
-        if (false === $resolved || $resolved !== $absolute) {
-            throw new \RuntimeException('Refusing installed-artifact cleanup through a symlink or unresolved path: '.$root);
+        $home = getenv('HOME');
+        $forbidden = ['/', realpath((string) getcwd()), false === $home ? false : realpath($home)];
+        if ('' === $root || !Path::isAbsolute($root) || false === $resolved || !is_dir($root)
+            || is_link($root) || $resolved !== Path::canonicalize($root)
+            || \count(explode('/', trim($resolved, '/'))) < 2 || \in_array($resolved, $forbidden, true)) {
+            $this->event('skip', $root, 'unsafe_or_unresolved_root');
+            throw new \RuntimeException('Refusing unsafe, symlinked, or unresolved installed-artifact root: '.$root);
         }
 
         return $resolved;
     }
 
-    private function removeContained(string $root, string $path): void
+    private function directEntry(string $parent, string $path, bool $directory): bool
     {
         clearstatcache(true);
-        $resolved = realpath($path);
-        if (false === $resolved || $resolved !== $path || !Path::isBasePath($root, $resolved) || $resolved === $root || !$this->hasNoSymlinks($path)) {
+        $stat = @lstat($path);
+        $expectedType = $directory ? 0040000 : 0100000;
+
+        return false !== $stat && ($stat['mode'] & 0170000) === $expectedType
+            && realpath($parent) === $parent && \dirname($path) === $parent
+            && realpath($path) === $parent.'/'.basename($path);
+    }
+
+    private function remove(string $parent, string $path, bool $directory, bool $dryRun, string $reason): void
+    {
+        if (!$this->directEntry($parent, $path, $directory) || !$this->hasNoSymlinks($path)) {
+            $this->event('skip', $path, 'unsafe_entry_or_nested_symlink');
+
             return;
         }
-        (new Filesystem())->remove($path);
+        if (!$dryRun) {
+            $this->filesystem->remove($path);
+        }
+        $this->event($dryRun ? 'would_remove' : 'remove', $path, $reason);
     }
 
     private function hasNoSymlinks(string $path): bool
@@ -177,5 +372,98 @@ final class InstalledArtifactCache
         }
 
         return true;
+    }
+
+    private function event(string $action, string $path, string $reason): void
+    {
+        $event = ['action' => $action, 'path' => $path, 'identity' => basename($path), 'reason' => $reason];
+        $this->events[] = $event;
+        $session = getenv('HATFIELD_SESSION_ID');
+        $this->logger->info('installed_artifact.'.$action, $event + [
+            'component' => 'installed_artifact', 'event_type' => 'installed_artifact.'.$action,
+            'session_id' => false === $session ? null : $session, 'run_id' => false === $session ? null : $session,
+        ]);
+    }
+
+    private function createInstallDirectory(string $directory): void
+    {
+        $parent = $directory;
+        while (!file_exists($parent) && !is_link($parent)) {
+            $next = \dirname($parent);
+            if ($next === $parent) {
+                throw new \RuntimeException('Cannot resolve install directory: '.$directory);
+            }
+            $parent = $next;
+        }
+        if (!Path::isAbsolute($directory) || realpath($parent) !== Path::canonicalize($parent) || is_link($parent)) {
+            throw new \RuntimeException('Refusing unresolved or symlinked install parent: '.$parent);
+        }
+        $this->filesystem->mkdir($directory);
+    }
+
+    private function stage(string $versions): string
+    {
+        if (realpath($versions) !== $versions || is_link($versions)) {
+            throw new \RuntimeException('Publication directory changed: '.$versions);
+        }
+
+        return $this->filesystem->tempnam($versions, 'part-'.bin2hex(random_bytes(16)));
+    }
+
+    private function currentVersion(string $install, string $versions): ?string
+    {
+        $current = realpath($install.'/hatfield');
+        if (false === $current || \dirname($current) !== $versions || !preg_match(self::VERSION, basename($current))) {
+            return null;
+        }
+
+        return basename($current);
+    }
+
+    private function previousVersion(string $versions, ?string $current, bool $required = false): ?string
+    {
+        $path = $versions.'/publication.json';
+        if (!file_exists($path) && !is_link($path)) {
+            if ($required || null !== $current) {
+                throw new \RuntimeException('Missing publication record: '.$path);
+            }
+
+            return null;
+        }
+        if (!$this->directEntry($versions, $path, false)) {
+            throw new \RuntimeException('Refusing unsafe publication record: '.$path);
+        }
+        if (!is_readable($path)) {
+            throw new \RuntimeException('Publication record is not readable: '.$path);
+        }
+        $record = (new JsonEncoder())->decode((string) file_get_contents($path), 'json');
+        $field = new Assert\AtLeastOneOf([new Assert\IsNull(), new Assert\Sequentially([new Assert\Type('string'), new Assert\Regex(self::VERSION)])]);
+        $errors = Validation::createValidator()->validate($record, new Assert\Collection(['from' => $field, 'previous' => $field, 'to' => new Assert\Sequentially([new Assert\Type('string'), new Assert\Regex(self::VERSION)])]));
+        if (\count($errors) > 0) {
+            throw new \RuntimeException('Invalid publication record: '.(string) $errors);
+        }
+        if ($current !== $record['to'] && $current !== $record['from']) {
+            throw new \RuntimeException('Current link matches neither publication from nor to: '.$path);
+        }
+
+        return $current === $record['to'] ? $record['from'] : $record['previous'];
+    }
+
+    /** @param array{from: ?string, previous: ?string, to: string} $record */
+    private function writePublication(string $versions, array $record): void
+    {
+        $target = $versions.'/publication.json';
+        if ((file_exists($target) || is_link($target)) && !$this->directEntry($versions, $target, false)) {
+            throw new \RuntimeException('Refusing unknown publication record: '.$target);
+        }
+        $staged = $this->stage($versions);
+        try {
+            $this->filesystem->appendToFile($staged, (new JsonEncoder())->encode($record, 'json'));
+            $this->filesystem->rename($staged, $target, true);
+        } finally {
+            if (file_exists($staged)) {
+                $this->remove($versions, $staged, false, false, 'publication_record_staging');
+            }
+        }
     }
 }

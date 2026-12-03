@@ -160,7 +160,9 @@ Run the installer again to upgrade or reinstall. It performs these steps:
 - Downloads the asset plus `SHA256SUMS`, verifies the checksum, then **smokes** the
   candidate (`--version`) in an isolated temp HOME/cache/log tree.
 - Publishes `.hatfield-versions/<sha256>` inside `--install-dir` (default
-  `~/.local/bin`), then atomically switches `hatfield` to that immutable file.
+  `~/.local/bin`) through the candidate's `install:publish` command, then atomically
+  switches `hatfield` to that immutable file. Bash and local Castor use this same
+  publisher, coordinated with collection by a Symfony publication lock.
 - Failures must not replace a previous good install.
 - Re-running for the same or newer version is the supported upgrade/reinstall path
   (download → verify → smoke → atomic install).
@@ -168,20 +170,29 @@ Run the installer again to upgrade or reinstall. It performs these steps:
   A cleanup failure prints its original error and a warning; the install remains
   successful. No cleanup runs on ordinary session startup.
 
+This installer requires a release that supports `install:publish`. If an older
+candidate lacks that command, installation stops before changing the destination,
+shows the candidate's original error, and asks you to use the installer from that
+release's Git tag. There is no legacy overwrite fallback or assumed minimum
+version number.
+
 ### Coexistence, cleanup and first-install migration
 
 The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
-`.hatfield-versions/previous` remembers the immediately preceding target;
-same-version reinstall preserves it. PHAR resolution and subprocess launches use
-the physical immutable path, not the stable command. This prevents late class
+`.hatfield-versions/publication.json` records `{from, previous, to}`. The actual
+stable link determines whether publication reached its final switch: before it,
+`previous` stays protected; afterwards, `from` stays protected. Same-version
+reinstall preserves the record. PHAR resolution and ordinary subprocess launches
+use the physical immutable path, not the stable command (an explicit
+`HATFIELD_BINARY_PATH` override still selects the caller's executable). This prevents late class
 loads from reading a different archive after an upgrade. Atomic replacement of
 the archive itself is **not** sufficient: PHAR reads members lazily by pathname.
 
 Each upgraded process holds Symfony shared locks for its installed cache identity
-and immutable artifact for its lifetime. Cache identities remain
+and, for writable per-user installs, immutable artifact for its lifetime. Cache identities remain
 `<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
 Artifact locks live in the install directory, independent of cache overrides;
-cache locks live outside removable identities. Lock files are retained to avoid
+cache locks include the environment and live outside removable identities. Lock files are retained to avoid
 splitting lock ownership across different inodes.
 
 Cleanup removes every cache identity for which it can immediately acquire an
@@ -190,7 +201,18 @@ or timer. A version used again recreates its cache after acquiring its shared
 lock. Older version files are also removed when unheld, except the current and
 immediately previous targets. Unknown install files and symlinked deletion paths
 are never removed. Cleanup only operates within the resolved cache root and the
-install directory's `.hatfield-versions` directory.
+install directory's `.hatfield-versions` directory. A directory containing a
+symlink is retained whole and reported; the symlink target is never touched.
+Exact allowlists exclude identity-shaped regular files, unknown names and nested
+surprises. Roots must resolve without symlinks and cannot be `/`, HOME, the working
+project directory or shallow top-level directories. Every removal and skip emits
+a structured identity/reason event and is printed by the command.
+
+Known interrupted staging files match `part-<32 lowercase hex><6 alphanumeric>`
+and can be reclaimed only under the publication lock. The bounded publication
+record and `next` pointer remain metadata. A missing, unreadable, invalid or
+mismatched record disables **all** version/staging reclamation for that run while
+cache cleanup continues. The publisher never replaces partial artifact bytes.
 
 **Limits:** current/previous retention covers a process starting before it can
 acquire its lock across one install, not a start spanning two installs. Launching
@@ -205,12 +227,31 @@ To repeat cleanup manually (for example after an installer warning):
 
 ```bash
 hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin"
+# Preview exactly the same selection without deleting:
+hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin" --dry-run
 ```
 
 Without `--install-dir`, the command only reclaims caches. It honors the same
 `HATFIELD_CACHE_DIR`, `XDG_CACHE_HOME`, and `HOME` precedence as installed sessions.
 Installers clean the invoking user's selected cache root, not other users' or
 explicitly different cache roots.
+
+### Shared installs
+
+Artifact reclamation is supported only when the install directory belongs to the
+effective user and that user is not root. Otherwise all version files are retained
+and the command reports that limitation, while still reclaiming the user's
+caches. An ordinary user running an administrator-owned install is not denied
+startup: if its artifact lock directory is unwritable, Hatfield logs one
+structured degradation event with the original error and proceeds without the
+artifact lock. Cache locking remains active. No permissions are widened. Version
+files therefore accumulate in shared/admin installs and need administrator-managed
+maintenance after all users have stopped using them.
+
+The Bash installer recursively removes only its own successful `mktemp -d`
+workspace, after checking an absolute non-symlink directory with its expected
+`hatfield-install.XXXXXX` basename. It never recursively deletes installation
+directories or caches; all such maintenance goes through the command.
 
 ### Uninstall
 

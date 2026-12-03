@@ -6,28 +6,40 @@ namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\CLI\InstalledCacheCleanupCommand;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\InstalledArtifactFixture;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Tester\CommandTester;
 
 final class InstalledCacheCleanupCommandTest extends TestCase
 {
-    public function testCommandReclaimsTheSelectedCacheRoot(): void
+    public function testRealCommandOptionsDryRunAndVersionReclamation(): void
     {
-        $root = TestDirectoryIsolation::createProjectTempDir('cleanup-command');
+        $f = new InstalledArtifactFixture();
         $previous = getenv('HATFIELD_CACHE_DIR');
         try {
+            $f->directory('cache');
+            putenv('HATFIELD_CACHE_DIR='.$f->path('cache'));
+            $service = new InstalledArtifactCache();
+            $old = $service->publish($f->write('old', 'old', true), $f->path('install'));
+            $service->publish($f->write('middle', 'middle', true), $f->path('install'));
+            $current = $service->publish($f->write('current', 'current', true), $f->path('install'));
             $identity = str_repeat('a', 64).'-'.str_repeat('b', 64);
-            mkdir($root.'/prod/'.$identity, 0755, true);
-            putenv('HATFIELD_CACHE_DIR='.$root);
-            $output = new BufferedOutput();
-            $command = new InstalledCacheCleanupCommand(new InstalledArtifactCache());
-            $this->assertSame(0, $command($output));
-            $this->assertDirectoryDoesNotExist($root.'/prod/'.$identity);
-            $this->assertStringContainsString('Unused installed-artifact caches', $output->fetch());
+            $f->directory('cache/prod/'.$identity);
+            $app = new Application();
+            $app->addCommand(new InstalledCacheCleanupCommand($service));
+            $tester = new CommandTester($app->find('cache:installed:cleanup'));
+            $this->assertSame(0, $tester->execute(['--install-dir' => $f->path('install'), '--dry-run' => true]));
+            $this->assertStringContainsString('would_remove '.$old, $tester->getDisplay());
+            $this->assertFileExists($old);
+            $this->assertDirectoryExists($f->path('cache/prod/'.$identity));
+            $this->assertSame(0, $tester->execute(['--install-dir' => $f->path('install')]));
+            $this->assertFileDoesNotExist($old);
+            $this->assertFileExists($current);
+            $this->assertDirectoryDoesNotExist($f->path('cache/prod/'.$identity));
         } finally {
             putenv(false === $previous ? 'HATFIELD_CACHE_DIR' : 'HATFIELD_CACHE_DIR='.$previous);
-            TestDirectoryIsolation::removeDirectory($root);
+            $f->close();
         }
     }
 }
