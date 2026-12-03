@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Setup;
 
+use Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow;
 use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
+use Ineersa\CodingAgent\CLI\Setup\DefinitionSetupService;
 use Ineersa\CodingAgent\Config\Ai\AiCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
@@ -12,14 +14,21 @@ use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SetupSettingsService;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\Tui\Setup\CoreSettingsScreen;
+use Ineersa\Tui\Setup\DefinitionSetupScreen;
+use Ineersa\Tui\Setup\ExtensionsSetupScreen;
+use Ineersa\Tui\Setup\SetupScreen;
+use Ineersa\Tui\Setup\UnifiedSetupScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\NullLogger;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\ContainerWidget;
+use Symfony\Component\Tui\Widget\EditorWidget;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\SettingItem;
 use Symfony\Component\Tui\Widget\SettingsListWidget;
@@ -56,6 +65,206 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $user->updateProviderFields('fixture', ['models' => ['user-model' => ['name' => 'Edited']]]);
         $this->assertSame(['user-model' => ['name' => 'Edited']], $settings->load()->userRaw['ai']['providers']['fixture']['models']);
         $this->assertSame(['project-model' => ['name' => 'Original']], $settings->load()->projectRaw['ai']['providers']['fixture']['models']);
+    }
+
+    public function testNavigationAndProjectOverrideSaveAndReset(): void
+    {
+        $container = self::getContainer();
+        $cwd = $this->isolatedCwd();
+        $path = $cwd.'/.hatfield/settings.yaml';
+        $this->assertSame($cwd.'/.hatfield', realpath(\dirname($path)));
+        $this->assertFalse(is_link($path));
+        $original = file_get_contents($path);
+        $writer = $container->get(SettingsOverrideWriter::class);
+        $userPath = $writer->layerPath(SettingsLayerEnum::User, $cwd);
+        $this->assertSame($this->isolatedHome().'/.hatfield', realpath(\dirname($userPath)));
+        $this->assertFalse(is_link($userPath));
+        $originalUser = is_file($userPath) ? file_get_contents($userPath) : null;
+        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $provider = null;
+        $agentDir = $cwd.'/.hatfield/agents';
+        $agent = $agentDir.'/fixture.md';
+        $rawAgent = "---\nname: fixture\ndescription: Original\n---\nBody\n";
+        foreach ([90, 48] as $width) {
+            $this->assertFalse(is_link($agentDir));
+            $this->assertFalse(is_link($agent));
+            $this->assertTrue(!file_exists($agentDir) || realpath($agentDir) === $agentDir);
+            (new Filesystem())->dumpFile($agent, $rawAgent);
+            $terminal = new VirtualTerminal(columns: $width, rows: 30);
+            $tui = new Tui(terminal: $terminal);
+            (new UnifiedSetupScreen($theme))->mount($tui, SettingsLayerEnum::User, static function (SettingsLayerEnum $scope) use ($container, $writer, $cwd, $theme, &$provider): array {
+                $provider = ProvidersSetupFlow::for($container->get(AiCatalog::class), $writer, $container->get(AppConfig::class), SettingsLayerEnum::Project === $scope);
+                $extension = clone $container->get(ExtensionsSetupFlow::class);
+                $extension->layer = $scope;
+
+                $service = $container->get(DefinitionSetupService::class);
+
+                return [$writer->layerPath($scope, $cwd), $container->get(CoreSettingsScreen::class), $provider, new SetupScreen($provider), new ExtensionsSetupScreen($extension, $theme, new NullLogger()), new DefinitionSetupScreen($service, $scope, new NullLogger(), $theme, skill: true), new DefinitionSetupScreen($service, $scope, new NullLogger(), $theme, skill: false)];
+            });
+            $tui->start();
+            $this->assertStringContainsString('Preferences', $this->render($tui, $terminal));
+            $terminal->simulateInput("\t");
+            try {
+                $this->assertStringContainsString('AI Provider Setup', $this->render($tui, $terminal));
+                $terminal->simulateInput("\x1b[C");
+                $this->assertStringContainsString('AI Provider Setup', $this->render($tui, $terminal));
+                $terminal->simulateInput("\t");
+                $extensions = $this->render($tui, $terminal);
+                $this->assertStringContainsString('Manage extensions', $extensions);
+                $this->assertStringContainsString('Observational Memory', $extensions);
+                if ($width >= 90) {
+                    $this->assertMatchesRegularExpression('/Observational Memory[^\r\n]*(Available|Installed)/', $extensions);
+                }
+                $this->assertStringNotContainsString('→ Back', $extensions);
+                $terminal->simulateInput("\t"); // Skills.
+                $this->assertStringContainsString('No definitions found', $this->render($tui, $terminal));
+                $terminal->simulateInput("\t"); // Agents.
+                $this->assertStringContainsString('fixture · project · read-only', $this->render($tui, $terminal));
+                if ($width >= 90) {
+                    $terminal->simulateInput("\x1bOQ"); // Project.
+                    $this->select($tui, $agent);
+                    $this->select($tui, 'edit');
+                    $this->field($tui, 'name');
+                    $terminal->simulateInput('!');
+                    $terminal->simulateInput("\t");
+                    $this->assertStringContainsString('Confirm or cancel the open editor first', $this->render($tui, $terminal));
+                    $terminal->simulateInput("\x1bOQ");
+                    $this->assertStringContainsString('Project scope', $this->render($tui, $terminal));
+                    $terminal->simulateInput("\r");
+                    $this->assertStringContainsString('Not saved', $this->render($tui, $terminal));
+                    $this->assertSame($rawAgent, file_get_contents($agent));
+                    $this->field($tui, 'description');
+                    $terminal->simulateInput(' updated');
+                    $terminal->simulateInput("\r");
+                    $this->assertStringContainsString('Original updated', (string) file_get_contents($agent));
+                    $terminal->simulateInput("\x1b");
+                    $this->select($tui, 'body');
+                    $terminal->simulateInput('draft');
+                    $editor = $tui->getFocus();
+                    $this->assertInstanceOf(EditorWidget::class, $editor);
+                    $draft = $editor->getText();
+                    foreach (["\t", "\x1b[Z", "\x1bOQ"] as $key) {
+                        $terminal->simulateInput($key);
+                        $this->assertSame($editor, $tui->getFocus());
+                        $this->assertSame($draft, $editor->getText());
+                        $this->assertStringContainsString('Esc cancels', $this->render($tui, $terminal));
+                    }
+                    $terminal->simulateInput("\x1b");
+                    $this->select($tui, 'delete');
+                    $this->assertStringContainsString('Confirm deletion', $this->render($tui, $terminal));
+                    $this->select($tui, 'cancel');
+                    $this->assertFileExists($agent);
+                    $this->select($tui, 'delete');
+                    $this->select($tui, 'confirm');
+                    $this->assertFileDoesNotExist($agent);
+                    $terminal->simulateInput("\x1bOQ"); // User.
+                }
+                $terminal->simulateInput("\t"); // Settings.
+                $terminal->simulateInput("\x1bOQ");
+                $this->assertStringContainsString('Project scope', $this->render($tui, $terminal));
+                $this->select($tui, 'sessions');
+                $text = $this->render($tui, $terminal);
+                $this->assertMatchesRegularExpression('/→ Path[^\r\n]*○/', $text);
+                $this->assertStringContainsString('● Set here  ○ Not set here', $text);
+                $this->assertStringNotContainsString('d · Remove', $text);
+                $this->field($tui, 'sessions.path');
+                $text = $this->render($tui, $terminal);
+                $this->assertMatchesRegularExpression('/Directory\s+that stores/', $text);
+                $this->assertStringContainsString('Enter applies', $text);
+                $terminal->simulateInput("\r");
+                $this->assertSame($original, file_get_contents($path), 'Unchanged inherited path does not become an override.');
+                $this->field($tui, 'sessions.path');
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\x1b");
+                $this->assertSame($original, file_get_contents($path));
+                $this->field($tui, 'sessions.path');
+                $terminal->simulateInput('/');
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\r");
+                $this->assertStringEndsWith('/d', Yaml::parseFile($path)['sessions']['path']);
+                $text = $this->render($tui, $terminal);
+                $this->assertMatchesRegularExpression('/→ Path[^\r\n]*●/', $text);
+                $this->assertMatchesRegularExpression('/d · Remove\s+from\s+this\s+scope/', $text);
+                $terminal->simulateInput('d');
+                $this->assertStringContainsString('Enter confirms', $this->render($tui, $terminal));
+                $terminal->simulateInput("\r");
+                $this->assertArrayNotHasKey('sessions', Yaml::parseFile($path));
+                $text = $this->render($tui, $terminal);
+                $this->assertMatchesRegularExpression('/→ Path[^\r\n]*○/', $text);
+                $this->assertStringNotContainsString('d · Remove', $text);
+                $terminal->simulateInput("\x1b");
+                $this->select($tui, 'extensions');
+                $this->field($tui, 'extensions.auto_update');
+                $this->assertFalse(Yaml::parseFile($path)['extensions']['auto_update']);
+                $this->assertFalse($container->get(SetupSettingsService::class)->loadConfig()->extensions->autoUpdate);
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\r");
+                $this->assertTrue($container->get(SetupSettingsService::class)->loadConfig()->extensions->autoUpdate);
+                $terminal->simulateInput("\x1b");
+                $this->select($tui, 'compaction');
+                $this->field($tui, 'compaction.model');
+                $terminal->simulateInput("\r");
+                $local = Yaml::parseFile($path)['compaction'];
+                $this->assertArrayHasKey('model', $local);
+                $this->assertNull($local['model']);
+                $this->assertMatchesRegularExpression('/→ Model[^\r\n]*●/', $this->render($tui, $terminal));
+                $terminal->simulateInput("\x1bOQ");
+                $this->select($tui, 'compaction');
+                $this->assertMatchesRegularExpression('/Model[^\r\n]*○/', $this->render($tui, $terminal));
+                $terminal->simulateInput("\x1bOQ");
+                $this->select($tui, 'compaction');
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\r");
+                $terminal->simulateInput("\x1b");
+                $this->select($tui, 'prompts');
+                $before = file_get_contents($path);
+                $this->field($tui, 'prompts');
+                $terminal->simulateInput('[false]');
+                $terminal->simulateInput("\r");
+                $this->assertSame($before, file_get_contents($path));
+                $this->assertStringContainsString('Not saved', $this->render($tui, $terminal));
+                $this->field($tui, 'prompts');
+                $terminal->simulateInput('[team/prompts]');
+                $terminal->simulateInput("\r");
+                $this->assertSame(['team/prompts'], Yaml::parseFile($path)['prompts']);
+                $terminal->simulateInput('d');
+                $terminal->simulateInput("\r");
+                $terminal->simulateInput("\x1b");
+                $this->select($tui, 'ai');
+                $widget = $tui->getFocus();
+                $this->assertInstanceOf(SettingsListWidget::class, $widget);
+                $this->assertNull($widget->getValue('ai.http.timeout'));
+                $this->assertNull($widget->getValue('ai.http.max_retries'));
+                $this->assertInstanceOf(ProvidersSetupFlow::class, $provider);
+                $provider->saveCustom('live-fixture', 'http://localhost:8080', '/v1/chat/completions', null, ['first' => ['name' => 'First']], '');
+                $provider->updateProviderField('live-fixture', 'models', ['new-model' => ['name' => 'New']]);
+                $this->field($tui, 'ai.default_model');
+                $text = $this->render($tui, $terminal);
+                $this->assertStringContainsString('live-fixture/new-model', $text);
+                $this->assertStringNotContainsString('live-fixture/first', $text);
+                $terminal->simulateInput("\x1b");
+                $provider->removeCustom('live-fixture');
+                $before = file_get_contents($path);
+                $terminal->simulateInput("\x1b");
+                $terminal->simulateInput("\x1b[Z\x1b[Z\x1b[Z"); // Agents → Skills → Extensions.
+                $this->select($tui, 'safe_guard');
+                $terminal->simulateInput("\x1b"); // Browsing and cancelling do not write.
+                $this->assertSame($before, file_get_contents($path));
+                $this->select($tui, 'safe_guard');
+                $terminal->simulateInput("\r"); // Confirm parent enablement without a Save row.
+                $after = file_get_contents($path);
+                $this->assertNotSame($before, $after);
+                $terminal->simulateInput("\x1bOQ");
+                $this->assertStringContainsString('User scope', $this->render($tui, $terminal));
+                $terminal->simulateInput("\x1b");
+                $this->assertSame($after, file_get_contents($path));
+                $this->assertSame($originalUser, is_file($userPath) ? file_get_contents($userPath) : null);
+                $this->assertFalse($tui->isRunning());
+            } finally {
+                $tui->stop();
+            }
+            $original = file_get_contents($path);
+        }
     }
 
     public function testMaskedUserBooleanTogglesInBothDirections(): void

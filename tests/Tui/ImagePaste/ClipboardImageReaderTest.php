@@ -147,6 +147,39 @@ final class ClipboardImageReaderTest extends TestCase
     }
 
     #[Test]
+    public function xclipNoImageStderrYieldsNoImageOutcome(): void
+    {
+        $this->installScript('xclip', '#!/bin/sh'.'
+echo "No image/png in clipboard" 1>&2; exit 1');
+
+        putenv('XDG_SESSION_TYPE=');
+        putenv('WAYLAND_DISPLAY=');
+
+        $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
+        $this->assertTrue($reader->startRead()->started);
+        $result = $this->pollUntilTerminal($reader);
+
+        $this->assertSame(ClipboardImageReadOutcomeEnum::NoImage, $result->outcome);
+    }
+
+    #[Test]
+    public function xclipRealErrorStderrYieldsFailedOutcome(): void
+    {
+        $this->installScript('xclip', '#!/bin/sh'.'
+echo "xclip: Error: Can\'t open display" 1>&2; exit 1');
+
+        putenv('XDG_SESSION_TYPE=');
+        putenv('WAYLAND_DISPLAY=');
+
+        $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
+        $this->assertTrue($reader->startRead()->started);
+        $result = $this->pollUntilTerminal($reader);
+
+        $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
+        $this->assertStringContainsString('display', strtolower($result->diagnostic ?? ''));
+    }
+
+    #[Test]
     public function cancelStopsInFlightClipboardBackendWithoutWaitingForTimeout(): void
     {
         // Intentional coverage choice: the old elapsed hang→PROCESS_TIMEOUT(5.0)→

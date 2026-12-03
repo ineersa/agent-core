@@ -23,6 +23,58 @@ final class BashInstallerTest extends TestCase
     /** @var list<string> */
     private array $ownedRoots = [];
 
+    public function testPharInstallerSucceedsOnIntelMacWithMatchingChecksum(): void
+    {
+        $root = ProjectDir::get();
+        $fixture = $this->temporary('installer-ok');
+        $installDir = $this->temporary('installer-dest');
+        $server = null;
+        try {
+            $asset = 'hatfield.phar';
+            $payload = "#!/usr/bin/env php\n<?php\n".$this->publisherDispatch()."\necho \"Hatfield 9.9.9 (commit deadbeef)\\n\";\n";
+            $this->writeFixture($fixture.'/'.$asset, $payload);
+            $hash = hash_file('sha256', $fixture.'/'.$asset);
+            $this->assertNotFalse($hash);
+            $this->writeFixture($fixture.'/SHA256SUMS', $hash.'  '.$asset."\n");
+
+            $server = $this->startServer($fixture);
+            $installer = $root.'/installer/bash-installer';
+            $this->assertTrue(is_executable($installer), 'installer/bash-installer must be executable');
+
+            $process = new Process([
+                'bash', $installer,
+                '--install-dir='.$installDir,
+                '--version=v9.9.9',
+            ], $root, [
+                'HATFIELD_INSTALLER_BASE_URL' => $server['url'],
+                'PATH' => $this->createIntelMacBin($fixture).':'.(getenv('PATH') ?: '/usr/bin:/bin'),
+            ]);
+            $process->setTimeout(30);
+            $process->run();
+            $this->assertTrue($process->isSuccessful(), $process->getErrorOutput()."\n".$process->getOutput());
+            $this->assertFileExists($installDir.'/hatfield');
+            $this->assertTrue(is_executable($installDir.'/hatfield'));
+            $this->assertNoInstallTemps($installDir);
+            $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
+            $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash);
+            $payload .= "// second build\n";
+            $this->writeFixture($fixture.'/'.$asset, $payload);
+            $secondHash = hash_file('sha256', $fixture.'/'.$asset);
+            $this->writeFixture($fixture.'/SHA256SUMS', $secondHash.'  '.$asset."\n");
+            $process->mustRun();
+            clearstatcache(true);
+            $this->assertSame('.hatfield-versions/'.$secondHash, readlink($installDir.'/hatfield'));
+            $record = json_decode((string) file_get_contents($installDir.'/.hatfield-versions/publication.json'), true);
+            $this->assertSame($hash, $record['from']);
+            $process->mustRun();
+            $this->assertSame($record, json_decode((string) file_get_contents($installDir.'/.hatfield-versions/publication.json'), true), 'Same-version reinstall must preserve previous');
+        } finally {
+            $this->stopServer($server);
+            TestDirectoryIsolation::removeDirectory($fixture);
+            TestDirectoryIsolation::removeDirectory($installDir);
+        }
+    }
+
     public function testIntelMacNativeInstallIsRejectedBeforeDownload(): void
     {
         $root = ProjectDir::get();
@@ -239,14 +291,12 @@ PHP;
                 'TMPDIR' => $tmpdir,
                 'XDG_CACHE_HOME' => $persistentCache,
                 'HOME' => $callerProject.'/home-should-not-be-used-for-smoke',
-                'PATH' => $this->createIntelMacBin($fixture).':'.(getenv('PATH') ?: '/usr/bin:/bin'),
+                'PATH' => getenv('PATH') ?: '/usr/bin:/bin',
             ]);
             $process->setTimeout(30);
             $process->run();
             $this->assertTrue($process->isSuccessful(), $process->getErrorOutput()."\n".$process->getOutput());
-            $this->assertTrue(is_executable($installDir.'/hatfield'));
-            $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
-            $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash);
+            $this->assertFileExists($installDir.'/hatfield');
             $this->assertNoInstallTemps($installDir);
 
             $this->assertFileExists($proofLog);

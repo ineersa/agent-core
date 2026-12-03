@@ -12,6 +12,8 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Console\Command\Command;
@@ -20,14 +22,29 @@ use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final class SessionListCommandTest extends IsolatedKernelTestCase
 {
+    private string $root;
+    private string $project;
+
     protected function setUp(): void
     {
         // Only the catalog tests need the configured database; they call parent::setUp().
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            if (isset($this->root)) {
+                TestDirectoryIsolation::removeDirectory($this->root);
+            }
+        } finally {
+            parent::tearDown();
+        }
     }
 
     public function testPageContract(): void
@@ -93,6 +110,55 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertNull($last['nextOffset']);
     }
 
+    public function testSeparateScopeAndDoctrinePathOverride(): void
+    {
+        $this->root = TestDirectoryIsolation::createProjectTempDir('session-list');
+        $this->project = $this->root.'/project';
+        $this->assertTrue(mkdir($this->project));
+        $other = $this->root.'/worktree';
+        foreach ([['init', '--quiet'], ['commit', '--allow-empty', '-m', 'fixture'], ['worktree', 'add', '--detach', $other]] as $args) {
+            (new Process([
+                'git', '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', '-c', 'core.hooksPath=/dev/null', ...$args,
+            ], cwd: $this->project, env: ['HOME' => $this->root.'/home', 'GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1'], timeout: 3))->mustRun();
+        }
+        $db = $this->seedStore($other, "(2, '/past/worktree', '2026-11-25 04:00:00', '2026-11-25 04:00:00', 'External store', NULL)");
+        $projectDb = $this->seedStore($this->project, "(2, '/past/worktree', '2026-11-25 04:00:00', '2026-11-25 04:00:00', 'Project store', NULL)");
+        $before = hash_file('sha256', $db);
+        $projectBefore = hash_file('sha256', $projectDb);
+        $this->assertDirectoryDoesNotExist($this->project.'/.hatfield/sessions');
+        $settings = $other.'/.hatfield/settings.yaml';
+        $this->assertSame($this->root.'/worktree/.hatfield', realpath(\dirname($settings)));
+        $this->assertFileDoesNotExist($settings);
+        $this->assertFalse(is_link($settings));
+        $config = "sessions:\n  path: elsewhere/sessions\n";
+        file_put_contents($settings, $config);
+        $project = $this->report($this->runConsole(['session:list', '--json', '--query=2']));
+        $external = $this->report($this->runConsole(['session:list', '--json', '--cwd', '../worktree'], $this->project));
+        $this->assertSame($this->project, $project['scope']['cwd']);
+        $this->assertSame($other, $external['scope']['cwd']);
+        $this->assertSame(['Project store'], array_column($project['sessions'], 'displayTitle'));
+        $this->assertSame(['External store'], array_column($external['sessions'], 'displayTitle'));
+        $this->assertSame(['2'], array_column($project['sessions'], 'sessionId'));
+        $this->assertSame(['2'], array_column($external['sessions'], 'sessionId'));
+        $this->assertSame($projectBefore, hash_file('sha256', $projectDb));
+        $this->assertSame($before, hash_file('sha256', $db));
+        $this->assertDirectoryDoesNotExist($this->project.'/.hatfield/sessions');
+        $this->assertDirectoryDoesNotExist($this->project.'/.hatfield/extensions');
+
+        $override = $this->root.'/catalog with spaces.sqlite';
+        $this->assertTrue(rename($db, $override));
+        $external = $this->report($this->runConsole(['session:list', '--json', '--cwd='.$other], $this->project, [
+            'APP_ENV' => 'test', 'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $override,
+        ]));
+        $this->assertSame($other, $external['scope']['cwd']);
+        $this->assertSame(['/past/worktree'], array_column($external['sessions'], 'cwd'));
+        $this->assertSame(['External store'], array_column($external['sessions'], 'displayTitle'));
+        $this->assertFileDoesNotExist($db);
+        $this->assertSame($before, hash_file('sha256', $override));
+        $this->assertDirectoryDoesNotExist($other.'/elsewhere');
+        $this->assertSame($config, file_get_contents($settings));
+    }
+
     #[TestWith([['cwd' => 'does-not-exist']])]
     #[TestWith([['cwd' => '']])]
     #[TestWith([['since' => '2026-11-25T04:00:00']])]
@@ -135,5 +201,46 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertSame(Command::SUCCESS, $command($output, ...(['json' => true] + $options)));
 
         return json_decode($output->fetch(), true, flags: \JSON_THROW_ON_ERROR);
+    }
+
+    private function seedStore(string $project, string $tuples): string
+    {
+        $dir = $project.'/.hatfield';
+        $this->assertTrue(mkdir($dir));
+        $migrate = $this->runConsole(['doctrine:migrations:migrate', '--no-interaction'], $project);
+        $this->assertSame(0, $migrate->getExitCode(), $migrate->getErrorOutput().$migrate->getOutput());
+        $seed = $this->runConsole(['dbal:run-sql', 'INSERT INTO hatfield_session (id, cwd, created_at, updated_at, name, prompt) VALUES '.$tuples], $project);
+        $this->assertSame(0, $seed->getExitCode(), $seed->getErrorOutput().$seed->getOutput());
+
+        return $dir.'/state.sqlite';
+    }
+
+    /**
+     * @param list<string>          $options
+     * @param array<string, string> $env
+     */
+    private function runConsole(array $options, ?string $cwd = null, array $env = []): Process
+    {
+        $process = new Process([
+            ...AgentTestExecutable::sourceConsoleCommand(), ...$options,
+        ], cwd: $cwd ?? $this->project, env: $env + [
+            'APP_ENV' => 'prod',
+            'APP_DEBUG' => '0',
+            'HOME' => $this->root.'/home',
+            'HATFIELD_CACHE_DIR' => $this->root.'/fixture-cache',
+            'XDG_CACHE_HOME' => $this->root.'/cache',
+        ], timeout: 6);
+        $process->run();
+
+        return $process;
+    }
+
+    /** @return array{version: int, scope: array{cwd: string}, sessions: list<array<string, string>>, nextOffset: ?int} */
+    private function report(Process $process): array
+    {
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+        $this->assertSame('', $process->getErrorOutput());
+
+        return json_decode($process->getOutput(), true, flags: \JSON_THROW_ON_ERROR);
     }
 }
