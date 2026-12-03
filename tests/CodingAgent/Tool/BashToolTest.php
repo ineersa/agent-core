@@ -1133,6 +1133,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertTrue($result->isError);
         $this->assertSame(7, $map['exit_code']);
         $this->assertTrue($map['output_truncated']);
+        $this->assertStringEndsWith('end-of-output', $map['output']);
         $this->assertLessThan(4096, \strlen($map['output']));
         $this->assertFileExists($map['output_path']);
         $this->assertSame('end-of-output', file_get_contents($map['output_path'], offset: -13));

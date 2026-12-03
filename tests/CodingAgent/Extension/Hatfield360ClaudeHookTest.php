@@ -21,6 +21,8 @@ use function Amp\Socket\listen;
 final class Hatfield360ClaudeHookTest extends TestCase
 {
     private static string $pluginDirectory;
+    /** @var resource|null */
+    private static $dependencyLock;
     /** @var list<array<string, mixed>> */
     private array $workerReports = [];
     /** @var list<array{Socket, array<string, mixed>}> */
@@ -65,17 +67,19 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 return result;
             };
             JS);
-        foreach (['package.json', 'package-lock.json'] as $file) {
-            $filesystem->copy($plugin.'/'.$file, $directory.'/'.$file);
+        self::$dependencyLock = fopen($plugin.'/package-lock.json', 'rb');
+        self::assertTrue(flock(self::$dependencyLock, \LOCK_SH));
+        foreach (['proper-lockfile', 'retry', '@anthropic-ai/claude-agent-sdk'] as $package) {
+            self::assertDirectoryExists($plugin.'/node_modules/'.$package, 'Run: bash .hatfield/task-hooks/install-dependencies.sh');
         }
-        self::assertSame(getenv('HATFIELD_QA_TEST_HOME'), getenv('HOME'));
-        self::assertNotEmpty(getenv('HATFIELD_QA_TEST_HOME'));
-        $setup = new Process(['npm', 'ci', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'], $directory, ['HATFIELD_SESSION_ID' => false, 'npm_config_cache' => $directory.'/npm-cache'], timeout: 10);
-        self::assertSame(0, $setup->run(), $setup->getErrorOutput());
+        $filesystem->symlink($plugin.'/node_modules', $directory.'/node_modules');
     }
 
     public static function tearDownAfterClass(): void
     {
+        if (\is_resource(self::$dependencyLock)) {
+            fclose(self::$dependencyLock);
+        }
         TestDirectoryIsolation::removeDirectory(self::$pluginDirectory);
     }
 
@@ -887,11 +891,20 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 $denied = new Process($command, env: $environment, input: $environment === $env ? json_encode($hook, \JSON_THROW_ON_ERROR) : null, timeout: 5);
                 $this->assertSame(0, $denied->run());
             }
-            // A queued connection would be visible even though the CLI fails open.
+            // Both denied processes have exited. A connection from either must
+            // already precede this sentinel in the listening socket's queue.
+            $sentinel = \Amp\Socket\connect('unix://'.$directory.'/s');
             try {
-                $this->assertNull($server->accept(new TimeoutCancellation(0.05)));
-            } catch (CancelledException) {
-                $this->addToAssertionCount(1);
+                $sentinel->write('!');
+                $next = $server->accept(new TimeoutCancellation(2));
+                $this->assertNotNull($next);
+                try {
+                    $this->assertSame('!', $next->read(new TimeoutCancellation(2)), 'Denied reporter opened a connection.');
+                } finally {
+                    $next->close();
+                }
+            } finally {
+                $sentinel->close();
             }
         } finally {
             if (isset($process) && $process->isRunning()) {
