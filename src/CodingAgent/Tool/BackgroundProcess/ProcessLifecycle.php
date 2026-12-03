@@ -305,6 +305,55 @@ final class ProcessLifecycle
         return $this->readNativeExit($statusPath)?->exitCode;
     }
 
+    /**
+     * Passive recovery needs positive exit proof, never observeExit()'s PID fallback.
+     * Bash's two-field normal marker follows writer drain; its one-field TERM
+     * marker and synthetic -1 do not prove that the log writer has stopped.
+     * Caller holds the exact sidecar lock through its metadata operation.
+     *
+     * @return array{exit: NativeProcessExitDTO, finishedAt: \DateTimeImmutable}|null
+     */
+    public function readRecoveryEvidence(string $logPath, string $statusPath, \DateTimeImmutable $cutoff): ?array
+    {
+        $directory = $this->config->storageDir;
+        clearstatcache(true, $directory);
+        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
+            || \dirname($statusPath) !== realpath($directory)
+            || 1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
+            || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $prefix = substr($statusPath, 0, -7);
+        foreach ([$prefix.'.pid', $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
+                return null;
+            }
+            if (is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $cutoff->getTimestamp())) {
+                return null;
+            }
+        }
+        if (!is_file($statusPath) || false === ($size = filesize($statusPath)) || $size > 32) {
+            return null;
+        }
+        $raw = @file_get_contents($statusPath, length: 33);
+        if (false === $raw) {
+            $this->logger->warning('background_process.recovery_marker_unreadable', [
+                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_marker_unreadable',
+                'run_id' => null, 'session_id' => null, 'error' => error_get_last()['message'] ?? 'Marker read failed.',
+            ]);
+
+            return null;
+        }
+        if (1 !== preg_match('/^([0-9]{1,3}) ([0-9]{1,3})$/D', trim($raw), $matches)
+            || (int) $matches[1] > 255 || (int) $matches[2] > 255
+            || false === ($modified = filemtime($statusPath)) || $modified >= $cutoff->getTimestamp()) {
+            return null;
+        }
+
+        return ['exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]), 'finishedAt' => new \DateTimeImmutable('@'.$modified)];
+    }
+
     public function readNativeExit(?string $statusPath): ?NativeProcessExitDTO
     {
         if (!\is_string($statusPath) || '' === $statusPath || !is_file($statusPath)) {

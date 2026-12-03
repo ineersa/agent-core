@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Runtime\Stream\NativeExecutionObservationPublisher;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\ForegroundBashProcessDTO;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Symfony\Component\Clock\Clock;
 
 /**
@@ -287,6 +288,47 @@ final class ProcessStore
         return false === $row ? null : $this->hydrateSnapshot($row);
     }
 
+    /** @return list<array<string, mixed>> */
+    public function recoveryCandidates(int $afterId, int $limit): array
+    {
+        return $this->recoveryQuery()->andWhere('p.id > :id')->setParameter('id', $afterId)
+            ->orderBy('p.id')->setMaxResults($limit)->fetchAllAssociative();
+    }
+
+    /** @return array<string, mixed>|null */
+    public function recoveryCandidate(int $id): ?array
+    {
+        $row = $this->recoveryQuery()->andWhere('p.id = :id')->setParameter('id', $id)->fetchAssociative();
+
+        return false === $row ? null : $row;
+    }
+
+    /** Caller holds the exact sidecar lock and has positive, drained-writer exit evidence. */
+    public function recoverBashExit(int $id, NativeProcessExitDTO $exit, \DateTimeImmutable $finishedAt): void
+    {
+        $this->entityManager->getConnection()->executeStatement(<<<'SQL'
+            UPDATE background_process
+            SET finished_at = :ended, exit_code = COALESCE(exit_code, :exit),
+                status = CASE WHEN status = :stopped THEN :stopped ELSE :terminal END, updated_at = :now
+            WHERE id = :id AND code_mode_id IS NULL AND finished_at IS NULL AND status IN (:running, :stopped)
+            SQL, ['id' => $id, 'exit' => $exit->exitCode, 'ended' => $finishedAt->format('Y-m-d H:i:s'),
+            'now' => Clock::get()->now()->format('Y-m-d H:i:s'), 'running' => BackgroundProcessStatusEnum::Running->value,
+            'stopped' => BackgroundProcessStatusEnum::Stopped->value,
+            'terminal' => (0 === $exit->logWriterExitCode ? BackgroundProcessStatusEnum::Finished : BackgroundProcessStatusEnum::FinishedUnclean)->value]);
+    }
+
+    /** Includes malformed references to any sibling, not just ordinary status-path ownership. */
+    public function referencesSidecars(string $statusPath): bool
+    {
+        $prefix = substr($statusPath, 0, -7);
+        $paths = [$statusPath, $prefix.'.pid', $prefix.'.log'];
+
+        return false !== $this->entityManager->getConnection()->fetchOne(
+            'SELECT id FROM background_process WHERE status_path IN (:paths) OR log_path IN (:paths) LIMIT 1',
+            ['paths' => $paths], ['paths' => ArrayParameterType::STRING],
+        );
+    }
+
     public function latestSnapshot(int $pid): ?BashProcessRecordDTO
     {
         $row = $this->entityManager->getConnection()->fetchAssociative('SELECT * FROM background_process WHERE pid = ? ORDER BY id DESC LIMIT 1', [$pid]);
@@ -394,6 +436,14 @@ final class ProcessStore
         }
 
         return $decision;
+    }
+
+    private function recoveryQuery(): QueryBuilder
+    {
+        return $this->entityManager->getConnection()->createQueryBuilder()
+            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path')
+            ->from('background_process', 'p')
+            ->where("p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
     }
 
     private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder
