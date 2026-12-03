@@ -109,18 +109,20 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
     public function testCompletedSubagentCardAndHandoffRenderInMountedTranscript(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, columns: 120, rows: 60);
+        $handoff = "# Handoff\n\nMounted handoff finding.\n\n".implode("\n", array_map(
+            static fn (int $line): string => '- handoff detail '.$line,
+            range(1, 12),
+        ));
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
                 id: 'subagent-mounted',
                 kind: TranscriptBlockKindEnum::ToolResult,
                 runId: self::SESSION_ID,
                 seq: 1,
-                text: "# Handoff\n\nMounted handoff finding.\n\n".implode("\n", array_map(
-                    static fn (int $line): string => '- handoff detail '.$line,
-                    range(1, 12),
-                )),
+                text: "Subagent scout completed.\n\nHandoff:\n\n".$handoff,
                 meta: [
                     'tool_name' => 'subagent',
+                    'details' => ['handoff_markdown' => $handoff, 'handoff_summary' => 'Subagent scout completed.'],
                     'subagent_progress' => new SubagentProgressSnapshotDTO(
                         status: 'completed',
                         agentName: 'scout',

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 /**
- * Compact transcript lines for view_image tool cards (metadata only).
+ * Compact transcript lines for tool attachment metadata.
  *
  * Symfony TUI in this project has no public ImageWidget for inline terminal previews;
  * do not emit Kitty/iTerm/sixel escapes from transcript rendering.
@@ -13,34 +13,12 @@ namespace Ineersa\Tui\Transcript;
 final class ViewImageTranscriptFormatter
 {
     /**
-     * @param array<string, mixed>|string|null $result
-     *
-     * @return list<string>
-     */
-    public function formatToolResultLines(array|string|null $result): array
-    {
-        if (\is_string($result)) {
-            return $this->formatDecodedResult($this->tryDecodeJson($result));
-        }
-
-        if (!\is_array($result)) {
-            return [];
-        }
-
-        return $this->formatDecodedResult($result);
-    }
-
-    /**
      * @param array<string, mixed> $data
      *
      * @return list<string>
      */
-    private function formatDecodedResult(array $data): array
+    public function formatToolResultLines(array $data): array
     {
-        if (($data['type'] ?? null) !== 'view_image') {
-            return [];
-        }
-
         $lines = [];
         $path = $data['path'] ?? null;
         if (\is_string($path) && '' !== $path) {
@@ -72,25 +50,6 @@ final class ViewImageTranscriptFormatter
             $lines[] = 'warning: '.$warning;
         }
 
-        $error = $data['error'] ?? null;
-        if (\is_string($error) && '' !== $error) {
-            $lines[] = 'error: '.$error;
-        }
-
         return $lines;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function tryDecodeJson(string $result): array
-    {
-        try {
-            $decoded = json_decode($result, true, 512, \JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-
-        return \is_array($decoded) ? $decoded : [];
     }
 }

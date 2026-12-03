@@ -13,7 +13,6 @@ final class ViewImageTranscriptFormatterTest extends TestCase
     {
         $formatter = new ViewImageTranscriptFormatter();
         $lines = $formatter->formatToolResultLines([
-            'type' => 'view_image',
             'path' => '/a/b.png',
             'media_type' => 'image/png',
             'width' => 10,
@@ -28,17 +27,18 @@ final class ViewImageTranscriptFormatterTest extends TestCase
         $this->assertStringNotContainsString('image_ref', $joined);
     }
 
-    public function testFormatsStructuredErrorField(): void
+    public function testFormatsProcessingAndWarning(): void
     {
         $formatter = new ViewImageTranscriptFormatter();
         $lines = $formatter->formatToolResultLines([
-            'type' => 'view_image',
             'path' => '/a/b.png',
-            'error' => 'file not found',
+            'processed_dimensions' => true,
+            'warning' => 'provider limit exceeded',
         ]);
 
         $joined = implode("\n", $lines);
-        $this->assertStringContainsString('error: file not found', $joined);
+        $this->assertStringContainsString('processed: resized for provider', $joined);
+        $this->assertStringContainsString('warning: provider limit exceeded', $joined);
         $this->assertStringContainsString('path: /a/b.png', $joined);
     }
 }

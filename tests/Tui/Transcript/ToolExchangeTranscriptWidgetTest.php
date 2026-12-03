@@ -31,8 +31,8 @@ final class ToolExchangeTranscriptWidgetTest extends TestCase
         yield 'collapsed read progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'read'], true];
         yield 'failed read progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'read', 'is_error' => true], false];
         yield 'visible bash progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'bash'], false];
-        yield 'image progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'view_image'], true];
-        yield 'canonical structured result' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'custom', 'result' => ['field' => 'body']], true];
+        yield 'visible image progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'view_image'], false];
+        yield 'attachment details supplement progress' => [TranscriptBlockKindEnum::ToolResult, ['tool_name' => 'custom', 'details' => ['attachments' => [['path' => 'fixture.png']]]], false];
         yield 'fallback result header' => [TranscriptBlockKindEnum::ToolResult, ['result' => 'canonical body'], false];
     }
 

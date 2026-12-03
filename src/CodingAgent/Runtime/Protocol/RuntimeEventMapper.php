@@ -8,14 +8,13 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
-use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
-use Ineersa\CodingAgent\Tool\BashTool;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Translates AgentCore RunEvent domain events into stable RuntimeEvent DTOs.
@@ -51,7 +50,6 @@ final class RuntimeEventMapper
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly ToolExecutionEndPayloadCodec $toolExecutionEndPayloadCodec,
         private readonly NormalizerInterface $normalizer,
-        private readonly AgentMessageNormalizer $messageNormalizer = new AgentMessageNormalizer(),
     ) {
         $this->dispatchTable = [
             // Lifecycle
@@ -347,6 +345,9 @@ final class RuntimeEventMapper
             'is_error' => $isError,
             'order_index' => $orderIndex,
         ];
+        if (\is_string($typedResult->result['tool_name'] ?? null)) {
+            $payload['tool_name'] = $typedResult->result['tool_name'];
+        }
 
         // Pass through result text when present (e.g. shell command output
         // injected directly via EventStore, bypassing the normal pipeline).
@@ -354,9 +355,8 @@ final class RuntimeEventMapper
             $payload['result'] = $resultText;
         }
 
-        $structuredContent = $typedResult->result['structuredContent'] ?? null;
-        if (true === ($typedResult->result['details']['backgrounded'] ?? false)
-            || (!$isError && BashTool::NAME === ($typedResult->result['tool_name'] ?? null) && \is_array($structuredContent) && 'backgrounded' === ($structuredContent['state'] ?? null))) {
+        $details = $typedResult->result['details'] ?? [];
+        if (true === ($details['backgrounded'] ?? false)) {
             $payload['backgrounded'] = true;
         }
 
@@ -365,8 +365,8 @@ final class RuntimeEventMapper
         }
 
         $isUserCancelled = $isError && 'cancelled' === ($typedResult->error['type'] ?? null);
-        if (!$isUserCancelled && null !== $structuredContent) {
-            $payload['structuredContent'] = $structuredContent;
+        if (!$isUserCancelled && [] !== ($display = $this->toolDisplayDetails($typedResult))) {
+            $payload['details'] = $display;
         }
 
         $type = match (true) {
@@ -386,7 +386,71 @@ final class RuntimeEventMapper
 
     private function toolResultText(ToolCallResult $result): string
     {
-        return MessageContentText::join($this->messageNormalizer->toolMessage($result)->content, textPartsOnly: true);
+        $content = $result->result['content'] ?? null;
+        $text = MessageContentText::join(\is_array($content) ? $content : [], textPartsOnly: true);
+        if (!$result->isError) {
+            $structured = $result->result['structuredContent'] ?? null;
+            if ('' !== $text || null === $structured) {
+                return $text;
+            }
+
+            return [] === $structured ? '{}' : trim(Yaml::dump($structured, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK));
+        }
+
+        $error = $result->error['message'] ?? null;
+        if (\is_string($error) && '' !== $error && !str_contains($text, $error)) {
+            return '' === $text ? $error : $text."\n".$error;
+        }
+
+        return '' !== $text ? $text : (string) ($result->error['type'] ?? 'Tool error');
+    }
+
+    /** @return array<string, mixed> */
+    private function toolDisplayDetails(ToolCallResult $result): array
+    {
+        $details = $result->result['details'] ?? [];
+        $display = [];
+        if (\is_string($details['handoff_markdown'] ?? null)) {
+            $display['handoff_markdown'] = $details['handoff_markdown'];
+            if (\is_string($details['handoff_summary'] ?? null)) {
+                $display['handoff_summary'] = $details['handoff_summary'];
+            }
+        }
+        $log = $details['retained_log'] ?? null;
+        if (\is_string($log['path'] ?? null) && \is_string($log['tail'] ?? null) && \is_int($log['exit_code'] ?? null)) {
+            $display['retained_log'] = [
+                'path' => $log['path'],
+                'tail' => $log['tail'],
+                'exit_code' => $log['exit_code'],
+                ...\is_string($log['expanded_tail'] ?? null) ? ['expanded_tail' => $log['expanded_tail']] : [],
+            ];
+        }
+
+        // Attachments are display facts, never the tool's raw data or script value.
+        $raw = $details['raw_result'] ?? [];
+        $attachments = $raw['attachments'] ?? $raw['attachment_refs'] ?? [];
+        foreach (\is_array($attachments) ? $attachments : [] as $attachment) {
+            if (!\is_string($attachment['path'] ?? null) || !\is_string($attachment['media_type'] ?? null)) {
+                continue;
+            }
+            $metadata = ['path' => $attachment['path'], 'media_type' => $attachment['media_type']];
+            foreach (['width', 'height', 'bytes'] as $key) {
+                if (\is_int($attachment[$key] ?? null)) {
+                    $metadata[$key] = $attachment[$key];
+                }
+            }
+            // A single attachment can also carry processing facts on its parent result.
+            $source = $attachment['path'] === ($raw['path'] ?? null) ? $raw : $attachment;
+            if (true === ($source['processed_dimensions'] ?? false)) {
+                $metadata['processed_dimensions'] = true;
+            }
+            if (\is_string($source['warning'] ?? null)) {
+                $metadata['warning'] = $source['warning'];
+            }
+            $display['attachments'][] = $metadata;
+        }
+
+        return $display;
     }
 
     // ── Model notification ────────────────────────────────────────────────
