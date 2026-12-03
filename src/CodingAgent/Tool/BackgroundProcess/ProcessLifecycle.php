@@ -601,24 +601,6 @@ final class ProcessLifecycle
         }
     }
 
-    /** Maintenance skips a busy invocation rather than delaying the scheduler.
-     * @param callable(): bool $operation
-     */
-    public function tryWithSidecarLock(string $statusPath, callable $operation): bool
-    {
-        $locks = $this->trySidecarLocks([$statusPath]);
-        if ([] === $locks) {
-            return false;
-        }
-        try {
-            return $operation();
-        } finally {
-            foreach ($locks as $lock) {
-                $lock->release();
-            }
-        }
-    }
-
     /**
      * Hold the available subset before reading its reference snapshot.
      * Never wait for a busy owner; missing/inaccessible directories remain unknown.

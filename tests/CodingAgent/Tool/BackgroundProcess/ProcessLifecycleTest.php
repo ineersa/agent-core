@@ -63,15 +63,22 @@ final class ProcessLifecycleTest extends TestCase
         $old = $locks->createLock($oldKey);
         $this->assertTrue($old->acquire());
         try {
-            $this->assertFalse($lifecycle->tryWithSidecarLock($alias, static fn (): bool => true));
+            $this->assertSame([], $lifecycle->trySidecarLocks([$alias]));
         } finally {
             $old->release();
         }
         $lifecycle->withSidecarLock($alias, function () use ($lifecycle, $canonical): void {
-            $this->assertFalse($lifecycle->tryWithSidecarLock($canonical, static fn (): bool => true));
+            $this->assertSame([], $lifecycle->trySidecarLocks([$canonical]));
         });
-        $this->assertTrue($lifecycle->tryWithSidecarLock($canonical, static fn (): bool => true));
-        $this->assertFalse($lifecycle->tryWithSidecarLock($this->tmpDir.'/missing/native.status', static fn (): bool => true));
+        $acquired = $lifecycle->trySidecarLocks([$canonical]);
+        try {
+            $this->assertSame([$canonical], array_keys($acquired));
+        } finally {
+            foreach ($acquired as $lock) {
+                $lock->release();
+            }
+        }
+        $this->assertSame([], $lifecycle->trySidecarLocks([$this->tmpDir.'/missing/native.status']));
         $this->assertTrue($lifecycle->withSidecarLock($this->tmpDir.'/missing/native.status', static fn (): bool => true), 'Unresolved launch directories retain the existing raw-key behavior.');
     }
 
