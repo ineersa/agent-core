@@ -104,6 +104,11 @@ backpressure and propagating original I/O errors. Synchronous waiting prevents a
 second render from entering before `ScreenWriter` commits its current frame.
 The UI therefore waits while its terminal reader is stalled, just as with blocking
 terminal output. Rendering and redraw policy remain Symfony's responsibility.
+Retry slices are bounded so large replay frames do not repeatedly copy their
+entire remaining suffix. On a hard output failure, the wrapper restores the inner
+terminal before rethrowing the first exception; later writes rethrow that same
+exception. Secondary cleanup output warnings are logged as intentional local
+degradation so they cannot prevent watcher cancellation and stty restoration.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from

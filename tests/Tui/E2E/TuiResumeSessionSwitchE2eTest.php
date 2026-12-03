@@ -140,13 +140,16 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
             prefix: 'resume-resize', width: 80, height: 24, cwd: $this->testProjectDir,
         );
         try {
-            $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Long resumed frame and MCP must be visible', history: 0);
+            $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Long resumed frame and MCP must be visible', history: 0);
+            $this->tmux->saveAnsiSnapshot($pane, 'resume-startup-80x24');
+            $this->assertResumedTranscriptFrame($capture);
             foreach ([[102, 60], [80, 24]] as [$columns, $rows]) {
                 new Process(['tmux', 'resize-window', '-t', $pane->session, '-x', (string) $columns, '-y', (string) $rows])->mustRun();
                 $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, str_repeat('─', $columns)) && str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Resized frame must include its current chrome and footer', history: 0);
                 $this->assertSame(1, substr_count($capture, '◆ test'));
                 $this->assertSame(1, substr_count($capture, 'session '.$sessionId));
                 $this->assertSame(1, substr_count($capture, 'Working...'));
+                $this->assertResumedTranscriptFrame($capture);
                 $this->tmux->saveAnsiSnapshot($pane, 'resume-resize-'.$columns.'x'.$rows);
             }
             $this->tmux->sendLiteral($pane, 'resized editor input');
@@ -155,6 +158,34 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         } finally {
             $this->tmux->sendKey($pane, 'C-d');
         }
+    }
+
+    /** Real stty restoration requires a tty; virtual terminal state cannot prove it. */
+    public function testHardOutputFailureRestoresTheOwnedTerminal(): void
+    {
+        $pane = $this->tmux->startDetached(
+            command: 'HOME='.escapeshellarg($this->testProjectDir.'/home').' '.escapeshellarg(\PHP_BINARY).' '.escapeshellarg(__DIR__.'/../Support/TerminalFailureLifecycleProbe.php').' '.escapeshellarg(ProjectDir::get().'/vendor/autoload.php'),
+            prefix: 'terminal-failure-restore', width: 100, height: 24, cwd: $this->testProjectDir,
+        );
+        try {
+            $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'LIFECYCLE_RESULT'), timeout: 5, message: 'Owned terminal must report restoration after output failure', history: 0);
+            $this->assertStringContainsString('LIFECYCLE_RESULT raw=yes restored=yes primary=yes', $capture);
+        } finally {
+            $this->tmux->sendKey($pane, 'C-d');
+        }
+    }
+
+    private function assertResumedTranscriptFrame(string $capture): void
+    {
+        preg_match_all('/TRANSCRIPT ROW ([0-9]+) of the resumed long answer\./', $capture, $matches);
+        $rows = array_map(intval(...), $matches[1]);
+        $this->assertNotEmpty($rows, 'Visible transcript must contain more than chrome.');
+        $this->assertSame(range(101 - \count($rows), 100), $rows, 'Visible transcript must be the ordered, contiguous tail of this session.');
+        $this->assertSame(1, substr_count($capture, 'TRANSCRIPT ROW 100 of the resumed long answer.'));
+        $this->assertNotFalse(strpos($capture, 'Working...'));
+        $this->assertNotFalse(strpos($capture, '◆ test'));
+        $this->assertLessThan(strpos($capture, 'Working...'), strpos($capture, 'TRANSCRIPT ROW 100'));
+        $this->assertLessThan(strpos($capture, '◆ test'), strpos($capture, 'Working...'));
     }
 
     private function startPane(string $prefix): TmuxPane

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Terminal;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\ErrorHandler\ErrorHandler;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Terminal\ProgramStatus\ProgramStatus;
@@ -18,38 +20,32 @@ use Symfony\Component\Tui\Terminal\TerminalInterface;
  * could let another render enter before the current frame state is committed.
  * Like blocking terminal output, this holds the UI while its reader is stalled.
  */
-final readonly class CompleteWriteTerminal implements TerminalInterface
+final class CompleteWriteTerminal implements TerminalInterface
 {
+    private const int WRITE_CHUNK_BYTES = 65536;
+
+    private ?\Throwable $writeFailure = null;
+
     /** @param resource $output Borrowed stream; its owner retains the lifecycle. */
-    public function __construct(private TerminalInterface $inner, private mixed $output)
-    {
+    public function __construct(
+        private readonly TerminalInterface $inner,
+        private readonly mixed $output,
+        private readonly LoggerInterface $logger = new NullLogger(),
+        private readonly ?string $sessionId = null,
+    ) {
     }
 
     public function write(string $data): void
     {
-        $length = \strlen($data);
-        $offset = 0;
-        while ($offset < $length) {
-            // PHP reports ordinary nonblocking backpressure as zero bytes; a
-            // real I/O warning must reach the caller unchanged, not be retried.
-            /** @var int|false $written */
-            $written = ErrorHandler::call(fwrite(...), $this->output, substr($data, $offset));
-            if (false === $written) {
-                throw new \RuntimeException('Terminal output write failed without an error message.');
-            }
-            $offset += $written;
-            if ($offset === $length) {
-                break;
-            }
-            if (feof($this->output)) {
-                throw new \RuntimeException('Terminal output closed before the frame was written.');
-            }
-
-            $this->waitUntilWritable();
+        if (null !== $this->writeFailure) {
+            throw $this->writeFailure;
         }
 
-        if (false === ErrorHandler::call(fflush(...), $this->output)) {
-            throw new \RuntimeException('Terminal output flush failed without an error message.');
+        try {
+            $this->writeAll($data);
+        } catch (\Throwable $error) {
+            $this->writeFailure = $error;
+            $this->restoreAfterWriteFailure($error);
         }
     }
 
@@ -136,6 +132,80 @@ final readonly class CompleteWriteTerminal implements TerminalInterface
     public function isVirtual(): bool
     {
         return $this->inner->isVirtual();
+    }
+
+    private function writeAll(string $data): void
+    {
+        $length = \strlen($data);
+        $offset = 0;
+        while ($offset < $length) {
+            // Bound allocations when a large replay advances a few bytes at a time.
+            $chunk = substr($data, $offset, self::WRITE_CHUNK_BYTES);
+            // PHP reports ordinary nonblocking backpressure as zero bytes; a
+            // real I/O warning must reach the caller unchanged, not be retried.
+            /** @var int|false $written */
+            $written = ErrorHandler::call(fwrite(...), $this->output, $chunk);
+            if (false === $written) {
+                throw new \RuntimeException('Terminal output write failed without an error message.');
+            }
+            $offset += $written;
+            if ($written < \strlen($chunk)) {
+                $this->waitUntilWritable();
+            }
+        }
+
+        if (false === ErrorHandler::call(fflush(...), $this->output)) {
+            throw new \RuntimeException('Terminal output flush failed without an error message.');
+        }
+    }
+
+    private function restoreAfterWriteFailure(\Throwable $original): never
+    {
+        // Tui::stop writes before restoring the terminal. Restore here first:
+        // later cleanup writes must rethrow the original failure, not strand
+        // stdin in raw/no-echo mode. Native Terminal::stop also writes escape
+        // sequences, so its secondary output warnings are intentional local
+        // degradation; let watcher cancellation and stty restoration finish.
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (!str_starts_with($message, 'fwrite(') && !str_starts_with($message, 'fflush(')) {
+                throw new \ErrorException($message, 0, $severity);
+            }
+            $warnings[] = $message;
+
+            return true;
+        });
+        try {
+            try {
+                $this->inner->stop();
+            } finally {
+                restore_error_handler();
+            }
+        } catch (\Throwable $cleanupError) {
+            // Log this intentional degradation after restoration, so a
+            // logger failure cannot interrupt native terminal cleanup either.
+            $this->reportWriteFailure($original, $warnings, $cleanupError);
+        }
+        $this->reportWriteFailure($original, $warnings);
+    }
+
+    /** @param list<string> $warnings */
+    private function reportWriteFailure(\Throwable $original, array $warnings, ?\Throwable $cleanupFailure = null): never
+    {
+        try {
+            $context = ['component' => 'tui', 'run_id' => $this->sessionId, 'session_id' => $this->sessionId];
+            $this->logger->error('tui.terminal_write.failed', $context + ['event_type' => 'terminal.write_failed', 'exception' => $original]);
+            foreach ($warnings as $message) {
+                $this->logger->warning('tui.terminal_cleanup.output_warning', $context + ['event_type' => 'terminal.cleanup_output_warning', 'error_message' => $message]);
+            }
+            if (null !== $cleanupFailure) {
+                $this->logger->warning('tui.terminal_cleanup.failed', $context + ['event_type' => 'terminal.cleanup_failed', 'exception' => $cleanupFailure]);
+            }
+        } finally {
+            // Neither secondary cleanup nor logging failure may replace the
+            // original output exception seen by the user and subsequent writes.
+            throw $original;
+        }
     }
 
     private function waitUntilWritable(): void
