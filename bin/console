@@ -18,7 +18,7 @@ use Ineersa\CodingAgent\Runtime\Process\DetachedProcessLauncher;
 use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeWakeup;
-use Monolog\Handler\FingersCrossedHandler;
+use Monolog\Handler\FilterHandler;
 use Monolog\Level;
 use Monolog\Logger;
 use Monolog\LogRecord;
@@ -26,6 +26,7 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Dotenv\Dotenv;
+use Symfony\Component\ErrorHandler\ErrorHandler;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
@@ -119,31 +120,41 @@ if (null !== $cwdValue && null !== $cwdIndex) {
 }
 unset($args, $cwdValue, $cwdIndex, $resolved);
 
-// Keep immutable installed code alive for every entry path, including internal
-// workers that exit before Kernel boot. This variable lives until process exit.
-if ($isPhar) {
-    $logger = new Logger('installed_artifact', [new FingersCrossedHandler(static function (): HatfieldRotatingLogHandler {
-        $cwd = getcwd();
+$createArtifactLogger = static function (Level $minimum): Logger {
+    $logger = new Logger('installed_artifact', [new FilterHandler(static function () use ($minimum): HatfieldRotatingLogHandler {
+        $cwd = getenv('HATFIELD_CWD');
+        if (false === $cwd || '' === $cwd) {
+            $cwd = getcwd();
+        }
         if (false === $cwd) {
             throw new RuntimeException('Unable to determine the working directory for installed artifact logging.');
         }
         $appRoot = dirname(__DIR__);
         $defaults = (new AppResourceLocator($appRoot))->getDefaultsPath();
-        $settings = (new AppConfigLoader(new SettingsPathResolver($appRoot)))->load($defaults, $cwd);
+        $loader = new AppConfigLoader(new SettingsPathResolver($appRoot));
+        $settings = ErrorHandler::call($loader->load(...), $defaults, $cwd);
         $metadata = new ClassMetadataFactory(new AttributeLoader());
         $normalizer = new ObjectNormalizer($metadata, new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter()));
         $logging = $normalizer->denormalize($settings->effective['logging'] ?? [], LoggingConfig::class);
         $handler = new HatfieldRotatingLogHandler($logging);
-        // Keep this one startup diagnostic even when normal runtime logs are quieter.
-        $handler->setLevel(Level::Warning);
+        // Keep dedicated bootstrap diagnostics even when runtime logs are quieter.
+        $handler->setLevel($minimum);
 
         return $handler;
-    }, bufferSize: 1)]);
+    }, $minimum)]);
     $logger->setExceptionHandler(static function (Throwable $failure, LogRecord $record): void {
-        $message = sprintf('Installed artifact lock unavailable: %s; unable to write startup log: %s', $record->context['reason'], $failure->getMessage());
+        $description = Level::Warning === $record->level ? 'Installed artifact lock unavailable' : 'Installed artifact cleanup preflight';
+        $message = sprintf('%s: %s; unable to write startup log: %s', $description, $record->context['reason'], $failure->getMessage());
         fwrite(\STDERR, str_replace(["\r", "\n"], ' ', $message)."\n");
     });
-    $installedArtifactLock = (new InstalledArtifactCache($logger))->acquireArtifact((new PharExecutableLocator())->path());
+
+    return $logger;
+};
+
+// Keep immutable installed code alive for every entry path, including internal
+// workers that exit before Kernel boot. This variable lives until process exit.
+if ($isPhar) {
+    $installedArtifactLock = (new InstalledArtifactCache($createArtifactLogger(Level::Warning)))->acquireArtifact((new PharExecutableLocator())->path());
 }
 
 // Amp SQLite workers relaunch the same Hatfield executable with this flag.
@@ -265,7 +276,7 @@ foreach (['cache', 'installed', 'cleanup'] as $index => $segment) {
 }
 if ($isInstalledCleanup
     && !$preflightInput->hasParameterOption(['--help', '-h', '--version', '-V'], true)) {
-    (new InstalledArtifactCache())->cleanupRoot();
+    (new InstalledArtifactCache($createArtifactLogger(Level::Info)))->cleanupRoot();
 }
 unset($preflightArgv, $preflightInput, $preflightCommand, $isInstalledCleanup);
 

@@ -664,11 +664,11 @@ CHILD;
         $logger = new TestLogger();
         $filesystem = $this->createPartialMock(Filesystem::class, ['mkdir']);
         $filesystem->expects($this->exactly(2))->method('mkdir')->with($f->path('lifetime-home/.hatfield/installed-version-locks'), 0700)
-            ->willThrowException(new \RuntimeException('fixture lock store unavailable'));
+            ->willThrowException(new \RuntimeException('fixture lock store unavailable', previous: new \RuntimeException('fixture storage permission denied')));
         $failing = new InstalledArtifactCache($logger, $filesystem);
         $part = $f->write('install/.hatfield-versions/part-'.str_repeat('a', 40).'.tmp', 'partial');
         $this->assertNull($failing->acquireArtifact($versions[0]));
-        $this->assertSame('fixture lock store unavailable', $logger->records[0]['context']['reason']);
+        $this->assertSame('fixture lock store unavailable: fixture storage permission denied', $logger->records[0]['context']['reason']);
         try {
             $f->collect($failing, install: 'install');
             $this->fail('Collector lock failure must propagate before removal.');
@@ -745,6 +745,53 @@ CHILD;
         yield 'unresolved' => ['unresolved', 'Refusing unsafe, unreadable, or unresolved home'];
         yield 'symlink' => ['symlink', 'Refusing symlinked lifetime lock directory'];
         yield 'unreadable' => ['unreadable', 'not readable or searchable'];
+    }
+
+    #[DataProvider('lockStoreReplacementTypes')]
+    public function testCollectorRefusesReplacedLifetimeStore(bool $symlink): void
+    {
+        $f = $this->fixture;
+        $service = new InstalledArtifactCache();
+        foreach (['old', 'previous', 'current'] as $name) {
+            $versions[$name] = $service->publish($f->executable($name, $name), $f->path('install'));
+        }
+        $part = $f->write('install/.hatfield-versions/part-'.str_repeat('a', 40).'.tmp', 'partial');
+        $old = $versions['old'];
+        $lock = $service->acquireArtifact($old);
+        $this->assertNotNull($lock);
+        $relative = 'lifetime-home/.hatfield/installed-version-locks';
+        $store = $f->path($relative);
+        $f->directory('substitute');
+        $filesystem = $this->createPartialMock(Filesystem::class, ['mkdir']);
+        $filesystem->expects($this->exactly(2))->method('mkdir')->willReturnCallback(function (string $path) use ($f, $store, $relative, $symlink): void {
+            if ($path === $f->path('install/.hatfield-versions/.locks')) {
+                $this->assertTrue(rename($store, $f->path('moved-store')));
+                if ($symlink) {
+                    $f->symlink('substitute', $relative);
+                } else {
+                    $f->directory($relative);
+                }
+            } else {
+                $this->assertSame($store, $path);
+            }
+        });
+        try {
+            $f->collect(new InstalledArtifactCache(filesystem: $filesystem), install: 'install');
+            $this->fail('Collector must refuse a replaced lock store.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString($symlink ? 'no longer canonical' : 'was replaced', $exception->getMessage());
+        } finally {
+            $lock->release();
+        }
+        $this->assertFileExists($old);
+        $this->assertFileExists($part);
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function lockStoreReplacementTypes(): iterable
+    {
+        yield 'symlink' => [true];
+        yield 'directory' => [false];
     }
 
     public function testRelativeOverridePreservesRuntimeFilesystemTraversal(): void

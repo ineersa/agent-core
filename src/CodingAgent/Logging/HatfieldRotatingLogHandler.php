@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Logging;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\RotatingFileHandler;
+use Monolog\LogRecord;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Custom RotatingFileHandler for agent-core that writes JSONL logs
@@ -47,5 +49,12 @@ final class HatfieldRotatingLogHandler extends RotatingFileHandler
             includeStacktraces: true,
         );
         $this->setFormatter($formatter);
+    }
+
+    protected function write(LogRecord $record): void
+    {
+        // Keep newly created directories at most 0755 without changing existing ones.
+        (new Filesystem())->mkdir(\dirname($this->getUrl()), 0755);
+        parent::write($record);
     }
 }

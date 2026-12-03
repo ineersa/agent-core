@@ -227,9 +227,10 @@ and can be reclaimed only under the publication lock. The bounded publication
 record and `next` pointer remain metadata. A missing, unreadable, invalid or
 mismatched record disables **all** version/staging reclamation for that run while
 cache cleanup continues. An absent or unrecognized stable target also disables
-artifact reclamation, as does an unavailable home lock directory (including a
-symlinked lock directory or a home resolving to `/tmp`). In that case, runtime
-startup continues and logs the lock error under `logging.path`; it prints a
+artifact reclamation. If the home lock store is unavailable (including a
+symlinked lock directory or a home resolving to the same directory as `/tmp`),
+the collector command fails after independent cache cleanup, without removing
+versions or staging files. Runtime startup continues and logs the lock error under `logging.path`; it prints a
 single stderr diagnostic only if logging also fails. The publisher never
 replaces partial artifact bytes and
 executes `--version` from the destination filesystem before switching the stable
