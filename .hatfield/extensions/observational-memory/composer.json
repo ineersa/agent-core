@@ -27,7 +27,7 @@
         "symfony/yaml": "8.2.*"
     },
     "require-dev": {
-        "phpunit/phpunit": "^12.0"
+        "phpunit/phpunit": "^13.2"
     },
     "autoload": {
         "psr-4": {
