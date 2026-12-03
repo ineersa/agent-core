@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Extension;
 use Ineersa\CodingAgent\Extension\Exception\ExtensionUpdateException;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\LockInterface;
+use Symfony\Component\Lock\SharedLockInterface;
 
 final readonly class ExtensionInstallationLocks
 {
@@ -27,34 +27,38 @@ final readonly class ExtensionInstallationLocks
     {
         clearstatcache(true);
         $roots = array_values(array_filter(array_map(realpath(...), $roots), static fn (string|false $root): bool => false !== $root));
-        $locks = $this->acquireLocks($roots, $exclusive);
+        // All participants take locks in the same order.
+        $roots = array_values(array_unique($roots));
+        sort($roots, \SORT_STRING);
+        $locks = [];
+        foreach ($roots as $root) {
+            $locks[$root] = $this->lockFactory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
+        }
         try {
+            $this->acquire($locks, $exclusive);
+
             return $operation();
         } finally {
-            unset($locks); // Symfony locks auto-release when their last reference is dropped.
+            // Never rely on destructors: Xdebug's develop mode retains the local
+            // variables of caught exceptions, which kept these locks until exit.
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
         }
     }
 
-    /** @param list<string> $roots
-     * @return list<LockInterface>
-     */
-    private function acquireLocks(array $roots, bool $exclusive): array
+    /** @param array<string, SharedLockInterface> $locks */
+    private function acquire(array $locks, bool $exclusive): void
     {
-        // All participants take locks in the same order, with one budget for
-        // the whole operation, independent of the number of roots.
-        $roots = array_values(array_unique($roots));
-        sort($roots, \SORT_STRING);
+        // One budget for the whole operation, independent of the number of roots.
         $deadline = (float) $this->clock->now()->format('U.u') + 60;
-        $locks = [];
-        foreach ($roots as $root) {
-            $lock = $this->lockFactory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
+        foreach ($locks as $root => $lock) {
             while (true) {
                 $remaining = $deadline - (float) $this->clock->now()->format('U.u');
                 if ($remaining <= 0) {
                     throw new ExtensionUpdateException('Timed out waiting for the extension installation lock in '.$root);
                 }
                 if ($exclusive ? $lock->acquire() : $lock->acquireRead()) {
-                    $locks[] = $lock;
                     break;
                 }
                 // Flock's blocking acquisition has no timeout; yield between probes.
@@ -62,7 +66,5 @@ final readonly class ExtensionInstallationLocks
             }
         }
         clearstatcache(true);
-
-        return $locks;
     }
 }

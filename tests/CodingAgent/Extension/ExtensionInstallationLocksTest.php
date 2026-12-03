@@ -88,6 +88,33 @@ final class ExtensionInstallationLocksTest extends TestCase
         }
     }
 
+    public function testLocksAreReleasedWhileTheirObjectsAreStillReferenced(): void
+    {
+        $retained = [];
+        $factory = $this->createStub(LockFactory::class);
+        $factory->method('createLock')->willReturnCallback(function (string $resource) use (&$retained): LockInterface {
+            return $retained[] = $this->factory->createLock($resource, ttl: null);
+        });
+        $locks = new ExtensionInstallationLocks($factory, new MockClock());
+        $probe = $this->lock($this->directory.'/a');
+
+        foreach ([false, true] as $exclusive) {
+            $locks->run([$this->directory.'/a'], $exclusive, static fn (): null => null);
+            $this->assertTrue($probe->acquire());
+            $probe->release();
+
+            try {
+                $locks->run([$this->directory.'/a'], $exclusive, static fn () => throw new \LogicException('Operation failed'));
+                $this->fail('The operation failure must propagate.');
+            } catch (\LogicException $e) {
+                $this->assertSame('Operation failed', $e->getMessage());
+            }
+            $this->assertTrue($probe->acquire());
+            $probe->release();
+        }
+        $this->assertCount(4, $retained);
+    }
+
     private function lock(string $root): LockInterface
     {
         return $this->factory->createLock('hatfield-extension-update-'.hash('sha256', $root), ttl: null);
