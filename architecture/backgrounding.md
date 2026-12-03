@@ -89,6 +89,20 @@ still necessary. Missing/unverifiable evidence is not permission to signal.
 
 ## Cleanup owners
 
+Sidecar locks hash the canonical parent directory plus the exact native basename,
+not a raw project-path spelling and not the possibly absent file's realpath.
+Canonical callers retain the same key bytes as older versions. Native wrapper
+ownership markers and persisted-path lookups use that canonical location too;
+duplicate persisted identities refuse ownership rather than choosing a row.
+
+Both periodic passes process their bounded candidates in chunks of at most 64
+keys to limit simultaneously held lock-file descriptors. Each chunk acquires
+its available subset, rechecks eligibility by candidate IDs, and streams one
+catalog-reference snapshot under those locks. Only that locked subset may be
+processed; the locks remain held through file removal and bulk metadata writes
+and are released before the next chunk. Busy candidates do not block free ones.
+Chunks without acquired locks skip the catalog read.
+
 - Invocation cleanup releases the local native handle. When session and tool-call
   identity exist, foreground PID/status/log sidecars remain as replay evidence;
   release does not delete them or expose private work through `bg_status`.
@@ -104,13 +118,29 @@ still necessary. Missing/unverifiable evidence is not permission to signal.
   PIDs or changes status. Code-mode rows, orphan files and running rows are excluded.
   Bounded evidence intentionally permits same-intent re-execution if a result was
   not committed before a crash and the session is repaired only after retention.
+- `BackgroundProcessRecoveryTask` separately examines at most 500 unfinished Bash
+  rows and 500 unsorted directory entries every 300 seconds. Exact Bash identities
+  and normal two-field drained-writer markers are mandatory; every existing
+  sidecar must be older than one day. Under the project-local sidecar lock it
+  rechecks each row, records positive Bash exits without PID observation, and
+  leaves deletion to retention. Rowless exact sets are deleted only when no row
+  references any sibling. Recovery and retention conservatively keep sets whose
+  native sibling basenames appear in another row, including aliased directory
+  spellings, without resolving symlinks. Carried positions affect progress only;
+  busy locks, unknown files and ambiguous evidence remain. Database contention
+  aborts the page rather than multiplying busy waits across all candidates.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
 - Code-mode scripts are separate native processes with their own catalog rows,
   independent of the worker that launched them; nested calls reach any shared tool
   slot over the session broker. Backgrounding a script changes its deferred
   metadata, not the process. `CodeModeProcessSessionLifecycleListener` fences and
-  stops them at controller start and shutdown. See
+  stops them at controller start and shutdown. `ProcessStore` classifies observed
+  foreground exits as terminal without inventing background-start/end events;
+  `started_at` remains a notification claim and `finished_at` a launch fence.
+  Neither periodic pass sweeps code-mode evidence: its direct log redirection
+  permits a descendant to keep writing after the immediate script exits, so a
+  one-field marker and Completed deferred metadata do not prove writer drain. See
   [code mode](code-mode-and-scheduling.md#background-and-launch-evidence).
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).
@@ -124,6 +154,7 @@ Sources: [BashTool](../src/CodingAgent/Tool/BashTool.php),
 [BackgroundProcessManager](../src/CodingAgent/Tool/BackgroundProcessManager.php),
 [ProcessStore](../src/CodingAgent/Tool/BackgroundProcess/ProcessStore.php),
 [BackgroundProcessCleanupTask](../src/CodingAgent/Tool/BackgroundProcessCleanupTask.php),
+[BackgroundProcessRecoveryTask](../src/CodingAgent/Tool/BackgroundProcessRecoveryTask.php),
 [status enum](../src/CodingAgent/Entity/BackgroundProcessStatusEnum.php),
 [background request handler](../src/CodingAgent/Application/BackgroundProcess/RequestBashBackgroundHandler.php),
 [Ctrl+B listener](../src/Tui/Listener/BackgroundBashInputListener.php),

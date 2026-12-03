@@ -10,6 +10,9 @@ use Amp\TimeoutCancellation;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\CountingLockStore;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -37,6 +40,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
     private BackgroundProcessManager $manager;
     private BackgroundProcessCleanupTask $task;
     private LockFactory $locks;
+    private CountingLockStore $lockStore;
     private ClockInterface $previousClock;
 
     protected function setUp(): void
@@ -48,7 +52,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertSame($this->directory, realpath($this->directory));
         $this->store = self::getContainer()->get(ProcessStore::class);
         $this->connection = self::getContainer()->get(Connection::class);
-        $this->locks = new LockFactory(new FlockStore($this->directory));
+        $this->lockStore = new CountingLockStore(new FlockStore($this->directory));
+        $this->locks = new LockFactory($this->lockStore);
         $config = new BackgroundProcessConfig(storageDir: $this->directory);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
         $this->manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
@@ -60,6 +65,54 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         Clock::set($this->previousClock);
         TestDirectoryIsolation::removeDirectory($this->directory);
         parent::tearDown();
+    }
+
+    public function testRetentionKeepsEvidenceReferencedByAnotherRow(): void
+    {
+        $id = $this->job();
+        $record = $this->store->snapshot($id);
+        $this->store->insertRecord(['session_id' => 'other-owner', 'log_path' => $this->directory.'/./'.basename($record->logPath)]);
+        ($this->task)();
+        $this->assertNotNull($this->store->snapshot($id));
+        $this->assertFileExists($record->logPath);
+    }
+
+    public function testAliasedLaunchLockMustProtectNewNativeWriterBeforeRegistration(): void
+    {
+        // The native launch/registration boundary requires a real wrapper and
+        // shared locks. Socket events synchronize it; timeouts only cap failure.
+        $id = $this->job(files: false);
+        $record = $this->store->snapshot($id);
+        $alias = $this->directory.'/./'.basename($record->statusPath, '.status');
+        $lifecycle = new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->directory), new NullLogger(), $this->locks, TestProcessRuntime::source());
+        $lifecycle->withSidecarLock($alias.'.status', function () use ($alias, $record, $lifecycle): void {
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            $address = 'tcp://'.stream_socket_get_name($server, false);
+            $command = escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg('$s=stream_socket_client($argv[1]); stream_set_timeout($s,5); fwrite($s,"ready\n"); if("release\n"!==fgets($s)){exit(73);} echo "post-recovery\n"; fclose($s);').' '.escapeshellarg($address);
+            $afterExit = escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg('$s=stream_socket_client($argv[1]); fwrite($s,"drained\n"); fclose($s);').' '.escapeshellarg($address);
+            $writer = null;
+            try {
+                $lifecycle->launchProcess($command, $alias.'.pid', $alias.'.log', $alias.'.status', $afterExit, boundBashOutput: true);
+                $writer = stream_socket_accept($server, 5);
+                $this->assertIsResource($writer);
+                stream_set_timeout($writer, 5);
+                $this->assertSame("ready\n", fgets($writer));
+                // An aliased start has launched, but has not registered its new row.
+                ($this->task)();
+                $this->assertFileExists($record->logPath, 'An in-progress aliased launch must exclude canonical retention.');
+            } finally {
+                if (\is_resource($writer)) {
+                    fwrite($writer, "release\n");
+                    fclose($writer);
+                    $ended = stream_socket_accept($server, 5);
+                    $this->assertIsResource($ended);
+                    stream_set_timeout($ended, 5);
+                    $this->assertSame("drained\n", fgets($ended));
+                    fclose($ended);
+                }
+                fclose($server);
+            }
+        });
     }
 
     public function testAgeTerminalClassificationAndConsumedReceiptAreRequired(): void
@@ -243,15 +296,60 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $first = $this->job(files: false);
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
-            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000)
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
             INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
             SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         ($this->task)();
         $this->assertNull($this->store->snapshot($first));
-        $this->assertSame(19501, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        $this->assertSame(501, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
         ($this->task)();
-        $this->assertSame(19001, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        $this->assertSame(1, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+    }
+
+    public function testLargeCatalogUsesBoundedLockChunksForFileBearingRetention(): void
+    {
+        // Real SQLite statement count is the scaling contract; elapsed time is
+        // reported for inspection, never used as a timing-dependent assertion.
+        $this->job(files: false);
+        $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
+        $this->connection->executeStatement(<<<'SQL'
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 33999)
+            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            SQL, [$prefix, $prefix]);
+        foreach ($this->connection->fetchAllAssociative('SELECT log_path, status_path FROM background_process ORDER BY finished_at, id LIMIT 500') as $row) {
+            foreach ([$row['log_path'], $row['status_path'], substr($row['status_path'], 0, -7).'.pid'] as $path) {
+                file_put_contents($path, "0 0\n");
+                touch($path, (new \DateTimeImmutable('2026-12-01 12:00:00'))->getTimestamp());
+            }
+        }
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        $start = hrtime(true);
+        ($this->task)();
+        $elapsed = (hrtime(true) - $start) / 1_000_000;
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        fwrite(\STDERR, \sprintf("retention_fixture rows=34000 candidates=500 queries=%d elapsed_ms=%.3f\n", \count($queries), $elapsed));
+        $this->assertSame(64, $this->lockStore->peak);
+        $this->assertSame(0, $this->lockStore->held);
+        $this->assertCount(25, $queries, 'One selection and three statements for each of eight locked chunks.');
+        $this->assertSame(33500, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+
+        $status = $prefix.\sprintf('%064x', 33999).'.status';
+        $expected = (int) $this->connection->fetchOne('SELECT id FROM background_process WHERE status_path = ?', [$status]);
+        $plan = $this->connection->fetchFirstColumn("SELECT name FROM pragma_index_info('idx_bg_process_session_id')");
+        $this->assertSame(['session_id'], $plan);
+        $details = $this->connection->fetchAllAssociative('EXPLAIN QUERY PLAN SELECT id, status_path FROM background_process WHERE session_id = ? AND substr(status_path, ?) = ?', ['retention-owner', -\strlen(basename($status)), basename($status)]);
+        $this->assertStringContainsString('idx_bg_process_session_id', $details[0]['detail']);
+        $sql->records = [];
+        $start = hrtime(true);
+        $id = $this->store->recordIdForStatusPath($status, 'retention-owner');
+        $elapsed = (hrtime(true) - $start) / 1_000_000;
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        fwrite(\STDERR, \sprintf("status_lookup_fixture session_rows=33500 queries=%d elapsed_ms=%.3f plan=%s\n", \count($queries), $elapsed, $details[0]['detail']));
+        $this->assertSame($expected, $id);
+        $this->assertCount(1, $queries);
     }
 
     #[TestWith([false])]
@@ -305,6 +403,12 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->assertSame(0, $exit);
             $this->assertSame('alive', file_get_contents($log));
         }
+    }
+
+    /** @param array<string, mixed> $options */
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
     }
 
     /** @param array<string, mixed> $changes */

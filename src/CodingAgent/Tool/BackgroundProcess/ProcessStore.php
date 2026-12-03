@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Runtime\Stream\NativeExecutionObservationPublisher;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\ForegroundBashProcessDTO;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Symfony\Component\Clock\Clock;
 
 /**
@@ -78,16 +79,23 @@ final class ProcessStore
         if (0 !== $connection->executeStatement(<<<'SQL'
             UPDATE background_process SET started_at = CURRENT_TIMESTAMP
             WHERE session_id = :run AND code_mode_id = :id AND started_at IS NULL AND finished_at IS NULL
+              AND status = :running
               AND EXISTS (SELECT 1 FROM tool_deferred_completion
                 WHERE run_id = :run AND deferred_id = :id AND tool_name = 'code_mode' AND backgrounded_at IS NOT NULL)
-            SQL, ['run' => $runId, 'id' => $id])) {
+            SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value])) {
             $this->observations?->publish($runId, 'code-mode:'.$id, true);
         }
-        if ($exited && 0 !== $connection->executeStatement(<<<'SQL'
-            UPDATE background_process SET status = :finished
-            WHERE session_id = :run AND code_mode_id = :id AND started_at IS NOT NULL AND status = :running
-            SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value, 'finished' => BackgroundProcessStatusEnum::Finished->value])) {
-            $this->observations?->publish($runId, 'code-mode:'.$id, false);
+        if ($exited) {
+            // Foreground scripts never claim started_at, but still need terminal
+            // classification. Only a claimed background start owes an end event.
+            $ended = $connection->fetchAssociative(<<<'SQL'
+                UPDATE background_process SET status = :finished, updated_at = :now
+                WHERE session_id = :run AND code_mode_id = :id AND status = :running
+                RETURNING started_at
+                SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value, 'finished' => BackgroundProcessStatusEnum::Finished->value, 'now' => Clock::get()->now()->format('Y-m-d H:i:s')]);
+            if (false !== $ended && null !== $ended['started_at']) {
+                $this->observations?->publish($runId, 'code-mode:'.$id, false);
+            }
         }
     }
 
@@ -118,12 +126,25 @@ final class ProcessStore
 
     public function recordIdForStatusPath(string $statusPath, string $runId): ?int
     {
-        $id = $this->entityManager->getConnection()->fetchOne(
-            'SELECT id FROM background_process WHERE status_path = ? AND session_id = ?',
-            [$statusPath, $runId],
+        $canonical = ProcessLifecycle::canonicalSidecarPath($statusPath) ?? $statusPath;
+        $name = basename($statusPath);
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT id, status_path FROM background_process WHERE session_id = ? AND substr(status_path, ?) = ?',
+            [$runId, -\strlen($name), $name],
         );
+        $id = null;
+        foreach ($rows as $row) {
+            $path = (string) $row['status_path'];
+            if ((ProcessLifecycle::canonicalSidecarPath($path) ?? $path) !== $canonical) {
+                continue;
+            }
+            if (null !== $id) {
+                throw new \RuntimeException('Bash native identity has multiple persisted records; refusing ambiguous ownership.');
+            }
+            $id = (int) $row['id'];
+        }
 
-        return false === $id ? null : (int) $id;
+        return $id;
     }
 
     /** @return list<ForegroundBashProcessDTO> */
@@ -273,12 +294,109 @@ final class ProcessStore
         return array_map($this->hydrateSnapshot(...), $query->orderBy('p.finished_at')->addOrderBy('p.id')->setMaxResults($limit)->fetchAllAssociative());
     }
 
-    /** Recheck the same passive eligibility predicate while holding the native sidecar lock. */
-    public function expiredSnapshot(int $recordId, \DateTimeImmutable $cutoff): ?BashProcessRecordDTO
+    /**
+     * Recheck passive eligibility while holding the native sidecar locks.
+     *
+     * @param list<int> $ids
+     *
+     * @return list<BashProcessRecordDTO>
+     */
+    public function expiredSnapshotsForIds(array $ids, \DateTimeImmutable $cutoff): array
     {
-        $row = $this->expiredQuery($cutoff)->andWhere('p.id = :id')->setParameter('id', $recordId)->fetchAssociative();
+        return array_map($this->hydrateSnapshot(...), $this->expiredQueryForIds($ids, $cutoff)->fetchAllAssociative());
+    }
 
-        return false === $row ? null : $this->hydrateSnapshot($row);
+    /** @param list<int> $ids */
+    public function deleteExpiredRecords(array $ids, \DateTimeImmutable $cutoff): int
+    {
+        $eligible = $this->expiredQueryForIds($ids, $cutoff)->select('p.id');
+
+        return (int) $this->entityManager->getConnection()->executeStatement(
+            'DELETE FROM background_process WHERE id IN ('.$eligible->getSQL().')',
+            $eligible->getParameters(),
+            $eligible->getParameterTypes(),
+        );
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function recoveryCandidates(int $afterId, int $limit): array
+    {
+        return $this->recoveryQuery()->andWhere('p.id > :id')->setParameter('id', $afterId)
+            ->orderBy('p.id')->setMaxResults($limit)->fetchAllAssociative();
+    }
+
+    /** @param list<int> $ids
+     * @return list<array<string, mixed>>
+     */
+    public function recoveryCandidatesForIds(array $ids): array
+    {
+        return $this->recoveryQuery()->andWhere('p.id IN (:ids)')->setParameter('ids', $ids, ArrayParameterType::INTEGER)->fetchAllAssociative();
+    }
+
+    /**
+     * Caller holds each exact sidecar lock and has positive, drained-writer exit evidence.
+     *
+     * @param non-empty-array<int, array{exit: NativeProcessExitDTO, finishedAt: \DateTimeImmutable}> $exits
+     */
+    public function recoverBashExits(array $exits): void
+    {
+        $values = implode(', ', array_fill(0, \count($exits), '(?, ?, ?, ?)'));
+        $parameters = [];
+        foreach ($exits as $id => $evidence) {
+            $parameters[] = $id;
+            $parameters[] = $evidence['exit']->exitCode;
+            $parameters[] = $evidence['finishedAt']->format('Y-m-d H:i:s');
+            $parameters[] = (0 === $evidence['exit']->logWriterExitCode ? BackgroundProcessStatusEnum::Finished : BackgroundProcessStatusEnum::FinishedUnclean)->value;
+        }
+        $parameters[] = BackgroundProcessStatusEnum::Stopped->value;
+        $parameters[] = Clock::get()->now()->format('Y-m-d H:i:s');
+        $parameters[] = BackgroundProcessStatusEnum::Running->value;
+        $parameters[] = BackgroundProcessStatusEnum::Stopped->value;
+        $this->entityManager->getConnection()->executeStatement(<<<SQL
+            WITH exits(id, exit_code, finished_at, terminal) AS (VALUES $values)
+            UPDATE background_process AS p
+            SET finished_at = exits.finished_at, exit_code = COALESCE(p.exit_code, exits.exit_code),
+                status = CASE WHEN p.status = ? THEN p.status ELSE exits.terminal END, updated_at = ?
+            FROM exits
+            WHERE p.id = exits.id AND p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN (?, ?)
+            SQL, $parameters);
+    }
+
+    /**
+     * Snapshot references under the acquired candidate locks. Preserve the
+     * conservative suffix comparison: aliases, other directories and longer
+     * basenames may retain evidence, but cannot authorize a deletion.
+     *
+     * @param list<string> $statusPaths canonical lock keys
+     *
+     * @return array<string, list<int>> Up to two distinct owners per path (enough to detect ambiguity)
+     */
+    public function sidecarReferences(array $statusPaths): array
+    {
+        $siblings = [];
+        foreach ($statusPaths as $statusPath) {
+            $stem = substr(basename($statusPath), 0, -7);
+            foreach (['.status', '.log', '.pid'] as $suffix) {
+                $name = $stem.$suffix;
+                $siblings[\strlen($name)][$name][] = $statusPath;
+            }
+        }
+        $references = [];
+        foreach ($this->entityManager->getConnection()->iterateAssociative('SELECT id, status_path, log_path FROM background_process') as $row) {
+            $id = (int) $row['id'];
+            foreach ([(string) $row['status_path'], (string) $row['log_path']] as $path) {
+                foreach ($siblings as $length => $matches) {
+                    foreach ($matches[substr($path, -$length)] ?? [] as $statusPath) {
+                        $owners = $references[$statusPath] ?? [];
+                        if (\count($owners) < 2 && !\in_array($id, $owners, true)) {
+                            $references[$statusPath][] = $id;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $references;
     }
 
     public function latestSnapshot(int $pid): ?BashProcessRecordDTO
@@ -388,6 +506,20 @@ final class ProcessStore
         }
 
         return $decision;
+    }
+
+    /** @param list<int> $ids */
+    private function expiredQueryForIds(array $ids, \DateTimeImmutable $cutoff): QueryBuilder
+    {
+        return $this->expiredQuery($cutoff)->andWhere('p.id IN (:ids)')->setParameter('ids', $ids, ArrayParameterType::INTEGER);
+    }
+
+    private function recoveryQuery(): QueryBuilder
+    {
+        return $this->entityManager->getConnection()->createQueryBuilder()
+            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path')
+            ->from('background_process', 'p')
+            ->where("p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
     }
 
     private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder

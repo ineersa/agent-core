@@ -51,6 +51,38 @@ final class ProcessLifecycleTest extends TestCase
     }
 
     #[Test]
+    public function canonicalLockKeysMatchOldKeysAndExcludeAliasedOwners(): void
+    {
+        $locks = new LockFactory(new FlockStore($this->tmpDir));
+        $lifecycle = new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->tmpDir), new TestLogger(), $locks, TestProcessRuntime::source());
+        $canonical = $this->tmpDir.'/native.status';
+        $alias = $this->tmpDir.'/./native.status';
+        $oldKey = 'bash.sidecars.'.hash('sha256', $canonical);
+        $newKey = 'bash.sidecars.'.hash('sha256', ProcessLifecycle::canonicalSidecarPath($alias));
+        $this->assertSame($oldKey, $newKey);
+        $old = $locks->createLock($oldKey);
+        $this->assertTrue($old->acquire());
+        try {
+            $this->assertSame([], $lifecycle->trySidecarLocks([$alias]));
+        } finally {
+            $old->release();
+        }
+        $lifecycle->withSidecarLock($alias, function () use ($lifecycle, $canonical): void {
+            $this->assertSame([], $lifecycle->trySidecarLocks([$canonical]));
+        });
+        $acquired = $lifecycle->trySidecarLocks([$canonical]);
+        try {
+            $this->assertSame([$canonical], array_keys($acquired));
+        } finally {
+            foreach ($acquired as $lock) {
+                $lock->release();
+            }
+        }
+        $this->assertSame([], $lifecycle->trySidecarLocks([$this->tmpDir.'/missing/native.status']));
+        $this->assertTrue($lifecycle->withSidecarLock($this->tmpDir.'/missing/native.status', static fn (): bool => true), 'Unresolved launch directories retain the existing raw-key behavior.');
+    }
+
+    #[Test]
     public function delayedWrapperDoesNotExecuteAfterLaunchReaderDies(): void
     {
         if (0 === posix_geteuid()) {

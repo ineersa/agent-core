@@ -10,15 +10,59 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
+use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
 
 final class ProcessStoreTest extends IsolatedKernelTestCase
 {
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    public function testCodeModeExitClassifiesForegroundWithoutInventingBackgroundObservations(bool $background, bool $fenced): void
+    {
+        $manager = self::getContainer()->get(EntityManagerInterface::class);
+        $store = self::getContainer()->get(ProcessStore::class);
+        $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('code-mode terminal classification');
+        $id = $store->insertRecord(['session_id' => $run, 'code_mode_id' => 'invocation']);
+        $manager->getConnection()->update('background_process', [
+            'started_at' => $background ? '2000-01-01 00:00:00' : null,
+            'finished_at' => $fenced ? '2000-01-01 01:00:00' : null,
+            'updated_at' => '2000-01-01 00:00:00',
+        ], ['id' => $id]);
+        $previous = Clock::get();
+        $stdout = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
+        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
+        Clock::set(new MockClock('2026-12-03 12:00:00'));
+        try {
+            $store->observeCodeModeBackgroundJob($run, 'invocation', false);
+            $this->assertSame(BackgroundProcessStatusEnum::Running, $store->snapshot($id)->status);
+            $store->observeCodeModeBackgroundJob($run, 'invocation', true);
+            $store->observeCodeModeBackgroundJob($run, 'invocation', true);
+            $row = $manager->getConnection()->fetchAssociative('SELECT status, started_at, finished_at, updated_at FROM background_process WHERE id = ?', [$id]);
+            $this->assertSame('finished', $row['status']);
+            $this->assertSame($background ? '2000-01-01 00:00:00' : null, $row['started_at']);
+            $this->assertSame($fenced ? '2000-01-01 01:00:00' : null, $row['finished_at']);
+            $this->assertSame('2026-12-03 12:00:00', $row['updated_at']);
+            $events = iterator_to_array($sink->drain($run));
+            $this->assertCount($background ? 1 : 0, $events);
+            if ($background) {
+                $this->assertSame('background_job.ended', $events[0]->type);
+            }
+        } finally {
+            Clock::set($previous);
+            putenv(false === $stdout ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$stdout);
+        }
+    }
+
     public function testMaintenanceSnapshotsObserveCommittedChangesWithoutGrowingTheIdentityMap(): void
     {
         $manager = self::getContainer()->get(EntityManagerInterface::class);
@@ -41,6 +85,52 @@ final class ProcessStoreTest extends IsolatedKernelTestCase
         $this->assertCount(0, $store->unfinishedSnapshots(['snapshot-maintenance']));
         $this->assertNotNull($store->snapshot($record->id)?->finishedAt);
         $this->assertSame($before, $manager->getUnitOfWork()->size());
+    }
+
+    public function testStatusLookupRecognizesAliasesAndRefusesDuplicateIdentity(): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('status-path-identity');
+        try {
+            $store = self::getContainer()->get(ProcessStore::class);
+            $canonical = $directory.'/native.status';
+            $id = $store->insertRecord(['session_id' => 'alias-owner', 'status_path' => $directory.'/./native.status']);
+            $this->assertSame($id, $store->recordIdForStatusPath($canonical, 'alias-owner'));
+            $this->assertSame($id, $store->recordIdForStatusPath($directory.'/./native.status', 'alias-owner'));
+            $store->insertRecord(['session_id' => 'alias-owner', 'status_path' => $canonical]);
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('multiple persisted records');
+            $store->recordIdForStatusPath($canonical, 'alias-owner');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testLateCodeModeBackgroundAdmissionCannotCreateAnUnbalancedStart(): void
+    {
+        $manager = self::getContainer()->get(EntityManagerInterface::class);
+        $store = self::getContainer()->get(ProcessStore::class);
+        $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('late code-mode admission');
+        $id = $store->insertRecord(['session_id' => $run, 'code_mode_id' => 'late']);
+        $stdout = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
+        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
+        try {
+            $store->observeCodeModeBackgroundJob($run, 'late', true);
+            $deferred = new DeferredToolCompletion();
+            $deferred->runId = $run;
+            $deferred->deferredId = $deferred->toolCallId = 'late';
+            $deferred->toolName = 'code_mode';
+            $deferred->backgroundedAt = Clock::get()->now();
+            $manager->persist($deferred);
+            $manager->flush();
+            $store->observeCodeModeBackgroundJob($run, 'late', true);
+            $store->observeCodeModeBackgroundJob($run, 'late', true);
+            $this->assertSame([], iterator_to_array($sink->drain($run)));
+            $this->assertNull($store->snapshot($id)->startedAt);
+            $this->assertSame(BackgroundProcessStatusEnum::Finished, $store->snapshot($id)->status);
+        } finally {
+            putenv(false === $stdout ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$stdout);
+        }
     }
 
     public function testTimeoutDecisionPreservesCauseWithoutHydrationOrExplicitStopSuppression(): void

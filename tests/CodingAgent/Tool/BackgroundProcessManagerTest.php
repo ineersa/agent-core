@@ -177,7 +177,9 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($records[0]->statusPath);
     }
 
-    public function testRunningIntentReattachesWithoutSecondLaunch(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testRunningIntentReattachesWithoutSecondLaunch(bool $aliasedDirectory): void
     {
         [$server, $command, $marker] = $this->blockedCommand();
         $peer = null;
@@ -187,10 +189,10 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertSame($deadline, $first->deadlineNanoseconds, 'Fresh launch retains the exact supplied deadline.');
             $peer = stream_socket_accept($server, 2);
             $this->assertIsResource($peer, 'The child connects after recording its launch.');
-            $other = $this->newManager();
+            $other = $this->newManager(storageDir: $aliasedDirectory ? $this->directory.'/./bg' : null);
             $second = $other->start($command, $this->runId, 'call', hrtime(true) + 60_000_000_000, invocationKey: 'same-intent');
             $this->assertSame($first->pid, $second->pid);
-            $this->assertSame($first->statusPath, $second->statusPath);
+            $this->assertSame(ProcessLifecycle::canonicalSidecarPath($first->statusPath), ProcessLifecycle::canonicalSidecarPath($second->statusPath));
             $this->assertSame($first->deadlineNanoseconds, $second->deadlineNanoseconds);
             $this->assertSame('x', file_get_contents($marker));
             $this->assertCount(1, $this->store->sessionSnapshots($this->runId));
@@ -532,9 +534,9 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         return new BackgroundProcessControllerSessionLifecycleListener(self::getContainer()->get(BackgroundProcessCompletionPoller::class), $this->store, $this->manager, new NullLogger());
     }
 
-    private function newManager(?LoggerInterface $logger = null): BackgroundProcessManager
+    private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null): BackgroundProcessManager
     {
-        $config = new BackgroundProcessConfig(storageDir: $this->directory.'/bg', stopGraceSeconds: 0);
+        $config = new BackgroundProcessConfig(storageDir: $storageDir ?? $this->directory.'/bg', stopGraceSeconds: 0);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), new LockFactory(new FlockStore()), TestProcessRuntime::source());
 
         return new BackgroundProcessManager($this->store, $lifecycle, $config, $logger ?? new NullLogger());
