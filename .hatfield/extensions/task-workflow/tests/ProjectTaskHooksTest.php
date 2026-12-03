@@ -14,6 +14,7 @@ final class ProjectTaskHooksTest extends TestCase
     public function testRepeatedSetupUpdatesOnlyParentExclusionsAndCleanupIsNoOp(): void
     {
         $fixture = new WorkspaceFixture();
+        $path = getenv('PATH');
         try {
             $hooks = $fixture->root.'/.hatfield/task-hooks';
             (new Filesystem())->mirror(\dirname(__DIR__, 3).'/task-hooks', $hooks);
@@ -23,6 +24,24 @@ final class ProjectTaskHooksTest extends TestCase
             file_put_contents($fixture->root.'/.vera/index', 'index');
             $worktree = $fixture->directory.'/task';
             mkdir($worktree);
+            $this->assertSame($fixture->directory, realpath($fixture->directory));
+            $bin = $fixture->directory.'/bin';
+            mkdir($bin);
+            // Exercise the real hook chain without running package managers or nested QA.
+            foreach (['composer', 'npm', 'castor'] as $command) {
+                file_put_contents($bin.'/'.$command, "#!/bin/sh\nprintf '%s %s\\n' '$command' \"\$*\" >> commands\n");
+                chmod($bin.'/'.$command, 0o700);
+            }
+            putenv('PATH='.$bin.':'.$path);
+            foreach ([$worktree, $fixture->root] as $target) {
+                $plugin = $target.'/.claude-plugin/hatfield-360';
+                foreach (['proper-lockfile', 'retry', '@anthropic-ai/claude-agent-sdk'] as $package) {
+                    mkdir($plugin.'/node_modules/'.$package, 0o755, true);
+                }
+                foreach (['package.json', 'package-lock.json'] as $manifest) {
+                    file_put_contents($plugin.'/'.$manifest, '{}');
+                }
+            }
             foreach (['var', '.hatfield/cache', '.hatfield/cache-test', '.hatfield/locks', '.hatfield/extensions/vendor', '.hatfield/tmp', '.hatfield/skills'] as $directory) {
                 mkdir($worktree.'/'.$directory, 0o755, true);
             }
@@ -67,11 +86,19 @@ XML);
             }
             $this->assertEqualsCanonicalizing($expected, $urls);
 
+            foreach (['review' => $worktree, 'done' => $fixture->root] as $reason => $target) {
+                $context['HATFIELD_TASK_REASON'] = $reason;
+                $result = $runner->run($fixture->root, '.hatfield/task-hooks/validate.sh', 3, $context);
+                $this->assertSame(0, $result->exitCode, $result->stderr);
+                $this->assertSame(['composer install --no-interaction --no-progress', 'composer install -d .hatfield/extensions --no-interaction --no-progress', 'castor check'], \array_slice(file($target.'/commands', \FILE_IGNORE_NEW_LINES), -3));
+                $this->assertSame(['npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --fetch-retries=0'], file($target.'/.claude-plugin/hatfield-360/commands', \FILE_IGNORE_NEW_LINES));
+            }
             $context['HATFIELD_TASK_REASON'] = 'cancel';
             $this->assertSame(0, $runner->run($fixture->root, '.hatfield/task-hooks/cleanup.sh', 3, $context)->exitCode);
             $this->assertDirectoryExists($worktree);
             $this->assertSame($updated, file_get_contents($parentIml));
         } finally {
+            putenv(false === $path ? 'PATH' : 'PATH='.$path);
             $fixture->close();
         }
     }

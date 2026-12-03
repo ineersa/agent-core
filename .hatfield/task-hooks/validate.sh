@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bash .hatfield/task-hooks/prepare-claude-plugin.sh
+bash "$HATFIELD_PROJECT_ROOT/.hatfield/task-hooks/install-dependencies.sh"
 exec castor check

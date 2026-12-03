@@ -21,6 +21,8 @@ use function Amp\Socket\listen;
 final class Hatfield360ClaudeHookTest extends TestCase
 {
     private static string $pluginDirectory;
+    /** @var resource|null */
+    private static $dependencyLock;
     /** @var list<array<string, mixed>> */
     private array $workerReports = [];
     /** @var list<array{Socket, array<string, mixed>}> */
@@ -65,12 +67,19 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 return result;
             };
             JS);
-        self::assertDirectoryExists($plugin.'/node_modules/proper-lockfile', 'Run: bash .hatfield/task-hooks/prepare-claude-plugin.sh');
+        self::$dependencyLock = fopen($plugin.'/package-lock.json', 'rb');
+        self::assertTrue(flock(self::$dependencyLock, \LOCK_SH));
+        foreach (['proper-lockfile', 'retry', '@anthropic-ai/claude-agent-sdk'] as $package) {
+            self::assertDirectoryExists($plugin.'/node_modules/'.$package, 'Run: bash .hatfield/task-hooks/install-dependencies.sh');
+        }
         $filesystem->symlink($plugin.'/node_modules', $directory.'/node_modules');
     }
 
     public static function tearDownAfterClass(): void
     {
+        if (\is_resource(self::$dependencyLock)) {
+            fclose(self::$dependencyLock);
+        }
         TestDirectoryIsolation::removeDirectory(self::$pluginDirectory);
     }
 

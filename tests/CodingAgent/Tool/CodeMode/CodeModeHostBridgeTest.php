@@ -227,7 +227,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             );
             $execution = $container->get('agent.execution.bus');
             $bus = new RoutableMessageBus(new ServiceLocator(['agent.execution.bus' => static fn () => $execution]), $execution);
-            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $client): array {
+            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $client, $container, $runId, $outcome): array {
                 $events = new EventDispatcher();
                 $handled = [];
                 $worker = new Worker($receivers + ['code_mode_requests' => $newTransport()], $bus, $events, messageExecutionStrategy: new FiberMessageExecutionStrategy($bus, 1));
@@ -241,9 +241,11 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     throw $event->getThrowable();
                 });
                 $queues = ['code_mode_requests', ...array_map(static fn ($receiver) => $receiver->queueName(), array_values($receivers))];
-                $events->addListener(WorkerRunningEvent::class, function (WorkerRunningEvent $event) use ($queues, $client, &$handled, $count): void {
-                    if ($event->isWorkerIdle() && \count($handled) < $count) {
-                        $this->assertTrue($client->waitAny($queues, 3000), \sprintf('Waiting for broker message %d of %d on %s', \count($handled) + 1, $count, implode(', ', $queues)));
+                $events->addListener(WorkerRunningEvent::class, function (WorkerRunningEvent $event) use ($queues, $client, &$handled, $count, $container, $runId, $outcome): void {
+                    if ($event->isWorkerIdle() && \count($handled) < $count && !$client->waitAny($queues, 3000)) {
+                        $payloads = $container->get(SessionToolPayloadStore::class);
+                        $ref = $payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId));
+                        $this->fail(\sprintf('Waiting for broker message %d of %d on %s: %s', \count($handled) + 1, $count, implode(', ', $queues), null === $ref ? 'no terminal result' : ($payloads->read($ref)->result['error'] ?? 'no terminal error')));
                     }
                 });
                 $worker->run(['fetch_size' => 1, 'sleep' => 0]);
