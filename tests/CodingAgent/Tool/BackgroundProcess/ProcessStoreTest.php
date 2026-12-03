@@ -87,6 +87,24 @@ final class ProcessStoreTest extends IsolatedKernelTestCase
         $this->assertSame($before, $manager->getUnitOfWork()->size());
     }
 
+    public function testStatusLookupRecognizesAliasesAndRefusesDuplicateIdentity(): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('status-path-identity');
+        try {
+            $store = self::getContainer()->get(ProcessStore::class);
+            $canonical = $directory.'/native.status';
+            $id = $store->insertRecord(['session_id' => 'alias-owner', 'status_path' => $directory.'/./native.status']);
+            $this->assertSame($id, $store->recordIdForStatusPath($canonical, 'alias-owner'));
+            $this->assertSame($id, $store->recordIdForStatusPath($directory.'/./native.status', 'alias-owner'));
+            $store->insertRecord(['session_id' => 'alias-owner', 'status_path' => $canonical]);
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('multiple persisted records');
+            $store->recordIdForStatusPath($canonical, 'alias-owner');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
     public function testLateCodeModeBackgroundAdmissionCannotCreateAnUnbalancedStart(): void
     {
         $manager = self::getContainer()->get(EntityManagerInterface::class);

@@ -194,7 +194,8 @@ final class BackgroundProcessManager
                 }
                 $id = $scoped ? $this->store->recordIdForStatusPath($statusFile, $runId) : null;
                 $record = null === $id ? null : $this->store->snapshot($id);
-                if (null !== $record && ($record->command !== $command || $record->toolCallId !== $toolCallId || $record->logPath !== $logFile)) {
+                if (null !== $record && ($record->command !== $command || $record->toolCallId !== $toolCallId
+                    || (ProcessLifecycle::canonicalSidecarPath($record->logPath) ?? $record->logPath) !== (ProcessLifecycle::canonicalSidecarPath($logFile) ?? $logFile))) {
                     throw new \RuntimeException('Bash intent conflicts with its existing native execution.');
                 }
                 $evidence = null !== $record || file_exists($pidFile) || file_exists($statusFile) || file_exists($logFile);
@@ -766,10 +767,18 @@ final class BackgroundProcessManager
             return false;
         }
 
-        $statusPath = $record->statusPath;
+        $statusPath = ProcessLifecycle::canonicalSidecarPath($record->statusPath);
+        if (null === $statusPath) {
+            return false;
+        }
         $cleanup = function () use ($recordId, $runId, $statusPath, $retentionCutoff): bool {
             $record = null === $retentionCutoff ? $this->store->snapshot($recordId) : $this->store->expiredSnapshot($recordId, $retentionCutoff);
-            if (null === $record || $record->sessionId !== $runId || null === $record->finishedAt || $record->statusPath !== $statusPath) {
+            if (null === $record || $record->sessionId !== $runId || null === $record->finishedAt
+                || ProcessLifecycle::canonicalSidecarPath($record->statusPath) !== $statusPath) {
+                return false;
+            }
+            $logPath = ProcessLifecycle::canonicalSidecarPath($record->logPath);
+            if (null === $logPath) {
                 return false;
             }
             if (null !== $retentionCutoff) {
@@ -777,14 +786,25 @@ final class BackgroundProcessManager
                 clearstatcache(true, $this->config->storageDir);
                 // Only native Bash names, directly in this mount's canonical
                 // storage. Never interpret arbitrary persisted paths as authority.
-                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($record->logPath))
+                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($logPath))
                     || !is_dir($this->config->storageDir) || !is_readable($this->config->storageDir)
                     || !is_executable($this->config->storageDir) || is_link($this->config->storageDir)
-                    || \dirname($record->logPath) !== realpath($this->config->storageDir)) {
+                    || \dirname($logPath) !== realpath($this->config->storageDir)
+                    || !$this->lifecycle->ownsSidecarPaths($logPath, $statusPath)) {
+                    return false;
+                }
+                // Missing sidecars need only row retirement: no other reference
+                // can lose a file. Avoid scanning the catalog for those rows.
+                $hasSidecars = false;
+                foreach ([$logPath, $statusPath, substr($statusPath, 0, -7).'.pid'] as $path) {
+                    clearstatcache(true, $path);
+                    $hasSidecars = $hasSidecars || file_exists($path) || is_link($path);
+                }
+                if ($hasSidecars && $this->store->referencesSidecars($statusPath, $recordId)) {
                     return false;
                 }
             }
-            if (!$this->lifecycle->deleteLockedRecordSidecars($record->logPath, $record->statusPath)) {
+            if (!$this->lifecycle->deleteLockedRecordSidecars($logPath, $statusPath)) {
                 return false;
             }
 

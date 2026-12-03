@@ -89,6 +89,12 @@ still necessary. Missing/unverifiable evidence is not permission to signal.
 
 ## Cleanup owners
 
+Sidecar locks hash the canonical parent directory plus the exact native basename,
+not a raw project-path spelling and not the possibly absent file's realpath.
+Canonical callers retain the same key bytes as older versions. Native wrapper
+ownership markers and persisted-path lookups use that canonical location too;
+duplicate persisted identities refuse ownership rather than choosing a row.
+
 - Invocation cleanup releases the local native handle. When session and tool-call
   identity exist, foreground PID/status/log sidecars remain as replay evidence;
   release does not delete them or expose private work through `bg_status`.

@@ -126,12 +126,25 @@ final class ProcessStore
 
     public function recordIdForStatusPath(string $statusPath, string $runId): ?int
     {
-        $id = $this->entityManager->getConnection()->fetchOne(
-            'SELECT id FROM background_process WHERE status_path = ? AND session_id = ?',
-            [$statusPath, $runId],
+        $canonical = ProcessLifecycle::canonicalSidecarPath($statusPath) ?? $statusPath;
+        $name = basename($statusPath);
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT id, status_path FROM background_process WHERE session_id = ? AND substr(status_path, ?) = ?',
+            [$runId, -\strlen($name), $name],
         );
+        $id = null;
+        foreach ($rows as $row) {
+            $path = (string) $row['status_path'];
+            if ((ProcessLifecycle::canonicalSidecarPath($path) ?? $path) !== $canonical) {
+                continue;
+            }
+            if (null !== $id) {
+                throw new \RuntimeException('Bash native identity has multiple persisted records; refusing ambiguous ownership.');
+            }
+            $id = (int) $row['id'];
+        }
 
-        return false === $id ? null : (int) $id;
+        return $id;
     }
 
     /** @return list<ForegroundBashProcessDTO> */

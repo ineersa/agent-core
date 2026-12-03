@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeExitObservationDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Process\ExecutableFinder;
 
 use function Amp\ByteStream\buffer;
@@ -58,6 +59,11 @@ final class ProcessLifecycle
      */
     public function launchProcess(string $command, string $pidFile, string $logFile, string $statusFile, ?string $afterExit = null, bool $boundBashOutput = false): array
     {
+        // Use the same spelling in the native ownership marker and lock identity.
+        // Unresolved launch directories retain their existing failure behavior.
+        $pidFile = self::canonicalSidecarPath($pidFile) ?? $pidFile;
+        $logFile = self::canonicalSidecarPath($logFile) ?? $logFile;
+        $statusFile = self::canonicalSidecarPath($statusFile) ?? $statusFile;
         $bash = (new ExecutableFinder())->find('bash');
         if (null === $bash) {
             throw new \RuntimeException('Background processes require Bash on PATH.');
@@ -177,6 +183,7 @@ final class ProcessLifecycle
     /** Validate the live session wrapper, not merely a reusable PID or SQL row. */
     public function ownedPgid(int $pid, string $statusPath): ?int
     {
+        $statusPath = self::canonicalSidecarPath($statusPath) ?? $statusPath;
         if (!$this->ownsSidecarPaths(substr($statusPath, 0, -7).'.log', $statusPath)
             || null !== $this->readStatusFile($statusPath) || $this->readPidFile($statusPath) !== $pid || !$this->isAlive($pid)) {
             return null;
@@ -583,7 +590,7 @@ final class ProcessLifecycle
      */
     public function withSidecarLock(string $statusPath, callable $operation): mixed
     {
-        $lock = $this->lockFactory->createLock('bash.sidecars.'.hash('sha256', $statusPath), autoRelease: false);
+        $lock = $this->lockFactory->createLock($this->sidecarLockKey($statusPath), autoRelease: false);
         while (!$lock->acquire()) {
             delay(0.02);
         }
@@ -599,15 +606,62 @@ final class ProcessLifecycle
      */
     public function tryWithSidecarLock(string $statusPath, callable $operation): bool
     {
-        $lock = $this->lockFactory->createLock('bash.sidecars.'.hash('sha256', $statusPath), autoRelease: false);
-        if (!$lock->acquire()) {
+        $locks = $this->trySidecarLocks([$statusPath]);
+        if ([] === $locks) {
             return false;
         }
         try {
             return $operation();
         } finally {
-            $lock->release();
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
         }
+    }
+
+    /**
+     * Hold the complete bounded batch before reading its reference snapshot.
+     * Never wait for a busy owner; missing/inaccessible directories remain unknown.
+     *
+     * @param list<string> $statusPaths
+     *
+     * @return array<string, LockInterface> Canonical status path => acquired lock
+     */
+    public function trySidecarLocks(array $statusPaths): array
+    {
+        $locks = [];
+        try {
+            foreach ($statusPaths as $path) {
+                $canonical = self::canonicalSidecarPath($path);
+                if (null === $canonical || isset($locks[$canonical])) {
+                    continue;
+                }
+                $lock = $this->lockFactory->createLock($this->sidecarLockKey($canonical), autoRelease: false);
+                if ($lock->acquire()) {
+                    $locks[$canonical] = $lock;
+                }
+            }
+
+            return $locks;
+        } catch (\Throwable $exception) {
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
+            throw $exception;
+        }
+    }
+
+    /** Canonicalize the parent, not a status/log file that may not exist yet. */
+    public static function canonicalSidecarPath(string $path): ?string
+    {
+        $directory = \dirname($path);
+        clearstatcache(true, $directory);
+        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory)
+            || false === ($canonical = realpath($directory))) {
+            return null;
+        }
+
+        return $canonical.'/'.basename($path);
     }
 
     /**
@@ -619,6 +673,11 @@ final class ProcessLifecycle
      */
     public function deleteLockedRecordSidecars(string $logPath, string $statusPath): bool
     {
+        $logPath = self::canonicalSidecarPath($logPath);
+        $statusPath = self::canonicalSidecarPath($statusPath);
+        if (null === $logPath || null === $statusPath) {
+            return false;
+        }
         if (!$this->ownsSidecarPaths($logPath, $statusPath)) {
             return false;
         }
@@ -657,7 +716,7 @@ final class ProcessLifecycle
         $prefix = substr(basename($logPath), 0, -4);
         $expectedStatusPath = $directory.'/'.$prefix.'.status';
         $expectedPidPath = $directory.'/'.$prefix.'.pid';
-        if ('' === $prefix || $statusPath !== $expectedStatusPath) {
+        if ('' === $prefix || (self::canonicalSidecarPath($statusPath) ?? $statusPath) !== (self::canonicalSidecarPath($expectedStatusPath) ?? $expectedStatusPath)) {
             return false;
         }
 
@@ -688,6 +747,13 @@ final class ProcessLifecycle
         }
 
         return true;
+    }
+
+    private function sidecarLockKey(string $statusPath): string
+    {
+        // Canonical callers keep their old byte-identical key. Launch retains
+        // its old fallback if its directory is unresolved; maintenance skips it.
+        return 'bash.sidecars.'.hash('sha256', self::canonicalSidecarPath($statusPath) ?? $statusPath);
     }
 
     /** @param array<string, int> $context */

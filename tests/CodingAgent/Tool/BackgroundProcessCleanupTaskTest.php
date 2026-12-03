@@ -62,6 +62,54 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
+    public function testRetentionKeepsEvidenceReferencedByAnotherRow(): void
+    {
+        $id = $this->job();
+        $record = $this->store->snapshot($id);
+        $this->store->insertRecord(['session_id' => 'other-owner', 'log_path' => $this->directory.'/./'.basename($record->logPath)]);
+        ($this->task)();
+        $this->assertNotNull($this->store->snapshot($id));
+        $this->assertFileExists($record->logPath);
+    }
+
+    public function testAliasedLaunchLockMustProtectNewNativeWriterBeforeRegistration(): void
+    {
+        // The native launch/registration boundary requires a real wrapper and
+        // shared locks. Socket events synchronize it; timeouts only cap failure.
+        $id = $this->job(files: false);
+        $record = $this->store->snapshot($id);
+        $alias = $this->directory.'/./'.basename($record->statusPath, '.status');
+        $lifecycle = new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->directory), new NullLogger(), $this->locks, TestProcessRuntime::source());
+        $lifecycle->withSidecarLock($alias.'.status', function () use ($alias, $record, $lifecycle): void {
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            $address = 'tcp://'.stream_socket_get_name($server, false);
+            $command = escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg('$s=stream_socket_client($argv[1]); stream_set_timeout($s,5); fwrite($s,"ready\n"); if("release\n"!==fgets($s)){exit(73);} echo "post-recovery\n"; fclose($s);').' '.escapeshellarg($address);
+            $afterExit = escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg('$s=stream_socket_client($argv[1]); fwrite($s,"drained\n"); fclose($s);').' '.escapeshellarg($address);
+            $writer = null;
+            try {
+                $lifecycle->launchProcess($command, $alias.'.pid', $alias.'.log', $alias.'.status', $afterExit, boundBashOutput: true);
+                $writer = stream_socket_accept($server, 5);
+                $this->assertIsResource($writer);
+                stream_set_timeout($writer, 5);
+                $this->assertSame("ready\n", fgets($writer));
+                // An aliased start has launched, but has not registered its new row.
+                ($this->task)();
+                $this->assertFileExists($record->logPath, 'An in-progress aliased launch must exclude canonical retention.');
+            } finally {
+                if (\is_resource($writer)) {
+                    fwrite($writer, "release\n");
+                    fclose($writer);
+                    $ended = stream_socket_accept($server, 5);
+                    $this->assertIsResource($ended);
+                    stream_set_timeout($ended, 5);
+                    $this->assertSame("drained\n", fgets($ended));
+                    fclose($ended);
+                }
+                fclose($server);
+            }
+        });
+    }
+
     public function testAgeTerminalClassificationAndConsumedReceiptAreRequired(): void
     {
         $expired = [$this->job(), $this->job(['status' => 'stopped']), $this->job(['status' => 'finished (unclean)'])];

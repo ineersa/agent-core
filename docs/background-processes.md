@@ -109,6 +109,8 @@ existing sidecar to be older than one day. It never probes PIDs, signals work,
 walks subdirectories or follows symlinks. Unreadable, non-regular or uncertain
 evidence is kept. Native launch and recovery use the same project-local sidecar
 lock across installed versions and the supported sandbox layout.
+Sessions started through an aliased project path on an older version must be
+restarted; canonical-path sessions keep byte-identical lock keys across upgrades.
 
 With this positive writer-drain evidence, a stale Bash row can be marked finished
 (preserving a recorded stop cause); ordinary retention then handles it, including
