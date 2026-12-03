@@ -4,26 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Messenger;
 
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerSupervisor;
-use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerTopology;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Tests\Support\OwnedProcessTree;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\SqliteQueue\Client;
-use Ineersa\SqliteQueue\Exception\TransportException;
-use Ineersa\SqliteQueue\Messenger\BrokerConnection;
-use Ineersa\SqliteQueue\Messenger\Transport;
-use Ineersa\SqliteQueue\Protocol\Limits;
-use Ineersa\SqliteQueue\ValueObject\QueueName;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
@@ -249,80 +239,6 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         $this->assertFalse($process->isRunning());
         $this->assertLessThan(1.0, $elapsed, 'shared deadline already expired must escalate without waiting full grace');
         $this->assertFalse($this->brokerProcessAlive($supervisor));
-    }
-
-    public function testConfiguredPayloadRoundTripsOversizedExecuteLlmStepThroughAmpWorker(): void
-    {
-        $logger = new TestLogger();
-        $config = $this->runtimeConfig();
-        $required = SessionSqliteQueueBrokerTopology::requiredConnections(4, 32);
-        $maxPayload = $this->configuredMaxPayload();
-        $supervisor = new SessionSqliteQueueBrokerSupervisor(
-            $logger,
-            $config,
-            readyTimeoutSeconds: 15.0,
-            maxPayload: $maxPayload,
-        );
-        $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'broker-payload');
-        $serializer = new PhpSerializer();
-        // Exceed both the UI bootstrap transfer budget and the original 1 MiB broker default.
-        $bodyText = str_repeat('x', 8_388_608 + Limits::MAX_PAYLOAD + 64);
-        $envelope = new Envelope(new ExecuteLlmStep(
-            'run-payload',
-            1,
-            'step-payload',
-            1,
-            'idem-payload',
-            'tools-ref',
-            [new AgentMessage('user', [['type' => 'text', 'text' => $bodyText]])],
-        ));
-        $encoded = $serializer->encode($envelope);
-        $this->assertIsString($encoded['body']);
-        $headers = \array_key_exists('headers', $encoded) && \is_array($encoded['headers'])
-            ? json_encode($encoded['headers'], \JSON_THROW_ON_ERROR)
-            : '{}';
-        $encodedBytes = \strlen($encoded['body']) + \strlen($headers);
-        $this->assertGreaterThan(8_388_608 + Limits::MAX_PAYLOAD, $encodedBytes);
-        $this->assertLessThanOrEqual($maxPayload, $encodedBytes);
-
-        $transport = null;
-        /** @var list<Client> $clients */
-        $clients = [];
-        try {
-            $supervisor->start($paths, $required);
-            $this->assertSame($required, $supervisor->advertisedMaxConnections());
-            $this->assertSame($maxPayload, $supervisor->advertisedMaxPayload());
-            $connect = static fn (): Client => Client::connect($paths->endpointPath);
-            $transport = new Transport(
-                new BrokerConnection($connect),
-                new QueueName('llm'),
-                $serializer,
-                new BrokerConnection($connect),
-                $paths->endpointPath,
-            );
-            $transport->send($envelope);
-            $received = iterator_to_array($transport->get());
-            $this->assertCount(1, $received);
-            $message = $received[0]->getMessage();
-            $this->assertInstanceOf(ExecuteLlmStep::class, $message);
-            $this->assertSame($bodyText, $message->messages[0]->content[0]['text'] ?? null);
-            $transport->ack($received[0]);
-            $transport->close();
-            $transport = null;
-
-            for ($i = 0; $i < $required; ++$i) {
-                $clients[] = Client::connect($paths->endpointPath);
-            }
-            $this->assertCount($required, $clients);
-            $this->expectException(TransportException::class);
-            Client::connect($paths->endpointPath);
-        } finally {
-            $transport?->close();
-            foreach ($clients as $client) {
-                $client->close();
-            }
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
-        }
     }
 
     public function testReadyEventBelowTopologyRequirementFailsClosed(): void

@@ -36,6 +36,7 @@ use Symfony\Component\DependencyInjection\Container;
 abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
 {
     protected const bool ISOLATE_HOME = false;
+    protected const bool BOOT_KERNEL_IN_SETUP = true;
 
     private string $isolatedCwd;
     private string $isolatedHome;
@@ -75,12 +76,14 @@ abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
         $_ENV['HATFIELD_CWD'] = $this->isolatedCwd;
         putenv('HATFIELD_CWD='.$this->isolatedCwd);
 
-        // Boot without debug mode so Symfony ErrorHandler does not leave
-        // exception handlers on PHPUnit's stack and mark tests risky.
-        self::bootKernel(['environment' => 'test', 'debug' => false]);
+        if (static::BOOT_KERNEL_IN_SETUP) {
+            // Boot without debug mode so Symfony ErrorHandler does not leave
+            // exception handlers on PHPUnit's stack and mark tests risky.
+            self::bootKernel(['environment' => 'test', 'debug' => false]);
 
-        // Hook for subclasses to install spies/mocks after kernel boot.
-        $this->afterKernelBoot();
+            // Hook for subclasses to install spies/mocks after kernel boot.
+            $this->afterKernelBoot();
+        }
     }
 
     protected function tearDown(): void

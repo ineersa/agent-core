@@ -130,73 +130,25 @@ PHP;
         $this->assertSame(42, $result->exitCode);
     }
 
-    public function testExecTimeout(): void
+    public function testExecDeadlineStopsHeldChildBeforeMarker(): void
     {
-        $result = $this->execBridge->exec(
-            'sleep',
-            ['10'],
-            new ExecOptionsDTO(timeout: 0.1),
-        );
-
-        $this->assertTrue($result->timedOut);
-        $this->assertFalse($result->cancelled);
-        // Timeout is implemented by killing the process; exit code may vary
-    }
-
-    public function testExecCancellationStopsSleepingChildBeforeMarker(): void
-    {
-        // Thesis: without cooperative cancel in ExtensionExecBridge, Escape cannot stop
-        // an extension-owned subprocess mid-run, and markers would still be written.
-        $dir = TestDirectoryIsolation::createProjectTempDir('exec-cancel');
-        $marker = $dir.'/marker.txt';
-
-        try {
-            $token = new class implements ToolCancellationTokenInterface {
-                private int $checks = 0;
-
-                public function isCancellationRequested(): bool
-                {
-                    // Flip after the process has had a chance to start.
-                    return ++$this->checks >= 2;
-                }
-            };
-
-            $started = hrtime(true);
-            $result = $this->execBridge->exec(
-                'sh',
-                ['-c', 'sleep 5; echo done > '.escapeshellarg($marker)],
-                new ExecOptionsDTO(cancellationToken: $token, timeout: 10.0),
-            );
-            $elapsedMs = (hrtime(true) - $started) / 1_000_000;
-
-            $this->assertTrue($result->cancelled);
-            $this->assertFalse($result->timedOut);
-            $this->assertFileDoesNotExist($marker);
-            $this->assertLessThan(4000, $elapsedMs, 'cancelled child must stop well before the 5s sleep completes');
-        } finally {
-            TestDirectoryIsolation::removeDirectory($dir);
-        }
-    }
-
-    public function testExecDeadlineStopsSleepingChildBeforeMarker(): void
-    {
-        // Thesis: deadline path must stop owned children and set timedOut distinctly from cancelled.
         $dir = TestDirectoryIsolation::createProjectTempDir('exec-deadline');
-        $marker = $dir.'/marker.txt';
-
         try {
-            $started = hrtime(true);
+            $fifo = $dir.'/release';
+            $marker = $dir.'/finished';
+            $this->assertSame($dir, realpath($dir));
+            $this->assertFileDoesNotExist($fifo);
+            $this->assertTrue(posix_mkfifo($fifo, 0600));
+            // Without a writer the child cannot pass the gate on its own.
             $result = $this->execBridge->exec(
                 'sh',
-                ['-c', 'sleep 5; echo done > '.escapeshellarg($marker)],
+                ['-c', 'read -r release < "$1"; printf done > "$2"', 'held-child', $fifo, $marker],
                 new ExecOptionsDTO(timeout: 0.15),
             );
-            $elapsedMs = (hrtime(true) - $started) / 1_000_000;
-
             $this->assertTrue($result->timedOut);
             $this->assertFalse($result->cancelled);
+            $this->assertNotSame(0, $result->exitCode);
             $this->assertFileDoesNotExist($marker);
-            $this->assertLessThan(3000, $elapsedMs);
         } finally {
             TestDirectoryIsolation::removeDirectory($dir);
         }

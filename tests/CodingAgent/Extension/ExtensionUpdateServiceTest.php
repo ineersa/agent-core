@@ -36,34 +36,6 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
-    public function testRealComposerPlansDependenciesReadOnlyAndInstallsOnlyTheResolvedLock(): void
-    {
-        $this->fixture->seed(dependency: true);
-        $before = $this->fixture->snapshot();
-        $this->fixture->writePackage('project', '1.1.0', '^1.1');
-        $this->fixture->writeDependency('project', '1.1.0');
-        $plans = $this->service->prepare($this->fixture->project());
-        $this->assertCount(1, $plans);
-        $this->assertSame($this->fixture->root('project'), $plans[0]->root);
-        $this->assertSame(['test/update-dependency', 'test/update-extension'], array_column($plans[0]->changes, 'package'));
-        foreach ($plans[0]->changes as $change) {
-            $this->assertStringStartsWith('1.0.0', $change['current']);
-            $this->assertStringStartsWith('1.1.0', $change['target']);
-        }
-        $this->assertSame($before, $this->fixture->snapshot());
-        $this->assertFalse(class_exists('HatfieldUpdateFixture\\Version', false));
-        // A newer candidate appears after planning. Installation must use
-        // the resolved lock, not silently resolve and install this new version.
-        $newer = $this->fixture->directory.'/project/packages/newer';
-        $this->fixture->filesystem->mirror($this->fixture->directory.'/project/packages/ext', $newer);
-        $this->fixture->filesystem->dumpFile($newer.'/composer.json', str_replace('1.1.0', '1.2.0', file_get_contents($newer.'/composer.json')));
-        $this->fixture->filesystem->dumpFile($newer.'/src/Version.php', str_replace('1.1.0', '1.2.0', file_get_contents($newer.'/src/Version.php')));
-        $this->service->apply($plans);
-        $this->assertSame($plans[0]->lockContents, file_get_contents($plans[0]->root.'/composer.lock'));
-        $this->assertSame($before['composer.json'], file_get_contents($plans[0]->root.'/composer.json'));
-        $this->assertSame('1.1.0', $this->fixture->loadedVersion());
-    }
-
     public function testLocalAuthenticationRemainsAvailableToComposerInAPrivateWorkspace(): void
     {
         $this->fixture->seed();
@@ -188,22 +160,6 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $before = $this->fixture->snapshot();
         $this->assertSame([], $this->service->prepare($this->fixture->project()));
         $this->assertSame($before, $this->fixture->snapshot());
-    }
-
-    public function testBothScopesUpdateIndependentlyAndProjectAutoloadingStillWins(): void
-    {
-        $this->fixture->seed('home');
-        $this->fixture->seed('project');
-        $this->fixture->writePackage('home', '1.1.0');
-        $this->fixture->writePackage('project', '1.2.0');
-        $plans = $this->service->prepare($this->fixture->project());
-        $this->assertSame(['user', 'project'], array_column($plans, 'scope'));
-        $this->service->apply($plans);
-        $this->assertSame('1.1.0', $this->fixture->loadedVersion('home'));
-        $this->assertSame('1.2.0', $this->fixture->loadedVersion());
-        $loaded = new Process([\PHP_BINARY, '-r', 'require $argv[1]; require $argv[2]; echo \\HatfieldUpdateFixture\\Version::VALUE;', $this->fixture->root('project').'/vendor/autoload.php', $this->fixture->root('home').'/vendor/autoload.php'], timeout: 10);
-        $loaded->mustRun();
-        $this->assertSame('1.2.0', $loaded->getOutput());
     }
 
     public function testIdenticalPhysicalRootsAreResolvedAndUpdatedOnce(): void

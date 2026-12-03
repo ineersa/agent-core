@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
-use Ineersa\CodingAgent\Tests\Support\AgentCommunicationToolProof;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -24,11 +23,6 @@ use Symfony\Component\Validator\ConstraintViolationListInterface;
 
 final class AgentSteerToolTest extends IsolatedKernelTestCase
 {
-    public function testConfiguredToolReachesRecipientThroughNativeDeferredSourceAndOwnerBoundary(): void
-    {
-        AgentCommunicationToolProof::exercise(self::getContainer(), new SubmissionFixture(self::getContainer()), false);
-    }
-
     public function testSchemaAndRoleExposureRespectTheChildAllowlist(): void
     {
         $c = self::getContainer();

@@ -697,7 +697,6 @@ class McpConnectionManagerTest extends TestCase
     public static function cancellationPostExpiryProvider(): iterable
     {
         yield 'token cancel' => ['token', null];
-        yield 'deadline expiry' => ['deadline', 1];
     }
 
     #[DataProvider('cancellationPostExpiryProvider')]

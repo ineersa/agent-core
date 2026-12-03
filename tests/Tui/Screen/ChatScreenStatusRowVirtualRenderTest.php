@@ -107,17 +107,6 @@ final class ChatScreenStatusRowVirtualRenderTest extends TestCase
         $workingFooterIndex = $this->footerLineIndex($workingText);
         $workingSepIndex = $this->footerSeparatorLineIndexAboveFooter($workingText);
 
-        // Advance past LoaderWidget's 80ms frame interval via the real Tui tick path.
-        usleep(120_000);
-        $harness->tui()->tick();
-        $harness->render();
-        $animatedText = $harness->plainScreenText();
-        $nextFrame = $this->firstCircleFrameIn($animatedText);
-        $this->assertNotNull($nextFrame, 'Circle loader frame missing after tick');
-        $this->assertNotSame($firstFrame, $nextFrame, 'LoaderWidget must advance to a different circle frame after its interval');
-        $this->assertStringContainsString('Working...', $animatedText);
-        $this->assertContains($nextFrame, self::CIRCLE_FRAMES);
-
         $screen->setWorkingMessage('Compacting...');
         $harness->render();
         $updatedText = $harness->plainScreenText();

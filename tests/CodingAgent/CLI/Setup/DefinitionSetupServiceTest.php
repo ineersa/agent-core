@@ -14,6 +14,8 @@ use Symfony\Component\Yaml\Yaml;
 
 final class DefinitionSetupServiceTest extends PerMethodIsolatedKernelTestCase
 {
+    // Discovery materializes built-ins and persists deletion receipts in HOME.
+    // A fresh kernel reads each method's isolated HOME and project, never a prior fixture.
     protected const bool ISOLATE_HOME = true;
 
     public function testSkillEditPreservesBodyAndMetadataAndDeleteRevealsInherited(): void

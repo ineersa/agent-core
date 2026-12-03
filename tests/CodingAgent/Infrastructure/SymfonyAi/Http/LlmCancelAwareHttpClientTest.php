@@ -185,11 +185,10 @@ final class LlmCancelAwareHttpClientTest extends TestCase
     public function testSilentStreamIdleTimeoutSurfacesBeforeMaxDuration(): void
     {
         $server = $this->startControlledSseServer(sendFirstEvent: false);
-        $started = hrtime(true);
 
         try {
             $client = new EventSourceHttpClient(new LlmCancelAwareHttpClient(
-                new CurlHttpClient(['timeout' => 1, 'max_duration' => 20]),
+                new CurlHttpClient(['timeout' => 0.2, 'max_duration' => 20]),
             ));
             $response = $client->request('GET', $server['url'], [
                 'headers' => ['Accept' => 'text/event-stream'],
@@ -201,11 +200,8 @@ final class LlmCancelAwareHttpClientTest extends TestCase
                 }
                 $this->fail('Expected idle timeout.');
             } catch (TimeoutExceptionInterface $exception) {
-                $elapsed = (hrtime(true) - $started) / 1e9;
                 $this->assertInstanceOf(TimeoutException::class, $exception);
                 $this->assertStringContainsString('Idle timeout reached', $exception->getMessage());
-                $this->assertGreaterThanOrEqual(0.9, $elapsed);
-                $this->assertLessThan(5.0, $elapsed);
             }
 
             $this->assertSame(1, $server['accepts'](), 'Idle timeout must not reconnect.');

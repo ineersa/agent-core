@@ -17,12 +17,12 @@ use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Revolt\EventLoop;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 
-final class SessionBootstrapDeliveryTest extends PerMethodIsolatedKernelTestCase
+final class SessionBootstrapDeliveryTest extends IsolatedKernelTestCase
 {
     public function testDrainCompletionReadsTheArchiveEvenWithoutANotification(): void
     {
