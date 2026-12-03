@@ -62,6 +62,10 @@ $p['interface.php'] = file_get_contents($argv[4].'/src/CodingAgent/Runtime/Proce
 $p['locator.php'] = file_get_contents($argv[4].'/src/CodingAgent/Runtime/Process/PharExecutableLocator.php');
 $p['main.php'] = <<<'CODE'
 <?php
+if (($argv[1] ?? '') === '--version') {
+    echo "Hatfield replacement probe\n";
+    return;
+}
 require 'phar://probe/interface.php';
 require 'phar://probe/locator.php';
 $locator = new Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator();
@@ -70,7 +74,7 @@ fgets(STDIN);
 require 'phar://probe/lazy.php';
 echo LateLoaded::VERSION, "\n";
 CODE;
-$p->setStub('<?php Phar::mapPhar("probe"); require "phar://probe/main.php"; __HALT_COMPILER();');
+$p->setStub("#!/usr/bin/env php\n".'<?php Phar::mapPhar("probe"); require "phar://probe/main.php"; __HALT_COMPILER();');
 PHP;
             $fixture->write('build.php', $builder);
             foreach (['old' => 1, 'new' => 2000] as $version => $padding) {

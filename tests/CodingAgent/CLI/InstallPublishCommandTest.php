@@ -17,13 +17,13 @@ final class InstallPublishCommandTest extends TestCase
     {
         $f = new InstalledArtifactFixture();
         try {
-            $source = $f->write('source', 'executable', true);
+            $source = $f->executable('source', 'executable');
             $app = new Application();
             $app->addCommand(new InstallPublishCommand(new InstalledArtifactCache()));
             $tester = new CommandTester($app->find('install:publish'));
             $this->assertSame(0, $tester->execute(['--source' => $source, '--install-dir' => $f->path('install')]));
             $this->assertTrue(is_link($f->path('install/hatfield')));
-            $this->assertSame('executable', file_get_contents($f->path('install/hatfield')));
+            $this->assertSame(file_get_contents($source), file_get_contents($f->path('install/hatfield')));
             $this->assertStringContainsString('Published ', $tester->getDisplay());
         } finally {
             $f->close();

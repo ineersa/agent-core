@@ -303,7 +303,7 @@ PHP;
             $this->assertStringContainsString('fixture cleanup refused: exact original error', $process->getErrorOutput());
             $this->assertStringContainsString('installed successfully, but installed-artifact cleanup failed', $process->getOutput());
             $lines = array_values(array_filter(explode("\n", trim((string) file_get_contents($proofLog)))));
-            $this->assertCount(1, $lines, 'Candidate smoke must record its isolated environment');
+            $this->assertCount(2, $lines, 'Candidate and destination smokes must each record their isolated environment');
 
             $tmpdirReal = realpath($tmpdir);
             $this->assertNotFalse($tmpdirReal);
@@ -357,6 +357,55 @@ PHP;
             $this->assertStringContainsString('refusing unsafe installer workspace cleanup', $process->getOutput());
             $this->assertSame('keep', file_get_contents($fixture.'/outside/sentinel'));
             $this->assertTrue(is_link($link));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($fixture);
+        }
+    }
+
+    public function testWorkspaceTrapRefusesRelativeFileAndWrongBasenamePaths(): void
+    {
+        foreach (['relative', 'file', 'wrong-name'] as $case) {
+            $fixture = $this->temporary('installer-workspace-'.$case);
+            try {
+                $target = $fixture.('wrong-name' === $case ? '/unowned-name' : '/hatfield-install.ABC123');
+                if ('file' === $case) {
+                    $this->writeFixture($target, 'sentinel');
+                    $sentinel = $target;
+                } else {
+                    mkdir($target);
+                    $sentinel = $target.'/sentinel';
+                    $this->writeFixture($sentinel, 'keep');
+                }
+                $printed = 'relative' === $case ? basename($target) : $target;
+                $bin = $this->createIntelMacBin($fixture);
+                $this->writeFixture($bin.'/mktemp', "#!/bin/sh\nprintf '%s\\n' ".escapeshellarg($printed)."\n");
+                chmod($bin.'/mktemp', 0755);
+                $process = new Process(['bash', ProjectDir::get().'/installer/bash-installer', '--static', '--install-dir='.$fixture.'/install'], $fixture, ['HOME' => $fixture, 'PATH' => $bin.':'.getenv('PATH')]);
+                $process->run();
+                $this->assertFalse($process->isSuccessful());
+                $this->assertStringContainsString('refusing unsafe installer workspace cleanup', $process->getOutput());
+                $this->assertFileExists($sentinel);
+            } finally {
+                TestDirectoryIsolation::removeDirectory($fixture);
+            }
+        }
+    }
+
+    public function testFailedMktempCannotArmCleanupOfPrintedDirectory(): void
+    {
+        $fixture = $this->temporary('installer-failed-mktemp');
+        try {
+            $target = $fixture.'/hatfield-install.ABC123';
+            mkdir($target);
+            $this->writeFixture($target.'/sentinel', 'keep');
+            $bin = $this->createIntelMacBin($fixture);
+            $this->writeFixture($bin.'/mktemp', "#!/bin/sh\nprintf '%s\\n' ".escapeshellarg($target)."\necho 'original mktemp failure' >&2\nexit 3\n");
+            chmod($bin.'/mktemp', 0755);
+            $process = new Process(['bash', ProjectDir::get().'/installer/bash-installer', '--static', '--install-dir='.$fixture.'/install'], $fixture, ['HOME' => $fixture, 'PATH' => $bin.':'.getenv('PATH')]);
+            $process->run();
+            $this->assertFalse($process->isSuccessful());
+            $this->assertStringContainsString('original mktemp failure', $process->getErrorOutput());
+            $this->assertFileExists($target.'/sentinel');
         } finally {
             TestDirectoryIsolation::removeDirectory($fixture);
         }

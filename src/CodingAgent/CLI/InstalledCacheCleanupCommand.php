@@ -22,7 +22,7 @@ final class InstalledCacheCleanupCommand
         #[Option('Also reclaim inactive version files in this install directory')] ?string $installDir = null,
         #[Option('Report the same selected removals without deleting anything')] bool $dryRun = false,
     ): int {
-        $events = $this->cache->cleanup($this->cache->root(), null === $installDir ? null : new \SplFileInfo($installDir), $dryRun);
+        $events = $this->cache->cleanup($this->cache->cleanupRoot(), null === $installDir ? null : new \SplFileInfo($installDir), $dryRun);
         foreach ($events as $event) {
             $output->writeln($event['action'].' '.$event['path'].' ('.$event['reason'].')', OutputInterface::OUTPUT_RAW);
         }

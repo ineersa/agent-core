@@ -208,11 +208,14 @@ surprises. Roots must resolve without symlinks and cannot be `/`, HOME, the work
 project directory or shallow top-level directories. Every removal and skip emits
 a structured identity/reason event and is printed by the command.
 
-Known interrupted staging files match `part-<32 lowercase hex><6 alphanumeric>`
+Known interrupted staging files match `part-<40 lowercase hex>.tmp`
 and can be reclaimed only under the publication lock. The bounded publication
 record and `next` pointer remain metadata. A missing, unreadable, invalid or
 mismatched record disables **all** version/staging reclamation for that run while
-cache cleanup continues. The publisher never replaces partial artifact bytes.
+cache cleanup continues. An absent or unrecognized stable target also disables
+artifact reclamation. The publisher never replaces partial artifact bytes and
+executes `--version` from the destination filesystem before switching the stable
+link, so a destination execution failure does not replace the working command.
 
 **Limits:** current/previous retention covers a process starting before it can
 acquire its lock across one install, not a start spanning two installs. Launching
@@ -233,15 +236,27 @@ hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin" --dry-run
 
 Without `--install-dir`, the command only reclaims caches. It honors the same
 `HATFIELD_CACHE_DIR`, `XDG_CACHE_HOME`, and `HOME` precedence as installed sessions.
+Unlike ordinary startup, cleanup requires an existing, absolute cache root and
+refuses a relative `HATFIELD_CACHE_DIR` before Kernel boot can create a directory.
+An unresolved root can therefore produce a nonfatal cleanup warning on a first
+install before any ordinary session has created its cache.
 Installers clean the invoking user's selected cache root, not other users' or
 explicitly different cache roots.
 
 ### Shared installs
 
-Artifact reclamation is supported only when the install directory belongs to the
-effective user and that user is not root. Otherwise all version files are retained
-and the command reports that limitation, while still reclaiming the user's
-caches. An ordinary user running an administrator-owned install is not denied
+Artifact reclamation requires a non-root effective user who owns both the install
+directory and its `.hatfield-versions` directory, with **no group or other access**
+to the versions directory. New per-user versions directories are created `0700`:
+a per-user install is runnable only by its owner. An install intended for several
+users must be an administrator install, where versions are retained. Root
+publication uses shared permissions and never reclaims artifacts.
+
+Existing directories are never chmod'ed automatically. A shared or non-owned
+versions directory is skipped and reported while the user's caches are still
+reclaimed. To opt an existing install into owner-only reclamation, its owner must
+first stop any shared/lockless readers, then tighten the versions directory to
+`0700` themselves. An ordinary user running an administrator-owned install is not denied
 startup: if its artifact lock directory is unwritable, Hatfield logs one
 structured degradation event with the original error and proceeds without the
 artifact lock. Cache locking remains active. No permissions are widened. Version
@@ -250,7 +265,8 @@ maintenance after all users have stopped using them.
 
 The Bash installer recursively removes only its own successful `mktemp -d`
 workspace, after checking an absolute non-symlink directory with its expected
-`hatfield-install.XXXXXX` basename. It never recursively deletes installation
+`hatfield-install.XXXXXX` basename. Output from a failed `mktemp` never arms the
+cleanup target. It never recursively deletes installation
 directories or caches; all such maintenance goes through the command.
 
 ### Uninstall

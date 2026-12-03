@@ -60,6 +60,11 @@ final class InstalledArtifactFixture
         return $path;
     }
 
+    public function executable(string $relative, string $label): string
+    {
+        return $this->write($relative, "#!/bin/sh\nprintf '%s\\n' ".escapeshellarg('Hatfield '.$label)."\n", true);
+    }
+
     public function symlink(string $targetRelative, string $linkRelative): void
     {
         $target = $this->path($targetRelative);

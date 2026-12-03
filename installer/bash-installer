@@ -117,7 +117,12 @@ if [[ "${version}" != "latest" ]]; then
   fi
 fi
 
-TMPDIR_INSTALL="$(mktemp -d "${TMPDIR:-/tmp}/hatfield-install.XXXXXX")"
+if ! allocated_workspace="$(mktemp -d "${TMPDIR:-/tmp}/hatfield-install.XXXXXX")"; then
+  output "ERROR: installer workspace allocation failed; no cleanup target was armed (see original mktemp error above)." "error"
+  exit 1
+fi
+TMPDIR_INSTALL="${allocated_workspace}"
+unset allocated_workspace
 
 output "${HATFIELD_NAME} installer" "heading"
 output "\nEnvironment check" "heading"

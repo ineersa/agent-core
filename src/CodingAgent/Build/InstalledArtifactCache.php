@@ -12,6 +12,7 @@ use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Validation;
@@ -21,7 +22,7 @@ final class InstalledArtifactCache
 {
     private const string IDENTITY = '/^[a-f0-9]{64}-[a-f0-9]{64}$/D';
     private const string VERSION = '/^[a-f0-9]{64}$/D';
-    private const string PART = '/^part-[a-f0-9]{32}[A-Za-z0-9]{6}$/D';
+    private const string PART = '/^part-[a-f0-9]{40}\.tmp$/D';
 
     /** @var list<array{action: string, path: string, identity: string, reason: string}> */
     private array $events = [];
@@ -52,6 +53,18 @@ final class InstalledArtifactCache
             return rtrim($value, '/').$suffix;
         }
         throw new \RuntimeException('Unable to determine installed Hatfield cache root: set HATFIELD_CACHE_DIR, XDG_CACHE_HOME, or HOME.');
+    }
+
+    /** Validate the cleanup request before installed Kernel boot creates its cache. */
+    public function cleanupRoot(): string
+    {
+        $override = getenv('HATFIELD_CACHE_DIR');
+        if (false !== $override && '' !== $override && !Path::isAbsolute($override)) {
+            $this->event('skip', $override, 'relative_cleanup_root');
+            throw new \RuntimeException('Installed cache cleanup requires an absolute HATFIELD_CACHE_DIR: '.$override);
+        }
+
+        return $this->resolvedRoot($this->root());
     }
 
     public function acquireCache(string $root, string $environment, string $identity): SharedLockInterface
@@ -107,7 +120,9 @@ final class InstalledArtifactCache
         if (is_link($versions)) {
             throw new \RuntimeException('Refusing symlinked version directory: '.$versions);
         }
-        $this->filesystem->mkdir($versions);
+        // Existing shared installs are never chmod'ed. Private per-user versions
+        // cannot serve readers unable to take the owner's artifact lifetime locks.
+        $this->filesystem->mkdir($versions, 0 === posix_geteuid() ? 0755 : 0700);
         $versions = $this->resolvedRoot($versions);
         $publication = $this->lock($versions.'/.locks', 'publication');
         $publication->acquire(true);
@@ -145,6 +160,9 @@ final class InstalledArtifactCache
                     $this->remove($versions, $staged, false, false, 'publication_staging');
                 }
             }
+            // Mode bits are not enough on a noexec mount. Execute at the final
+            // filesystem location before changing either publication pointer.
+            (new Process([$version, '--version']))->mustRun();
             if ($current !== $hash) {
                 // Recovery is tied to the actual stable link, not write order:
                 // before switch preserve previous; after switch preserve from.
@@ -235,6 +253,11 @@ final class InstalledArtifactCache
 
             return;
         }
+        if (fileowner($versions) !== $uid || (fileperms($versions) & 0077) !== 0) {
+            $this->event('skip', $versions, 'versions_not_owner_private: owner must stop shared readers and tighten permissions to 0700 to opt in');
+
+            return;
+        }
         $publication = $this->lock($versions.'/.locks', 'publication');
         if (!$publication->acquire()) {
             $this->event('skip', $versions, 'publication_in_progress');
@@ -244,6 +267,9 @@ final class InstalledArtifactCache
         try {
             $current = $this->currentVersion($install, $versions);
             try {
+                if (null === $current) {
+                    throw new \RuntimeException('Stable command does not resolve to a recognized version: '.$install.'/hatfield');
+                }
                 $previous = $this->previousVersion($versions, $current, true);
             } catch (\Throwable $exception) {
                 $this->event('skip', $versions, 'publication_state_refused: '.$exception->getMessage());
@@ -298,19 +324,26 @@ final class InstalledArtifactCache
     private function identity(string $artifact): string
     {
         $path = realpath($artifact);
-        $hash = hash_file('sha256', $artifact);
-        if (false === $path || false === $hash) {
-            throw new \RuntimeException('Unable to resolve or hash installed artifact: '.$artifact);
+        if (false === $path) {
+            throw new \RuntimeException('Unable to resolve installed artifact: '.$artifact);
         }
 
-        return $hash.'-'.hash('sha256', $path);
+        // Published immutable basenames already carry the content hash. Avoid
+        // rereading a fused executable on every tiny pre-kernel helper launch.
+        return basename($path).'-'.hash('sha256', $path);
     }
 
     private function lock(string $directory, string $identity): SharedLockInterface
     {
+        if (is_link($directory)) {
+            $this->event('skip', $directory, 'symlinked_lifetime_lock_directory');
+            throw new \RuntimeException('Refusing symlinked lifetime lock directory: '.$directory);
+        }
         $this->filesystem->mkdir($directory);
-        $resolved = realpath($directory);
-        if (false === $resolved) {
+        $parent = realpath(\dirname($directory));
+        $resolved = false === $parent ? false : $parent.'/'.basename($directory);
+        if (false === $resolved || !$this->directEntry($parent, $resolved, true)) {
+            $this->event('skip', $directory, 'unsafe_lifetime_lock_directory');
             throw new \RuntimeException('Unable to resolve lock directory: '.$directory);
         }
 
@@ -407,7 +440,14 @@ final class InstalledArtifactCache
             throw new \RuntimeException('Publication directory changed: '.$versions);
         }
 
-        return $this->filesystem->tempnam($versions, 'part-'.bin2hex(random_bytes(16)));
+        // A nonempty suffix selects Symfony's exclusive in-directory fopen path;
+        // PHP tempnam's silent system-temp fallback is forbidden here.
+        $path = $this->filesystem->tempnam($versions, 'part-'.bin2hex(random_bytes(16)), '.tmp');
+        if (!$this->directEntry($versions, $path, false)) {
+            throw new \RuntimeException('Staging allocation escaped the versions directory: '.$path);
+        }
+
+        return $path;
     }
 
     private function currentVersion(string $install, string $versions): ?string
@@ -437,10 +477,20 @@ final class InstalledArtifactCache
             throw new \RuntimeException('Publication record is not readable: '.$path);
         }
         $record = (new JsonEncoder())->decode((string) file_get_contents($path), 'json');
-        $field = new Assert\AtLeastOneOf([new Assert\IsNull(), new Assert\Sequentially([new Assert\Type('string'), new Assert\Regex(self::VERSION)])]);
-        $errors = Validation::createValidator()->validate($record, new Assert\Collection(['from' => $field, 'previous' => $field, 'to' => new Assert\Sequentially([new Assert\Type('string'), new Assert\Regex(self::VERSION)])]));
+        $hash = new Assert\Sequentially([new Assert\NotBlank(), new Assert\Type('string'), new Assert\Regex(self::VERSION)]);
+        $field = new Assert\AtLeastOneOf([new Assert\IsNull(), $hash]);
+        $errors = Validation::createValidator()->validate($record, new Assert\Sequentially([
+            new Assert\NotNull(), new Assert\Type('array'),
+            new Assert\Collection(['from' => $field, 'previous' => $field, 'to' => $hash]),
+        ]));
         if (\count($errors) > 0) {
-            throw new \RuntimeException('Invalid publication record: '.(string) $errors);
+            // Stringifying violations includes the scalar input root: never copy
+            // publication-file contents into the error, output, or structured log.
+            $codes = [];
+            foreach ($errors as $error) {
+                $codes[] = $error->getCode() ?? 'unknown_schema_error';
+            }
+            throw new \RuntimeException('Invalid publication record schema: '.implode(', ', $codes));
         }
         if ($current !== $record['to'] && $current !== $record['from']) {
             throw new \RuntimeException('Current link matches neither publication from nor to: '.$path);
