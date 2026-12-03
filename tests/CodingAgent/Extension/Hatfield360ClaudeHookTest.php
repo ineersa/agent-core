@@ -882,11 +882,20 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 $denied = new Process($command, env: $environment, input: $environment === $env ? json_encode($hook, \JSON_THROW_ON_ERROR) : null, timeout: 5);
                 $this->assertSame(0, $denied->run());
             }
-            // A queued connection would be visible even though the CLI fails open.
+            // Both denied processes have exited. A connection from either must
+            // already precede this sentinel in the listening socket's queue.
+            $sentinel = \Amp\Socket\connect('unix://'.$directory.'/s');
             try {
-                $this->assertNull($server->accept(new TimeoutCancellation(0.05)));
-            } catch (CancelledException) {
-                $this->addToAssertionCount(1);
+                $sentinel->write('!');
+                $next = $server->accept(new TimeoutCancellation(2));
+                $this->assertNotNull($next);
+                try {
+                    $this->assertSame('!', $next->read(new TimeoutCancellation(2)), 'Denied reporter opened a connection.');
+                } finally {
+                    $next->close();
+                }
+            } finally {
+                $sentinel->close();
             }
         } finally {
             if (isset($process) && $process->isRunning()) {
