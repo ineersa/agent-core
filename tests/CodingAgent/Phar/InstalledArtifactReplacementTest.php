@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Phar;
 use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\Tests\Support\InstalledArtifactFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
@@ -39,6 +41,78 @@ final class InstalledArtifactReplacementTest extends TestCase
             fclose($handle);
         }
         $this->exerciseReplacement($prefix);
+    }
+
+    #[Group('phar')]
+    #[DataProvider('bootstrapLoggingCases')]
+    public function testInternalWorkerLogsArtifactLockDegradation(string $case): void
+    {
+        $phar = getenv('HATFIELD_BINARY_PATH');
+        if (false === $phar || !str_ends_with($phar, '.phar') || !is_file($phar)) {
+            $this->markTestSkipped('Requires the QA-built PHAR.');
+        }
+        $fixture = new InstalledArtifactFixture();
+        try {
+            $home = $fixture->directory('home');
+            $fixture->directory('install/.hatfield-versions');
+            $fixture->directory('lock-target');
+            if ('healthy' !== $case) {
+                $fixture->symlink('lock-target', 'home/.hatfield/installed-version-locks');
+            }
+            $artifact = $fixture->write('install/.hatfield-versions/'.hash_file('sha256', $phar), file_get_contents($phar), true);
+            if (\in_array($case, ['settings directory', 'healthy'], true)) {
+                $fixture->directory('project/.hatfield/settings.yaml');
+            } else {
+                $fixture->write('project/.hatfield/settings.yaml', "logging:\n  path: logs\n");
+            }
+            if ('blocked log' === $case) {
+                $fixture->write('project/logs', 'not a directory');
+            }
+            $args = 'environment cwd' === $case ? [] : ['--cwd', 'project'];
+            $process = new Process([\PHP_BINARY, '-d', 'display_errors=1', '-d', 'log_errors=0', $artifact, BashLogWriter::FLAG, ...$args], $fixture->root, [
+                'HOME' => $home,
+                'HATFIELD_CWD' => 'environment cwd' === $case ? $fixture->path('project') : false,
+                'HATFIELD_LOG_DIR' => $fixture->path('wrong-logs'),
+                'HATFIELD_SESSION_ID' => false,
+            ]);
+            $process->mustRun();
+            $this->assertSame('', $process->getOutput());
+            $lockError = 'Refusing symlinked lifetime lock directory: '.$home.'/.hatfield/installed-version-locks';
+            if ('healthy' === $case) {
+                $this->assertSame('', $process->getErrorOutput());
+                $this->assertDirectoryDoesNotExist($fixture->path('project/.hatfield/logs'));
+            } elseif (\in_array($case, ['blocked log', 'settings directory'], true)) {
+                $stderr = $process->getErrorOutput();
+                $this->assertCount(1, explode("\n", rtrim($stderr, "\n")));
+                $this->assertStringContainsString($lockError, $stderr);
+                $this->assertStringContainsString('blocked log' === $case ? 'File exists' : 'Is a directory', $stderr);
+                $this->assertFalse(str_starts_with($stderr, '{'));
+            } else {
+                $this->assertSame('', $process->getErrorOutput());
+                $logs = glob($fixture->path('project/logs').'/agent-*.log');
+                $this->assertCount(1, $logs);
+                $records = file($logs[0], \FILE_IGNORE_NEW_LINES);
+                $this->assertCount(1, $records);
+                $record = json_decode($records[0], true, flags: \JSON_THROW_ON_ERROR);
+                $this->assertSame('installed_artifact.lock_unavailable', $record['message']);
+                $this->assertSame($lockError, $record['context']['reason']);
+                $this->assertSame('installed_artifact', $record['context']['component']);
+                $this->assertSame('installed_artifact.lock_unavailable', $record['context']['event_type']);
+                $this->assertNull($record['context']['session_id']);
+                $this->assertNull($record['context']['run_id']);
+            }
+            $this->assertFileDoesNotExist($fixture->path('wrong-logs'));
+        } finally {
+            $fixture->close();
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function bootstrapLoggingCases(): iterable
+    {
+        foreach (['file logging', 'blocked log', 'settings directory', 'environment cwd', 'healthy'] as $case) {
+            yield $case => [$case];
+        }
     }
 
     private function exerciseReplacement(string $prefix): void
