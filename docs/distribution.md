@@ -67,9 +67,10 @@ the current checkout, then install it as `~/.local/bin/hatfield`. Use
 `castor package:local --install-dir=/path/to/bin` to install elsewhere. The task
 uses the same supported hosts, [static build toolchain](static-packaging.md),
 and smoke checks as `distribution:build-static`. After those checks pass, it
-backs up any previous binary to a unique `hatfield-*.bak` in the install
-directory and atomically replaces the executable. Restart Hatfield sessions
-to use the new binary; the task does not stop or restart them.
+publishes an immutable artifact in `.hatfield-versions/` next to the command and
+atomically switches the `hatfield` symlink. Existing versioned sessions keep
+their original code; new sessions use the new version. The task does not stop
+or restart sessions. See the first-install migration requirement below.
 
 | Variable | Meaning |
 |---|---|
@@ -158,10 +159,137 @@ Run the installer again to upgrade or reinstall. It performs these steps:
 - Resolves GitHub release assets for the requested version (`latest` or explicit tag).
 - Downloads the asset plus `SHA256SUMS`, verifies the checksum, then **smokes** the
   candidate (`--version`) in an isolated temp HOME/cache/log tree.
-- Installs with atomic replace into `--install-dir` (default `~/.local/bin`).
+- Publishes `.hatfield-versions/<sha256>` inside `--install-dir` (default
+  `~/.local/bin`) through the candidate's `install:publish` command, then atomically
+  switches `hatfield` to that immutable file. Bash and local Castor use this same
+  publisher, coordinated with collection by a Symfony publication lock.
 - Failures must not replace a previous good install.
 - Re-running for the same or newer version is the supported upgrade/reinstall path
   (download → verify → smoke → atomic install).
+- After successful publication, both installers run `cache:installed:cleanup`.
+  A cleanup failure prints its original error and a warning; the install remains
+  successful. No cleanup runs on ordinary session startup.
+
+This installer requires a release that supports `install:publish`. If an older
+candidate lacks that command, installation stops before changing the destination,
+shows the candidate's original error, and asks you to use the installer from that
+release's Git tag. There is no legacy overwrite fallback or assumed minimum
+version number.
+
+### Coexistence, cleanup and first-install migration
+
+The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
+`.hatfield-versions/publication.json` records `{from, previous, to}`. The actual
+stable link determines whether publication reached its final switch: before it,
+`previous` stays protected; afterwards, `from` stays protected. Same-version
+reinstall preserves the record. PHAR resolution and ordinary subprocess launches
+use the physical immutable path, not the stable command (an explicit
+`HATFIELD_BINARY_PATH` override still selects the caller's executable). This prevents late class
+loads from reading a different archive after an upgrade. Atomic replacement of
+the archive itself is **not** sufficient: PHAR reads members lazily by pathname.
+
+Each upgraded process holds Symfony shared locks for its installed cache identity
+and, for writable per-user installs, immutable artifact for its lifetime. Cache identities remain
+`<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
+Artifact locks live in the install directory, independent of cache overrides;
+cache locks include the environment and live outside removable identities. All
+locks use Symfony's `removeOnRelease` mode: shared holders retain their lock file;
+exclusive release removes it. Waiters validate device/inode identity before
+accepting a lock, so unlinking cannot split ownership between old and new files.
+Reclaimed backlog identities therefore leave no lock file behind.
+
+Cleanup removes every cache identity for which it can immediately acquire an
+exclusive lock, including the existing backlog. There is no age/count retention
+or timer. A version used again recreates its cache after acquiring its shared
+lock. Older version files are also removed when unheld, except the current and
+immediately previous targets. Unknown install files and symlinked deletion paths
+are never removed. Cleanup only operates within the resolved cache root and the
+install directory's `.hatfield-versions` directory. A directory containing a
+symlink is retained whole and reported; the symlink target is never touched.
+Exact allowlists exclude identity-shaped regular files, unknown names and nested
+surprises. A root's final component cannot be a symlink; ordinary ancestor aliases
+(such as a symlinked home mount) are resolved once and subsequent operations use
+the physical path. Deletion roots cannot be `/`, HOME, the working project
+directory or shallow top-level directories. Publication alone allows the install
+directory to be the current working directory. Every removal and skip emits
+a structured identity/reason event and is printed by the command.
+
+Known interrupted staging files match `part-<40 lowercase hex>.tmp`
+and can be reclaimed only under the publication lock. The bounded publication
+record and `next` pointer remain metadata. A missing, unreadable, invalid or
+mismatched record disables **all** version/staging reclamation for that run while
+cache cleanup continues. An absent or unrecognized stable target also disables
+artifact reclamation. The publisher never replaces partial artifact bytes and
+executes `--version` from the destination filesystem before switching the stable
+link, so a destination execution failure does not replace the working command.
+Unlike collection, publication can recover missing, unreadable or corrupt
+predecessor metadata: it logs the original error, keeps the actual stable target
+as `from`, treats the unknown previous target as null, and writes a fresh record.
+Unsafe metadata file types still require intervention rather than overwriting
+unknown entries.
+
+**Limits:** current/previous retention covers a process starting before it can
+acquire its lock across one install, not a start spanning two installs. Launching
+an older artifact directly by its own path is unsupported; use `hatfield`.
+**One-time migration:** sessions started before this locking/versioned-install
+change must be restarted after the first installation. They have no lifetime
+locks. First cleanup treats their cache identities as unheld; an old session
+running from another path may lose its cache once. Pre-lock sessions are not
+protected by this cleanup policy.
+
+To repeat cleanup manually (for example after an installer warning):
+
+```bash
+hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin"
+# Preview exactly the same selection without deleting:
+hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin" --dry-run
+```
+
+Without `--install-dir`, the command only reclaims caches. It honors the same
+`HATFIELD_CACHE_DIR`, `XDG_CACHE_HOME`, and `HOME` precedence as installed sessions.
+Unlike ordinary startup, cleanup requires an existing, absolute cache root and
+refuses a relative `HATFIELD_CACHE_DIR` before Kernel boot can create a directory.
+An unresolved root can therefore produce a nonfatal cleanup warning on a first
+install before any ordinary session has created its cache.
+Installers clean the invoking user's selected cache root, not other users' or
+explicitly different cache roots.
+
+### Shared installs
+
+Artifact reclamation requires a non-root effective user who owns both the install
+directory and its `.hatfield-versions` directory, with **no group or other access**
+to the versions directory. New per-user versions directories are created `0700`:
+a per-user install is runnable only by its owner. An install intended for several
+users must be an administrator install, where versions are retained. Root
+publication uses shared permissions and never reclaims artifacts.
+
+Existing directories are never chmod'ed automatically. A shared or non-owned
+versions directory is skipped and reported while the user's caches are still
+reclaimed. To opt an existing install into owner-only reclamation, its owner must
+first stop any shared/lockless readers, then tighten the versions directory to
+`0700` themselves. An ordinary user running an administrator-owned install is not denied
+startup: any artifact-lock failure logs one structured degradation event with the
+original error and proceeds without the artifact lock. Collection uses the same
+lock mechanism and refuses artifact deletion on lock errors or conflicts.
+Cache locking remains active. No permissions are widened. Version
+files therefore accumulate in shared/admin installs and need administrator-managed
+maintenance after all users have stopped using them.
+
+The Bash installer recursively removes only its own successful `mktemp -d`
+workspace, after checking an absolute non-symlink directory with its expected
+`hatfield-install.XXXXXX` basename. Output from a failed `mktemp` never arms the
+cleanup target. It never recursively deletes installation
+directories or caches; all such maintenance goes through the command.
+
+### Uninstall
+
+Exit all Hatfield sessions first. Remove the `hatfield` symlink and its sibling
+`.hatfield-versions` directory from the chosen install directory. Older
+`hatfield-*.bak` files from pre-versioned local installs are not managed by the
+collector; remove those manually if no longer needed. To remove compiled caches,
+remove the selected installed cache root (`$XDG_CACHE_HOME/hatfield` or
+`$HOME/.cache/hatfield` by default). Project/user settings and session history are
+separate and are not removed by uninstalling the command.
 
 ### Installer troubleshooting
 
