@@ -46,7 +46,7 @@ final class BackgroundProcessRecoveryTask
                     return false;
                 }
                 $evidence = $this->lifecycle->readRecoveryEvidence((string) $current['log_path'], (string) $current['status_path'], $cutoff);
-                if (null === $evidence) {
+                if (null === $evidence || $this->store->referencesSidecars((string) $current['status_path'], (int) $current['id'])) {
                     return false;
                 }
                 $this->store->recoverBashExit((int) $current['id'], $evidence['exit'], $evidence['finishedAt']);
@@ -83,8 +83,8 @@ final class BackgroundProcessRecoveryTask
             $status = $directory.'/'.$name;
             $this->attempt($status, null, function () use ($status, $cutoff): bool {
                 $log = substr($status, 0, -7).'.log';
-                if ($this->store->referencesSidecars($status)
-                    || null === $this->lifecycle->readRecoveryEvidence($log, $status, $cutoff)) {
+                if (null === $this->lifecycle->readRecoveryEvidence($log, $status, $cutoff)
+                    || $this->store->referencesSidecars($status)) {
                     return false;
                 }
 

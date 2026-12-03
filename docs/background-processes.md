@@ -114,6 +114,8 @@ With this positive writer-drain evidence, a stale Bash row can be marked finishe
 (preserving a recorded stop cause); ordinary retention then handles it, including
 completion-receipt protection. A rowless set is removed only after rechecking
 under its nonblocking lock that no record references any of its three paths.
+Recovery and retention also keep ambiguous sets when another row mentions the
+same native sibling basename, including a differently spelled directory path.
 Directory position and the row cursor are in-memory progress hints, not ownership
 proof; restarts and directory changes can delay reclamation. If orphan removal
 loses its status marker in a crash, a surviving log/PID fragment stays untouched.

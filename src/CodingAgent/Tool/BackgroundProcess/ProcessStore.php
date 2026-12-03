@@ -79,9 +79,10 @@ final class ProcessStore
         if (0 !== $connection->executeStatement(<<<'SQL'
             UPDATE background_process SET started_at = CURRENT_TIMESTAMP
             WHERE session_id = :run AND code_mode_id = :id AND started_at IS NULL AND finished_at IS NULL
+              AND status = :running
               AND EXISTS (SELECT 1 FROM tool_deferred_completion
                 WHERE run_id = :run AND deferred_id = :id AND tool_name = 'code_mode' AND backgrounded_at IS NOT NULL)
-            SQL, ['run' => $runId, 'id' => $id])) {
+            SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value])) {
             $this->observations?->publish($runId, 'code-mode:'.$id, true);
         }
         if ($exited) {
@@ -317,16 +318,30 @@ final class ProcessStore
             'terminal' => (0 === $exit->logWriterExitCode ? BackgroundProcessStatusEnum::Finished : BackgroundProcessStatusEnum::FinishedUnclean)->value]);
     }
 
-    /** Includes malformed references to any sibling, not just ordinary status-path ownership. */
-    public function referencesSidecars(string $statusPath): bool
+    /**
+     * Keep ambiguous identities, including log-only references and differently
+     * spelled directories. Compare native basenames without resolving symlinks;
+     * a false positive merely retains evidence in another directory.
+     */
+    public function referencesSidecars(string $statusPath, ?int $exceptId = null): bool
     {
-        $prefix = substr($statusPath, 0, -7);
-        $paths = [$statusPath, $prefix.'.pid', $prefix.'.log'];
+        $prefix = substr(basename($statusPath), 0, -7);
+        $query = $this->entityManager->getConnection()->createQueryBuilder()->select('id')->from('background_process');
+        // Fixed suffix comparisons avoid LIKE's repeated wildcard search over
+        // long paths. Longer basenames sharing this suffix conservatively keep it.
+        $query->where(<<<'SQL'
+            substr(status_path, :statusOffset) = :status OR substr(log_path, :statusOffset) = :status
+            OR substr(status_path, :siblingOffset) IN (:siblings) OR substr(log_path, :siblingOffset) IN (:siblings)
+            SQL)
+            ->setParameter('statusOffset', -\strlen($prefix) - 7)
+            ->setParameter('siblingOffset', -\strlen($prefix) - 4)
+            ->setParameter('status', $prefix.'.status')
+            ->setParameter('siblings', [$prefix.'.pid', $prefix.'.log'], ArrayParameterType::STRING);
+        if (null !== $exceptId) {
+            $query->andWhere('id <> :except')->setParameter('except', $exceptId);
+        }
 
-        return false !== $this->entityManager->getConnection()->fetchOne(
-            'SELECT id FROM background_process WHERE status_path IN (:paths) OR log_path IN (:paths) LIMIT 1',
-            ['paths' => $paths], ['paths' => ArrayParameterType::STRING],
-        );
+        return false !== $query->setMaxResults(1)->fetchOne();
     }
 
     public function latestSnapshot(int $pid): ?BashProcessRecordDTO

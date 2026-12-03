@@ -90,6 +90,10 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
     #[TestWith(['-1 0\n', null, null])]
     #[TestWith(['256 0\n', null, null])]
     #[TestWith(['0 0 trailing', null, null])]
+    #[TestWith(["\0 0 0\n\0", null, null])]
+    #[TestWith(["000 000\n", null, null])]
+    #[TestWith(["0 0\r\n", null, null])]
+    #[TestWith(['0 0', null, null])]
     public function testStaleBashRequiresDrainedWriterEvidence(string $marker, ?string $status, ?int $exit): void
     {
         [$id, $prefix] = $this->job(false, str_replace('\\n', "\n", $marker));
@@ -124,7 +128,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         }
         $kept = [];
         $codeModeOrphan = $this->directory.'/code-mode-'.hash('sha256', 'orphan').'-'.hash('sha256', 'invocation');
-        $this->sidecars($codeModeOrphan, "0\n");
+        $this->sidecars($codeModeOrphan, "0 0\n");
         $kept[] = $codeModeOrphan;
         foreach (['missing-status', 'one-field', 'synthetic', 'recent', 'symlink', 'wrong-name'] as $name) {
             $prefix = $this->directory.'/'.('wrong-name' === $name ? $name : hash('sha256', $name));
@@ -149,6 +153,55 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         }
         $this->assertNotNull($this->store->snapshot($row));
         $this->assertFileExists($owned.'.status');
+    }
+
+    #[TestWith(['log_path', 'log', false])]
+    #[TestWith(['log_path', 'pid', false])]
+    #[TestWith(['status_path', 'pid', false])]
+    #[TestWith(['log_path', 'log', true])]
+    #[TestWith(['status_path', 'status', true])]
+    public function testAnySiblingReferenceIncludingAliasedPathsKeepsOrphans(string $column, string $extension, bool $alias): void
+    {
+        $prefix = $this->directory.'/'.hash('sha256', 'orphan-reference');
+        $this->sidecars($prefix, "0 0\n");
+        $reference = $this->directory.'/'.($alias ? './' : '').basename($prefix).'.'.$extension;
+        $this->store->insertRecord(['session_id' => 'other-owner', $column => $reference]);
+        ($this->task)();
+        foreach (['log', 'status', 'pid'] as $sibling) {
+            $this->assertFileExists($prefix.'.'.$sibling);
+        }
+    }
+
+    public function testTrackedRecoveryKeepsConflictingSiblingReferences(): void
+    {
+        [$id, $prefix] = $this->job(false);
+        $this->store->insertRecord(['session_id' => 'other-owner', 'log_path' => $this->directory.'/./'.basename($prefix).'.log']);
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($id)->finishedAt);
+        $this->assertFileExists($prefix.'.log');
+    }
+
+    public function testMismatchedSessionHashDoesNotAuthorizeRecovery(): void
+    {
+        [$id, $prefix] = $this->job(false);
+        $this->connection->update('background_process', ['session_id' => 'different-owner'], ['id' => $id]);
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($id)->finishedAt);
+        $this->assertFileExists($prefix.'.status');
+    }
+
+    public function testRecoveredTimestampPreservesTheInstantInTheApplicationTimezone(): void
+    {
+        [$id, $prefix] = $this->job(false);
+        $timezone = date_default_timezone_get();
+        date_default_timezone_set('America/New_York');
+        Clock::set(new MockClock('2026-12-03 07:00:00 America/New_York'));
+        try {
+            ($this->task)();
+            $this->assertSame(filemtime($prefix.'.status'), $this->store->snapshot($id)->finishedAt?->getTimestamp());
+        } finally {
+            date_default_timezone_set($timezone);
+        }
     }
 
     public function testLaunchLockAndNewRegistrationPreventOrphanRemoval(): void
@@ -302,7 +355,7 @@ if (pcntl_fork() !== 0) { exit(0); }
 $socket = stream_socket_client($argv[1]);
 stream_set_timeout($socket, 5);
 fwrite($socket, "writer\n");
-fgets($socket);
+if ("release\n" !== fgets($socket)) { fclose($socket); exit(73); }
 fwrite(STDOUT, "still writing\n");
 fflush(STDOUT);
 fwrite($socket, "done\n");
@@ -343,6 +396,7 @@ PHP;
             }
             fclose($server);
         }
+        $this->assertStringContainsString("still writing\n", file_get_contents($prefix.'.log'));
     }
 
     /** @return array{int, string, string} */

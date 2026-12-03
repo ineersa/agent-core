@@ -345,13 +345,13 @@ final class ProcessLifecycle
 
             return null;
         }
-        if (1 !== preg_match('/^([0-9]{1,3}) ([0-9]{1,3})$/D', trim($raw), $matches)
+        if (1 !== preg_match('/^(0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})\n$/D', $raw, $matches)
             || (int) $matches[1] > 255 || (int) $matches[2] > 255
             || false === ($modified = filemtime($statusPath)) || $modified >= $cutoff->getTimestamp()) {
             return null;
         }
 
-        return ['exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]), 'finishedAt' => new \DateTimeImmutable('@'.$modified)];
+        return ['exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]), 'finishedAt' => (new \DateTimeImmutable('@'.$modified))->setTimezone($cutoff->getTimezone())];
     }
 
     public function readNativeExit(?string $statusPath): ?NativeProcessExitDTO

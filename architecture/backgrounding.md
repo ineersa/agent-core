@@ -105,12 +105,14 @@ still necessary. Missing/unverifiable evidence is not permission to signal.
   Bounded evidence intentionally permits same-intent re-execution if a result was
   not committed before a crash and the session is repaired only after retention.
 - `BackgroundProcessRecoveryTask` separately examines at most 500 unfinished Bash
-  rows and 500 unsorted directory entries every 300 seconds. Exact Bash identities,
-  normal two-field drained-writer markers, and sidecars older than one day are
-  mandatory. Under the existing project-local sidecar lock it rechecks each row,
-  records positive Bash exits without PID observation, and leaves deletion to
-  retention. Rowless exact sets are deleted only after rechecking that no row
-  references any sibling. Carried iterator/cursor positions affect progress only;
+  rows and 500 unsorted directory entries every 300 seconds. Exact Bash identities
+  and normal two-field drained-writer markers are mandatory; every existing
+  sidecar must be older than one day. Under the project-local sidecar lock it
+  rechecks each row, records positive Bash exits without PID observation, and
+  leaves deletion to retention. Rowless exact sets are deleted only when no row
+  references any sibling. Recovery and retention conservatively keep sets whose
+  native sibling basenames appear in another row, including aliased directory
+  spellings, without resolving symlinks. Carried positions affect progress only;
   busy locks, unknown files and ambiguous evidence remain. Database contention
   aborts the page rather than multiplying busy waits across all candidates.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
