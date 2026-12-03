@@ -23,6 +23,7 @@ use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Terminal\CompleteWriteTerminal;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -30,6 +31,7 @@ use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Tui\Event\TickEvent;
+use Symfony\Component\Tui\Terminal\Terminal;
 use Symfony\Component\Tui\Terminal\TerminalInterface;
 use Symfony\Component\Tui\Tui;
 
@@ -179,7 +181,7 @@ final readonly class InteractiveMode
             );
 
             // ── Build screen and mount widget tree ──
-            $tui = new SessionTui();
+            $tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT, $this->logger, $state->sessionId));
             $screen = new ChatScreen(
                 $theme,
                 $state->sessionId,

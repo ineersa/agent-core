@@ -96,6 +96,27 @@ synchronized output with the cursor hidden and differential writes.
 `requestRender(true)` forces a full frame on session switches, live-view entry and
 exit, and extension requests.
 
+`InteractiveMode` wraps the real terminal in `CompleteWriteTerminal` until
+Symfony's terminal writer handles short writes. libuv can make stdin and stdout's
+shared tty description nonblocking. The wrapper completes every frame write and
+flush before returning, waiting synchronously for writable output under
+backpressure and propagating original I/O errors. Synchronous waiting prevents a
+second render from entering before `ScreenWriter` commits its current frame.
+The UI therefore waits while its terminal reader is stalled, just as with blocking
+terminal output. Rendering and redraw policy remain Symfony's responsibility.
+Retry slices are bounded so large replay frames do not repeatedly copy their
+entire remaining suffix. On a hard output failure, the wrapper restores the inner
+terminal before rethrowing the first exception; later writes rethrow that same
+exception. Secondary cleanup output warnings are logged as intentional local
+degradation so they cannot prevent watcher cancellation and stty restoration.
+Cursor, clear, title, bell and program-status escapes also use the complete-write
+path. Native `start()`/`stop()` emit their own escapes, so the wrapper requests
+blocking output before these synchronous lifecycle calls and leaves it blocking
+after stop. A failed mode change is logged as local degradation, without skipping
+the native lifecycle call. Registering stdin during native start may make the
+shared description nonblocking again; only bytes routed through the wrapper's
+`write()` receive its completeness guarantee after that point.
+
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
 recorded timing. Deferred children retain their own lifecycle timing.
