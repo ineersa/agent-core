@@ -1,0 +1,338 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\CodingAgent\Tests\Tool;
+
+use Amp\ByteStream\BufferedReader;
+use Amp\Process\Process;
+use Amp\TimeoutCancellation;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Connection;
+use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use Ineersa\CodingAgent\Tool\BackgroundProcessCleanupTask;
+use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
+use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
+
+use function Amp\ByteStream\buffer;
+
+final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
+{
+    private string $directory;
+    private ProcessStore $store;
+    private Connection $connection;
+    private BackgroundProcessManager $manager;
+    private BackgroundProcessCleanupTask $task;
+    private LockFactory $locks;
+    private ClockInterface $previousClock;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->previousClock = Clock::get();
+        Clock::set(new MockClock('2026-12-03 12:00:00'));
+        $this->directory = TestDirectoryIsolation::createProjectTempDir('background-retention');
+        $this->assertSame($this->directory, realpath($this->directory));
+        $this->store = self::getContainer()->get(ProcessStore::class);
+        $this->connection = self::getContainer()->get(Connection::class);
+        $this->locks = new LockFactory(new FlockStore($this->directory));
+        $config = new BackgroundProcessConfig(storageDir: $this->directory);
+        $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
+        $this->manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
+        $this->task = new BackgroundProcessCleanupTask($this->store, $this->manager, new NullLogger());
+    }
+
+    protected function tearDown(): void
+    {
+        Clock::set($this->previousClock);
+        TestDirectoryIsolation::removeDirectory($this->directory);
+        parent::tearDown();
+    }
+
+    public function testAgeTerminalClassificationAndConsumedReceiptAreRequired(): void
+    {
+        $expired = [$this->job(), $this->job(['status' => 'stopped']), $this->job(['status' => 'finished (unclean)'])];
+        $kept = [
+            $this->job(['finished_at' => '2026-12-02 12:00:00']),
+            $this->job(['finished_at' => null, 'status' => 'running']),
+            $this->job(['finished_at' => null, 'status' => 'stopped']),
+            $this->job(['status' => 'running']),
+            $this->job(['status' => 'unknown']),
+            $this->job(['code_mode_id' => 'fenced-code-mode']),
+            $this->job(['code_mode_id' => 'running-code-mode', 'status' => 'running', 'finished_at' => null]),
+        ];
+        foreach ([null, 'pending', 'forwarding', 'consumed'] as $disposition) {
+            $id = $this->job(['backgrounded_at' => '2026-12-01 00:00:00', 'completion_notified_at' => '2026-12-01 01:00:00']);
+            if (null !== $disposition) {
+                $this->connection->insert('background_completion_receipt', [
+                    'identity' => 'background-process-'.$id, 'source_run_id' => 'retention-owner',
+                    'accepted_destination_run_id' => 'retention-owner', 'destination_run_id' => 'retention-owner',
+                    'root_run_id' => 'retention-owner', 'text' => '', 'forwarded_text' => '',
+                    'disposition' => $disposition, 'origin' => '[]',
+                ]);
+            }
+            if ('consumed' === $disposition) {
+                $expired[] = $id;
+            } else {
+                $kept[] = $id;
+            }
+        }
+        $before = $this->connection->fetchAllAssociative('SELECT * FROM background_process WHERE id IN (?) ORDER BY id', [$kept], [ArrayParameterType::INTEGER]);
+        $orphan = $this->directory.'/'.hash('sha256', 'orphan').'.log';
+        file_put_contents($orphan, 'orphan');
+        for ($i = 0; $i < 3; ++$i) {
+            ($this->task)();
+        }
+        foreach ($expired as $id) {
+            $this->assertNull($this->store->snapshot($id));
+            $this->assertSidecars($id, false);
+        }
+        foreach ($kept as $id) {
+            $this->assertSidecars($id, true);
+        }
+        $this->assertSame($before, $this->connection->fetchAllAssociative('SELECT * FROM background_process WHERE id IN (?) ORDER BY id', [$kept], [ArrayParameterType::INTEGER]));
+        $this->assertSame('orphan', file_get_contents($orphan));
+    }
+
+    public function testLocksUnsafePathsAndPartialDeletionAreConservative(): void
+    {
+        $locked = $this->job();
+        $lock = $this->locks->createLock('bash.sidecars.'.hash('sha256', $this->prefix($locked).'.status'));
+        $this->assertTrue($lock->acquire());
+        $unsafe = [];
+        foreach (['symlink', 'directory', 'fifo', 'wrong-name', 'outside'] as $type) {
+            $id = $this->job();
+            $unsafe[] = $id;
+            $path = $this->prefix($id).'.log';
+            unlink($path);
+            if ('symlink' === $type) {
+                symlink($this->prefix($locked).'.log', $path);
+            } elseif ('directory' === $type) {
+                mkdir($path);
+            } elseif ('fifo' === $type) {
+                $this->assertTrue(posix_mkfifo($path, 0600));
+            } else {
+                if ('outside' === $type) {
+                    mkdir($this->directory.'/outside');
+                    $path = $this->directory.'/outside/'.basename($path);
+                    file_put_contents($path, 'outside');
+                } else {
+                    $path = $this->directory.'/unrelated.log';
+                }
+                $this->connection->update('background_process', ['log_path' => $path, 'status_path' => substr($path, 0, -4).'.status'], ['id' => $id]);
+            }
+        }
+        $partial = $this->job();
+        unlink($this->prefix($partial).'.pid');
+        try {
+            $this->manager->start('', 'retention-owner', 'call', invocationKey: (string) $partial);
+            $this->fail('Partial cleanup must refuse replay, never relaunch.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Bash execution has incomplete native identity; workload outcome is unknown.', $exception->getMessage());
+        }
+        ($this->task)();
+        $this->assertSidecars($locked, true);
+        foreach ($unsafe as $id) {
+            $this->assertNotNull($this->store->snapshot($id));
+            $this->assertFileExists($this->prefix($id).'.pid', 'Validate the whole set before removing even the PID.');
+        }
+        $this->assertNull($this->store->snapshot($partial));
+        $this->assertSidecars($partial, false);
+        $lock->release();
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($locked));
+    }
+
+    #[TestWith(['file'])]
+    #[TestWith(['unsearchable'])]
+    #[TestWith(['symlink'])]
+    public function testUncertainStorageRootIsKeptWithoutChangingOwnerValidation(string $kind): void
+    {
+        $root = $this->directory.'/storage';
+        $target = $this->directory.'/target';
+        if ('file' === $kind) {
+            file_put_contents($root, 'not a directory');
+        } elseif ('symlink' === $kind) {
+            mkdir($target);
+            symlink($target, $root);
+        } else {
+            mkdir($root);
+        }
+        $id = $this->job(files: false);
+        $prefix = $root.'/'.basename($this->prefix($id));
+        $this->connection->update('background_process', ['log_path' => $prefix.'.log', 'status_path' => $prefix.'.status'], ['id' => $id]);
+        if ('file' !== $kind) {
+            // Fixture writes use the verified real target, never the symlink.
+            $destination = 'symlink' === $kind ? $target : $root;
+            $this->assertSame($destination, realpath($destination));
+            foreach (['pid', 'status', 'log'] as $extension) {
+                file_put_contents($destination.'/'.basename($prefix).'.'.$extension, 'evidence');
+            }
+        }
+        $config = new BackgroundProcessConfig(storageDir: $root);
+        $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
+        $manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
+        if ('unsearchable' === $kind) {
+            chmod($root, 0600);
+        }
+        try {
+            $this->assertFalse($manager->cleanupFinishedRecord($id, 'retention-owner', Clock::get()->now()->modify('-1 day')));
+            $this->assertNotNull($this->store->snapshot($id));
+            if ('symlink' === $kind) {
+                $this->assertTrue($lifecycle->ownsSidecarPaths($prefix.'.log', $prefix.'.status'), 'Existing live owners retain symlink-root validation.');
+            }
+        } finally {
+            if ('unsearchable' === $kind) {
+                chmod($root, 0700);
+            }
+        }
+        if ('file' !== $kind) {
+            foreach (['pid', 'status', 'log'] as $extension) {
+                $this->assertSame('evidence', file_get_contents($prefix.'.'.$extension));
+            }
+        }
+    }
+
+    public function testCandidateBoundAndCursorPassAnInvalidPrefix(): void
+    {
+        for ($i = 0; $i < BackgroundProcessCleanupTask::BATCH_SIZE; ++$i) {
+            $this->job(['log_path' => $this->directory.'/invalid.log', 'status_path' => $this->directory.'/invalid.status'], files: false);
+        }
+        $later = $this->job();
+        ($this->task)();
+        $this->assertNotNull($this->store->snapshot($later));
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($later));
+        $this->assertSame(500, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        $attribute = (new \ReflectionClass(BackgroundProcessCleanupTask::class))->getAttributes(AsPeriodicTask::class)[0]->getArguments();
+        $this->assertSame(300, $attribute['frequency']);
+        $this->assertSame('default', $attribute['schedule']);
+        $this->assertInstanceOf(BackgroundProcessCleanupTask::class, self::getContainer()->get(BackgroundProcessCleanupTask::class));
+    }
+
+    public function testEligibilityIsRecheckedAndPermanentDeletionStillWorks(): void
+    {
+        $id = $this->job();
+        $cutoff = Clock::get()->now()->modify('-1 day');
+        $this->assertCount(1, $this->store->expiredSnapshots($cutoff, null, 0, 500));
+        $this->connection->update('background_process', ['finished_at' => null, 'status' => 'running'], ['id' => $id]);
+        $this->assertFalse($this->manager->cleanupFinishedRecord($id, 'retention-owner', $cutoff));
+        $this->assertSidecars($id, true);
+        $this->connection->update('background_process', ['finished_at' => '2026-12-03 12:00:00', 'status' => 'finished'], ['id' => $id]);
+        $this->assertFalse($this->manager->cleanupFinishedRecord($id, 'retention-owner', $cutoff));
+        $this->assertTrue($this->manager->cleanupFinishedRecord($id, 'retention-owner'));
+        $this->assertNull($this->store->snapshot($id));
+        $this->assertSidecars($id, false);
+    }
+
+    public function testLargeBacklogDeletesOnlyOneBoundedBatch(): void
+    {
+        $first = $this->job(files: false);
+        $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
+        $this->connection->executeStatement(<<<'SQL'
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000)
+            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            SQL, [$prefix, $prefix]);
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($first));
+        $this->assertSame(19501, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        ($this->task)();
+        $this->assertSame(19001, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testLiveForeignBashAndPhpWritersSurvive(bool $pidNamespace): void
+    {
+        $namespace = [];
+        if ($pidNamespace) {
+            $unshare = (new ExecutableFinder())->find('unshare');
+            if (null === $unshare) {
+                $this->markTestSkipped('PID namespace proof requires unshare.');
+            }
+            $namespace = [$unshare, '--user', '--map-root-user', '--pid', '--fork', '--mount-proc'];
+            $probe = Process::start([...$namespace, 'true']);
+            if (0 !== $probe->join(new TimeoutCancellation(3))) {
+                $this->markTestSkipped('PID namespace unavailable: '.buffer($probe->getStderr()));
+            }
+        }
+        // Real writers and PID namespaces prove the no-signal contract, including
+        // PID reuse; an in-memory fixture cannot prove OS process survival.
+        // Pipe readiness/release is the barrier. Three-second timeouts are only
+        // safety caps, never synchronization or a required elapsed-time window.
+        foreach ([false, true] as $codeMode) {
+            $id = $this->job(['finished_at' => null, 'status' => 'running', 'code_mode_id' => $codeMode ? 'live-code-mode' : null]);
+            $log = $this->prefix($id).'.log';
+            $command = $codeMode
+                ? [\PHP_BINARY, '-r', 'echo getmypid()."\n"; fgets(STDIN); file_put_contents($argv[1], "alive");', $log]
+                : ['bash', '-c', 'printf "%s\\n" "$$"; IFS= read -r release; printf alive > "$1"', 'writer', $log];
+            $process = Process::start([...$namespace, ...$command]);
+            try {
+                $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
+                $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
+                $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
+                // A finished job may have the same numeric PID as this live job.
+                // Retention must remove its evidence without probing/signalling it.
+                $reusedPid = $this->job(['pid' => (int) $line]);
+                for ($i = 0; $i < 3; ++$i) {
+                    ($this->task)();
+                    $this->assertNull($this->store->snapshot($reusedPid));
+                    $this->assertSidecars($reusedPid, false);
+                    $this->assertSidecars($id, true);
+                    $this->assertSame('running', $this->store->snapshot($id)?->status->value);
+                    $this->assertSame('evidence', file_get_contents($log));
+                }
+                $process->getStdin()->write("release\n");
+            } finally {
+                // EOF releases even a failing assertion; no signal-based teardown.
+                $process->getStdin()->close();
+                $exit = $process->join(new TimeoutCancellation(3));
+            }
+            $this->assertSame(0, $exit);
+            $this->assertSame('alive', file_get_contents($log));
+        }
+    }
+
+    /** @param array<string, mixed> $changes */
+    private function job(array $changes = [], bool $files = true): int
+    {
+        $id = $this->store->insertRecord(['session_id' => 'retention-owner', 'tool_call_id' => 'call', 'pid' => 2147483647]);
+        $this->connection->update('background_process', $changes + [
+            'finished_at' => '2026-12-01 12:00:00', 'status' => 'finished',
+            'log_path' => $this->prefix($id).'.log', 'status_path' => $this->prefix($id).'.status',
+        ], ['id' => $id]);
+        if ($files) {
+            foreach (['pid', 'status', 'log'] as $extension) {
+                file_put_contents($this->prefix($id).'.'.$extension, 'evidence');
+            }
+        }
+
+        return $id;
+    }
+
+    private function prefix(int $id): string
+    {
+        return $this->directory.'/'.hash('sha256', 'retention-owner').'-'.hash('sha256', (string) $id);
+    }
+
+    private function assertSidecars(int $id, bool $exist): void
+    {
+        foreach (['pid', 'status', 'log'] as $extension) {
+            $this->assertSame($exist, file_exists($this->prefix($id).'.'.$extension));
+        }
+    }
+}

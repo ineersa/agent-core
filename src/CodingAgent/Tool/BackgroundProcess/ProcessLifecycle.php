@@ -545,6 +545,22 @@ final class ProcessLifecycle
         }
     }
 
+    /** Maintenance skips a busy invocation rather than delaying the scheduler.
+     * @param callable(): bool $operation
+     */
+    public function tryWithSidecarLock(string $statusPath, callable $operation): bool
+    {
+        $lock = $this->lockFactory->createLock('bash.sidecars.'.hash('sha256', $statusPath), autoRelease: false);
+        if (!$lock->acquire()) {
+            return false;
+        }
+        try {
+            return $operation();
+        } finally {
+            $lock->release();
+        }
+    }
+
     /**
      * Delete only this record's exact .log/.status/.pid sibling set, after
      * verifying it belongs directly to the configured storage directory.
@@ -558,8 +574,22 @@ final class ProcessLifecycle
             return false;
         }
         $pidPath = substr($statusPath, 0, -7).'.pid';
-        foreach ([$logPath, $statusPath, $pidPath] as $path) {
-            if ((is_file($path) || is_link($path)) && !@unlink($path)) {
+        // Preflight the whole set before removing even the PID. The shared
+        // ownership probe is also used by live owners and is not deletion policy.
+        foreach ([$pidPath, $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return false;
+            }
+        }
+        // PID first: interrupted deletion leaves a row with incomplete identity,
+        // so same-intent replay refuses instead of launching another command.
+        foreach ([$pidPath, $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return false;
+            }
+            if (is_file($path) && !@unlink($path)) {
                 return false;
             }
         }
@@ -602,6 +632,7 @@ final class ProcessLifecycle
         }
 
         foreach ([$logPath, $statusPath, $expectedPidPath] as $path) {
+            clearstatcache(true, $path);
             if (is_link($path)) {
                 return false;
             }

@@ -15,10 +15,10 @@ stateDiagram-v2
     PrivateRunning --> AcceptedRunning: Background request accepted
     PrivateFinished --> RetainedEvidence: Release handle with session + tool-call identity
     PrivateFinished --> Removed: Unscoped invocation cleanup
-    RetainedEvidence --> Removed: Permanent session deletion
+    RetainedEvidence --> Removed: One-day retention / permanent session deletion
     AcceptedRunning --> AcceptedFinished: Exit / explicit stop / deadline
     AcceptedRunning --> AcceptedFinished: Controller startup / shutdown stop
-    AcceptedFinished --> Removed: Permanent session deletion
+    AcceptedFinished --> Removed: One-day retention after receipt consumption / permanent deletion
     Removed --> [*]
 ```
 
@@ -96,8 +96,14 @@ still necessary. Missing/unverifiable evidence is not permission to signal.
 - Controller startup (after acquiring its session owner lock) and shutdown clean
   recorded parent/child scopes by stopping owned groups
   (`BackgroundProcessControllerSessionLifecycleListener`). Scoped rows and native
-  sidecars remain as replay evidence; permanent session deletion removes that
-  evidence.
+  sidecars remain as replay evidence until retention or permanent session deletion.
+- `BackgroundProcessCleanupTask` runs every 300 seconds, passively selecting at
+  most 500 terminal Bash records older than one day. Accepted jobs additionally
+  require consumed completion receipts. It rechecks eligibility under the exact
+  nonblocking sidecar lock and deletes PID, status, log, then row; it never probes
+  PIDs or changes status. Code-mode rows, orphan files and running rows are excluded.
+  Bounded evidence intentionally permits same-intent re-execution if a result was
+  not committed before a crash and the session is repaired only after retention.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
 - Code-mode scripts are separate native processes with their own catalog rows,
@@ -117,6 +123,7 @@ processes or manually signal active `HATFIELD_SESSION_ID` workers.
 Sources: [BashTool](../src/CodingAgent/Tool/BashTool.php),
 [BackgroundProcessManager](../src/CodingAgent/Tool/BackgroundProcessManager.php),
 [ProcessStore](../src/CodingAgent/Tool/BackgroundProcess/ProcessStore.php),
+[BackgroundProcessCleanupTask](../src/CodingAgent/Tool/BackgroundProcessCleanupTask.php),
 [status enum](../src/CodingAgent/Entity/BackgroundProcessStatusEnum.php),
 [background request handler](../src/CodingAgent/Application/BackgroundProcess/RequestBashBackgroundHandler.php),
 [Ctrl+B listener](../src/Tui/Listener/BackgroundBashInputListener.php),

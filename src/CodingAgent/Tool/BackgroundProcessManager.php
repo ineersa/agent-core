@@ -757,25 +757,43 @@ final class BackgroundProcessManager
     /**
      * Permanent deletion removes finished metadata and its exact native sidecars
      * under the same lock used for launch, attachment and acceptance.
+     * Retention additionally rechecks passive eligibility and skips busy locks.
      */
-    public function cleanupFinishedRecord(int $recordId, string $runId): bool
+    public function cleanupFinishedRecord(int $recordId, string $runId, ?\DateTimeImmutable $retentionCutoff = null): bool
     {
-        $record = $this->store->snapshot($recordId);
+        $record = null === $retentionCutoff ? $this->store->snapshot($recordId) : $this->store->expiredSnapshot($recordId, $retentionCutoff);
         if (null === $record || $record->sessionId !== $runId) {
             return false;
         }
 
-        return $this->lifecycle->withSidecarLock($record->statusPath, function () use ($recordId, $runId): bool {
-            $record = $this->store->snapshot($recordId);
-            if (null === $record || $record->sessionId !== $runId || null === $record->finishedAt) {
+        $statusPath = $record->statusPath;
+        $cleanup = function () use ($recordId, $runId, $statusPath, $retentionCutoff): bool {
+            $record = null === $retentionCutoff ? $this->store->snapshot($recordId) : $this->store->expiredSnapshot($recordId, $retentionCutoff);
+            if (null === $record || $record->sessionId !== $runId || null === $record->finishedAt || $record->statusPath !== $statusPath) {
                 return false;
+            }
+            if (null !== $retentionCutoff) {
+                $prefix = '' === $runId ? '' : hash('sha256', $runId).'-';
+                clearstatcache(true, $this->config->storageDir);
+                // Only native Bash names, directly in this mount's canonical
+                // storage. Never interpret arbitrary persisted paths as authority.
+                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($record->logPath))
+                    || !is_dir($this->config->storageDir) || !is_readable($this->config->storageDir)
+                    || !is_executable($this->config->storageDir) || is_link($this->config->storageDir)
+                    || \dirname($record->logPath) !== realpath($this->config->storageDir)) {
+                    return false;
+                }
             }
             if (!$this->lifecycle->deleteLockedRecordSidecars($record->logPath, $record->statusPath)) {
                 return false;
             }
 
             return null !== $this->processDecision($recordId, $runId, BashProcessActionEnum::DeleteFinished);
-        });
+        };
+
+        return null === $retentionCutoff
+            ? $this->lifecycle->withSidecarLock($statusPath, $cleanup)
+            : $this->lifecycle->tryWithSidecarLock($statusPath, $cleanup);
     }
 
     /**
