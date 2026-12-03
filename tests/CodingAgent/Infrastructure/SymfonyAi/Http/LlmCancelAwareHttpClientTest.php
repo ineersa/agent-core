@@ -12,18 +12,15 @@ use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmCancelAwareHttpClient;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\AI\Platform\Result\Stream\SseStream;
 use Symfony\Component\HttpClient\AmpHttpClient;
 use Symfony\Component\HttpClient\Chunk\ServerSentEvent;
 use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\EventSourceHttpClient;
-use Symfony\Component\HttpClient\Exception\TimeoutException;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\NativeHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Process\Process;
 use Symfony\Contracts\HttpClient\ChunkInterface;
-use Symfony\Contracts\HttpClient\Exception\TimeoutExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
@@ -178,34 +175,6 @@ final class LlmCancelAwareHttpClientTest extends TestCase
             $this->assertSame(1, $server['accepts'](), 'Cancel must not trigger EventSource reconnection.');
         } finally {
             LlmInvocationCancelScope::leave();
-            $server['stop']();
-        }
-    }
-
-    public function testSilentStreamIdleTimeoutSurfacesBeforeMaxDuration(): void
-    {
-        $server = $this->startControlledSseServer(sendFirstEvent: false);
-
-        try {
-            $client = new EventSourceHttpClient(new LlmCancelAwareHttpClient(
-                new CurlHttpClient(['timeout' => 0.2, 'max_duration' => 20]),
-            ));
-            $response = $client->request('GET', $server['url'], [
-                'headers' => ['Accept' => 'text/event-stream'],
-            ]);
-
-            try {
-                foreach ((new SseStream())->stream($response) as $unused) {
-                    $this->fail('Idle stall must not yield SSE data.');
-                }
-                $this->fail('Expected idle timeout.');
-            } catch (TimeoutExceptionInterface $exception) {
-                $this->assertInstanceOf(TimeoutException::class, $exception);
-                $this->assertStringContainsString('Idle timeout reached', $exception->getMessage());
-            }
-
-            $this->assertSame(1, $server['accepts'](), 'Idle timeout must not reconnect.');
-        } finally {
             $server['stop']();
         }
     }

@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 
 use Amp\TimeoutCancellation;
 use Ineersa\CodingAgent\Extension\ExtensionExecBridge;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -132,25 +131,37 @@ PHP;
 
     public function testExecDeadlineStopsHeldChildBeforeMarker(): void
     {
-        $dir = TestDirectoryIsolation::createProjectTempDir('exec-deadline');
+        $server = listen('127.0.0.1:0');
+        $socket = null;
         try {
-            $fifo = $dir.'/release';
-            $marker = $dir.'/finished';
-            $this->assertSame($dir, realpath($dir));
-            $this->assertFileDoesNotExist($fifo);
-            $this->assertTrue(posix_mkfifo($fifo, 0600));
-            // Without a writer the child cannot pass the gate on its own.
-            $result = $this->execBridge->exec(
-                'sh',
-                ['-c', 'read -r release < "$1"; printf done > "$2"', 'held-child', $fifo, $marker],
-                new ExecOptionsDTO(timeout: 0.15),
-            );
+            $code = <<<'PHP'
+$c = stream_socket_client($argv[1], timeout: 2);
+if (false === $c) {
+    exit(2);
+}
+stream_set_timeout($c, 2);
+fwrite($c, "READY\n");
+// Independent escape hatch: a broken bridge cannot leave this child blocked.
+fgets($c);
+fwrite($c, "RELEASED\n");
+PHP;
+            $result = $this->execBridge->exec(\PHP_BINARY, ['-r', $code, 'tcp://'.$server->getAddress()->toString()], new ExecOptionsDTO(timeout: 0.15));
+            $socket = $server->accept(new TimeoutCancellation(2));
+            $this->assertNotNull($socket);
+            $output = '';
+            $cap = new TimeoutCancellation(2);
+            while (null !== ($chunk = $socket->read($cap))) {
+                $output .= $chunk;
+            }
+            // Read to EOF: the child opened the gate socket, then closed it
+            // without reaching its own fallback release path.
+            $this->assertSame("READY\n", $output);
             $this->assertTrue($result->timedOut);
             $this->assertFalse($result->cancelled);
             $this->assertNotSame(0, $result->exitCode);
-            $this->assertFileDoesNotExist($marker);
         } finally {
-            TestDirectoryIsolation::removeDirectory($dir);
+            $socket?->close();
+            $server->close();
         }
     }
 

@@ -89,6 +89,14 @@ final class ExtensionUpdateServiceTest extends IsolatedKernelTestCase
         $this->assertSame($expected, $manifest);
         $this->assertStringContainsString('"empty": {}', $plans[0]->manifestContents);
         $this->assertSame(['test/update-dependency', 'test/update-extension'], array_column($plans[0]->changes, 'package'));
+        // A new compatible path package must not cause apply to resolve again.
+        $packages = $this->fixture->directory.'/project/packages';
+        $newer = $packages.'/newer';
+        $this->fixture->filesystem->mirror($packages.'/ext', $newer);
+        foreach (['composer.json', 'src/Version.php'] as $relative) {
+            $path = $newer.'/'.$relative;
+            $this->fixture->filesystem->dumpFile($path, str_replace('0.0.54', '0.0.55', file_get_contents($path)));
+        }
         $this->service->apply($plans);
         $this->assertSame($plans[0]->manifestContents, file_get_contents($plans[0]->root.'/composer.json'));
         $this->assertSame($plans[0]->lockContents, file_get_contents($plans[0]->root.'/composer.lock'));

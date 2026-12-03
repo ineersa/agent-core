@@ -693,14 +693,7 @@ class McpConnectionManagerTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string, ?int}> */
-    public static function cancellationPostExpiryProvider(): iterable
-    {
-        yield 'token cancel' => ['token', null];
-    }
-
-    #[DataProvider('cancellationPostExpiryProvider')]
-    public function testCancellationNotificationExpiryReconnectsWithoutOldSessionId(string $mode, ?int $timeoutSeconds): void
+    public function testCancellationNotificationExpiryReconnectsWithoutOldSessionId(): void
     {
         $port = $this->findAvailablePort();
         $this->assertNotNull($port, 'No available port found for HTTP fixture');
@@ -785,19 +778,16 @@ class McpConnectionManagerTest extends TestCase
             $firstSession = trim((string) file_get_contents($stateFile));
             $this->assertNotSame('', $firstSession);
 
-            $token = null;
-            if ('token' === $mode) {
-                $token = new class($receivedFile) implements CancellationTokenInterface {
-                    public function __construct(private readonly string $marker)
-                    {
-                    }
+            $token = new class($receivedFile) implements CancellationTokenInterface {
+                public function __construct(private readonly string $marker)
+                {
+                }
 
-                    public function isCancellationRequested(): bool
-                    {
-                        return 'received' === file_get_contents($this->marker);
-                    }
-                };
-            }
+                public function isCancellationRequested(): bool
+                {
+                    return 'received' === file_get_contents($this->marker);
+                }
+            };
 
             try {
                 $this->manager->callTool(
@@ -806,12 +796,11 @@ class McpConnectionManagerTest extends TestCase
                     'slow',
                     [],
                     $token,
-                    $timeoutSeconds,
                 );
                 $this->fail('Cancellation that expires the HTTP session must interrupt the pending call.');
             } catch (McpClientInterruptedException $e) {
                 $this->assertSame(
-                    'token' === $mode ? 'The client cancelled the request.' : 'The request deadline expired.',
+                    'The client cancelled the request.',
                     $e->getMessage(),
                 );
             }

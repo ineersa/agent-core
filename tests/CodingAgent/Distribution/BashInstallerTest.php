@@ -239,12 +239,14 @@ PHP;
                 'TMPDIR' => $tmpdir,
                 'XDG_CACHE_HOME' => $persistentCache,
                 'HOME' => $callerProject.'/home-should-not-be-used-for-smoke',
-                'PATH' => getenv('PATH') ?: '/usr/bin:/bin',
+                'PATH' => $this->createIntelMacBin($fixture).':'.(getenv('PATH') ?: '/usr/bin:/bin'),
             ]);
             $process->setTimeout(30);
             $process->run();
             $this->assertTrue($process->isSuccessful(), $process->getErrorOutput()."\n".$process->getOutput());
-            $this->assertFileExists($installDir.'/hatfield');
+            $this->assertTrue(is_executable($installDir.'/hatfield'));
+            $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
+            $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash);
             $this->assertNoInstallTemps($installDir);
 
             $this->assertFileExists($proofLog);

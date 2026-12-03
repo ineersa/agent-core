@@ -14,8 +14,8 @@ use PHPUnit\Framework\TestCase;
  * and drives the native circle LoaderWidget through ChatScreen lifecycle APIs.
  *
  * Test thesis: toggling working visibility (idle ↔ hidden ↔ Working message)
- * must not shift content below the status area; active work must animate the
- * built-in circle spinner via the real Tui tick/render path; clearing must
+ * must not shift content below the status area; active work must show a
+ * built-in circle spinner frame via the real Tui tick/render path; clearing must
  * restore the native finished idle state.
  *
  * Footer anchor: last full-width separator line immediately above the footer
