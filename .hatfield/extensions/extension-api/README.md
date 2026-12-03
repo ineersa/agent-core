@@ -7,7 +7,7 @@ Public Composer contracts for Hatfield project extensions.
 | Package | `ineersa/hatfield-extension-api` |
 | Namespace | `Ineersa\Hatfield\ExtensionApi\` |
 | PHP | `>=8.3` |
-| Requires | `symfony/tui: 8.2.*`, `symfony/config: 8.2.*` |
+| Requires | `symfony/tui: ^8.0`, `symfony/config: ^8.1` |
 
 This package is the stable surface extensions depend on. Host Hatfield provides a concrete `ExtensionApiInterface` implementation at runtime; extensions should depend only on these contracts, not on CodingAgent, AgentCore, the in-repo TUI layer (`Ineersa\Tui\*`), Symfony DI, Symfony AI, settings internals, tool registry, runtime adapters, or packaging code.
 

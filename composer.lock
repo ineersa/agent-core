@@ -3044,12 +3044,12 @@
             "dist": {
                 "type": "path",
                 "url": ".hatfield/extensions/extension-api",
-                "reference": "0469d16244e3a3d8d50091837484282b634417b6"
+                "reference": "1a2683b288a2ec20737c094beb72ddcb273aba86"
             },
             "require": {
                 "php": ">=8.3",
-                "symfony/config": "8.2.*",
-                "symfony/tui": "8.2.*"
+                "symfony/config": "^8.1",
+                "symfony/tui": "^8.0"
             },
             "type": "library",
             "autoload": {
