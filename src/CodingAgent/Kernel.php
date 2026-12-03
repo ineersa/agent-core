@@ -157,7 +157,9 @@ class Kernel extends BaseKernel
         $cache = new InstalledArtifactCache();
         $root = $cache->root();
         $dir = $root.'/'.$this->environment.'/'.$identity;
-        self::$installedCacheLocks[$dir] ??= $cache->acquireCache($root, $this->environment, $identity);
+        if (!\array_key_exists($dir, self::$installedCacheLocks)) {
+            self::$installedCacheLocks[$dir] = $cache->acquireCache($root, $this->environment, $identity);
+        }
 
         return $dir;
     }

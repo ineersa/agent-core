@@ -1605,7 +1605,7 @@ function distribution_cleanup_installed(string $destination): void
         });
     } catch (Throwable $exception) {
         // Intentional post-install degradation: preserve the original error.
-        echo "WARNING: installed successfully, but installed-artifact cleanup failed: ".$exception->getMessage()."\n";
+        echo 'WARNING: installed successfully, but installed-artifact cleanup failed: '.$exception->getMessage()."\n";
     }
 }
 
