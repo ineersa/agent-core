@@ -71,6 +71,35 @@ Background logs use `.hatfield/tmp/bg` under the project CWD, with an internal
 five-second graceful-stop period. `tools.background_process.log_tail_chars`
 remains configurable (default `5000`). See [settings](settings.md).
 
+### Finished Bash retention
+
+The scheduler removes Bash records and their exact `.pid`, `.status` and `.log`
+files more than **one day after recorded completion**, including jobs belonging
+to open sessions. This is fixed internal retention, not a setting. Accepted
+background jobs are kept until their completion receipt is consumed; missing,
+pending or forwarding receipts keep the job regardless of age.
+
+Each controller's scheduler checks at most 500 eligible records every 300 seconds.
+The pass only deletes already-terminal Bash jobs: it never checks PID visibility,
+signals processes, refreshes status or stops work. Running jobs, code-mode launch
+records, rowless orphan files and unsafe or locked sidecar sets remain untouched.
+An in-memory cursor passes skipped records and wraps after the end; repeatedly
+restarting controllers before they pass a skipped prefix can delay later cleanup.
+An eligible 34,000-job backlog takes about six hours of scheduler uptime to drain.
+
+After retention, raw logs and `/bg`/`bg_status` entries disappear; completed-output
+attachment copies, canonical events and child-agent handoffs are not deleted.
+If a worker/controller crashes after Bash finishes but before its tool result is
+committed, the session still has an unresolved call. Reopening that session only
+after retention has removed the native evidence can let repair/redelivery execute
+the command again; bounded retention deliberately accepts this replay risk.
+
+Cleanup validates all three exact files, removes the PID file first, then status
+and log, and finally the row. A crash partway through keeps the row with incomplete
+native identity: replay refuses with an unknown-outcome error, and a later pass
+finishes cleanup. Permanent session deletion still removes its finished jobs
+without waiting for retention.
+
 ## Recurring work: `schedule`
 
 Enable the optional built-in extension with the Extensions tab in `hatfield setup`: select

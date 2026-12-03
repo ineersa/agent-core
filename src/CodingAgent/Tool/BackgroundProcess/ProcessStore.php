@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\BackgroundProcess;
 
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\BashProcessSnapshotDTO;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO;
@@ -259,6 +261,26 @@ final class ProcessStore
         return array_map($this->hydrateSnapshot(...), $this->entityManager->getConnection()->fetchAllAssociative('SELECT * FROM background_process WHERE session_id = ? AND code_mode_id IS NULL ORDER BY id', [$runId]));
     }
 
+    /** @return list<BashProcessRecordDTO> */
+    public function expiredSnapshots(\DateTimeImmutable $cutoff, ?\DateTimeImmutable $afterFinishedAt, int $afterId, int $limit): array
+    {
+        $query = $this->expiredQuery($cutoff);
+        if (null !== $afterFinishedAt) {
+            $query->andWhere('(p.finished_at > :after OR (p.finished_at = :after AND p.id > :id))')
+                ->setParameter('after', $afterFinishedAt->format('Y-m-d H:i:s'))->setParameter('id', $afterId);
+        }
+
+        return array_map($this->hydrateSnapshot(...), $query->orderBy('p.finished_at')->addOrderBy('p.id')->setMaxResults($limit)->fetchAllAssociative());
+    }
+
+    /** Recheck the same passive eligibility predicate while holding the native sidecar lock. */
+    public function expiredSnapshot(int $recordId, \DateTimeImmutable $cutoff): ?BashProcessRecordDTO
+    {
+        $row = $this->expiredQuery($cutoff)->andWhere('p.id = :id')->setParameter('id', $recordId)->fetchAssociative();
+
+        return false === $row ? null : $this->hydrateSnapshot($row);
+    }
+
     public function latestSnapshot(int $pid): ?BashProcessRecordDTO
     {
         $row = $this->entityManager->getConnection()->fetchAssociative('SELECT * FROM background_process WHERE pid = ? ORDER BY id DESC LIMIT 1', [$pid]);
@@ -366,6 +388,18 @@ final class ProcessStore
         }
 
         return $decision;
+    }
+
+    private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder
+    {
+        // Code-mode finished_at is a launch fence, not proof of native exit.
+        // Never observe PIDs or repair status from this cross-controller query.
+        return $this->entityManager->getConnection()->createQueryBuilder()->select('p.*')->from('background_process', 'p')
+            ->where('p.code_mode_id IS NULL AND p.finished_at < :cutoff AND p.status IN (:terminal)')
+            ->andWhere("(p.backgrounded_at IS NULL OR EXISTS (SELECT 1 FROM background_completion_receipt r WHERE r.identity = 'background-process-' || p.id AND r.disposition = :consumed))")
+            ->setParameter('cutoff', $cutoff->format('Y-m-d H:i:s'))
+            ->setParameter('terminal', [BackgroundProcessStatusEnum::Finished->value, BackgroundProcessStatusEnum::FinishedUnclean->value, BackgroundProcessStatusEnum::Stopped->value], ArrayParameterType::STRING)
+            ->setParameter('consumed', BackgroundCompletionDispositionEnum::Consumed->value);
     }
 
     /** @param array<string, mixed> $row */

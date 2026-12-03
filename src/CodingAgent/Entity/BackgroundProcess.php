@@ -36,7 +36,7 @@ class BackgroundProcess
     /**
      * OS process ID. Non-unique because records may outlive their processes
      * and the OS reuses PIDs after a process exits. Native records and sidecars
-     * remain available for intent replay until session lifecycle cleanup.
+     * remain available for intent replay until retention or permanent deletion.
      *
      * The @ORM\Index on 'pid' is intentionally non-unique. Prefer the
      * auto-increment $id as the authoritative lifecycle key.
