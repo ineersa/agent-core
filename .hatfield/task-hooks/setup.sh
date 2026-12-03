@@ -20,4 +20,5 @@ fi
 if [[ -f .hatfield/extensions/composer.json ]]; then
     composer install -d .hatfield/extensions --no-interaction --no-progress
 fi
+bash .hatfield/task-hooks/prepare-claude-plugin.sh
 php "$HATFIELD_PROJECT_ROOT/.hatfield/task-hooks/idea.php"

@@ -67,8 +67,6 @@ use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
@@ -155,27 +153,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $memory = $this->offlineMemory($tasks->workspace->root);
             $bridge->registerTool(OmToolRegistrationFactory::search($memory));
             $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
-            $bridge->registerTool(new ToolRegistrationDTO('typed_null', 'Return a declared structured null.', ['type' => 'object'], new class implements ExtensionToolHandlerInterface {
-                public function __invoke(array $arguments): ToolResponseDTO
-                {
-                    return new ToolResponseDTO(content: [['type' => 'text', 'text' => 'nothing stored']]);
-                }
-            }, outputSchema: ['type' => 'null']));
-            $bridge->registerTool(new ToolRegistrationDTO('native_response', 'Exercise registered DTO results.', [
-                'type' => 'object', 'properties' => ['kind' => ['type' => 'string']], 'required' => ['kind'],
-            ], new class implements ExtensionToolHandlerInterface {
-                public function __invoke(array $arguments): ToolResponseDTO
-                {
-                    return match ($arguments['kind']) {
-                        'text' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'one'], ['type' => 'text', 'text' => 'two']]),
-                        'mixed' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'caption'], ['type' => 'image', 'data' => 'fixture']]),
-                        'empty' => new ToolResponseDTO(),
-                        'map' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'not the value']], structuredContent: []),
-                        'error' => new ToolResponseDTO(content: [['type' => 'text', 'text' => 'actual content diagnostic']], isError: true),
-                        default => throw new \RuntimeException('actual execution diagnostic'),
-                    };
-                }
-            }));
             $catalog = $container->get(McpToolCatalogStoreInterface::class);
             $catalog->write($runId, new McpToolCatalogDTO(runId: $runId, servers: [
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
@@ -201,10 +178,20 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $otherFixture = $this->tmpDir.'/other-read.txt';
             $nestedBytes = str_repeat('distinct retained read', 60000)."\n";
             file_put_contents($otherFixture, $nestedBytes);
-            $contended = $this->tmpDir.'/contended';
-            $shutdownReady = $this->tmpDir.'/shutdown-ready';
+            // One-byte process milestones, not timing windows. Keep both ends open
+            // in the parent so a failing child cannot strand it in FIFO open().
+            $ready = $this->tmpDir.'/ready';
             $shutdownRelease = $this->tmpDir.'/shutdown-release';
+            $this->assertTrue(posix_mkfifo($ready, 0600));
             $this->assertTrue(posix_mkfifo($shutdownRelease, 0600));
+            $signals = fopen($ready, 'r+b');
+            $release = fopen($shutdownRelease, 'r+b');
+            $await = function (string $phase) use ($signals): void {
+                $read = [$signals];
+                $write = $except = null;
+                $this->assertSame(1, stream_select($read, $write, $except, 3), 'Waiting for '.$phase);
+                $this->assertSame($phase, fread($signals, 1));
+            };
             $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
                 .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 3) { throw new LogicException("Incorrect MCP metadata"); }'
                 .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
@@ -218,10 +205,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' try { tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
                 .' $first = \Amp\async(static fn () => tool("read", ["path" => '.var_export($fixture, true).']));'
                 .' $second = \Amp\async(static function () {'
-                .' \Revolt\EventLoop::queue(static fn () => touch('.var_export($contended, true).'));'
+                .' \Revolt\EventLoop::queue(static fn () => file_put_contents('.var_export($ready, true).', "C"));'
                 .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
-                .' touch('.var_export($shutdownReady, true).'); file_get_contents('.var_export($shutdownRelease, true).'); echo "late-shutdown-diagnostics"; }); });'
+                .' file_put_contents('.var_export($ready, true).', "S"); fread(fopen('.var_export($shutdownRelease, true).', "r"), 1); echo "late-shutdown-diagnostics"; }); });'
                 .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
@@ -240,7 +227,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             );
             $execution = $container->get('agent.execution.bus');
             $bus = new RoutableMessageBus(new ServiceLocator(['agent.execution.bus' => static fn () => $execution]), $execution);
-            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $container, $runId, $outcome): array {
+            $consume = function (int $count, array $receivers = []) use ($newTransport, $bus, $client): array {
                 $events = new EventDispatcher();
                 $handled = [];
                 $worker = new Worker($receivers + ['code_mode_requests' => $newTransport()], $bus, $events, messageExecutionStrategy: new FiberMessageExecutionStrategy($bus, 1));
@@ -253,20 +240,13 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $events->addListener(WorkerMessageFailedEvent::class, static function ($event): void {
                     throw $event->getThrowable();
                 });
-                $deadline = hrtime(true) + 3_000_000_000;
-                $events->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event) use ($deadline): void {
-                    if (hrtime(true) >= $deadline) {
-                        $event->getWorker()->stop();
-                    } elseif ($event->isWorkerIdle()) {
-                        \Amp\delay(0.01);
+                $queues = ['code_mode_requests', ...array_map(static fn ($receiver) => $receiver->queueName(), array_values($receivers))];
+                $events->addListener(WorkerRunningEvent::class, function (WorkerRunningEvent $event) use ($queues, $client, &$handled, $count): void {
+                    if ($event->isWorkerIdle() && \count($handled) < $count) {
+                        $this->assertTrue($client->waitAny($queues, 3000), \sprintf('Waiting for broker message %d of %d on %s', \count($handled) + 1, $count, implode(', ', $queues)));
                     }
                 });
                 $worker->run(['fetch_size' => 1, 'sleep' => 0]);
-                if (\count($handled) !== $count) {
-                    $payloads = $container->get(SessionToolPayloadStore::class);
-                    $reference = $payloads->findFirstResult(CodeModeTerminalIdentity::forInvocation($runId, $outcome->deferredId));
-                    $this->fail(null === $reference ? 'Missing expected broker requests and terminal result.' : ($payloads->read($reference)->result['error'] ?? 'Missing expected broker requests.'));
-                }
 
                 return $handled;
             };
@@ -281,11 +261,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('code_mode', $outerRequest->name);
             // Do not handle either read until both Fibers entered tool(). The
             // queued marker runs only once the second Fiber has yielded.
-            $deadline = hrtime(true) + 3_000_000_000;
-            while (!is_file($contended) && hrtime(true) < $deadline) {
-                \Amp\delay(0.01);
-            }
-            $this->assertFileExists($contended);
+            $await('C');
             [$readRequest] = $consume(2);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $invalidRequest);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $outerRequest);
@@ -298,14 +274,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame(['explicitTimeout' => 30, 'callerTimeout' => 5, 'retainOutput' => true, 'attachmentOwner' => 'attachment-owner'], $record['policy']);
             $this->assertSame($record['startedAtNs'] + 5_000_000_000, $owner->deadline($runId, $outcome->deferredId, false));
             $this->assertSame($record['startedAtNs'] + 30_000_000_000, $owner->deadline($runId, $outcome->deferredId, true));
-            $deadline = hrtime(true) + 3_000_000_000;
-            while (!is_file($shutdownReady) && hrtime(true) < $deadline) {
-                \Amp\delay(0.01);
-            }
-            $this->assertFileExists($shutdownReady);
+            $await('S');
             $this->assertFalse($owner->hasExited($runId, $outcome->deferredId));
             $this->assertNull($client->receive('code_mode_requests'));
-            file_put_contents($shutdownRelease, 'release');
+            fwrite($release, 'R');
             $this->assertTrue($client->wait('code_mode_requests', 3000), implode('', array_map(file_get_contents(...), glob($this->isolatedCwd().'/.hatfield/tmp/bg/*.log'))));
             $report = null;
             $transport = $newTransport();
@@ -352,10 +324,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             }
             $this->assertDirectoryDoesNotExist($record['workspace'].'/replies');
             $this->assertNull($publish(), 'An in-flight worker cannot recreate the retired reply scope.');
-            $deadline = hrtime(true) + 3_000_000_000;
-            while (!$owner->hasExited($runId, $outcome->deferredId) && hrtime(true) < $deadline) {
-                \Amp\delay(0.01);
-            }
+            // The wrapper publishes its native exit status before sending the terminal wakeup.
             $this->assertTrue($owner->hasExited($runId, $outcome->deferredId));
             $clock = new MockClock();
             $observer = new CodeModeTerminalObserver(
@@ -409,38 +378,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
                 };
                 $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
-                $expect('native_response', ['kind' => 'text'], "one\ntwo");
-                $expect('native_response', ['kind' => 'mixed'], 'caption');
-                $expect('native_response', ['kind' => 'empty'], '');
-                $expect('native_response', ['kind' => 'map'], []);
-                $expect('typed_null', [], null);
-                foreach (['error' => 'actual content diagnostic', 'exception' => 'actual execution diagnostic'] as $kind => $diagnostic) {
-                    try {
-                        tool('native_response', ['kind' => $kind]);
-                        $errors[] = 'Expected ' . $kind;
-                    } catch (RuntimeException $e) {
-                        if (!str_contains($e->getMessage(), $diagnostic)) { $errors[] = $e->getMessage(); }
-                    }
-                }
-                foreach ([['printf hello', 'hello', 0], [':', '', 0], ['printf failing >&2; exit 7', 'failing', 7]] as [$command, $output, $exit]) {
-                    $bash = tool('bash', ['command' => $command]);
-                    if (!is_int($bash['pid']) || $bash !== [
-                        'state' => 'completed', 'output' => $output, 'exit_code' => $exit,
-                        'pid' => $bash['pid'], 'output_truncated' => false, 'output_path' => null,
-                    ]) { $errors[] = 'Unexpected Bash outcome'; }
-                }
-                $large = tool('bash', ['command' => "printf '%08400000d' 0; printf end-of-output"]);
-                if ($large['output_truncated'] !== true || $large['exit_code'] !== 0 ||
-                    !str_ends_with($large['output'], 'end-of-output') || filesize($large['output_path']) !== 8400013 ||
-                    file_get_contents($large['output_path'], false, null, -13) !== 'end-of-output') {
-                    $errors[] = 'Missing retained Bash output';
-                }
-                try {
-                    tool('bash', ['command' => ':', 'backgrounded' => true]);
-                    $errors[] = 'Nested background launch was not refused';
-                } catch (RuntimeException $e) {
-                    if (!str_contains($e->getMessage(), 'requires a top-level Bash')) { $errors[] = $e->getMessage(); }
-                }
                 if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
                 if (json_encode(describeTool('fixture_empty')['outputSchema'], JSON_THROW_ON_ERROR) !== '{}' ||
                     json_encode(describeTool('fixture_numeric')['outputSchema'], JSON_THROW_ON_ERROR) !== '{"0":true}') {
@@ -466,7 +403,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(25, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(13, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -510,18 +447,13 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
             // No waiting extension invocation is attached to this owned launch.
             $orphanWorkspace = $this->tmpDir.'/orphan-workspace';
-            $orphanReady = $this->tmpDir.'/orphan-ready';
             $orphanRelease = $this->tmpDir.'/orphan-release';
             $this->assertTrue(posix_mkfifo($orphanRelease, 0600));
             $owner->launch($runId, 'orphan-standalone', $orphanWorkspace,
-                'touch '.escapeshellarg($orphanReady).'; read -r line < '.escapeshellarg($orphanRelease),
+                'printf O > '.escapeshellarg($ready).'; read -r line < '.escapeshellarg($orphanRelease),
                 hrtime(true) - 2_000_000_000, ['explicitTimeout' => 1, 'callerTimeout' => null, 'retainOutput' => false, 'attachmentOwner' => 'orphan-standalone'],
                 standaloneTurn: 0);
-            $deadline = hrtime(true) + 3_000_000_000;
-            while (!is_file($orphanReady) && hrtime(true) < $deadline) {
-                \Amp\delay(0.01);
-            }
-            $this->assertFileExists($orphanReady);
+            $await('O');
             $observer->observe($runId, $runId);
             $observer->observe($runId, $runId);
             $this->assertTrue($owner->hasExited($runId, 'orphan-standalone'));

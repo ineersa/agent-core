@@ -65,13 +65,8 @@ final class Hatfield360ClaudeHookTest extends TestCase
                 return result;
             };
             JS);
-        foreach (['package.json', 'package-lock.json'] as $file) {
-            $filesystem->copy($plugin.'/'.$file, $directory.'/'.$file);
-        }
-        self::assertSame(getenv('HATFIELD_QA_TEST_HOME'), getenv('HOME'));
-        self::assertNotEmpty(getenv('HATFIELD_QA_TEST_HOME'));
-        $setup = new Process(['npm', 'ci', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'], $directory, ['HATFIELD_SESSION_ID' => false, 'npm_config_cache' => $directory.'/npm-cache'], timeout: 10);
-        self::assertSame(0, $setup->run(), $setup->getErrorOutput());
+        self::assertDirectoryExists($plugin.'/node_modules/proper-lockfile', 'Run: bash .hatfield/task-hooks/prepare-claude-plugin.sh');
+        $filesystem->symlink($plugin.'/node_modules', $directory.'/node_modules');
     }
 
     public static function tearDownAfterClass(): void
