@@ -192,8 +192,11 @@ Each upgraded process holds Symfony shared locks for its installed cache identit
 and, for writable per-user installs, immutable artifact for its lifetime. Cache identities remain
 `<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
 Artifact locks live in the install directory, independent of cache overrides;
-cache locks include the environment and live outside removable identities. Lock files are retained to avoid
-splitting lock ownership across different inodes.
+cache locks include the environment and live outside removable identities. All
+locks use Symfony's `removeOnRelease` mode: shared holders retain their lock file;
+exclusive release removes it. Waiters validate device/inode identity before
+accepting a lock, so unlinking cannot split ownership between old and new files.
+Reclaimed backlog identities therefore leave no lock file behind.
 
 Cleanup removes every cache identity for which it can immediately acquire an
 exclusive lock, including the existing backlog. There is no age/count retention
@@ -204,8 +207,11 @@ are never removed. Cleanup only operates within the resolved cache root and the
 install directory's `.hatfield-versions` directory. A directory containing a
 symlink is retained whole and reported; the symlink target is never touched.
 Exact allowlists exclude identity-shaped regular files, unknown names and nested
-surprises. Roots must resolve without symlinks and cannot be `/`, HOME, the working
-project directory or shallow top-level directories. Every removal and skip emits
+surprises. A root's final component cannot be a symlink; ordinary ancestor aliases
+(such as a symlinked home mount) are resolved once and subsequent operations use
+the physical path. Deletion roots cannot be `/`, HOME, the working project
+directory or shallow top-level directories. Publication alone allows the install
+directory to be the current working directory. Every removal and skip emits
 a structured identity/reason event and is printed by the command.
 
 Known interrupted staging files match `part-<40 lowercase hex>.tmp`
@@ -216,6 +222,11 @@ cache cleanup continues. An absent or unrecognized stable target also disables
 artifact reclamation. The publisher never replaces partial artifact bytes and
 executes `--version` from the destination filesystem before switching the stable
 link, so a destination execution failure does not replace the working command.
+Unlike collection, publication can recover missing, unreadable or corrupt
+predecessor metadata: it logs the original error, keeps the actual stable target
+as `from`, treats the unknown previous target as null, and writes a fresh record.
+Unsafe metadata file types still require intervention rather than overwriting
+unknown entries.
 
 **Limits:** current/previous retention covers a process starting before it can
 acquire its lock across one install, not a start spanning two installs. Launching
@@ -257,9 +268,10 @@ versions directory is skipped and reported while the user's caches are still
 reclaimed. To opt an existing install into owner-only reclamation, its owner must
 first stop any shared/lockless readers, then tighten the versions directory to
 `0700` themselves. An ordinary user running an administrator-owned install is not denied
-startup: if its artifact lock directory is unwritable, Hatfield logs one
-structured degradation event with the original error and proceeds without the
-artifact lock. Cache locking remains active. No permissions are widened. Version
+startup: any artifact-lock failure logs one structured degradation event with the
+original error and proceeds without the artifact lock. Collection uses the same
+lock mechanism and refuses artifact deletion on lock errors or conflicts.
+Cache locking remains active. No permissions are widened. Version
 files therefore accumulate in shared/admin installs and need administrator-managed
 maintenance after all users have stopped using them.
 

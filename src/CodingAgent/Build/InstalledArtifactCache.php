@@ -37,9 +37,20 @@ final class InstalledArtifactCache
     {
         $override = getenv('HATFIELD_CACHE_DIR');
         if (false !== $override && '' !== $override) {
+            if (Path::isAbsolute($override)) {
+                return rtrim($override, '/');
+            }
             $cwd = getenv('HATFIELD_CWD');
+            if (false === $cwd || '' === $cwd) {
+                $cwd = getcwd();
+            }
+            if (false === $cwd) {
+                throw new \RuntimeException('Unable to determine runtime working directory. Set HATFIELD_CWD or ensure getcwd() returns a valid path.');
+            }
 
-            return Path::makeAbsolute($override, (string) (false !== $cwd && '' !== $cwd ? $cwd : getcwd()));
+            // Preserve getRuntimeDir's filesystem traversal semantics: lexically
+            // collapsing symlink/.. can select a different physical directory.
+            return rtrim($cwd.'/'.$override, '/');
         }
         foreach (['XDG_CACHE_HOME' => '/hatfield', 'HOME' => '/.cache/hatfield'] as $name => $suffix) {
             $value = getenv($name);
@@ -92,11 +103,8 @@ final class InstalledArtifactCache
 
             return $lock;
         } catch (\Throwable $exception) {
-            if (is_writable(is_dir($directory) ? $directory : \dirname($directory))) {
-                throw $exception;
-            }
-            // Shared/admin installs must still run. Artifact reclamation is disabled
-            // for non-owned installs and for root, so these lockless readers are safe.
+            // Artifact locking must never prevent startup. Collection uses the
+            // same lock path and fails closed on acquisition errors or conflicts.
             $session = getenv('HATFIELD_SESSION_ID');
             $this->logger->warning('installed_artifact.lock_unavailable', [
                 'component' => 'installed_artifact', 'event_type' => 'installed_artifact.lock_unavailable',
@@ -114,8 +122,7 @@ final class InstalledArtifactCache
         if (!is_file($source) || is_link($source) || !is_readable($source) || !is_executable($source)) {
             throw new \RuntimeException('Install source must be a readable executable regular file: '.$source);
         }
-        $this->createInstallDirectory($installDirectory);
-        $installDirectory = $this->resolvedRoot($installDirectory);
+        $installDirectory = $this->resolvedRoot($this->createInstallDirectory($installDirectory), allowWorkingDirectory: true);
         $versions = $installDirectory.'/.hatfield-versions';
         if (is_link($versions)) {
             throw new \RuntimeException('Refusing symlinked version directory: '.$versions);
@@ -123,7 +130,7 @@ final class InstalledArtifactCache
         // Existing shared installs are never chmod'ed. Private per-user versions
         // cannot serve readers unable to take the owner's artifact lifetime locks.
         $this->filesystem->mkdir($versions, 0 === posix_geteuid() ? 0755 : 0700);
-        $versions = $this->resolvedRoot($versions);
+        $versions = $this->resolvedRoot($versions, allowWorkingDirectory: true);
         $publication = $this->lock($versions.'/.locks', 'publication');
         $publication->acquire(true);
         try {
@@ -132,7 +139,16 @@ final class InstalledArtifactCache
                 throw new \RuntimeException('Install destination is not a regular executable or symlink to one: '.$destination);
             }
             $current = $this->currentVersion($installDirectory, $versions);
-            $previous = $this->previousVersion($versions, $current);
+            $repairRecord = false;
+            try {
+                $previous = $this->previousVersion($versions, $current);
+            } catch (\Throwable $exception) {
+                // Bad predecessor metadata blocks collection, not future installs.
+                // The actual stable target still gives the new record its from.
+                $previous = null;
+                $repairRecord = true;
+                $this->event('degrade', $versions.'/publication.json', 'publication_state_reinitialized: '.$exception->getMessage());
+            }
             $hash = hash_file('sha256', $source);
             if (false === $hash) {
                 throw new \RuntimeException('Unable to hash install source: '.$source);
@@ -163,7 +179,7 @@ final class InstalledArtifactCache
             // Mode bits are not enough on a noexec mount. Execute at the final
             // filesystem location before changing either publication pointer.
             (new Process([$version, '--version']))->mustRun();
-            if ($current !== $hash) {
+            if ($current !== $hash || $repairRecord) {
                 // Recovery is tied to the actual stable link, not write order:
                 // before switch preserve previous; after switch preserve from.
                 $record = ['from' => $current, 'previous' => $previous, 'to' => $hash];
@@ -349,16 +365,19 @@ final class InstalledArtifactCache
 
         // Startup may use ordinary OS aliases (/var on macOS). Deletion has
         // separate strict root checks; lock acquisition is not deletion.
-        return (new LockFactory(new FlockStore($resolved)))->createLock($identity);
+        return (new LockFactory(new FlockStore($resolved, removeOnRelease: true)))->createLock($identity);
     }
 
-    private function resolvedRoot(string $root): string
+    private function resolvedRoot(string $root, bool $allowWorkingDirectory = false): string
     {
         $resolved = realpath($root);
         $home = getenv('HOME');
-        $forbidden = ['/', realpath((string) getcwd()), false === $home ? false : realpath($home)];
+        $forbidden = ['/', false === $home ? false : realpath($home)];
+        if (!$allowWorkingDirectory) {
+            $forbidden[] = realpath((string) getcwd());
+        }
         if ('' === $root || !Path::isAbsolute($root) || false === $resolved || !is_dir($root)
-            || is_link($root) || $resolved !== Path::canonicalize($root)
+            || is_link(rtrim($root, '/'))
             || \count(explode('/', trim($resolved, '/'))) < 2 || \in_array($resolved, $forbidden, true)) {
             $this->event('skip', $root, 'unsafe_or_unresolved_root');
             throw new \RuntimeException('Refusing unsafe, symlinked, or unresolved installed-artifact root: '.$root);
@@ -418,8 +437,11 @@ final class InstalledArtifactCache
         ]);
     }
 
-    private function createInstallDirectory(string $directory): void
+    private function createInstallDirectory(string $directory): string
     {
+        if (!Path::isAbsolute($directory) || is_link(rtrim($directory, '/'))) {
+            throw new \RuntimeException('Refusing relative or symlinked install directory: '.$directory);
+        }
         $parent = $directory;
         while (!file_exists($parent) && !is_link($parent)) {
             $next = \dirname($parent);
@@ -428,10 +450,16 @@ final class InstalledArtifactCache
             }
             $parent = $next;
         }
-        if (!Path::isAbsolute($directory) || realpath($parent) !== Path::canonicalize($parent) || is_link($parent)) {
-            throw new \RuntimeException('Refusing unresolved or symlinked install parent: '.$parent);
+        $resolved = realpath($parent);
+        if (false === $resolved || !is_dir($resolved)) {
+            throw new \RuntimeException('Refusing unresolved install parent: '.$parent);
         }
+        // Ancestor aliases are normal on macOS/Fedora Atomic. Resolve once and
+        // create only below that physical parent; the root itself cannot be a link.
+        $directory = Path::makeAbsolute(Path::makeRelative($directory, $parent), $resolved);
         $this->filesystem->mkdir($directory);
+
+        return $directory;
     }
 
     private function stage(string $versions): string

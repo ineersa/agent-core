@@ -10,6 +10,8 @@ use Ineersa\CodingAgent\Tests\Support\InstalledArtifactFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Process\Exception\ProcessFailedException;
 
 final class InstalledArtifactCacheTest extends TestCase
@@ -42,6 +44,9 @@ final class InstalledArtifactCacheTest extends TestCase
         $linked = str_repeat('e', 64).'-'.str_repeat('f', 64);
         $nested = str_repeat('1', 64).'-'.str_repeat('2', 64);
         $held = $service->acquireCache($f->path('cache'), 'prod', $identity);
+        $heldFiles = glob($f->path('cache/.locks').'/*.lock');
+        $this->assertCount(1, $heldFiles);
+        $this->assertSame(0, filesize($heldFiles[0]));
         $f->directory('cache/dev/'.$identity);
         $f->directory('cache/prod/'.$other);
         $sentinels = [
@@ -70,6 +75,7 @@ final class InstalledArtifactCacheTest extends TestCase
         $this->assertDirectoryExists($f->path('cache/prod/'.$identity));
         $this->assertContains('unsafe_entry_or_nested_symlink', array_column($actual, 'reason'));
         $this->assertContains('live_cache_holder', array_column($actual, 'reason'));
+        $this->assertSame($heldFiles, glob($f->path('cache/.locks').'/*.lock'), 'Removed backlog identities must leave no lock files.');
         $this->assertCount(\count($dry) + \count($actual), $logger->records);
         foreach ($logger->records as $record) {
             $this->assertArrayHasKey('identity', $record['context']);
@@ -77,8 +83,10 @@ final class InstalledArtifactCacheTest extends TestCase
             $this->assertArrayHasKey('event_type', $record['context']);
         }
         $held->release();
+        $this->assertFileExists($heldFiles[0], 'Shared release retains the inode until exclusive collection.');
         $f->collect($service);
         $this->assertDirectoryDoesNotExist($f->path('cache/prod/'.$identity));
+        $this->assertSame([], glob($f->path('cache/.locks').'/*.lock'));
     }
 
     public function testStartingProcessRecreatesCacheAfterCollectorBarrier(): void
@@ -90,6 +98,19 @@ final class InstalledArtifactCacheTest extends TestCase
         $pipes = [];
         try {
             $script = <<<'CHILD'
+namespace Symfony\Component\Lock\Store {
+    function flock($handle, int $operation): bool {
+        static $first = true;
+        if ($first && 0 === ($operation & LOCK_UN)) {
+            $first = false;
+            // Pause after opening the collector's inode, before flock. No sleeps.
+            echo "OPEN\n";
+            fgets(STDIN);
+        }
+        return \flock($handle, $operation);
+    }
+}
+namespace {
 require $argv[1].'/vendor/autoload.php';
 $cache = new Ineersa\CodingAgent\Build\InstalledArtifactCache();
 echo "READY\n";
@@ -97,6 +118,7 @@ fgets(STDIN);
 $lock = $cache->acquireCache($argv[2], 'prod', $argv[3]);
 echo is_dir($argv[2].'/prod/'.$argv[3]) ? "HELD\n" : "MISSING\n";
 fgets(STDIN);
+}
 CHILD;
             $env = getenv();
             unset($env['HATFIELD_SESSION_ID']);
@@ -106,11 +128,24 @@ CHILD;
             $this->assertIsResource($process);
             stream_set_timeout($pipes[1], 10);
             $this->assertSame("READY\n", fgets($pipes[1]));
-            $service = new InstalledArtifactCache();
+            $filesystem = $this->createPartialMock(Filesystem::class, ['remove']);
+            $first = true;
+            $filesystem->expects($this->atLeastOnce())->method('remove')->willReturnCallback(function (string $path) use (&$first, &$pipes, $f): void {
+                (new Filesystem())->remove($path);
+                if ($first) {
+                    $first = false;
+                    fwrite($pipes[0], "acquire\n");
+                    $this->assertSame("OPEN\n", fgets($pipes[1]));
+                    $this->assertCount(1, glob($f->path('cache/.locks').'/*.lock'));
+                }
+            });
+            $service = new InstalledArtifactCache(filesystem: $filesystem);
             $f->collect($service);
             $this->assertDirectoryDoesNotExist($f->path('cache/prod/'.$identity));
-            fwrite($pipes[0], "acquire\n");
+            $this->assertSame([], glob($f->path('cache/.locks').'/*.lock'));
+            fwrite($pipes[0], "collector-released\n");
             $this->assertSame("HELD\n", fgets($pipes[1]));
+            $this->assertCount(1, glob($f->path('cache/.locks').'/*.lock'));
             $f->collect($service);
             $this->assertDirectoryExists($f->path('cache/prod/'.$identity));
             fclose($pipes[0]);
@@ -124,11 +159,85 @@ CHILD;
             $process = null;
             $f->collect($service);
             $this->assertDirectoryDoesNotExist($f->path('cache/prod/'.$identity));
+            $this->assertSame([], glob($f->path('cache/.locks').'/*.lock'));
         } finally {
             foreach ($pipes as $pipe) {
                 fclose($pipe);
             }
             if (\is_resource($process)) {
+                proc_close($process);
+            }
+        }
+    }
+
+    public function testExclusiveWaiterCannotOwnUnlinkedInodeAlongsideNewHolder(): void
+    {
+        $f = $this->fixture;
+        $directory = $f->directory('exclusive-locks');
+        $factory = new LockFactory(new FlockStore($directory, removeOnRelease: true));
+        $first = $factory->createLock('identity');
+        $this->assertTrue($first->acquire());
+        $next = null;
+        $process = null;
+        $pipes = [];
+        try {
+            $script = <<<'CHILD'
+namespace Symfony\Component\Lock\Store {
+    function flock($handle, int $operation): bool {
+        static $first = true;
+        if ($first && 0 === ($operation & LOCK_UN)) {
+            $first = false;
+            echo "OPEN\n";
+            fgets(STDIN);
+        }
+        return \flock($handle, $operation);
+    }
+}
+namespace {
+require $argv[1].'/vendor/autoload.php';
+$factory = new Symfony\Component\Lock\LockFactory(new Symfony\Component\Lock\Store\FlockStore($argv[2], removeOnRelease: true));
+$lock = $factory->createLock('identity');
+echo $lock->acquire() ? "WRONG-HOLDER\n" : "BLOCKED\n";
+fgets(STDIN);
+echo $lock->acquire() ? "HELD\n" : "MISSING\n";
+fgets(STDIN);
+$lock->release();
+}
+CHILD;
+            $env = getenv();
+            unset($env['HATFIELD_SESSION_ID']);
+            $env['HOME'] = $f->directory('home');
+            $process = proc_open([PHP_BINARY, '-r', $script, ProjectDir::get(), $directory], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $f->root, $env);
+            $this->assertIsResource($process);
+            stream_set_timeout($pipes[1], 10);
+            $this->assertSame("OPEN\n", fgets($pipes[1]));
+            $first->release();
+            $this->assertSame([], glob($directory.'/*.lock'));
+            $next = $factory->createLock('identity');
+            $this->assertTrue($next->acquire());
+            fwrite($pipes[0], "old-inode-unlinked-new-holder-ready\n");
+            $this->assertSame("BLOCKED\n", fgets($pipes[1]));
+            $next->release();
+            fwrite($pipes[0], "new-holder-released\n");
+            $this->assertSame("HELD\n", fgets($pipes[1]));
+            $this->assertFalse($factory->createLock('identity')->acquire());
+            fclose($pipes[0]);
+            unset($pipes[0]);
+            $this->assertSame('', stream_get_contents($pipes[2]));
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            $pipes = [];
+            $this->assertSame(0, proc_close($process));
+            $process = null;
+            $this->assertSame([], glob($directory.'/*.lock'));
+        } finally {
+            $first->release();
+            $next?->release();
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            if (is_resource($process)) {
                 proc_close($process);
             }
         }
@@ -456,6 +565,117 @@ CHILD;
             foreach ($before as $name => $value) {
                 putenv(false === $value ? $name : $name.'='.$value);
             }
+        }
+    }
+
+    public function testAncestorAliasesResolveOnceForPublicationAndCleanup(): void
+    {
+        $f = $this->fixture;
+        $service = new InstalledArtifactCache();
+        $f->directory('physical/cache');
+        $f->symlink('physical', 'alias');
+        $sentinel = $f->write('physical/sentinel', 'keep');
+        $old = $service->publish($f->executable('old', 'old'), $f->path('alias/new/install'));
+        $this->assertStringStartsWith($f->path('physical/new/install'), $old);
+        $service->publish($f->executable('previous', 'previous'), $f->path('alias/new/install'));
+        $current = $service->publish($f->executable('current', 'current'), $f->path('alias/new/install'));
+        $identity = str_repeat('a', 64).'-'.str_repeat('b', 64);
+        $f->directory('physical/cache/prod/'.$identity);
+        $f->collect($service, cache: 'alias/cache', install: 'alias/new/install');
+        $this->assertFileDoesNotExist($old);
+        $this->assertFileExists($current);
+        $this->assertFileExists($sentinel);
+        $this->assertDirectoryDoesNotExist($f->path('physical/cache/prod/'.$identity));
+    }
+
+    public function testPublicationAllowsInstallDirectoryAsWorkingDirectory(): void
+    {
+        $f = $this->fixture;
+        $cwd = getcwd();
+        try {
+            chdir($f->directory('install'));
+            $version = (new InstalledArtifactCache())->publish($f->executable('source', 'source'), $f->path('install'));
+            $this->assertSame($version, realpath($f->path('install/hatfield')));
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    public function testPublisherRepairsBadRecordsButCollectorStillRefusesThem(): void
+    {
+        $f = $this->fixture;
+        foreach (['missing', 'invalid', 'unreadable', 'mismatch', 'same-version'] as $case) {
+            $logger = new TestLogger();
+            $service = new InstalledArtifactCache($logger);
+            $source = $f->executable($case.'-old', 'old');
+            $old = $service->publish($source, $f->path($case));
+            $record = $f->path($case.'/.hatfield-versions/publication.json');
+            if ('missing' === $case) {
+                unlink($record);
+            } else {
+                $f->write($case.'/.hatfield-versions/publication.json', 'mismatch' === $case
+                    ? json_encode(['from' => null, 'previous' => null, 'to' => str_repeat('a', 64)], JSON_THROW_ON_ERROR) : '{broken');
+                if ('unreadable' === $case) {
+                    chmod($record, 0000);
+                }
+            }
+            $events = $f->collect($service, install: $case);
+            $this->assertStringContainsString('publication_state_refused', json_encode($events, JSON_THROW_ON_ERROR));
+            $this->assertFileExists($old);
+            $new = $service->publish('same-version' === $case ? $source : $f->executable($case.'-new', 'new'), $f->path($case));
+            $state = json_decode(file_get_contents($record), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(['from' => basename($old), 'previous' => null, 'to' => basename($new)], $state);
+            $this->assertStringContainsString('publication_state_reinitialized', json_encode($logger->records, JSON_THROW_ON_ERROR));
+            $f->collect($service, install: $case);
+            $this->assertFileExists($old);
+            $this->assertFileExists($new);
+        }
+    }
+
+    public function testWritableLockFailureDegradesStartupButCollectorRemovesNoArtifacts(): void
+    {
+        $f = $this->fixture;
+        $service = new InstalledArtifactCache();
+        $versions = [];
+        foreach (['old', 'previous', 'current'] as $name) {
+            $versions[] = $service->publish($f->executable($name, $name), $f->path('install'));
+        }
+        $logger = new TestLogger();
+        $filesystem = $this->createPartialMock(Filesystem::class, ['mkdir']);
+        $filesystem->expects($this->exactly(2))->method('mkdir')->with($f->path('install/.hatfield-versions/.locks'))
+            ->willThrowException(new \RuntimeException('fixture lock store unavailable'));
+        $failing = new InstalledArtifactCache($logger, $filesystem);
+        $this->assertNull($failing->acquireArtifact($versions[0]));
+        $this->assertSame('fixture lock store unavailable', $logger->records[0]['context']['reason']);
+        try {
+            $f->collect($failing, install: 'install');
+            $this->fail('Collector lock failure must propagate before removal.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('fixture lock store unavailable', $exception->getMessage());
+        }
+        foreach ($versions as $version) {
+            $this->assertFileExists($version);
+        }
+    }
+
+    public function testRelativeOverridePreservesRuntimeFilesystemTraversal(): void
+    {
+        $f = $this->fixture;
+        $f->directory('base/cache');
+        $f->directory('other/child');
+        $f->directory('other/cache');
+        $f->symlink('other/child', 'base/alias');
+        $cwd = getenv('HATFIELD_CWD');
+        $override = getenv('HATFIELD_CACHE_DIR');
+        try {
+            putenv('HATFIELD_CWD='.$f->path('base/alias').'/..');
+            putenv('HATFIELD_CACHE_DIR=cache');
+            $this->assertSame($f->path('other/cache'), realpath((new InstalledArtifactCache())->root()));
+            putenv('HATFIELD_CWD');
+            $this->assertSame(getcwd().'/cache', (new InstalledArtifactCache())->root());
+        } finally {
+            putenv(false === $cwd ? 'HATFIELD_CWD' : 'HATFIELD_CWD='.$cwd);
+            putenv(false === $override ? 'HATFIELD_CACHE_DIR' : 'HATFIELD_CACHE_DIR='.$override);
         }
     }
 
