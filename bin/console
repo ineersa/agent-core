@@ -3,9 +3,14 @@
 
 declare(strict_types=1);
 
+use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\CLI\ReloadArgvBuilder;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
+use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Handler\StreamHandler;
+use Monolog\Logger;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputOption;
@@ -43,6 +48,13 @@ if ($isPhar) {
 }
 
 require_once __DIR__.'/../vendor/autoload.php';
+
+// Keep immutable installed code alive for every entry path, including internal
+// workers that exit before Kernel boot. This variable lives until process exit.
+$bootstrapHandler = new StreamHandler('php://stderr');
+$bootstrapHandler->setFormatter(new JsonFormatter());
+$installedArtifacts = new InstalledArtifactCache(new Logger('installed_artifact', [$bootstrapHandler]));
+$installedArtifactLock = $isPhar ? $installedArtifacts->acquireArtifact((new PharExecutableLocator())->path()) : null;
 
 // Amp SQLite workers relaunch the same Hatfield executable with this flag.
 // Handle them before Kernel boot so fused natives do not need a second PHP CLI.
@@ -180,6 +192,7 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
         'providers:update' => true,
         'completion:file-index:refresh' => true,
         'session:cache:inspect' => true,
+        'cache:installed:cleanup' => true,
         'session:list' => true,
         'help' => true,
         'list' => true,
@@ -195,6 +208,30 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
 
     return $application;
 };
+
+// Preflight cleanup before Kernel boot can create a missing cache root. Collapse
+// the supported value-taking global options only in this inspection copy so
+// ArgvInput can identify the command without booting/registering commands first.
+$preflightArgv = $relaunchArgvBase;
+for ($i = 1; $i < count($preflightArgv); ++$i) {
+    if (in_array($preflightArgv[$i], ['--cwd', '--env', '-e'], true) && isset($preflightArgv[$i + 1])) {
+        $preflightArgv[$i] .= '='.$preflightArgv[$i + 1];
+        array_splice($preflightArgv, $i + 1, 1);
+    }
+}
+$preflightInput = new ArgvInput($preflightArgv);
+$preflightCommand = explode(':', $preflightInput->getFirstArgument() ?? '');
+// Symfony accepts unambiguous namespace-segment abbreviations (cache:i:cl).
+$isInstalledCleanup = 3 === count($preflightCommand);
+foreach (['cache', 'installed', 'cleanup'] as $index => $segment) {
+    $prefix = $preflightCommand[$index] ?? '';
+    $isInstalledCleanup = $isInstalledCleanup && '' !== $prefix && str_starts_with($segment, $prefix);
+}
+if ($isInstalledCleanup
+    && !$preflightInput->hasParameterOption(['--help', '-h', '--version', '-V'], true)) {
+    $installedArtifacts->cleanupRoot();
+}
+unset($preflightArgv, $preflightInput, $preflightCommand, $isInstalledCleanup);
 
 $kernel = new Kernel($_SERVER['APP_ENV'] ?? 'prod', (bool) ($_SERVER['APP_DEBUG'] ?? false));
 $application = $createApplication($kernel);

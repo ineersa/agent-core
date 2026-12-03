@@ -23,10 +23,8 @@ install_dir="${HOME}/.local/bin"
 version="latest"
 static="false"
 
-# Track every temp path so traps can remove install-dir temporary destinations
-# as well as the mktemp download workspace.
+# Assigned only by this run's successful mktemp -d; never reconstruct this path.
 TMPDIR_INSTALL=""
-INSTALL_TMP=""
 
 output() {
   local style_start="" style_end=""
@@ -43,11 +41,14 @@ output() {
 
 cleanup() {
   local exit_code=$?
-  if [[ -n "${INSTALL_TMP}" && -e "${INSTALL_TMP}" ]]; then
-    rm -f "${INSTALL_TMP}" 2>/dev/null || true
-  fi
-  if [[ -n "${TMPDIR_INSTALL}" && -d "${TMPDIR_INSTALL}" ]]; then
-    rm -rf "${TMPDIR_INSTALL}" 2>/dev/null || true
+  if [[ -n "${TMPDIR_INSTALL}" ]]; then
+    if [[ "${TMPDIR_INSTALL}" == /* && -d "${TMPDIR_INSTALL}" && ! -L "${TMPDIR_INSTALL}" && "${TMPDIR_INSTALL##*/}" =~ ^hatfield-install\.[A-Za-z0-9]{6}$ ]]; then
+      if ! rm -rf -- "${TMPDIR_INSTALL}"; then
+        output "WARNING: unable to remove owned installer workspace: ${TMPDIR_INSTALL}" "error"
+      fi
+    else
+      output "WARNING: refusing unsafe installer workspace cleanup: ${TMPDIR_INSTALL}" "error"
+    fi
   fi
   return "${exit_code}"
 }
@@ -116,7 +117,12 @@ if [[ "${version}" != "latest" ]]; then
   fi
 fi
 
-TMPDIR_INSTALL="$(mktemp -d "${TMPDIR:-/tmp}/hatfield-install.XXXXXX")"
+if ! allocated_workspace="$(mktemp -d "${TMPDIR:-/tmp}/hatfield-install.XXXXXX")"; then
+  output "ERROR: installer workspace allocation failed; no cleanup target was armed (see original mktemp error above)." "error"
+  exit 1
+fi
+TMPDIR_INSTALL="${allocated_workspace}"
+unset allocated_workspace
 
 output "${HATFIELD_NAME} installer" "heading"
 output "\nEnvironment check" "heading"
@@ -331,20 +337,21 @@ fi
 output "  [*] Candidate smoke ok: ${SMOKE_OUT}" "success"
 
 output "\nInstall" "heading"
-mkdir -p "${install_dir}"
-dest="${install_dir}/${HATFIELD_EXECUTABLE}"
-# Atomic replace: write temp name in install dir then mv only after smoke+checksum.
-INSTALL_TMP="${install_dir}/.hatfield-install.$$"
-cp "${tmp_bin}" "${INSTALL_TMP}"
-chmod +x "${INSTALL_TMP}"
-# Final installed-path smoke from the install-dir temp (same inode about to move).
-if ! version_smoke "${INSTALL_TMP}" \
-  "  [ ] ERROR: install-dir temp --version failed; previous install left unchanged" \
-  "  [ ] ERROR: install-dir temp --version invalid; previous install left unchanged"; then
+# The candidate owns publication and its shared mutex with collection. Older
+# releases have no compatible publication command; never fall back to overwriting.
+case "${install_dir}" in /*) ;; *) install_dir="$(pwd)/${install_dir}" ;; esac
+publish_root="${TMPDIR_INSTALL}/publish"
+mkdir -p "${publish_root}/home" "${publish_root}/cache" "${publish_root}/logs" "${publish_root}/cwd"
+candidate=("${tmp_bin}")
+if [[ "${static}" != "true" ]]; then candidate=(php "${tmp_bin}"); fi
+if ! (cd "${publish_root}/cwd" && HOME="${publish_root}/home" HATFIELD_CACHE_DIR="${publish_root}/cache" HATFIELD_LOG_DIR="${publish_root}/logs" "${candidate[@]}" install:publish --help); then
+  output "ERROR: this release does not support install:publish; use the installer from that release's tag. The candidate's error is shown above." "error"
   exit 1
 fi
-# Candidate + same-dir INSTALL_TMP already checksum/version-smoked.
-# Final fallible/semantic step is atomic mv; exit status is mv status only.
-# Cleanup trap safely no-ops on the moved-away INSTALL_TMP path.
-output "Installing to ${dest}..."
-mv -f "${INSTALL_TMP}" "${dest}"
+(cd "${publish_root}/cwd" && HOME="${publish_root}/home" HATFIELD_CACHE_DIR="${publish_root}/cache" HATFIELD_LOG_DIR="${publish_root}/logs" "${candidate[@]}" install:publish --source="${tmp_bin}" --install-dir="${install_dir}")
+dest="${install_dir}/${HATFIELD_EXECUTABLE}"
+# Maintenance is off the session startup path. Preserve the actual command error,
+# but do not turn a successful publication into a failed installation.
+if ! "${dest}" cache:installed:cleanup --install-dir="${install_dir}"; then
+  output "WARNING: installed successfully, but installed-artifact cleanup failed (see error above)." "error"
+fi

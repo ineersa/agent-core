@@ -1586,50 +1586,39 @@ function package_local(
     try {
         distribution_build(output: $build->path);
         distribution_build_static(target: $target, output: $build->path);
-        $backup = distribution_install_local_binary($build->path.'/'.distribution_artifact_name($target), $destination);
+        distribution_install_local_binary($build->path.'/'.distribution_artifact_name($target), $destination);
     } finally {
         $build->remove();
     }
 
-    echo "Installed {$destination}. Restart running Hatfield sessions to use the new binary.\n";
-    if (null !== $backup) {
-        echo "Previous binary backed up to {$backup}.\n";
+    echo "Installed {$destination}. Existing versioned sessions keep their artifact; restart pre-versioned sessions.\n";
+    distribution_cleanup_installed($destination);
+}
+
+/** Maintenance failure must not invalidate an already published installation. */
+function distribution_cleanup_installed(string $destination): void
+{
+    try {
+        $cleanup = new Process([$destination, 'cache:installed:cleanup', '--install-dir='.dirname($destination)]);
+        $cleanup->mustRun(static function (string $type, string $buffer): void {
+            echo $buffer;
+        });
+    } catch (Throwable $exception) {
+        // Intentional post-install degradation: preserve the original error.
+        echo 'WARNING: installed successfully, but installed-artifact cleanup failed: '.$exception->getMessage()."\n";
     }
 }
 
-/** Publish a checked artifact without overwriting the installed inode. */
-function distribution_install_local_binary(string $artifact, string $destination): ?string
+/** Invoke the candidate's single lock-coordinated publisher before changing anything. */
+function distribution_install_local_binary(string $artifact, string $destination): void
 {
-    if (!is_file($artifact) || !is_executable($artifact)) {
-        throw new RuntimeException('Local build did not produce an executable: '.$artifact);
+    if ('hatfield' !== basename($destination)) {
+        throw new RuntimeException('The stable installed command must be named hatfield: '.$destination);
     }
-
-    $filesystem = new Filesystem();
-    $dir = dirname($destination);
-    $filesystem->mkdir($dir);
-    $staged = $filesystem->tempnam($dir, '.hatfield-', '.tmp');
-    $backup = null;
-    $installed = false;
-    try {
-        $filesystem->copy($artifact, $staged, true);
-        $filesystem->chmod($staged, 0755);
-        if (file_exists($destination) || is_link($destination)) {
-            if (!is_file($destination)) {
-                throw new RuntimeException('Cannot back up non-file install destination: '.$destination);
-            }
-            $backup = $filesystem->tempnam($dir, 'hatfield-', '.bak');
-            $filesystem->copy($destination, $backup, true);
-        }
-        $filesystem->rename($staged, $destination, true);
-        $installed = true;
-
-        return $backup;
-    } finally {
-        $filesystem->remove($staged);
-        if (!$installed && null !== $backup) {
-            $filesystem->remove($backup);
-        }
-    }
+    $publish = new Process([$artifact, 'install:publish', '--source='.$artifact, '--install-dir='.dirname($destination)]);
+    $publish->mustRun(static function (string $type, string $buffer): void {
+        echo $buffer;
+    });
 }
 
 #[AsTask(name: 'distribution:checksums', description: 'Generate SHA256SUMS for artifacts in dist dir')]
