@@ -19,6 +19,9 @@ use Symfony\Component\Tui\Terminal\TerminalInterface;
  * synchronously preserves the frame writer's ordering: suspending its fiber
  * could let another render enter before the current frame state is committed.
  * Like blocking terminal output, this holds the UI while its reader is stalled.
+ * Native lifecycle writes run with blocking output. Registering stdin during
+ * start() can make the shared description nonblocking again; only subsequent
+ * bytes routed through this decorator's write() receive complete-write handling.
  */
 final class CompleteWriteTerminal implements TerminalInterface
 {
@@ -51,6 +54,7 @@ final class CompleteWriteTerminal implements TerminalInterface
 
     public function start(callable $onInput, callable $onResize, callable $onKittyProtocolActivated): void
     {
+        $this->prepareNativeOutput();
         $this->inner->start($onInput, $onResize, $onKittyProtocolActivated);
     }
 
@@ -61,6 +65,7 @@ final class CompleteWriteTerminal implements TerminalInterface
 
     public function stop(): void
     {
+        $this->prepareNativeOutput();
         $this->inner->stop();
     }
 
@@ -81,57 +86,82 @@ final class CompleteWriteTerminal implements TerminalInterface
 
     public function moveBy(int $lines): void
     {
-        $this->inner->moveBy($lines);
+        if ($lines > 0) {
+            $this->write("\x1b[{$lines}B");
+        } elseif ($lines < 0) {
+            $this->write("\x1b[".(-$lines).'A');
+        }
     }
 
     public function hideCursor(): void
     {
-        $this->inner->hideCursor();
+        $this->write("\x1b[?25l");
     }
 
     public function showCursor(): void
     {
-        $this->inner->showCursor();
+        $this->write("\x1b[?25h");
     }
 
     public function clearLine(): void
     {
-        $this->inner->clearLine();
+        $this->write("\x1b[2K");
     }
 
     public function clearFromCursor(): void
     {
-        $this->inner->clearFromCursor();
+        $this->write("\x1b[0J");
     }
 
     public function clearScreen(): void
     {
-        $this->inner->clearScreen();
+        $this->write("\x1b[2J\x1b[H");
     }
 
     public function setTitle(string $title): void
     {
-        $this->inner->setTitle($title);
+        // Strip C0/C1 controls so a title cannot inject terminal escapes.
+        $safe = preg_replace("/[\x00-\x1f\x7f]|\xc2[\x80-\x9f]/", '', $title);
+        $this->write("\x1b]0;{$safe}\x07");
     }
 
     public function bell(): void
     {
-        $this->inner->bell();
+        $this->write("\x07");
     }
 
     public function setProgramStatus(ProgramStatus $status): void
     {
-        $this->inner->setProgramStatus($status);
+        $this->write($status->toEscapeSequence());
     }
 
     public function clearProgramStatus(?string $id = null): void
     {
-        $this->inner->clearProgramStatus($id);
+        $this->write(ProgramStatus::toClearEscapeSequence($id));
     }
 
     public function isVirtual(): bool
     {
         return $this->inner->isVirtual();
+    }
+
+    private function prepareNativeOutput(): void
+    {
+        if ($this->inner->isVirtual()) {
+            return;
+        }
+        // Native lifecycle writes bypass this decorator. No event loop runs
+        // inside stop(); leave the shared tty blocking after its watcher stops.
+        try {
+            if (false === ErrorHandler::call(stream_set_blocking(...), $this->output, true)) {
+                throw new \RuntimeException('Could not make terminal lifecycle output blocking.');
+            }
+        } catch (\Throwable $error) {
+            $this->logger->warning('tui.terminal_lifecycle.blocking_unavailable', [
+                'component' => 'tui', 'event_type' => 'terminal.lifecycle_blocking_unavailable',
+                'run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'exception' => $error,
+            ]);
+        }
     }
 
     private function writeAll(string $data): void

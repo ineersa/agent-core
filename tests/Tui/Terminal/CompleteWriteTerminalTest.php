@@ -24,7 +24,7 @@ final class CompleteWriteTerminalTest extends TestCase
      * seconds is only a child-liveness safety cap, not a product delay.
      */
     #[DataProvider('backpressureCases')]
-    public function testCompletesShortWritesBeforePublishingTheNextFrame(bool $halfClosedSocket, bool $interrupt): void
+    public function testCompletesShortWritesBeforePublishingTheNextFrame(bool $halfClosedSocket, bool $interrupt, string $operation = 'frame', ?string $bytes = null): void
     {
         $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
         $this->assertIsResource($server, $error);
@@ -41,7 +41,8 @@ final class CompleteWriteTerminalTest extends TestCase
             'tcp://'.stream_socket_get_name($server, false),
             $halfClosedSocket ? 'tcp://'.stream_socket_get_name($outputServer, false) : '',
             $interrupt ? 'interrupt' : '',
-        ], timeout: 5);
+            $operation,
+        ], input: 'nativeStop' === $operation ? "\x1b[?0u" : null, timeout: 5);
 
         try {
             $process->start();
@@ -57,8 +58,13 @@ final class CompleteWriteTerminalTest extends TestCase
             fwrite($control, "go\n");
             $prefill = fgets($control);
             $this->assertMatchesRegularExpression('/^prefill [1-9][0-9]*\n$/', $prefill);
-            $this->assertSame("short\n", fgets($control));
-            $this->assertSame("waiting\n", fgets($control), 'The reader remains held until writable readiness is requested.');
+            if (str_starts_with($operation, 'native')) {
+                $this->assertSame("blocking:1\n", fgets($control), 'Native output must become blocking before the reader is released.');
+                fwrite($control, "release\n");
+            } else {
+                $this->assertSame("short\n", fgets($control));
+                $this->assertSame("waiting\n", fgets($control), 'The reader remains held until writable readiness is requested.');
+            }
             if ($interrupt) {
                 $this->assertSame("injected\n", fgets($control));
             }
@@ -71,7 +77,8 @@ final class CompleteWriteTerminalTest extends TestCase
             $this->assertMatchesRegularExpression('/^complete [1-9][0-9]*\n$/', $completion);
             $this->assertLessThanOrEqual(65536, (int) substr($completion, \strlen('complete ')), 'Retry slices must remain bounded.');
             $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-            $expected = str_repeat('p', (int) substr($prefill, \strlen('prefill '))).str_repeat("frame row\r\n", 32768)."FINAL FRAME FOOTER\r\nNEXT FRAME\r\n";
+            $prefix = 'nativeStop' === $operation ? "\x1b[?2004h\x1b[?u\x1b[>7u" : '';
+            $expected = $prefix.str_repeat('p', (int) substr($prefill, \strlen('prefill '))).($bytes ?? str_repeat("frame row\r\n", 32768)."FINAL FRAME FOOTER\r\n")."NEXT FRAME\r\n";
             $this->assertSame($expected, $received ?? $process->getOutput());
         } finally {
             if (\is_resource($control)) {
@@ -100,6 +107,18 @@ final class CompleteWriteTerminalTest extends TestCase
         // Inject the documented warning at the stream boundary, not a timed
         // signal. Real SIGWINCH during blocked select is deliberately unclaimed.
         yield 'interrupted writable wait' => [false, true];
+        yield 'nativeStart' => [false, false, 'nativeStart', "\x1b[?2004h\x1b[?u\x1b[?2004l"];
+        yield 'nativeStop' => [false, false, 'nativeStop', "\x1b[?2004l\x1b[<u"];
+        foreach ([
+            'moveDown' => "\x1b[2B", 'moveUp' => "\x1b[2A",
+            'hideCursor' => "\x1b[?25l", 'showCursor' => "\x1b[?25h",
+            'clearLine' => "\x1b[2K", 'clearFromCursor' => "\x1b[0J",
+            'clearScreen' => "\x1b[2J\x1b[H", 'setTitle' => "\x1b]0;safe]2;bad\x07", 'bell' => "\x07",
+            'setProgramStatus' => new ProgramStatus(ProgramState::Working)->toEscapeSequence(),
+            'clearProgramStatus' => ProgramStatus::toClearEscapeSequence('task'),
+        ] as $operation => $bytes) {
+            yield $operation => [false, false, $operation, $bytes];
+        }
     }
 
     public function testPeerCloseSurfacesTheOriginalWriteError(): void
@@ -157,7 +176,7 @@ final class CompleteWriteTerminalTest extends TestCase
             }
             $this->assertTrue($restored);
             try {
-                $terminal->write('later cleanup write');
+                $terminal->showCursor();
                 $this->fail('Later writes must preserve the first failure.');
             } catch (\ErrorException $error) {
                 $this->assertSame($original, $error);
@@ -238,7 +257,24 @@ final class CompleteWriteTerminalTest extends TestCase
         yield 'flush false without warning' => [false, 'flush'];
     }
 
-    public function testForwardsEveryOtherTerminalOperation(): void
+    public function testBlockingModeFailureDoesNotPreventNativeLifecycle(): void
+    {
+        $output = fopen('php://memory', 'w+b');
+        $this->assertIsResource($output);
+        fclose($output);
+        $inner = $this->createMock(TerminalInterface::class);
+        $inner->method('isVirtual')->willReturn(false);
+        $inner->expects($this->once())->method('start');
+        $inner->expects($this->once())->method('stop');
+        $logger = new TestLogger();
+        $terminal = new CompleteWriteTerminal($inner, $output, $logger);
+        $terminal->start(static function (): void {}, static function (): void {}, static function (): void {});
+        $terminal->stop();
+        $this->assertCount(2, $logger->records);
+        $this->assertSame('terminal.lifecycle_blocking_unavailable', $logger->records[0]['context']['event_type']);
+    }
+
+    public function testForwardsLifecycleAndQueriesButOwnsEscapeOutput(): void
     {
         $inner = new VirtualTerminal(columns: 101, rows: 53);
         $output = fopen('php://memory', 'w+b');
@@ -261,17 +297,27 @@ final class CompleteWriteTerminalTest extends TestCase
 
             foreach (['moveBy' => [2], 'hideCursor' => [], 'showCursor' => [], 'clearLine' => [], 'clearFromCursor' => [], 'clearScreen' => [], 'setTitle' => ['title'], 'bell' => [], 'clearProgramStatus' => ['task']] as $method => $arguments) {
                 $inner->clearOutput();
+                ftruncate($output, 0);
+                rewind($output);
                 $terminal->$method(...$arguments);
-                $actual = $inner->consumeOutput();
+                $this->assertSame('', $inner->consumeOutput());
+                rewind($output);
+                $actual = stream_get_contents($output);
                 $inner->$method(...$arguments);
                 $this->assertSame($inner->consumeOutput(), $actual, $method);
             }
             $inner->clearOutput();
+            ftruncate($output, 0);
+            rewind($output);
             $status = new ProgramStatus(ProgramState::Working);
             $terminal->setProgramStatus($status);
-            $actual = $inner->consumeOutput();
+            $this->assertSame('', $inner->consumeOutput());
+            rewind($output);
+            $actual = stream_get_contents($output);
             $inner->setProgramStatus($status);
             $this->assertSame($inner->consumeOutput(), $actual);
+            ftruncate($output, 0);
+            rewind($output);
             $terminal->write('frame');
             rewind($output);
             $this->assertSame('frame', stream_get_contents($output));

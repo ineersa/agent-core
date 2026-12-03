@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 // Standalone child: stdout is a real, nonblocking pipe. The separate control
-// socket lets the parent hold its reader until a short write AND the writer's
-// readiness wait have been observed, without sleeps or scheduling assumptions.
+// socket holds the reader until a short write plus readiness wait, or an observed
+// blocking-mode request for native lifecycle output. No timing assumptions.
 require $argv[1];
 
 use Ineersa\Tui\Terminal\CompleteWriteTerminal;
+use Revolt\EventLoop;
+use Symfony\Component\Tui\Terminal\ProgramStatus\ProgramState;
+use Symfony\Component\Tui\Terminal\ProgramStatus\ProgramStatus;
+use Symfony\Component\Tui\Terminal\Terminal;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 
 $control = stream_socket_client($argv[2]);
@@ -23,6 +27,7 @@ $wrapper = new class {
     public static bool $injectInterruption = false;
     private static bool $short = false;
     private static bool $waiting = false;
+    private static bool $blocking = false;
 
     public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
     {
@@ -60,6 +65,22 @@ $wrapper = new class {
         return fflush(self::$sink);
     }
 
+    public function stream_set_option(int $option, int $arg1, ?int $arg2): bool
+    {
+        if (\STREAM_OPTION_BLOCKING !== $option || !stream_set_blocking(self::$sink, (bool) $arg1)) {
+            return false;
+        }
+        if (!self::$blocking) {
+            self::$blocking = true;
+            fwrite(self::$control, 'blocking:'.(int) stream_get_meta_data(self::$sink)['blocked']."\n");
+            if ("release\n" !== fgets(self::$control)) {
+                throw new RuntimeException('Reader did not release lifecycle output.');
+            }
+        }
+
+        return true;
+    }
+
     public function stream_eof(): bool
     {
         return feof(self::$sink);
@@ -77,6 +98,14 @@ if ("go\n" !== fgets($control)) {
 }
 
 try {
+    $operation = $argv[5] ?? 'frame';
+    $inner = str_starts_with($operation, 'native') ? new Terminal() : new VirtualTerminal();
+    if ('nativeStop' === $operation) {
+        // Activate Kitty through actual stdin parsing, before filling stdout.
+        $suspension = EventLoop::getSuspension();
+        $inner->start(static function (): void {}, static function (): void {}, $suspension->resume(...));
+        $suspension->suspend();
+    }
     // Discover actual capacity rather than assuming an OS page/pipe size.
     $prefill = 0;
     $padding = str_repeat('p', 65536);
@@ -84,8 +113,26 @@ try {
         $prefill += $written;
     }
     fwrite($control, 'prefill '.$prefill."\n");
-    $terminal = new CompleteWriteTerminal(new VirtualTerminal(), $output);
-    $terminal->write(str_repeat("frame row\r\n", 32768)."FINAL FRAME FOOTER\r\n");
+    $terminal = new CompleteWriteTerminal($inner, $output);
+    match ($operation) {
+        'nativeStart' => $terminal->start(static function (): void {}, static function (): void {}, static function (): void {}),
+        'nativeStop' => $terminal->stop(),
+        'moveDown' => $terminal->moveBy(2),
+        'moveUp' => $terminal->moveBy(-2),
+        'hideCursor' => $terminal->hideCursor(),
+        'showCursor' => $terminal->showCursor(),
+        'clearLine' => $terminal->clearLine(),
+        'clearFromCursor' => $terminal->clearFromCursor(),
+        'clearScreen' => $terminal->clearScreen(),
+        'setTitle' => $terminal->setTitle("safe\x1b]2;bad\x07\xc2\x9b"),
+        'bell' => $terminal->bell(),
+        'setProgramStatus' => $terminal->setProgramStatus(new ProgramStatus(ProgramState::Working)),
+        'clearProgramStatus' => $terminal->clearProgramStatus('task'),
+        default => $terminal->write(str_repeat("frame row\r\n", 32768)."FINAL FRAME FOOTER\r\n"),
+    };
+    if ('nativeStart' === $operation) {
+        $terminal->stop();
+    }
     $terminal->write("NEXT FRAME\r\n");
     fwrite($control, 'complete '.$wrapper::$maxChunk."\n");
 } finally {

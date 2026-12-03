@@ -109,6 +109,13 @@ entire remaining suffix. On a hard output failure, the wrapper restores the inne
 terminal before rethrowing the first exception; later writes rethrow that same
 exception. Secondary cleanup output warnings are logged as intentional local
 degradation so they cannot prevent watcher cancellation and stty restoration.
+Cursor, clear, title, bell and program-status escapes also use the complete-write
+path. Native `start()`/`stop()` emit their own escapes, so the wrapper requests
+blocking output before these synchronous lifecycle calls and leaves it blocking
+after stop. A failed mode change is logged as local degradation, without skipping
+the native lifecycle call. Registering stdin during native start may make the
+shared description nonblocking again; only bytes routed through the wrapper's
+`write()` receive its completeness guarantee after that point.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
