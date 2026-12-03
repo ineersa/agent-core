@@ -47,7 +47,21 @@ final class BackgroundProcessRecoveryTask
             $this->afterId = 0;
         }
         $orphans = $this->orphanCandidates($cutoff);
-        $locks = $this->lifecycle->trySidecarLocks([...array_values($paths), ...$orphans]);
+        $keys = array_unique([...array_values($paths), ...$orphans]);
+        foreach (array_chunk($keys, ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
+            $this->recoverChunk($chunk, $paths, $initial, $orphans, $cutoff);
+        }
+    }
+
+    /**
+     * @param list<string>                     $chunk
+     * @param array<int, string>               $paths
+     * @param array<int, array<string, mixed>> $initial
+     * @param list<string>                     $orphans
+     */
+    private function recoverChunk(array $chunk, array $paths, array $initial, array $orphans, \DateTimeImmutable $cutoff): void
+    {
+        $locks = $this->lifecycle->trySidecarLocks($chunk);
         try {
             if ([] === $locks) {
                 return;

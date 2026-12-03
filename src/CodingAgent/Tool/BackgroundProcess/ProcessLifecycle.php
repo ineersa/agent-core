@@ -30,6 +30,8 @@ use function Amp\delay;
  */
 final class ProcessLifecycle
 {
+    public const int LOCK_BATCH_SIZE = 64;
+
     public function __construct(
         private readonly BackgroundProcessConfig $config,
         private readonly LoggerInterface $logger,

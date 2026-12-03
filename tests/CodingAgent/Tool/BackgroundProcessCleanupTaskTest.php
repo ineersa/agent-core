@@ -11,6 +11,7 @@ use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\CountingLockStore;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -39,6 +40,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
     private BackgroundProcessManager $manager;
     private BackgroundProcessCleanupTask $task;
     private LockFactory $locks;
+    private CountingLockStore $lockStore;
     private ClockInterface $previousClock;
 
     protected function setUp(): void
@@ -50,7 +52,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertSame($this->directory, realpath($this->directory));
         $this->store = self::getContainer()->get(ProcessStore::class);
         $this->connection = self::getContainer()->get(Connection::class);
-        $this->locks = new LockFactory(new FlockStore($this->directory));
+        $this->lockStore = new CountingLockStore(new FlockStore($this->directory));
+        $this->locks = new LockFactory($this->lockStore);
         $config = new BackgroundProcessConfig(storageDir: $this->directory);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
         $this->manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
@@ -304,7 +307,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertSame(1, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
     }
 
-    public function testLargeCatalogUsesConstantQueriesForFileBearingRetention(): void
+    public function testLargeCatalogUsesBoundedLockChunksForFileBearingRetention(): void
     {
         // Real SQLite statement count is the scaling contract; elapsed time is
         // reported for inspection, never used as a timing-dependent assertion.
@@ -328,8 +331,25 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $elapsed = (hrtime(true) - $start) / 1_000_000;
         $queries = array_column(array_column($sql->records, 'context'), 'sql');
         fwrite(\STDERR, \sprintf("retention_fixture rows=34000 candidates=500 queries=%d elapsed_ms=%.3f\n", \count($queries), $elapsed));
-        $this->assertCount(4, $queries, 'Selection, locked recheck, reference snapshot and bulk retirement are constant per pass.');
+        $this->assertSame(64, $this->lockStore->peak);
+        $this->assertSame(0, $this->lockStore->held);
+        $this->assertCount(25, $queries, 'One selection and three statements for each of eight locked chunks.');
         $this->assertSame(33500, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+
+        $status = $prefix.\sprintf('%064x', 33999).'.status';
+        $expected = (int) $this->connection->fetchOne('SELECT id FROM background_process WHERE status_path = ?', [$status]);
+        $plan = $this->connection->fetchFirstColumn("SELECT name FROM pragma_index_info('idx_bg_process_session_id')");
+        $this->assertSame(['session_id'], $plan);
+        $details = $this->connection->fetchAllAssociative('EXPLAIN QUERY PLAN SELECT id, status_path FROM background_process WHERE session_id = ? AND substr(status_path, ?) = ?', ['retention-owner', -\strlen(basename($status)), basename($status)]);
+        $this->assertStringContainsString('idx_bg_process_session_id', $details[0]['detail']);
+        $sql->records = [];
+        $start = hrtime(true);
+        $id = $this->store->recordIdForStatusPath($status, 'retention-owner');
+        $elapsed = (hrtime(true) - $start) / 1_000_000;
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        fwrite(\STDERR, \sprintf("status_lookup_fixture session_rows=33500 queries=%d elapsed_ms=%.3f plan=%s\n", \count($queries), $elapsed, $details[0]['detail']));
+        $this->assertSame($expected, $id);
+        $this->assertCount(1, $queries);
     }
 
     #[TestWith([false])]

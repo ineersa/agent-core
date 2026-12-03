@@ -792,6 +792,59 @@ final class BackgroundProcessManager
     /** @param list<BashProcessRecordDTO> $records */
     public function cleanupExpiredRecords(array $records, \DateTimeImmutable $cutoff): int
     {
+        $removed = 0;
+        foreach (array_chunk($records, ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
+            $removed += $this->cleanupExpiredChunk($chunk, $cutoff);
+        }
+
+        return $removed;
+    }
+
+    /**
+     * Native controller supervision uses scalar snapshots. ProcessLifecycle
+     * validates current native evidence again before each signal.
+     *
+     * @param list<BashProcessRecordDTO>                            $records
+     * @param \Closure(BashProcessRecordDTO, \Throwable): void|null $onError
+     */
+    public function refreshRecords(array $records, ?\Closure $onError = null): void
+    {
+        foreach (array_keys($this->timeoutGraceDeadlines) as $id) {
+            $record = $this->store->snapshot($id);
+            if (null === $record || null !== $record->finishedAt) {
+                unset($this->timeoutGraceDeadlines[$id]);
+            }
+        }
+        foreach ($records as $record) {
+            try {
+                $current = $this->processDecision($record->id, $record->sessionId, BashProcessActionEnum::Observe);
+                if (null === $current || $current->finished) {
+                    unset($this->timeoutGraceDeadlines[$record->id]);
+                } else {
+                    $snapshot = $this->store->snapshot($record->id);
+                    if (null !== $snapshot && null !== $snapshot->backgroundedAt) {
+                        if ($snapshot->stoppedByUser && !isset($this->timeoutGraceDeadlines[$record->id])) {
+                            $this->stopProcessRecord($record->id, $record->sessionId, waitForExit: false);
+                        } elseif (null !== $snapshot->deadlineNanoseconds && hrtime(true) >= $snapshot->deadlineNanoseconds) {
+                            $this->superviseTimeout($snapshot);
+                        }
+                        if (isset($this->timeoutGraceDeadlines[$record->id]) && hrtime(true) >= $this->timeoutGraceDeadlines[$record->id]) {
+                            $this->settleExpiredGrace($snapshot);
+                        }
+                    }
+                }
+            } catch (\Throwable $error) {
+                if (null === $onError) {
+                    throw $error;
+                }
+                $onError($record, $error);
+            }
+        }
+    }
+
+    /** @param list<BashProcessRecordDTO> $records */
+    private function cleanupExpiredChunk(array $records, \DateTimeImmutable $cutoff): int
+    {
         $candidates = [];
         $paths = [];
         foreach ($records as $record) {
@@ -835,48 +888,6 @@ final class BackgroundProcessManager
         } finally {
             foreach ($locks as $lock) {
                 $lock->release();
-            }
-        }
-    }
-
-    /**
-     * Native controller supervision uses scalar snapshots. ProcessLifecycle
-     * validates current native evidence again before each signal.
-     *
-     * @param list<BashProcessRecordDTO>                            $records
-     * @param \Closure(BashProcessRecordDTO, \Throwable): void|null $onError
-     */
-    public function refreshRecords(array $records, ?\Closure $onError = null): void
-    {
-        foreach (array_keys($this->timeoutGraceDeadlines) as $id) {
-            $record = $this->store->snapshot($id);
-            if (null === $record || null !== $record->finishedAt) {
-                unset($this->timeoutGraceDeadlines[$id]);
-            }
-        }
-        foreach ($records as $record) {
-            try {
-                $current = $this->processDecision($record->id, $record->sessionId, BashProcessActionEnum::Observe);
-                if (null === $current || $current->finished) {
-                    unset($this->timeoutGraceDeadlines[$record->id]);
-                } else {
-                    $snapshot = $this->store->snapshot($record->id);
-                    if (null !== $snapshot && null !== $snapshot->backgroundedAt) {
-                        if ($snapshot->stoppedByUser && !isset($this->timeoutGraceDeadlines[$record->id])) {
-                            $this->stopProcessRecord($record->id, $record->sessionId, waitForExit: false);
-                        } elseif (null !== $snapshot->deadlineNanoseconds && hrtime(true) >= $snapshot->deadlineNanoseconds) {
-                            $this->superviseTimeout($snapshot);
-                        }
-                        if (isset($this->timeoutGraceDeadlines[$record->id]) && hrtime(true) >= $this->timeoutGraceDeadlines[$record->id]) {
-                            $this->settleExpiredGrace($snapshot);
-                        }
-                    }
-                }
-            } catch (\Throwable $error) {
-                if (null === $onError) {
-                    throw $error;
-                }
-                $onError($record, $error);
             }
         }
     }

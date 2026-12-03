@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\CountingLockStore;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -39,6 +40,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
     private ProcessLifecycle $lifecycle;
     private BackgroundProcessRecoveryTask $task;
     private LockFactory $locks;
+    private CountingLockStore $lockStore;
     private ClockInterface $previousClock;
 
     protected function setUp(): void
@@ -49,7 +51,8 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->directory = TestDirectoryIsolation::createProjectTempDir('background-recovery');
         $this->assertSame($this->directory, realpath($this->directory));
         mkdir($this->directory.'/locks');
-        $this->locks = new LockFactory(new FlockStore($this->directory.'/locks'));
+        $this->lockStore = new CountingLockStore(new FlockStore($this->directory.'/locks'));
+        $this->locks = new LockFactory($this->lockStore);
         $config = new BackgroundProcessConfig(storageDir: $this->directory);
         $this->lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
         $this->connection = self::getContainer()->get(Connection::class);
@@ -280,16 +283,57 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->assertTrue(file_exists($prefix.'.status'));
     }
 
-    public function testManyOrphansUseOneReferenceSnapshot(): void
+    public function testManyOrphansProgressThroughBoundedLockChunks(): void
     {
-        for ($i = 0; $i < 501; ++$i) {
+        for ($i = 0; $i < 129; ++$i) {
             $this->sidecars($this->directory.'/'.hash('sha256', 'batch-orphan-'.$i), "0 0\n", false);
         }
         $sql = self::getContainer()->get('test.sql_logger');
         $sql->records = [];
         ($this->task)();
         $queries = array_column(array_column($sql->records, 'context'), 'sql');
-        $this->assertCount(2, $queries, 'One candidate selection and one locked reference snapshot, independent of orphan count.');
+        $this->assertSame(64, $this->lockStore->peak);
+        $this->assertSame(0, $this->lockStore->held);
+        $this->assertCount(4, $queries, 'One candidate selection and one snapshot per locked chunk.');
+        $this->assertSame([], glob($this->directory.'/*.status'));
+    }
+
+    public function testSmallCatalogReferenceSnapshotCost(): void
+    {
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        ($this->task)();
+        $this->assertCount(1, array_column(array_column($sql->records, 'context'), 'sql'), 'An empty recovery pass does not scan references.');
+
+        $paths = [];
+        $expected = [];
+        for ($i = 0; $i < 100; ++$i) {
+            [$id, $prefix] = $this->job(false, files: false);
+            if ($i < 64) {
+                $paths[] = $prefix.'.status';
+                $expected[$prefix.'.status'] = [$id];
+            }
+        }
+        $locks = $this->lifecycle->trySidecarLocks($paths);
+        try {
+            $this->assertCount(64, $locks);
+            $sql->records = [];
+            $start = hrtime(true);
+            $references = $this->store->sidecarReferences(array_keys($locks));
+            $elapsed = (hrtime(true) - $start) / 1_000_000;
+            $queries = array_column(array_column($sql->records, 'context'), 'sql');
+            fwrite(\STDERR, \sprintf("reference_fixture rows=100 keys=64 queries=%d elapsed_ms=%.3f\n", \count($queries), $elapsed));
+            $this->assertEquals($expected, $references);
+            $this->assertCount(1, $queries);
+        } finally {
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
+        }
+
+        $sql->records = [];
+        ($this->task)();
+        $this->assertCount(5, array_column(array_column($sql->records, 'context'), 'sql'), 'Markerless rows still take one eligibility recheck and reference scan per chunk, but no UPDATE.');
     }
 
     public function testMetadataAndDirectoryWorkAreBoundedWithoutDependingOnEntryOrder(): void
