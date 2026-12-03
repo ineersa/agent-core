@@ -96,6 +96,15 @@ synchronized output with the cursor hidden and differential writes.
 `requestRender(true)` forces a full frame on session switches, live-view entry and
 exit, and extension requests.
 
+`InteractiveMode` wraps the real terminal in `CompleteWriteTerminal` until
+Symfony's terminal writer handles short writes. libuv can make stdin and stdout's
+shared tty description nonblocking. The wrapper completes every frame write and
+flush before returning, waiting synchronously for writable output under
+backpressure and propagating original I/O errors. Synchronous waiting prevents a
+second render from entering before `ScreenWriter` commits its current frame.
+The UI therefore waits while its terminal reader is stalled, just as with blocking
+terminal output. Rendering and redraw policy remain Symfony's responsibility.
+
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
 recorded timing. Deferred children retain their own lifecycle timing.

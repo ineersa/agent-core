@@ -11,6 +11,7 @@ use Ineersa\Tui\Tests\Screen\TuiResumeSessionVirtualTest;
 use Ineersa\Tui\Tests\Support\ResumeCanonicalEventsFixture;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * Minimal tmux lifecycle proof for /resume direct repaint.
@@ -110,6 +111,49 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
             } catch (\Throwable) {
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Real tty descriptor sharing, libuv and SIGWINCH cannot be proved by a
+     * virtual screen. Transport backpressure is separately barrier-tested;
+     * this case proves the host wiring and terminal resume/resize integration.
+     */
+    public function testStartupResumeRepaintsAfterOpeningAnInitiallySmallTerminal(): void
+    {
+        if (!\extension_loaded('uv')) {
+            $this->markTestSkipped('The shared-tty nonblocking regression requires libuv.');
+        }
+        $paths = $this->dbPaths ?? $this->fail('Missing isolated DB paths.');
+        $sessionId = TuiE2eSessionCatalogSeeder::createSession($this->testProjectDir, $paths['appEnv'], 'Long transcript');
+        ResumeCanonicalEventsFixture::write($this->testProjectDir, $sessionId);
+        $eventPath = $this->testProjectDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl';
+        $this->assertStringStartsWith(realpath($this->testProjectDir).'/', realpath($eventPath));
+        $this->assertSame(realpath($this->testProjectDir).'/.hatfield', realpath($this->testProjectDir.'/.hatfield'));
+        $events = file_get_contents($eventPath);
+        $longText = implode("\n\n", array_map(static fn (int $i): string => 'TRANSCRIPT ROW '.$i.' of the resumed long answer.', range(1, 100)));
+        file_put_contents($eventPath, str_replace('Here is the answer you requested.', substr(json_encode($longText, \JSON_THROW_ON_ERROR), 1, -1), $events));
+        file_put_contents($this->testProjectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => ['fixture' => ['command' => \PHP_BINARY, 'args' => [ProjectDir::get().'/tests/CodingAgent/Mcp/Fixtures/stdio-echo-server.php']]]], \JSON_THROW_ON_ERROR));
+
+        $pane = $this->tmux->startDetached(
+            command: 'REVOLT_DRIVER='.escapeshellarg('Revolt\\EventLoop\\Driver\\UvDriver').' '.$this->agentCommand().' --resume='.escapeshellarg($sessionId),
+            prefix: 'resume-resize', width: 80, height: 24, cwd: $this->testProjectDir,
+        );
+        try {
+            $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Long resumed frame and MCP must be visible', history: 0);
+            foreach ([[102, 60], [80, 24]] as [$columns, $rows]) {
+                new Process(['tmux', 'resize-window', '-t', $pane->session, '-x', (string) $columns, '-y', (string) $rows])->mustRun();
+                $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, str_repeat('─', $columns)) && str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Resized frame must include its current chrome and footer', history: 0);
+                $this->assertSame(1, substr_count($capture, '◆ test'));
+                $this->assertSame(1, substr_count($capture, 'session '.$sessionId));
+                $this->assertSame(1, substr_count($capture, 'Working...'));
+                $this->tmux->saveAnsiSnapshot($pane, 'resume-resize-'.$columns.'x'.$rows);
+            }
+            $this->tmux->sendLiteral($pane, 'resized editor input');
+            $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'resized editor input'), timeout: 5, message: 'Editor must remain usable after resize', history: 0);
+            $this->tmux->sendKey($pane, 'C-u');
+        } finally {
+            $this->tmux->sendKey($pane, 'C-d');
         }
     }
 
