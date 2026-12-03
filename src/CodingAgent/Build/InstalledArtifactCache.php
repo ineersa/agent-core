@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Build;
 
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use SplFileInfo;
@@ -30,6 +31,7 @@ final class InstalledArtifactCache
     public function __construct(
         private readonly LoggerInterface $logger = new NullLogger(),
         private readonly Filesystem $filesystem = new Filesystem(),
+        private readonly SettingsPathResolver $settingsPaths = new SettingsPathResolver(''),
     ) {
     }
 
@@ -96,9 +98,8 @@ final class InstalledArtifactCache
         if ('.hatfield-versions' !== basename(\dirname($artifact)) || !preg_match(self::VERSION, basename($artifact))) {
             return null;
         }
-        $directory = \dirname($artifact).'/.locks';
         try {
-            $lock = $this->lock($directory, $this->identity($artifact));
+            $lock = $this->artifactLocks()->createLock($this->identity($artifact));
             $lock->acquireRead(true);
 
             return $lock;
@@ -274,6 +275,9 @@ final class InstalledArtifactCache
 
             return;
         }
+        // Refuse all artifact and staging removal if the lifetime lock store
+        // cannot be opened. Cache identities have already been handled separately.
+        $artifactLocks = $this->artifactLocks();
         $publication = $this->lock($versions.'/.locks', 'publication');
         if (!$publication->acquire()) {
             $this->event('skip', $versions, 'publication_in_progress');
@@ -317,7 +321,7 @@ final class InstalledArtifactCache
                     $this->event('skip', $path, 'content_hash_mismatch');
                     continue;
                 }
-                $lock = $this->lock($versions.'/.locks', $this->identity($path));
+                $lock = $artifactLocks->createLock($this->identity($path));
                 if (!$lock->acquire()) {
                     $this->event('skip', $path, 'live_artifact_holder');
                     continue;
@@ -349,13 +353,35 @@ final class InstalledArtifactCache
         return basename($path).'-'.hash('sha256', $path);
     }
 
+    private function artifactLocks(): LockFactory
+    {
+        $home = $this->settingsPaths->getHomeDir();
+        $resolvedHome = Path::isAbsolute($home) ? realpath($home) : false;
+        if (false === $resolvedHome || '/tmp' === $resolvedHome || !is_dir($resolvedHome)
+            || !is_readable($resolvedHome) || !is_executable($resolvedHome)) {
+            throw new \RuntimeException('Refusing unsafe, unreadable, or unresolved home for installed artifact locks: '.$home);
+        }
+
+        $directory = $this->lockDirectory($resolvedHome.'/.hatfield/installed-version-locks', 0700);
+        if (!is_readable($directory) || !is_executable($directory)) {
+            throw new \RuntimeException('Installed artifact lock directory is not readable or searchable: '.$directory);
+        }
+
+        return $this->lockFactory($directory);
+    }
+
     private function lock(string $directory, string $identity): SharedLockInterface
+    {
+        return $this->lockFactory($this->lockDirectory($directory))->createLock($identity);
+    }
+
+    private function lockDirectory(string $directory, int $mode = 0777): string
     {
         if (is_link($directory)) {
             $this->event('skip', $directory, 'symlinked_lifetime_lock_directory');
             throw new \RuntimeException('Refusing symlinked lifetime lock directory: '.$directory);
         }
-        $this->filesystem->mkdir($directory);
+        $this->filesystem->mkdir($directory, $mode);
         $parent = realpath(\dirname($directory));
         $resolved = false === $parent ? false : $parent.'/'.basename($directory);
         if (false === $resolved || !$this->directEntry($parent, $resolved, true)) {
@@ -365,7 +391,12 @@ final class InstalledArtifactCache
 
         // Startup may use ordinary OS aliases (/var on macOS). Deletion has
         // separate strict root checks; lock acquisition is not deletion.
-        return (new LockFactory(new FlockStore($resolved, removeOnRelease: true)))->createLock($identity);
+        return $resolved;
+    }
+
+    private function lockFactory(string $directory): LockFactory
+    {
+        return new LockFactory(new FlockStore($directory, removeOnRelease: true));
     }
 
     private function resolvedRoot(string $root, bool $allowWorkingDirectory = false): string

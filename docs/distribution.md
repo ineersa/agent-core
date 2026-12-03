@@ -189,10 +189,18 @@ loads from reading a different archive after an upgrade. Atomic replacement of
 the archive itself is **not** sufficient: PHAR reads members lazily by pathname.
 
 Each upgraded process holds Symfony shared locks for its installed cache identity
-and, for writable per-user installs, immutable artifact for its lifetime. Cache identities remain
+and for its immutable artifact, even when the install is mounted read-only. Cache identities remain
 `<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
-Artifact locks live in the install directory, independent of cache overrides;
-cache locks include the environment and live outside removable identities. All
+Artifact lifetime locks live in `~/.hatfield/installed-version-locks` under the
+home selected by the settings resolver (`HOME` when set, otherwise the account
+home). Cache overrides and the working directory do not affect this location.
+Cache locks include the environment and live outside removable identities.
+Sandboxed/read-only installs are supported when `~/.hatfield` and the selected
+cache root remain writable; publishing and collection still need a writable
+install directory. New lifetime-lock directories are owner-private (`0700`);
+existing directories are never chmod'ed automatically.
+The publication mutex remains in `.hatfield-versions/.locks` under the install
+directory alongside the existing publication record in `.hatfield-versions`. All
 locks use Symfony's `removeOnRelease` mode: shared holders retain their lock file;
 exclusive release removes it. Waiters validate device/inode identity before
 accepting a lock, so unlinking cannot split ownership between old and new files.
@@ -219,7 +227,11 @@ and can be reclaimed only under the publication lock. The bounded publication
 record and `next` pointer remain metadata. A missing, unreadable, invalid or
 mismatched record disables **all** version/staging reclamation for that run while
 cache cleanup continues. An absent or unrecognized stable target also disables
-artifact reclamation. The publisher never replaces partial artifact bytes and
+artifact reclamation, as does an unavailable home lock directory (including a
+symlinked lock directory or a home resolving to `/tmp`). In that case, runtime
+startup continues and logs the lock error under `logging.path`; it prints a
+single stderr diagnostic only if logging also fails. The publisher never
+replaces partial artifact bytes and
 executes `--version` from the destination filesystem before switching the stable
 link, so a destination execution failure does not replace the working command.
 Unlike collection, publication can recover missing, unreadable or corrupt
@@ -230,7 +242,15 @@ unknown entries.
 
 **Limits:** current/previous retention covers a process starting before it can
 acquire its lock across one install, not a start spanning two installs. Launching
-an older artifact directly by its own path is unsupported; use `hatfield`.
+an older artifact directly by its own path is unsupported; use `hatfield`. A
+session launched with a different `HOME` from the collector locks elsewhere and
+is protected only by current/previous retention.
+
+**Upgrading from v0.0.94:** Restart running sessions after installing the new
+version. Until restarted, they hold locks at the old install-local location and
+are protected only by current/previous retention. Existing install-local lock
+files are not migrated or deleted.
+
 **One-time migration:** sessions started before this locking/versioned-install
 change must be restarted after the first installation. They have no lifetime
 locks. First cleanup treats their cache identities as unheld; an old session

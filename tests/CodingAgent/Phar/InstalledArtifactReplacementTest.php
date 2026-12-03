@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Phar;
 use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\Tests\Support\InstalledArtifactFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
@@ -39,6 +41,66 @@ final class InstalledArtifactReplacementTest extends TestCase
             fclose($handle);
         }
         $this->exerciseReplacement($prefix);
+    }
+
+    #[DataProvider('bootstrapLoggingCases')]
+    public function testInternalWorkerLogsArtifactLockDegradation(bool $loggingFails): void
+    {
+        $phar = getenv('HATFIELD_BINARY_PATH');
+        if (false === $phar || !str_ends_with($phar, '.phar') || !is_file($phar)) {
+            $this->markTestSkipped('Requires the QA-built PHAR.');
+        }
+        $fixture = new InstalledArtifactFixture();
+        try {
+            $home = $fixture->directory('home');
+            $fixture->directory('install/.hatfield-versions');
+            $fixture->directory('lock-target');
+            $fixture->symlink('lock-target', 'home/.hatfield/installed-version-locks');
+            $fixture->symlink('lock-target', 'install/.hatfield-versions/.locks');
+            $artifact = $fixture->write('install/.hatfield-versions/'.hash_file('sha256', $phar), file_get_contents($phar), true);
+            $fixture->write('project/.hatfield/settings.yaml', "logging:\n  path: logs\n");
+            if ($loggingFails) {
+                $fixture->write('project/logs', 'not a directory');
+            }
+            $process = new Process([\PHP_BINARY, $artifact, BashLogWriter::FLAG, '--cwd', 'project'], $fixture->root, [
+                'HOME' => $home,
+                'HATFIELD_LOG_DIR' => $fixture->path('wrong-logs'),
+                'HATFIELD_SESSION_ID' => 'fixture-session',
+            ]);
+            $process->mustRun();
+            $this->assertSame('', $process->getOutput());
+            $lockError = 'Refusing symlinked lifetime lock directory: '.$home.'/.hatfield/installed-version-locks';
+            if ($loggingFails) {
+                $stderr = $process->getErrorOutput();
+                $this->assertCount(1, explode("\n", rtrim($stderr, "\n")));
+                $this->assertStringContainsString($lockError, $stderr);
+                $this->assertStringContainsString('Not a directory', $stderr);
+                $this->assertFalse(str_starts_with($stderr, '{'));
+            } else {
+                $this->assertSame('', $process->getErrorOutput());
+                $logs = glob($fixture->path('project/logs').'/agent-*.log');
+                $this->assertCount(1, $logs);
+                $records = file($logs[0], \FILE_IGNORE_NEW_LINES);
+                $this->assertCount(1, $records);
+                $record = json_decode($records[0], true, flags: \JSON_THROW_ON_ERROR);
+                $this->assertSame('installed_artifact.lock_unavailable', $record['message']);
+                $this->assertSame($lockError, $record['context']['reason']);
+                $this->assertSame('installed_artifact', $record['context']['component']);
+                $this->assertSame('installed_artifact.lock_unavailable', $record['context']['event_type']);
+                $this->assertSame('fixture-session', $record['context']['session_id']);
+                $this->assertSame('fixture-session', $record['context']['run_id']);
+            }
+            $this->assertFileDoesNotExist($fixture->path('wrong-logs'));
+        } finally {
+            $fixture->close();
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function bootstrapLoggingCases(): iterable
+    {
+        yield 'file logging' => [false];
+        yield 'double failure' => [true];
     }
 
     private function exerciseReplacement(string $prefix): void

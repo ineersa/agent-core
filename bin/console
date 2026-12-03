@@ -3,18 +3,34 @@
 
 declare(strict_types=1);
 
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\Build\InstalledArtifactCache;
 use Ineersa\CodingAgent\CLI\ReloadArgvBuilder;
+use Ineersa\CodingAgent\Config\AppConfigLoader;
+use Ineersa\CodingAgent\Config\AppResourceLocator;
+use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Logging\HatfieldRotatingLogHandler;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
+use Ineersa\CodingAgent\Runtime\Messenger\InternalSqliteWorkerBootstrap;
+use Ineersa\CodingAgent\Runtime\Process\DetachedProcessLauncher;
 use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
-use Monolog\Formatter\JsonFormatter;
-use Monolog\Handler\StreamHandler;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeWakeup;
+use Monolog\Handler\FingersCrossedHandler;
+use Monolog\Level;
 use Monolog\Logger;
+use Monolog\LogRecord;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Dotenv\Dotenv;
+use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
+use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 
 ini_set('memory_limit', '512M');
 
@@ -48,32 +64,6 @@ if ($isPhar) {
 }
 
 require_once __DIR__.'/../vendor/autoload.php';
-
-// Keep immutable installed code alive for every entry path, including internal
-// workers that exit before Kernel boot. This variable lives until process exit.
-$bootstrapHandler = new StreamHandler('php://stderr');
-$bootstrapHandler->setFormatter(new JsonFormatter());
-$installedArtifacts = new InstalledArtifactCache(new Logger('installed_artifact', [$bootstrapHandler]));
-$installedArtifactLock = $isPhar ? $installedArtifacts->acquireArtifact((new PharExecutableLocator())->path()) : null;
-
-// Amp SQLite workers relaunch the same Hatfield executable with this flag.
-// Handle them before Kernel boot so fused natives do not need a second PHP CLI.
-$workerArgv = $_SERVER['argv'] ?? [];
-if (Ineersa\CodingAgent\Runtime\Messenger\InternalSqliteWorkerBootstrap::matches($workerArgv)) {
-    Ineersa\CodingAgent\Runtime\Messenger\InternalSqliteWorkerBootstrap::tryRun($workerArgv);
-}
-if (Ineersa\CodingAgent\Runtime\Process\DetachedProcessLauncher::FLAG === ($workerArgv[1] ?? null)) {
-    Ineersa\CodingAgent\Runtime\Process\DetachedProcessLauncher::run($workerArgv);
-}
-if (Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter::FLAG === ($workerArgv[1] ?? null)) {
-    Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter::copy(STDIN, STDOUT);
-    exit(0);
-}
-if (Ineersa\CodingAgent\Tool\CodeMode\CodeModeWakeup::FLAG === ($workerArgv[1] ?? null)) {
-    Ineersa\CodingAgent\Tool\CodeMode\CodeModeWakeup::send($workerArgv[2], $workerArgv[3], (string) getenv('HATFIELD_SQLITE_QUEUE_ENDPOINT'));
-    exit(0);
-}
-unset($workerArgv);
 
 // ── Early --cwd resolution ───────────────────────────────────────────────
 // Resolve --cwd before Kernel/Application construction so getcwd() and
@@ -129,6 +119,52 @@ if (null !== $cwdValue && null !== $cwdIndex) {
 }
 unset($args, $cwdValue, $cwdIndex, $resolved);
 
+// Keep immutable installed code alive for every entry path, including internal
+// workers that exit before Kernel boot. This variable lives until process exit.
+if ($isPhar) {
+    $logger = new Logger('installed_artifact', [new FingersCrossedHandler(static function (): HatfieldRotatingLogHandler {
+        $cwd = getcwd();
+        if (false === $cwd) {
+            throw new RuntimeException('Unable to determine the working directory for installed artifact logging.');
+        }
+        $appRoot = dirname(__DIR__);
+        $defaults = (new AppResourceLocator($appRoot))->getDefaultsPath();
+        $settings = (new AppConfigLoader(new SettingsPathResolver($appRoot)))->load($defaults, $cwd);
+        $metadata = new ClassMetadataFactory(new AttributeLoader());
+        $normalizer = new ObjectNormalizer($metadata, new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter()));
+        $logging = $normalizer->denormalize($settings->effective['logging'] ?? [], LoggingConfig::class);
+        $handler = new HatfieldRotatingLogHandler($logging);
+        // Keep this one startup diagnostic even when normal runtime logs are quieter.
+        $handler->setLevel(Level::Warning);
+
+        return $handler;
+    }, bufferSize: 1)]);
+    $logger->setExceptionHandler(static function (Throwable $failure, LogRecord $record): void {
+        $message = sprintf('Installed artifact lock unavailable: %s; unable to write startup log: %s', $record->context['reason'], $failure->getMessage());
+        fwrite(\STDERR, str_replace(["\r", "\n"], ' ', $message)."\n");
+    });
+    $installedArtifactLock = (new InstalledArtifactCache($logger))->acquireArtifact((new PharExecutableLocator())->path());
+}
+
+// Amp SQLite workers relaunch the same Hatfield executable with this flag.
+// Handle them before Kernel boot so fused natives do not need a second PHP CLI.
+$workerArgv = $_SERVER['argv'] ?? [];
+if (InternalSqliteWorkerBootstrap::matches($workerArgv)) {
+    InternalSqliteWorkerBootstrap::tryRun($workerArgv);
+}
+if (DetachedProcessLauncher::FLAG === ($workerArgv[1] ?? null)) {
+    DetachedProcessLauncher::run($workerArgv);
+}
+if (BashLogWriter::FLAG === ($workerArgv[1] ?? null)) {
+    BashLogWriter::copy(\STDIN, \STDOUT);
+    exit(0);
+}
+if (CodeModeWakeup::FLAG === ($workerArgv[1] ?? null)) {
+    CodeModeWakeup::send($workerArgv[2], $workerArgv[3], (string) getenv('HATFIELD_SQLITE_QUEUE_ENDPOINT'));
+    exit(0);
+}
+unset($workerArgv);
+
 // In PHAR mode, .env is never bundled (no secrets in the archive).
 // Tolerate its absence gracefully — env vars should be set by the
 // parent process or system environment.
@@ -155,7 +191,7 @@ $relaunchArgvBase = $_SERVER['argv'] ?? [];
 $createApplication = static function (Kernel $kernel) use ($isPhar): Application {
     $application = new Application($kernel);
     $application->setName('Hatfield');
-    $buildIdentity = Ineersa\CodingAgent\Build\ApplicationBuildIdentity::resolve(
+    $buildIdentity = ApplicationBuildIdentity::resolve(
         $isPhar ? null : dirname(__DIR__),
     );
     $application->setVersion($buildIdentity->displayVersion());
@@ -229,7 +265,7 @@ foreach (['cache', 'installed', 'cleanup'] as $index => $segment) {
 }
 if ($isInstalledCleanup
     && !$preflightInput->hasParameterOption(['--help', '-h', '--version', '-V'], true)) {
-    $installedArtifacts->cleanupRoot();
+    (new InstalledArtifactCache())->cleanupRoot();
 }
 unset($preflightArgv, $preflightInput, $preflightCommand, $isInstalledCleanup);
 
