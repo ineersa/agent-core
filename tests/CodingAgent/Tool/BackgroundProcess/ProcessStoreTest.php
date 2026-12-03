@@ -16,9 +16,52 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
 
 final class ProcessStoreTest extends IsolatedKernelTestCase
 {
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    public function testCodeModeExitClassifiesForegroundWithoutInventingBackgroundObservations(bool $background, bool $fenced): void
+    {
+        $manager = self::getContainer()->get(EntityManagerInterface::class);
+        $store = self::getContainer()->get(ProcessStore::class);
+        $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('code-mode terminal classification');
+        $id = $store->insertRecord(['session_id' => $run, 'code_mode_id' => 'invocation']);
+        $manager->getConnection()->update('background_process', [
+            'started_at' => $background ? '2000-01-01 00:00:00' : null,
+            'finished_at' => $fenced ? '2000-01-01 01:00:00' : null,
+            'updated_at' => '2000-01-01 00:00:00',
+        ], ['id' => $id]);
+        $previous = Clock::get();
+        $stdout = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
+        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
+        Clock::set(new MockClock('2026-12-03 12:00:00'));
+        try {
+            $store->observeCodeModeBackgroundJob($run, 'invocation', false);
+            $this->assertSame(BackgroundProcessStatusEnum::Running, $store->snapshot($id)->status);
+            $store->observeCodeModeBackgroundJob($run, 'invocation', true);
+            $store->observeCodeModeBackgroundJob($run, 'invocation', true);
+            $row = $manager->getConnection()->fetchAssociative('SELECT status, started_at, finished_at, updated_at FROM background_process WHERE id = ?', [$id]);
+            $this->assertSame('finished', $row['status']);
+            $this->assertSame($background ? '2000-01-01 00:00:00' : null, $row['started_at']);
+            $this->assertSame($fenced ? '2000-01-01 01:00:00' : null, $row['finished_at']);
+            $this->assertSame('2026-12-03 12:00:00', $row['updated_at']);
+            $events = iterator_to_array($sink->drain($run));
+            $this->assertCount($background ? 1 : 0, $events);
+            if ($background) {
+                $this->assertSame('background_job.ended', $events[0]->type);
+            }
+        } finally {
+            Clock::set($previous);
+            putenv(false === $stdout ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$stdout);
+        }
+    }
+
     public function testMaintenanceSnapshotsObserveCommittedChangesWithoutGrowingTheIdentityMap(): void
     {
         $manager = self::getContainer()->get(EntityManagerInterface::class);

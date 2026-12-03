@@ -83,11 +83,17 @@ final class ProcessStore
             SQL, ['run' => $runId, 'id' => $id])) {
             $this->observations?->publish($runId, 'code-mode:'.$id, true);
         }
-        if ($exited && 0 !== $connection->executeStatement(<<<'SQL'
-            UPDATE background_process SET status = :finished
-            WHERE session_id = :run AND code_mode_id = :id AND started_at IS NOT NULL AND status = :running
-            SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value, 'finished' => BackgroundProcessStatusEnum::Finished->value])) {
-            $this->observations?->publish($runId, 'code-mode:'.$id, false);
+        if ($exited) {
+            // Foreground scripts never claim started_at, but still need terminal
+            // classification. Only a claimed background start owes an end event.
+            $ended = $connection->fetchAssociative(<<<'SQL'
+                UPDATE background_process SET status = :finished, updated_at = :now
+                WHERE session_id = :run AND code_mode_id = :id AND status = :running
+                RETURNING started_at
+                SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value, 'finished' => BackgroundProcessStatusEnum::Finished->value, 'now' => Clock::get()->now()->format('Y-m-d H:i:s')]);
+            if (false !== $ended && null !== $ended['started_at']) {
+                $this->observations?->publish($runId, 'code-mode:'.$id, false);
+            }
         }
     }
 
