@@ -100,6 +100,31 @@ native identity: replay refuses with an unknown-outcome error, and a later pass
 finishes cleanup. Permanent session deletion still removes its finished jobs
 without waiting for retention.
 
+### Conservative recovery of leftovers
+
+A separate scheduler pass examines at most 500 unfinished Bash records and 500
+direct storage-directory entries every 300 seconds. It requires an exact known
+Bash filename, a normal **two-field exit-and-writer status marker**, and every
+existing sidecar to be older than one day. It never probes PIDs, signals work,
+walks subdirectories or follows symlinks. Unreadable, non-regular or uncertain
+evidence is kept. Native launch and recovery use the same project-local sidecar
+lock across installed versions and the supported sandbox layout.
+
+With this positive writer-drain evidence, a stale Bash row can be marked finished
+(preserving a recorded stop cause); ordinary retention then handles it, including
+completion-receipt protection. A rowless set is removed only after rechecking
+under its nonblocking lock that no record references any of its three paths.
+Directory position and the row cursor are in-memory progress hints, not ownership
+proof; restarts and directory changes can delay reclamation. If orphan removal
+loses its status marker in a crash, a surviving log/PID fragment stays untouched.
+
+**Code-mode records and files are not swept.** A code-mode exit marker can exist
+while a detached descendant still holds inherited log output open. Age and a
+completed deferred call do not prove that writer has stopped. Newly observed
+foreground code-mode exits are classified as finished, but existing leftovers,
+one-field or synthetic markers, unknown names, and log/PID-only orphans can remain
+indefinitely. Cleanup deliberately does not promise to remove every old file.
+
 ## Recurring work: `schedule`
 
 Enable the optional built-in extension with the Extensions tab in `hatfield setup`: select
