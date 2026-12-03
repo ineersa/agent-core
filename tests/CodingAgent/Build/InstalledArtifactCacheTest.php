@@ -101,7 +101,7 @@ final class InstalledArtifactCacheTest extends TestCase
 namespace Symfony\Component\Lock\Store {
     function flock($handle, int $operation): bool {
         static $first = true;
-        if ($first && 0 === ($operation & LOCK_UN)) {
+        if ($first && LOCK_UN !== ($operation & ~LOCK_NB)) {
             $first = false;
             // Pause after opening the collector's inode, before flock. No sleeps.
             echo "OPEN\n";
@@ -185,7 +185,7 @@ CHILD;
 namespace Symfony\Component\Lock\Store {
     function flock($handle, int $operation): bool {
         static $first = true;
-        if ($first && 0 === ($operation & LOCK_UN)) {
+        if ($first && LOCK_UN !== ($operation & ~LOCK_NB)) {
             $first = false;
             echo "OPEN\n";
             fgets(STDIN);
@@ -207,7 +207,7 @@ CHILD;
             $env = getenv();
             unset($env['HATFIELD_SESSION_ID']);
             $env['HOME'] = $f->directory('home');
-            $process = proc_open([PHP_BINARY, '-r', $script, ProjectDir::get(), $directory], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $f->root, $env);
+            $process = proc_open([\PHP_BINARY, '-r', $script, ProjectDir::get(), $directory], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $f->root, $env);
             $this->assertIsResource($process);
             stream_set_timeout($pipes[1], 10);
             $this->assertSame("OPEN\n", fgets($pipes[1]));
@@ -237,7 +237,7 @@ CHILD;
             foreach ($pipes as $pipe) {
                 fclose($pipe);
             }
-            if (is_resource($process)) {
+            if (\is_resource($process)) {
                 proc_close($process);
             }
         }
@@ -614,18 +614,18 @@ CHILD;
                 unlink($record);
             } else {
                 $f->write($case.'/.hatfield-versions/publication.json', 'mismatch' === $case
-                    ? json_encode(['from' => null, 'previous' => null, 'to' => str_repeat('a', 64)], JSON_THROW_ON_ERROR) : '{broken');
+                    ? json_encode(['from' => null, 'previous' => null, 'to' => str_repeat('a', 64)], \JSON_THROW_ON_ERROR) : '{broken');
                 if ('unreadable' === $case) {
                     chmod($record, 0000);
                 }
             }
             $events = $f->collect($service, install: $case);
-            $this->assertStringContainsString('publication_state_refused', json_encode($events, JSON_THROW_ON_ERROR));
+            $this->assertStringContainsString('publication_state_refused', json_encode($events, \JSON_THROW_ON_ERROR));
             $this->assertFileExists($old);
             $new = $service->publish('same-version' === $case ? $source : $f->executable($case.'-new', 'new'), $f->path($case));
-            $state = json_decode(file_get_contents($record), true, flags: JSON_THROW_ON_ERROR);
+            $state = json_decode(file_get_contents($record), true, flags: \JSON_THROW_ON_ERROR);
             $this->assertSame(['from' => basename($old), 'previous' => null, 'to' => basename($new)], $state);
-            $this->assertStringContainsString('publication_state_reinitialized', json_encode($logger->records, JSON_THROW_ON_ERROR));
+            $this->assertStringContainsString('publication_state_reinitialized', json_encode($logger->records, \JSON_THROW_ON_ERROR));
             $f->collect($service, install: $case);
             $this->assertFileExists($old);
             $this->assertFileExists($new);
