@@ -247,6 +247,7 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
     {
         $definition = $this->tool->definition();
         $this->assertSame('bg_status', $definition->name);
+        $this->assertSame(ToolExecutionMode::Parallel, $definition->executionMode);
         // Typed DTO tool: schema is generated natively from BgStatusArgumentsDTO
         // (parametersJsonSchema === null routes through the native factory).
         $this->assertNull($definition->parametersJsonSchema);
@@ -256,12 +257,6 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         // Assert\Range(min: 1) maps to modern minimum: 1 (provider-compatible).
         $this->assertSame(1, $pid['minimum']);
         $this->assertArrayNotHasKey('exclusiveMinimum', $pid);
-    }
-
-    public function testDefinitionUsesParallelExecutionMode(): void
-    {
-        $definition = $this->tool->definition();
-        $this->assertSame(ToolExecutionMode::Parallel, $definition->executionMode);
     }
 
     /* ── Invalid action ── */

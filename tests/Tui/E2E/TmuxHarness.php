@@ -125,8 +125,10 @@ final class TmuxHarness
         // The shared tmux server predates the worker environment. Export ownership
         // and scoped OS allocation into each pane, never into the global server.
         // Ownership keeps /proc leak scans attributable after abnormal lane timeout.
+        // The cache root is absolute: a server started by another run must not
+        // hand its compiled container to this pane.
         $paneEnvPrefix = '';
-        foreach (['HATFIELD_QA_RUN_ID', 'TMPDIR'] as $name) {
+        foreach (['HATFIELD_QA_RUN_ID', 'TMPDIR', 'HATFIELD_CACHE_DIR'] as $name) {
             $value = getenv($name);
             if (false !== $value && '' !== $value) {
                 $paneEnvPrefix .= 'export '.$name.'='.escapeshellarg($value).'; ';

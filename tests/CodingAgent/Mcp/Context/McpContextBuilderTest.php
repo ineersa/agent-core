@@ -12,18 +12,23 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
 use Ineersa\CodingAgent\Agent\Fork\ForkLaunchTaskDTO;
+use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
 {
+    protected const bool BOOT_KERNEL_IN_SETUP = false;
+
     private string $directory;
 
     protected function setUp(): void
@@ -83,8 +88,10 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
     #[DataProvider('childKinds')]
     public function testLaunchBuildersPlaceOnlyTheirOwnMcpScopeInThePrologue(AgentArtifactKindEnum $kind): void
     {
+        // Each launch variant replaces the builder before resolving its DI graph.
+        self::bootKernel(['environment' => 'test', 'debug' => false]);
         $container = self::getContainer();
-        $container->set(McpContextBuilder::class, $this->builder(['one' => ['description' => 'One service'], 'two' => ['description' => 'Other service']]));
+        $container->set(McpContextBuilder::class, $this->builder(['one' => ['description' => 'One service'], 'two' => ['description' => 'Other service']], registry: $container->get(ToolRegistryInterface::class)));
         $identity = new ChildRunIdentityDTO('parent-context', 'child-context', 'agent_context', 'test-agent', 'Task', $kind);
         $tools = ['code_mode', 'one_read'];
         $mcp = ['mode' => 'specific', 'tools' => ['one_read']];
@@ -114,7 +121,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         yield 'fork' => [AgentArtifactKindEnum::Fork];
     }
 
-    private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null): McpContextBuilder
+    private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null): McpContextBuilder
     {
         $path = $this->directory.'/.hatfield/mcp.json';
         $this->assertSame($this->directory.'/.hatfield', realpath(\dirname($path)));
@@ -127,7 +134,12 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $loader = TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->directory, $this->directory), $this->directory);
 
         $filters = new ToolFilterRuntimeConfig(new CodeModeConfig($enabled));
-        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        if (null === $registry) {
+            $registry = new ToolRegistry();
+            $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
+            // The runtime filter always excludes fork, even in this minimal registry.
+            $registry->registerTool(ForkToolHandler::NAME, 'Fork', static fn () => null, 'Fork');
+        }
         $filters->applyToRegistry($registry);
 
         return new McpContextBuilder($loader, new CodeModeConfig($enabled), $logger ?? new TestLogger(), $filters, $registry);

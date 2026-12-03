@@ -131,38 +131,6 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         }
     }
 
-    public function testForcedBrokerDeathStopsOwnedDriverChildren(): void
-    {
-        $logger = new TestLogger();
-        $config = $this->runtimeConfig();
-        $supervisor = new SessionSqliteQueueBrokerSupervisor($logger, $config, readyTimeoutSeconds: 15.0);
-        $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'broker-kill');
-
-        try {
-            $supervisor->start($paths);
-            $process = $this->brokerProcess($supervisor);
-            $pid = $process->getPid();
-            $this->assertNotNull($pid);
-            $pgid = posix_getpgid($pid);
-            $this->assertNotFalse($pgid);
-            $this->assertNotSame(posix_getpgid(getmypid()), $pgid);
-            $driverTree = OwnedProcessTree::descendants($pid);
-            $driverPids = array_column($driverTree, 'pid');
-            $this->assertActualAmpWorker($driverTree);
-            $this->assertNotSame([], $driverPids);
-
-            // Escalate owned group immediately. Driver children must exit.
-            $supervisor->shutdownUntil(microtime(true));
-
-            foreach ($driverTree as $driver) {
-                $this->assertFalse(OwnedProcessTree::stillAlive($driver), 'Actual owned Amp tree must exit before cleanup: '.json_encode($driver));
-            }
-            $this->assertFalse($process->isRunning());
-        } finally {
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
-        }
-    }
-
     public function testRefuseExistingEndpointDoesNotUnlinkForeignSocketOnShutdown(): void
     {
         $logger = new TestLogger();

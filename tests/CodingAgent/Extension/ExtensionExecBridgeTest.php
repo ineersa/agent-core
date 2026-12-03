@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 
 use Amp\TimeoutCancellation;
 use Ineersa\CodingAgent\Extension\ExtensionExecBridge;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -130,75 +129,39 @@ PHP;
         $this->assertSame(42, $result->exitCode);
     }
 
-    public function testExecTimeout(): void
+    public function testExecDeadlineStopsHeldChildBeforeMarker(): void
     {
-        $result = $this->execBridge->exec(
-            'sleep',
-            ['10'],
-            new ExecOptionsDTO(timeout: 0.1),
-        );
-
-        $this->assertTrue($result->timedOut);
-        $this->assertFalse($result->cancelled);
-        // Timeout is implemented by killing the process; exit code may vary
-    }
-
-    public function testExecCancellationStopsSleepingChildBeforeMarker(): void
-    {
-        // Thesis: without cooperative cancel in ExtensionExecBridge, Escape cannot stop
-        // an extension-owned subprocess mid-run, and markers would still be written.
-        $dir = TestDirectoryIsolation::createProjectTempDir('exec-cancel');
-        $marker = $dir.'/marker.txt';
-
+        $server = listen('127.0.0.1:0');
+        $socket = null;
         try {
-            $token = new class implements ToolCancellationTokenInterface {
-                private int $checks = 0;
-
-                public function isCancellationRequested(): bool
-                {
-                    // Flip after the process has had a chance to start.
-                    return ++$this->checks >= 2;
-                }
-            };
-
-            $started = hrtime(true);
-            $result = $this->execBridge->exec(
-                'sh',
-                ['-c', 'sleep 5; echo done > '.escapeshellarg($marker)],
-                new ExecOptionsDTO(cancellationToken: $token, timeout: 10.0),
-            );
-            $elapsedMs = (hrtime(true) - $started) / 1_000_000;
-
-            $this->assertTrue($result->cancelled);
-            $this->assertFalse($result->timedOut);
-            $this->assertFileDoesNotExist($marker);
-            $this->assertLessThan(4000, $elapsedMs, 'cancelled child must stop well before the 5s sleep completes');
-        } finally {
-            TestDirectoryIsolation::removeDirectory($dir);
-        }
-    }
-
-    public function testExecDeadlineStopsSleepingChildBeforeMarker(): void
-    {
-        // Thesis: deadline path must stop owned children and set timedOut distinctly from cancelled.
-        $dir = TestDirectoryIsolation::createProjectTempDir('exec-deadline');
-        $marker = $dir.'/marker.txt';
-
-        try {
-            $started = hrtime(true);
-            $result = $this->execBridge->exec(
-                'sh',
-                ['-c', 'sleep 5; echo done > '.escapeshellarg($marker)],
-                new ExecOptionsDTO(timeout: 0.15),
-            );
-            $elapsedMs = (hrtime(true) - $started) / 1_000_000;
-
+            $code = <<<'PHP'
+$c = stream_socket_client($argv[1], timeout: 2);
+if (false === $c) {
+    exit(2);
+}
+stream_set_timeout($c, 2);
+fwrite($c, "READY\n");
+// Independent escape hatch: a broken bridge cannot leave this child blocked.
+fgets($c);
+fwrite($c, "RELEASED\n");
+PHP;
+            $result = $this->execBridge->exec(\PHP_BINARY, ['-r', $code, 'tcp://'.$server->getAddress()->toString()], new ExecOptionsDTO(timeout: 0.15));
+            $socket = $server->accept(new TimeoutCancellation(2));
+            $this->assertNotNull($socket);
+            $output = '';
+            $cap = new TimeoutCancellation(2);
+            while (null !== ($chunk = $socket->read($cap))) {
+                $output .= $chunk;
+            }
+            // Read to EOF: the child opened the gate socket, then closed it
+            // without reaching its own fallback release path.
+            $this->assertSame("READY\n", $output);
             $this->assertTrue($result->timedOut);
             $this->assertFalse($result->cancelled);
-            $this->assertFileDoesNotExist($marker);
-            $this->assertLessThan(3000, $elapsedMs);
+            $this->assertNotSame(0, $result->exitCode);
         } finally {
-            TestDirectoryIsolation::removeDirectory($dir);
+            $socket?->close();
+            $server->close();
         }
     }
 

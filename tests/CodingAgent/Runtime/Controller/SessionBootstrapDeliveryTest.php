@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
+use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
@@ -17,12 +18,12 @@ use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Revolt\EventLoop;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 
-final class SessionBootstrapDeliveryTest extends PerMethodIsolatedKernelTestCase
+final class SessionBootstrapDeliveryTest extends IsolatedKernelTestCase
 {
     public function testDrainCompletionReadsTheArchiveEvenWithoutANotification(): void
     {
@@ -46,7 +47,11 @@ final class SessionBootstrapDeliveryTest extends PerMethodIsolatedKernelTestCase
             $this->assertSame($descriptor->viewEpoch, $frame->payload['view_epoch']);
             unset($stream);
         } finally {
-            $delivery->cancelForRun($descriptor->runId);
+            try {
+                $delivery->cancelForRun($descriptor->runId);
+            } finally {
+                static::getContainer()->get(ActiveRunContextInterface::class)->release($descriptor->runId);
+            }
         }
         $this->assertNull($reflection->getProperty('stream')->getValue($delivery));
         $this->assertNull($reflection->getProperty('descriptor')->getValue($delivery));
@@ -71,8 +76,14 @@ final class SessionBootstrapDeliveryTest extends PerMethodIsolatedKernelTestCase
             $this->assertNotContains($timeout, EventLoop::getIdentifiers());
             $this->assertFalse(static::getContainer()->get(SessionBootstrapSpoolStore::class)->isActive($descriptor->runId));
         } finally {
-            $delivery?->cancel();
-            Clock::set($clock);
+            try {
+                $delivery?->cancel();
+            } finally {
+                Clock::set($clock);
+                if (isset($descriptor)) {
+                    static::getContainer()->get(ActiveRunContextInterface::class)->release($descriptor->runId);
+                }
+            }
         }
     }
 

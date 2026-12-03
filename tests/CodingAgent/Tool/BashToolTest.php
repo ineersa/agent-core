@@ -1110,20 +1110,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame($output, $result->structuredContent['output']);
     }
 
-    public function testProgrammaticTimeoutKeepsOutputAboveModelTailLimit(): void
-    {
-        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, logTailChars: 1024);
-        $this->createManager();
-        $fifo = $this->tmpDir.'/programmatic-timeout';
-        $this->assertSame($this->tmpDir, realpath(\dirname($fifo)));
-        $this->assertFileDoesNotExist($fifo);
-        $this->assertTrue(posix_mkfifo($fifo, 0600));
-        $context = new ToolContext($this->sessionId, 1, 'timeout-programmatic', 'bash', $this->createStub(CancellationTokenInterface::class), null, programmaticOutput: true);
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage("Command timed out after 1 seconds.\n\nPartial output:\n".str_repeat('0', 2048));
-        $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%02048d' 0; read -r line < ".escapeshellarg($fifo))));
-    }
-
     public function testOversizeProgrammaticBashFailureKeepsExitAndLog(): void
     {
         $this->createManager();

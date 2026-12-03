@@ -10,7 +10,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\DependencyInjection\Container;
 
 /**
- * Base class for tests that need a FRESH kernel boot and isolated CWD
+ * Base class for tests that need an isolated CWD and usually a fresh kernel
  * for EVERY test method.
  *
  * Use this only when per-class kernel boot ({@see IsolatedKernelTestCase})
@@ -24,7 +24,7 @@ use Symfony\Component\DependencyInjection\Container;
  *
  * Lifecycle per test method:
  *  1. setUp(): creates isolated CWD + .hatfield tree, sets env vars,
- *     boots the kernel, then calls {@see afterKernelBoot()} so subclasses
+ *     by default boots the kernel, then calls {@see afterKernelBoot()} so subclasses
  *     can install spies/mocks.
  *  2. tearDown(): restores original CWD, shuts down kernel directly
  *     (avoiding ensureKernelShutdown's re-boot side effect), removes
@@ -36,6 +36,7 @@ use Symfony\Component\DependencyInjection\Container;
 abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
 {
     protected const bool ISOLATE_HOME = false;
+    protected const bool BOOT_KERNEL_IN_SETUP = true;
 
     private string $isolatedCwd;
     private string $isolatedHome;
@@ -75,12 +76,14 @@ abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
         $_ENV['HATFIELD_CWD'] = $this->isolatedCwd;
         putenv('HATFIELD_CWD='.$this->isolatedCwd);
 
-        // Boot without debug mode so Symfony ErrorHandler does not leave
-        // exception handlers on PHPUnit's stack and mark tests risky.
-        self::bootKernel(['environment' => 'test', 'debug' => false]);
+        if (static::BOOT_KERNEL_IN_SETUP) {
+            // Boot without debug mode so Symfony ErrorHandler does not leave
+            // exception handlers on PHPUnit's stack and mark tests risky.
+            self::bootKernel(['environment' => 'test', 'debug' => false]);
 
-        // Hook for subclasses to install spies/mocks after kernel boot.
-        $this->afterKernelBoot();
+            // Hook for subclasses to install spies/mocks after kernel boot.
+            $this->afterKernelBoot();
+        }
     }
 
     protected function tearDown(): void
@@ -137,7 +140,7 @@ abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
      * overrides via Container::set(), or perform other per-method
      * setup that requires a booted kernel.
      *
-     * Called from setUp() immediately after kernel boot, before the
+     * Called only when setUp() boots the kernel, before the
      * test method body runs.
      */
     protected function afterKernelBoot(): void

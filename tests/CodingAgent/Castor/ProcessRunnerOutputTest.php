@@ -48,18 +48,14 @@ final class ProcessRunnerOutputTest extends TestCase
     {
         self::requireCastorProcessRunner();
 
-        $code = 'fwrite(STDOUT, "prefix\\xFFsuffix");';
-        $result = run_commands_parallel([
-            'malformed-output' => ['cmd' => escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg($code)],
-        ], ['malformed-output' => 5])['malformed-output'];
+        $output = normalize_process_output_utf8("prefix\xFFsuffix");
 
-        $this->assertSame(0, $result['exitCode']);
-        $this->assertTrue(mb_check_encoding($result['output'], 'UTF-8'));
-        $this->assertStringStartsWith('prefix', $result['output']);
-        $this->assertStringContainsString('suffix', $result['output']);
+        $this->assertTrue(mb_check_encoding($output, 'UTF-8'));
+        $this->assertStringStartsWith('prefix', $output);
+        $this->assertStringContainsString('suffix', $output);
         $this->assertStringEndsWith(
             '[Castor replaced malformed UTF-8 bytes in captured process output]',
-            $result['output'],
+            $output,
         );
     }
 

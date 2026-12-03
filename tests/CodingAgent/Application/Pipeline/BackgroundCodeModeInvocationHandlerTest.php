@@ -73,7 +73,8 @@ use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Uid\Uuid;
 
-// Worker-role activation is process-lifetime state. Each case needs fresh services.
+// ToolPayloadMiddleware retains remote result ownership for its lifetime. Start
+// every variant with a fresh graph so local admission cannot inherit that role.
 final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKernelTestCase
 {
     #[TestWith([false], 'return to tip')]
@@ -178,6 +179,7 @@ final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKer
             $repository->markCompleted($call->deferredId);
             $container->get(RunOperationalProjectionRepository::class)->replace($state->with(['turnNo' => 'historical' === $phase ? 2 : 1, 'pendingToolCalls' => []]));
         }
+        // Re-open only durable work; the old controller and transport state must be gone.
         self::ensureKernelShutdown();
         self::bootKernel(['environment' => 'test', 'debug' => false]);
         $container = self::getContainer();
