@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
@@ -23,6 +24,7 @@ use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageGatingConvertHook;
 use Ineersa\CodingAgent\Tool\ImageProcessing\RunVisionCheckService;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -38,6 +40,7 @@ use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Clock\NativeClock;
+use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\Validator\ValidatorBuilder;
 
 /**
@@ -117,7 +120,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/test.png';
         $this->createPng1x1($imagePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         // Must be a compact metadata array — no base64, no data_url
         $this->assertIsArray($result);
@@ -139,7 +142,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/test.gif';
         $this->createGif1x1($imagePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         $this->assertSame('image/gif', $result['media_type']);
         $this->assertSame(1, $result['width']);
@@ -153,7 +156,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/test.jpg';
         $this->createJpeg1x1($imagePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         $this->assertSame('image/jpeg', $result['media_type']);
         $this->assertSame(1, $result['width']);
@@ -171,7 +174,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/test.webp';
         $this->createWebp1x1($imagePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         $this->assertSame('image/webp', $result['media_type']);
         $this->assertArrayNotHasKey('base64', $result);
@@ -187,7 +190,7 @@ final class ViewImageToolTest extends TestCase
         $cwd = getcwd();
         $relative = $this->relativePath($cwd, $relativePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $relative));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $relative))->structuredContent;
 
         $this->assertSame('image/png', $result['media_type']);
         $this->assertSame(1, $result['width']);
@@ -205,7 +208,7 @@ final class ViewImageToolTest extends TestCase
         $misnamed = $this->tmpDir.'/misnamed.gif';
         copy($actualPng, $misnamed);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed))->structuredContent;
 
         $this->assertSame('image/png', $result['media_type']);
     }
@@ -218,7 +221,7 @@ final class ViewImageToolTest extends TestCase
         $misnamed = $this->tmpDir.'/misnamed.png';
         copy($actualGif, $misnamed);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $misnamed))->structuredContent;
 
         $this->assertSame('image/gif', $result['media_type']);
     }
@@ -292,7 +295,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/ok.png';
         $this->createPng1x1($imagePath);
 
-        $result = ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($tool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
         $this->assertSame('image/png', $result['media_type']);
     }
 
@@ -393,12 +396,11 @@ final class ViewImageToolTest extends TestCase
         $token->method('isCancellationRequested')->willReturn(false);
         $context = new ToolContext('run-vision', 1, 'call-vision', 'view_image', $token, 30);
 
-        $result = $this->contextAccessor->with($context, static function () use ($tool, $imagePath): array {
+        $result = $this->contextAccessor->with($context, static function () use ($tool, $imagePath): ToolResult {
             return ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
         });
 
-        $this->assertIsArray($result);
-        $this->assertSame('image/png', $result['media_type']);
+        $this->assertSame('image/png', $result->structuredContent['media_type']);
     }
 
     /* ── Cancellation tests ── */
@@ -429,7 +431,7 @@ final class ViewImageToolTest extends TestCase
         //   → AgentMessageConverter::toMessageBag() (UserMessage with Image)
         //
         // The final MessageBag should contain:
-        // 1. A ToolCallMessage with text (metadata JSON)
+        // 1. A ToolCallMessage with concise metadata text
         // 2. A UserMessage with Text + Symfony AI Image content objects
 
         $imagePath = $this->tmpDir.'/pipeline.png';
@@ -477,21 +479,19 @@ final class ViewImageToolTest extends TestCase
 
         $toolResult = $executor->execute($toolCall);
 
-        // 1. ToolResult content should contain metadata JSON, not base64
         $this->assertFalse($toolResult->isError, 'Tool result should not be an error: '.($toolResult->content[0]['text'] ?? 'no content'));
-
-        $contentText = $toolResult->content[0]['text'] ?? '';
-        $this->assertJson($contentText);
-
-        $parsed = json_decode($contentText, true);
-        $this->assertIsArray($parsed);
-        $this->assertSame('view_image', $parsed['type']);
-        $this->assertSame('image/png', $parsed['media_type']);
-        $this->assertSame(1, $parsed['width']);
-        $this->assertSame(1, $parsed['height']);
-        // Verify no base64 in the text content
-        $this->assertArrayNotHasKey('base64', $parsed, 'Text content must not contain base64');
-        $this->assertArrayNotHasKey('data_url', $parsed, 'Text content must not contain data_url');
+        $contentText = \sprintf('Image attached: %s (image/png, 1x1, %d bytes).', $imagePath, filesize($imagePath));
+        $this->assertSame([['type' => 'text', 'text' => $contentText]], $toolResult->content);
+        // The nested toolbox used to return the raw metadata array; it must still do so.
+        $nested = new CodeModeNestedToolExecutor($contextAccessor, new ServiceLocator([
+            'toolbox' => static fn () => $toolbox,
+            'registry' => static fn () => $registry,
+        ]));
+        $metadata = ['path' => $imagePath, 'media_type' => 'image/png', 'bytes' => filesize($imagePath), 'width' => 1, 'height' => 1];
+        $this->assertSame([
+            'type' => 'view_image', ...$metadata, 'processed_dimensions' => false,
+            'attachment_refs' => [['type' => 'image_ref', ...$metadata]],
+        ], $nested->execute('script-image', 'view_image', ['path' => $imagePath], null, $tokenCancelledFirst));
 
         // 2. Build the domain ToolCallResult (simulating ExecuteToolCallWorker)
         $domainResult = new ToolCallResult(
@@ -537,9 +537,7 @@ final class ViewImageToolTest extends TestCase
         $this->assertSame('tool', $toolCallMsg->getRole()->value);
         $toolContent = $toolCallMsg->asText();
         $this->assertNotNull($toolContent);
-        // Use non-slash substrings to avoid JSON encoding escaping issues
-        $this->assertStringContainsString('media_type', $toolContent, 'Tool message should contain image metadata');
-        $this->assertStringContainsString('view_image', $toolContent, 'Tool message should reference view_image');
+        $this->assertSame($contentText, $toolContent);
 
         // Second message: UserMessage with real Image content
         $imageMsg = $messages[1];
@@ -585,12 +583,9 @@ final class ViewImageToolTest extends TestCase
             orderIndex: 0,
             result: [
                 'tool_name' => 'view_image',
-                'content' => [[
-                    'type' => 'text',
-                    'text' => json_encode($regularResult),
-                ]],
+                'content' => $regularResult->content,
                 'details' => [
-                    'raw_result' => $regularResult,
+                    'raw_result' => $regularResult->details['raw_result'],
                     'mode' => 'sequential',
                     'timeout_seconds' => 30,
                 ],
@@ -918,7 +913,7 @@ final class ViewImageToolTest extends TestCase
         $imagePath = $this->tmpDir.'/test-no-checker.png';
         $this->createPng1x1($imagePath);
 
-        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath));
+        $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         $this->assertSame('image/png', $result['media_type'], 'Tool should succeed when no vision check service is configured');
     }

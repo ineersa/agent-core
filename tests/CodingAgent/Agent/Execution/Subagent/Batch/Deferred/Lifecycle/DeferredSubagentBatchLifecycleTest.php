@@ -292,7 +292,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
      * @return array<string, array{0: string, 1: string}>
      */
     #[DataProvider('singleNaturalTerminalScenarioProvider')]
-    public function testSingleBatchNaturalTerminalDeliveryPreservesFlatProgressAndPresentation(string $scenario): void
+    public function testSingleBatchNaturalTerminalDeliveryPreservesFlatProgressAndPresentation(string $scenario, string $toolName = 'subagent'): void
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $factory = new DeferredSubagentBatchIdentityFactory();
@@ -394,7 +394,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $appended = [];
         $spy = $this->createSpyProgressAppender($appended);
         $commandBus = new TestMessageBus();
-        $delivery = $this->buildLifecycleDelivery($commandBus, $spy, docCap: 'failed' === $scenario ? 160 : null);
+        $delivery = $this->buildLifecycleDelivery($commandBus, $spy, docCap: 'failed' === $scenario && 'fork' !== $toolName ? 160 : null);
         $batch = $repo->findByLifecycleId($lifecycle);
         $progress = new DeferredSubagentBatchProgressDeliveryService(
             $repo,
@@ -443,7 +443,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             attempt: 1,
             idempotencyKey: 'idem-single-nat-'.$scenario,
             toolCallId: $tool,
-            toolName: 'subagent',
+            toolName: $toolName,
             arguments: [],
             orderIndex: 0,
         ));
@@ -457,7 +457,16 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
         $this->assertFalse($complete->isError);
         $this->assertNull($complete->error);
-        $this->assertNull($complete->details);
+        if ('fork' === $toolName) {
+            $this->assertNull($complete->details);
+            $this->assertNull($complete->structuredContent);
+            $this->assertStringContainsString('failed' === $scenario ? 'boom-msg' : 'all done', $complete->content[0]['text']);
+
+            return;
+        }
+        if ('failed' === $scenario) {
+            $this->assertNull($complete->details);
+        }
         $map = $complete->structuredContent;
         // The model reads the presentation; the map stays script data.
         $this->assertCount(1, $complete->content);
@@ -472,6 +481,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertSame('completed', $map['status']);
             $this->assertFalse($map['handoff_omitted']);
             $this->assertStringContainsString('all done', $map['handoff']);
+            $this->assertStringContainsString('all done', $complete->content[0]['text']);
+            $this->assertSame($map['handoff'], $complete->details['handoff_markdown']);
+            $this->assertSame("Subagent s-nat completed.\nArtifact: ".$map['artifact_id'], $complete->details['handoff_summary']);
         } elseif ('failed' === $scenario) {
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
             $this->assertSame('failed', $map['status']);
@@ -480,6 +492,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         } else {
             $this->assertSame(AgentArtifactStatusEnum::Cancelled, $art->status);
             $this->assertSame('cancelled', $map['status']);
+            $this->assertSame(['handoff_markdown' => $map['handoff']], $complete->details);
         }
 
         $this->assertCount(1, $registry->listHandoffHistory($parent, $c1['artifactId']));
@@ -810,6 +823,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
     {
         return [
             'completed' => ['completed'],
+            'fork completed' => ['completed', 'fork'],
+            'fork failed' => ['failed', 'fork'],
             'failed' => ['failed'],
             'cancelled' => ['cancelled'],
         ];

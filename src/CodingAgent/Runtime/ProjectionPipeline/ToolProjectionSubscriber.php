@@ -264,43 +264,29 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             return;
         }
 
-        // Non-empty completion result wins over accumulated progress text.
-        // Empty canonical tool_execution_end must preserve useful progress
-        // output (e.g. subagent deltas) and only fall back to tool-name label
-        // when the block is still the initial "Running…" placeholder.
+        // Empty completion preserves useful progress, but not the Running… placeholder.
+        $toolName = (string) ($existing?->meta['tool_name'] ?? $p['tool_name'] ?? '');
         if ('' === $result) {
-            if (null !== $existing && '' !== $existing->text) {
-                $prior = $existing->text;
-                if (str_starts_with($prior, 'Running…')) {
-                    $trimmed = substr($prior, \strlen('Running…'));
-                    if ('' !== $trimmed) {
-                        $result = $trimmed;
-                    }
-                } else {
-                    $result = $prior;
-                }
-            }
-            // A structured-only result is the body; a completion label would
-            // read as tool text and hide it.
-            if ('' === $result && null !== $existing && null === ($p['structuredContent'] ?? null)) {
-                $prior = $existing->text;
-                if ('Running…' === $prior || str_starts_with($prior, 'Running…')) {
-                    $toolName = (string) ($existing->meta['tool_name'] ?? '');
-                    $result = '' !== $toolName ? $toolName.' completed' : 'Completed';
-                }
+            $prior = $existing->text ?? '';
+            $progress = $existing?->meta['subagent_progress'] ?? null;
+            $placeholder = $progress instanceof SubagentProgressSnapshotDTO ? $this->subagentProgressFormatter->format($progress) : 'Running…';
+            $result = str_starts_with($prior, $placeholder) ? substr($prior, \strlen($placeholder)) : $prior;
+            if ('' === $result) {
+                $result = '' !== $toolName ? $toolName.' completed' : 'Completed';
             }
         }
         $meta = [
             'tool_call_id' => $toolCallId,
             'is_error' => false,
+            'result' => $result,
             'backgrounded' => true === ($p['backgrounded'] ?? false),
             ...$this->terminalTimingMeta($p, $existing),
         ];
-        if ('' !== $result) {
-            $meta['result'] = $result;
+        if (isset($p['details'])) {
+            $meta['details'] = $p['details'];
         }
-        if (null !== ($p['structuredContent'] ?? null)) {
-            $meta['structuredContent'] = $p['structuredContent'];
+        if (isset($p['tool_name'])) {
+            $meta['tool_name'] = $p['tool_name'];
         }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {
@@ -317,7 +303,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         $progress = $meta['subagent_progress'] ?? null;
         if ($progress instanceof SubagentProgressSnapshotDTO) {
             $widgetText = $this->subagentProgressFormatter->format($progress);
-            $displayText = '' !== $result ? $widgetText."\n\n".$result : $widgetText;
+            $displayText = $widgetText."\n\n".$result;
         }
 
         $state->upsertToolResultBlock($blockId, $event->runId(), $displayText, $meta, false);
@@ -343,8 +329,11 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         if ('' !== $result) {
             $meta['result'] = $result;
         }
-        if (null !== ($p['structuredContent'] ?? null)) {
-            $meta['structuredContent'] = $p['structuredContent'];
+        if (isset($p['details'])) {
+            $meta['details'] = $p['details'];
+        }
+        if (isset($p['tool_name'])) {
+            $meta['tool_name'] = $p['tool_name'];
         }
         if (null !== $existing) {
             if (isset($existing->meta['tool_name'])) {

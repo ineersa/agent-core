@@ -492,8 +492,9 @@ final class BashToolTest extends IsolatedKernelTestCase
 
             $result = $executor->execute($call);
             $this->assertFalse($result->isError, 'Later cancellation must not rewrite a successful background acknowledgment.');
-            $this->assertSame('backgrounded', $result->structuredContent['state']);
+            $this->assertTrue($result->details['backgrounded']);
             $pid = $result->structuredContent['pid'];
+            $this->assertSame(['state' => 'backgrounded', 'pid' => $pid], $result->structuredContent);
             $this->assertSame("Command moved to background.\nPID: {$pid}\n\nYou will be notified when the process finishes. Use bg_status log pid={$pid} to inspect output or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
 
             $records = $this->recordsForSession($this->sessionId);
@@ -609,6 +610,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertTrue($map['output_truncated']);
         $this->assertMatchesRegularExpression('/^\[Bash retained log: \d+ bytes; inspect the retained log with read\.\]\n'.preg_quote($map['output_path'], '/').'\n\n/', $result->content[0]['text']);
         $this->assertStringContainsString('end-of-output', $result->content[0]['text']);
+        $this->assertArrayNotHasKey('expanded_tail', $result->details['retained_log']);
         $this->assertStringContainsString('discarded 1141 bytes', $map['output']);
         $this->assertStringContainsString('end-of-output', $map['output']);
         $this->assertFileExists($map['output_path']);
@@ -675,6 +677,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame($truncated, $result->structuredContent['output_truncated']);
         $path = $result->structuredContent['output_path'];
         if ($truncated) {
+            $this->assertSame(['retained_log' => ['path' => $path, 'tail' => '00000', 'exit_code' => 0, 'expanded_tail' => '00000']], $result->details);
             $this->assertSame(str_repeat('0', 60), file_get_contents($path));
             $this->assertStringStartsWith("[Output capped: 60 chars (~15 tokens) > 5-char cap]\nSaved full output: {$path}\n", $result->content[0]['text']);
         } else {
@@ -710,6 +713,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $map = $result->structuredContent;
         $this->assertTrue($map['output_truncated']);
         $this->assertLessThan(1024, \strlen($map['output']));
+        $this->assertSame($map['output'], $result->details['retained_log']['expanded_tail']);
         $this->assertFileExists($map['output_path']);
         $this->assertSame($totalBytes, filesize($map['output_path']));
         $this->assertStringStartsWith($readBound < $totalBytes

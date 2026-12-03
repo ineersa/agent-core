@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor;
@@ -22,7 +23,7 @@ use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
  * as a permanent tool and the Symfony AI native tool contract (typed DTO arguments).
  *
  * The tool returns only image metadata (path, media_type, bytes, width, height)
- * as a JSON text result. The actual image data is NOT included in the tool
+ * as concise text for the model and as a metadata map for scripts. The actual image data is NOT included in the tool
  * result. Instead, AgentMessageConverter detects the image_ref metadata in
  * the content parts and attaches a real Symfony AI Image content object
  * as a synthetic follow-up user message for the next provider request.
@@ -52,17 +53,14 @@ final class ViewImageTool implements HatfieldToolProviderInterface
     /**
      * Execute the view_image tool.
      *
-     * @return array<string, mixed> Compact image metadata result.
-     *                              NEVER contains base64, data_url, or full image bytes.
-     *
      * @throws ToolCallException on policy or operational filesystem failures
      * @throws \RuntimeException on cancellation or timeout (runtime concerns)
      */
     public function __invoke(
         #[MapToolArguments]
         ViewImageArgumentsDTO $arguments,
-    ): array {
-        return $this->toolRuntime->run(function () use ($arguments): array {
+    ): ToolResult {
+        return $this->toolRuntime->run(function () use ($arguments): ToolResult {
             $path = $arguments->path;
             $resolvedPath = PathResolver::resolve($path);
 
@@ -163,7 +161,27 @@ final class ViewImageTool implements HatfieldToolProviderInterface
                 }
             }
 
-            return $result;
+            $text = \sprintf('Image attached: %s (%s, %dx%d, %d bytes).', $effectivePath, $effectiveMediaType, $effectiveWidth, $effectiveHeight, $effectiveBytes);
+            if ($result['processed_dimensions']) {
+                $text .= ' Resized for provider.';
+            }
+            if (isset($result['processed_bytes'])) {
+                $text .= \sprintf(' Processed size: %d bytes (original: %d bytes).', $effectiveBytes, $fileSize);
+            }
+            if (isset($result['exceeds_encoded_limit'])) {
+                $text .= ' Image exceeds the provider encoded size limit.';
+            }
+            if (isset($result['warning'])) {
+                $text .= ' Warning: '.$result['warning'];
+            }
+
+            return new ToolResult(
+                $context?->toolCallId() ?? '',
+                self::NAME,
+                [['type' => 'text', 'text' => $text]],
+                details: ['raw_result' => $result],
+                structuredContent: $result,
+            );
         });
     }
 

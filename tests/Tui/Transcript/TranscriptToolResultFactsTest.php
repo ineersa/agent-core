@@ -6,12 +6,9 @@ namespace Ineersa\Tui\Tests\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\Tui\Transcript\TranscriptToolResultFacts;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * Behavior proof for {@see TranscriptToolResultFacts}: result-body presentation
@@ -114,34 +111,12 @@ final class TranscriptToolResultFactsTest extends TestCase
     }
 
     #[Test]
-    public function toolResultBodyTextPassesThroughScalarResult(): void
+    public function toolResultBodyTextIgnoresNonTextResultMetadata(): void
     {
-        $block = new TranscriptBlock(
-            id: 'r-1',
-            kind: TranscriptBlockKindEnum::ToolResult,
-            runId: 'run1',
-            seq: 1,
-            meta: ['result' => 42],
-        );
-
-        $this->assertSame('42', $this->facts->toolResultBodyText($block));
-    }
-
-    #[Test]
-    public function toolResultBodyTextDumpsArrayResultAsYaml(): void
-    {
-        $block = new TranscriptBlock(
-            id: 'r-1',
-            kind: TranscriptBlockKindEnum::ToolResult,
-            runId: 'run1',
-            seq: 1,
-            meta: ['result' => ['a' => 'b']],
-        );
-
-        $this->assertSame(
-            trim(Yaml::dump(['a' => 'b'], 4, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK)),
-            $this->facts->toolResultBodyText($block),
-        );
+        $block = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolResult, 'run', 1, 'original display text', meta: [
+            'result' => ['script_field' => 'do not display'],
+        ]);
+        $this->assertSame('original display text', $this->facts->toolResultBodyText($block));
     }
 
     #[Test]
@@ -181,26 +156,13 @@ final class TranscriptToolResultFactsTest extends TestCase
         $this->assertFalse($this->facts->toolResultIsUnsuccessful($ok));
     }
 
-    /** @param array<string, mixed> $map */
-    #[DataProvider('bashOutcomes')]
-    public function testBashBodyRendersOnlyRelevantFacts(array $map, string $expected): void
+    public function testRetainedLogPreviewUsesDisplayDetailsWithoutDependingOnToolName(): void
     {
-        $block = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolResult, 'run', 1, 'bash', meta: [
-            'tool_name' => BashTool::NAME,
-            'structuredContent' => $map,
+        $block = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolResult, 'run', 1, 'output retained elsewhere', meta: [
+            'tool_name' => 'arbitrary_tool',
+            'details' => ['retained_log' => ['path' => '/retained/log', 'tail' => 'last line', 'exit_code' => 7]],
         ]);
-
-        $this->assertSame($expected, $this->facts->toolResultBodyText($block));
-    }
-
-    /** @return iterable<string, array{array<string, mixed>, string}> */
-    public static function bashOutcomes(): iterable
-    {
-        $completed = ['state' => 'completed', 'output' => '', 'exit_code' => 0, 'pid' => 42, 'output_truncated' => false, 'output_path' => null];
-        yield 'empty' => [$completed, ''];
-        yield 'success' => [[...$completed, 'output' => 'hello'], 'hello'];
-        yield 'nonzero' => [[...$completed, 'exit_code' => 7, 'output' => 'diagnostic'], "Command failed with exit code 7.\n\nOutput:\ndiagnostic"];
-        yield 'capped' => [[...$completed, 'output' => 'tail', 'output_truncated' => true, 'output_path' => '/retained/log'], "tail\n\n[Bash output truncated]\nRetained log: /retained/log"];
-        yield 'backgrounded' => [['state' => 'backgrounded', 'pid' => 42], "Command moved to background.\nPID: 42"];
+        $this->assertSame('output retained elsewhere', $this->facts->toolResultBodyText($block));
+        $this->assertSame(['output' => 'last line', 'label' => "Command failed with exit code 7.\nRetained log (Ctrl+O)"], $this->facts->collapsedRetainedLog($block));
     }
 }

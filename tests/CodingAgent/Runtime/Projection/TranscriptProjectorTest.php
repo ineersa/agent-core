@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Projection;
 
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
@@ -19,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -1170,6 +1175,15 @@ final class TranscriptProjectorTest extends TestCase
             'Must NOT leave Running… as final text');
     }
 
+    public function testEmptyCompletionPreservesWhitespaceFromOutputDelta(): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'call', 'tool_name' => 'bash']);
+        $this->accept('tool_execution.output_delta', ['tool_call_id' => 'call', 'delta' => "\n  indented\n"]);
+        $this->accept('tool_execution.completed', ['tool_call_id' => 'call']);
+
+        $this->assertSame("\n  indented\n", $this->projector->blocks()[0]->text);
+    }
+
     public function testToolExecutionCompletedWithResultPreservesResult(): void
     {
         // Live path or replay-with-result: actual result text must survive.
@@ -1997,6 +2011,7 @@ final class TranscriptProjectorTest extends TestCase
             'tool_call_id' => 'call-compact',
             'tool_name' => 'read',
             'result' => 'Full raw output that should be replaced by the notification',
+            'details' => ['attachments' => [['path' => '/saved', 'media_type' => 'image/png']]],
         ]);
 
         // Verify the ToolResult block has the original text.
@@ -2025,6 +2040,8 @@ final class TranscriptProjectorTest extends TestCase
         // Block 0: ToolResult (created first, compacted by notification).
         $this->assertSame(TranscriptBlockKindEnum::ToolResult, $blocks[0]->kind);
         $this->assertSame('read completed', $blocks[0]->text);
+        $this->assertArrayNotHasKey('result', $blocks[0]->meta);
+        $this->assertArrayNotHasKey('details', $blocks[0]->meta);
         $this->assertTrue($blocks[0]->meta['compact_label'] ?? false, 'compact_label meta must be true');
 
         // Block 1: System notification with exact text.
@@ -2171,12 +2188,22 @@ final class TranscriptProjectorTest extends TestCase
 
     public function testStructuredOnlyResultIsNotHiddenBehindACompletionLabel(): void
     {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $toolResult = new ToolCallResult('run', 1, 'step', 1, 'key', 'tc_s', 0, [
+            'tool_name' => 'task_list',
+            'content' => [],
+            'structuredContent' => ['tasks' => [['number' => 1]]],
+        ]);
         $this->accept('tool_execution.started', ['tool_call_id' => 'tc_s', 'tool_name' => 'task_list']);
-        $this->accept('tool_execution.completed', ['tool_call_id' => 'tc_s', 'structuredContent' => ['tasks' => [['number' => 1]]]]);
+        $completed = $mapper->toRuntimeEvent(new RunEvent('run', 2, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($toolResult)));
+        $this->assertNotNull($completed);
+        $this->projector->accept($completed);
 
-        $result = array_values(array_filter($this->projector->blocks(), static fn ($block): bool => 'tool_result_tc_s' === $block->id))[0];
-        $this->assertArrayNotHasKey('result', $result->meta);
-        $this->assertSame(['tasks' => [['number' => 1]]], $result->meta['structuredContent']);
+        $result = $this->projector->blocks()[0];
+        $this->assertSame("tasks:\n  -\n    number: 1", $result->text);
+        $this->assertArrayNotHasKey('structuredContent', $result->meta);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

@@ -64,16 +64,13 @@ final readonly class TranscriptToolRenderer
             return false;
         }
         if (!$this->toolResultFacts->toolResultIsUnsuccessful($block)
-            && ($this->isViewImageToolName($name)
-                || (!$this->displayState->previewableBlocksExpanded && $this->shouldHideCollapsedResult($name)))) {
+            && !$this->displayState->previewableBlocksExpanded && $this->shouldHideCollapsedResult($name)) {
             return false;
         }
 
         $result = $block->meta['result'] ?? null;
 
-        // These are the explicit-body cases in toolResultBodyText(); only its
-        // fallback consumes block text. No serialization/preview work is needed.
-        return !(\is_array($result) || \is_object($result) || (\is_scalar($result) && '' !== (string) $result));
+        return !\is_string($result) || '' === $result;
     }
 
     public function buildToolCallWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
@@ -121,11 +118,6 @@ final readonly class TranscriptToolRenderer
             return $this->buildCompactLifecycleWidget($block, $block, $theme);
         }
 
-        if ($this->isViewImageToolName($block->meta['tool_name'] ?? null)
-            && !$this->toolResultFacts->toolResultIsUnsuccessful($block)) {
-            return $this->buildViewImageToolResultWidget($block, $theme);
-        }
-
         $header = $this->toolResultHeaderLabel($block);
         $headerLine = \sprintf('%s %s', TranscriptGlyphs::GLYPH_TOOL, $header);
 
@@ -153,8 +145,7 @@ final readonly class TranscriptToolRenderer
             return $this->buildCompactLifecycleWidget($callBlock, $resultBlock, $theme);
         }
 
-        if ($this->isViewImageToolName($callBlock->meta['tool_name'] ?? null)
-            && !$this->toolResultFacts->toolResultIsUnsuccessful($resultBlock)) {
+        if ($this->isViewImageToolCall($callBlock)) {
             return $this->buildViewImageToolExchangeWidget($callBlock, $resultBlock, $theme);
         }
 
@@ -541,10 +532,7 @@ final readonly class TranscriptToolRenderer
             $container->add(new TextWidget($this->coloredArgumentPathLine($theme, $path)));
         }
 
-        $resultBody = $this->buildViewImageToolResultBodyWidget($resultBlock, $theme, prependBlankLine: true);
-        if (null !== $resultBody) {
-            $container->add($resultBody);
-        }
+        $this->appendStyledToolExchangeResultBodyWidgets($container, $resultBlock, $theme);
 
         return $container;
     }
@@ -572,7 +560,16 @@ final readonly class TranscriptToolRenderer
         bool $prependBlankLine,
     ): ?TranscriptBodyPreviewWidget {
         $body = $this->toolResultFacts->toolResultBodyText($resultBlock);
-        if ('' === $body) {
+        $attachmentLines = [];
+        foreach ($resultBlock->meta['details']['attachments'] ?? [] as $attachment) {
+            array_push($attachmentLines, ...$this->viewImageFormatter->formatToolResultLines($attachment));
+        }
+        if ([] !== $attachmentLines) {
+            $metadata = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(implode("\n", $attachmentLines)));
+            $body = '' === $body ? $metadata : $body."\n\n".$metadata;
+        }
+        $retained = $this->toolResultFacts->collapsedRetainedLog($resultBlock);
+        if ('' === $body && null === $retained) {
             return null;
         }
 
@@ -583,10 +580,20 @@ final readonly class TranscriptToolRenderer
             return null;
         }
 
-        $retained = !$this->displayState->previewableBlocksExpanded ? $this->toolResultFacts->collapsedRetainedBashOutput($resultBlock) : null;
+        if (null !== $retained) {
+            if (!$this->displayState->previewableBlocksExpanded) {
+                $body = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($retained['output']));
+            } else {
+                $tail = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($resultBlock->meta['details']['retained_log']['expanded_tail'] ?? ''));
+                if ('' !== $tail) {
+                    $body = '' === $body ? $tail : $body."\n\n".$tail;
+                }
+                $retained = null;
+            }
+        }
 
         return new TranscriptBodyPreviewWidget(
-            body: null === $retained ? $body : StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($retained['output'])),
+            body: $body,
             previewLabel: $retained['label'] ?? null,
             lineLimit: $this->collapsedResultPreviewLineLimit(),
             fromEnd: $this->isBashToolName($toolName),
@@ -669,22 +676,6 @@ final readonly class TranscriptToolRenderer
         }
     }
 
-    /**
-     * Indented view_image result lines; a non-empty unparseable result still shows a placeholder.
-     *
-     * @return list<string>
-     */
-    private function viewImageBodyLines(TranscriptBlock $block): array
-    {
-        $result = $block->meta['result'] ?? null;
-        $bodyLines = $this->viewImageFormatter->formatToolResultLines($result);
-        if ([] === $bodyLines && \is_string($result) && '' !== $result) {
-            $bodyLines = ['(image metadata)'];
-        }
-
-        return array_map(static fn (string $line): string => '    '.$line, $bodyLines);
-    }
-
     private function coloredArgumentPathLine(TuiTheme $theme, string $path): string
     {
         return '    '
@@ -706,36 +697,6 @@ final readonly class TranscriptToolRenderer
         }
 
         return new TextWidget(implode("\n", $lines));
-    }
-
-    private function buildViewImageToolResultWidget(TranscriptBlock $block, TuiTheme $theme): ContainerWidget
-    {
-        $header = \sprintf('%s %s', TranscriptGlyphs::GLYPH_TOOL, $this->toolResultHeaderLabel($block));
-        $lines = $this->viewImageBodyLines($block);
-
-        $container = new ContainerWidget();
-        $container->add(new ToolDurationHeaderWidget($header, $block, $theme, ThemeColorEnum::ToolOutput));
-        if ([] !== $lines) {
-            $container->add(new TextWidget($theme->color(ThemeColorEnum::ToolOutput, implode("\n", $lines))));
-        }
-
-        return $container;
-    }
-
-    private function buildViewImageToolResultBodyWidget(
-        TranscriptBlock $block,
-        TuiTheme $theme,
-        bool $prependBlankLine,
-    ): ?TextWidget {
-        $lines = $this->viewImageBodyLines($block);
-        if ([] === $lines) {
-            return null;
-        }
-        if ($prependBlankLine) {
-            array_unshift($lines, '');
-        }
-
-        return new TextWidget($theme->color(ThemeColorEnum::ToolOutput, implode("\n", $lines)));
     }
 
     /** @param array<string, mixed> $arguments */

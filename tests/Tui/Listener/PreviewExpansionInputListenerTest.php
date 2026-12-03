@@ -284,7 +284,7 @@ line9';
                         'model' => 'deepseek/deepseek-v4-flash',
                         'reasoning' => 'medium',
                     ], SubagentProgressSnapshotDTO::class),
-                    'result' => $handoff,
+                    'details' => ['handoff_markdown' => $handoff],
                 ],
             ),
         ];
@@ -355,12 +355,10 @@ line9';
                 'agent_run_id' => 'child-run-1', 'task_summary' => 'task', 'model' => 'test/model', 'reasoning' => 'medium',
             ],
         ]));
-        $map = ['artifact_id' => 'agent_done', 'agent_run_id' => 'child-run-1', 'status' => 'completed', 'handoff' => $omitted ? null : $handoff, 'handoff_omitted' => $omitted];
-        if ($omitted) {
-            $map['retrieval_hint'] = 'Use agent_retrieve with this artifact_id.';
-        }
         $result = new ToolCallResult($runId, 1, 'step', 1, 'key', 'call', 0, [
-            'tool_name' => $tool, 'content' => [], 'structuredContent' => $map,
+            'tool_name' => $tool,
+            'content' => [['type' => 'text', 'text' => $omitted ? 'Retrieve this exact handoff: agent_retrieve artifact_id=agent_done mode=handoff_history handoff_id=frozen-id' : 'Subagent scout completed.']],
+            'details' => $omitted ? null : ['handoff_markdown' => $handoff],
         ]);
         $projector->accept($mapper->toRuntimeEvent(new RunEvent($runId, 3, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result))));
         $state->replaceTranscript($projector->blocks());

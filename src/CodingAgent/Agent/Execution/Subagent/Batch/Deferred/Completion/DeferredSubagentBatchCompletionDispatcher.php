@@ -102,10 +102,11 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
     ): void {
         $identity = $publication->identity;
         $map = $this->completionMap($publication);
-        if (true === $map['handoff_omitted'] && null !== $publication->handoffId) {
-            // The model reads only this text. Without the handoff id, plain
-            // retrieval returns the child's latest handoff after a resume.
-            $presentation .= \sprintf("\nRetrieve this exact handoff: agent_retrieve artifact_id=%s mode=handoff_history handoff_id=%s", $identity->artifactId, $publication->handoffId);
+        if (true === $map['handoff_omitted']) {
+            // Without the handoff id, retrieval returns the latest handoff after a resume.
+            $presentation .= null !== $publication->handoffId
+                ? \sprintf("\nRetrieve this exact handoff: agent_retrieve artifact_id=%s mode=handoff_history handoff_id=%s", $identity->artifactId, $publication->handoffId)
+                : \sprintf("\nRetrieve this handoff: agent_retrieve artifact_id=%s mode=handoff", $identity->artifactId);
         }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         if (null === $deferredStatus) {
@@ -164,11 +165,18 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         }
 
         $fork = ChildLaunchToolName::FORK === $this->deferredToolCompletionRepository->findByDeferredId($lifecycleId)?->toolName;
+        $details = $errorEnvelope['details'] ?? [];
+        if (!$fork && \is_string($map['handoff'])) {
+            $details['handoff_markdown'] = $map['handoff'];
+            if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
+                $details['handoff_summary'] = \sprintf("Subagent %s completed.\nArtifact: %s", $identity->displayName, $identity->artifactId);
+            }
+        }
         try {
             $this->commandBus->dispatch(new CompleteDeferredToolCall(
                 deferredId: $lifecycleId,
                 content: [['type' => 'text', 'text' => $presentation]],
-                details: $errorEnvelope['details'] ?? null,
+                details: [] === $details ? null : $details,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,
                 structuredContent: $fork ? null : $map,
