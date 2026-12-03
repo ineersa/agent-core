@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Build;
 
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use SplFileInfo;
@@ -30,6 +31,7 @@ final class InstalledArtifactCache
     public function __construct(
         private readonly LoggerInterface $logger = new NullLogger(),
         private readonly Filesystem $filesystem = new Filesystem(),
+        private readonly SettingsPathResolver $settingsPaths = new SettingsPathResolver(''),
     ) {
     }
 
@@ -96,19 +98,22 @@ final class InstalledArtifactCache
         if ('.hatfield-versions' !== basename(\dirname($artifact)) || !preg_match(self::VERSION, basename($artifact))) {
             return null;
         }
-        $directory = \dirname($artifact).'/.locks';
         try {
-            $lock = $this->lock($directory, $this->identity($artifact));
+            $lock = $this->lockFactory($this->artifactLockDirectory())->createLock($this->identity($artifact));
             $lock->acquireRead(true);
 
             return $lock;
         } catch (\Throwable $exception) {
             // Artifact locking must never prevent startup. Collection uses the
             // same lock path and fails closed on acquisition errors or conflicts.
+            $errors = [];
+            for ($cause = $exception; null !== $cause; $cause = $cause->getPrevious()) {
+                $errors[] = $cause->getMessage();
+            }
             $session = getenv('HATFIELD_SESSION_ID');
             $this->logger->warning('installed_artifact.lock_unavailable', [
                 'component' => 'installed_artifact', 'event_type' => 'installed_artifact.lock_unavailable',
-                'identity' => basename($artifact), 'reason' => $exception->getMessage(),
+                'identity' => basename($artifact), 'reason' => implode(': ', $errors),
                 'session_id' => false === $session ? null : $session, 'run_id' => false === $session ? null : $session,
             ]);
 
@@ -274,6 +279,11 @@ final class InstalledArtifactCache
 
             return;
         }
+        // Refuse all artifact and staging removal if the lifetime lock store
+        // cannot be opened. Cache identities have already been handled separately.
+        $directory = $this->artifactLockDirectory();
+        $storeIdentity = $this->artifactLockDirectoryIdentity($directory);
+        $artifactLocks = $this->lockFactory($directory);
         $publication = $this->lock($versions.'/.locks', 'publication');
         if (!$publication->acquire()) {
             $this->event('skip', $versions, 'publication_in_progress');
@@ -304,6 +314,7 @@ final class InstalledArtifactCache
                     continue;
                 }
                 if ($part) {
+                    $this->artifactLockDirectoryIdentity($directory, $storeIdentity);
                     $this->remove($versions, $path, false, $dryRun, 'interrupted_publication_staging');
                     continue;
                 }
@@ -317,7 +328,8 @@ final class InstalledArtifactCache
                     $this->event('skip', $path, 'content_hash_mismatch');
                     continue;
                 }
-                $lock = $this->lock($versions.'/.locks', $this->identity($path));
+                $this->artifactLockDirectoryIdentity($directory, $storeIdentity);
+                $lock = $artifactLocks->createLock($this->identity($path));
                 if (!$lock->acquire()) {
                     $this->event('skip', $path, 'live_artifact_holder');
                     continue;
@@ -327,6 +339,7 @@ final class InstalledArtifactCache
                         $this->event('skip', $path, 'versions_parent_changed');
                         continue;
                     }
+                    $this->artifactLockDirectoryIdentity($directory, $storeIdentity);
                     $this->remove($versions, $path, false, $dryRun, 'unheld_old_version');
                 } finally {
                     $lock->release();
@@ -349,13 +362,57 @@ final class InstalledArtifactCache
         return basename($path).'-'.hash('sha256', $path);
     }
 
+    private function artifactLockDirectory(): string
+    {
+        $home = $this->settingsPaths->getHomeDir();
+        $resolvedHome = Path::isAbsolute($home) ? realpath($home) : false;
+        if (false === $resolvedHome || realpath('/tmp') === $resolvedHome || !is_dir($resolvedHome)
+            || !is_readable($resolvedHome) || !is_executable($resolvedHome)) {
+            throw new \RuntimeException('Refusing unsafe, unreadable, or unresolved home for installed artifact locks: '.$home);
+        }
+
+        $directory = $this->lockDirectory($resolvedHome.'/.hatfield/installed-version-locks', 0700);
+        if (!is_readable($directory) || !is_executable($directory)) {
+            throw new \RuntimeException('Installed artifact lock directory is not readable or searchable: '.$directory);
+        }
+
+        return $directory;
+    }
+
+    /**
+     * @param array{int, int}|null $expected
+     *
+     * @return array{int, int}
+     */
+    private function artifactLockDirectoryIdentity(string $directory, ?array $expected = null): array
+    {
+        // A pathname-backed FlockStore does not hold the directory inode open.
+        // A replaced store can grant an exclusive lock beside a live shared holder.
+        clearstatcache(true);
+        $stat = @lstat($directory);
+        if (false === $stat || ($stat['mode'] & 0170000) !== 0040000 || realpath($directory) !== $directory) {
+            throw new \RuntimeException('Installed artifact lock directory is missing, unsafe, or no longer canonical: '.$directory);
+        }
+        $identity = [$stat['dev'], $stat['ino']];
+        if (null !== $expected && $identity !== $expected) {
+            throw new \RuntimeException('Installed artifact lock directory was replaced: '.$directory);
+        }
+
+        return $identity;
+    }
+
     private function lock(string $directory, string $identity): SharedLockInterface
+    {
+        return $this->lockFactory($this->lockDirectory($directory))->createLock($identity);
+    }
+
+    private function lockDirectory(string $directory, int $mode = 0777): string
     {
         if (is_link($directory)) {
             $this->event('skip', $directory, 'symlinked_lifetime_lock_directory');
             throw new \RuntimeException('Refusing symlinked lifetime lock directory: '.$directory);
         }
-        $this->filesystem->mkdir($directory);
+        $this->filesystem->mkdir($directory, $mode);
         $parent = realpath(\dirname($directory));
         $resolved = false === $parent ? false : $parent.'/'.basename($directory);
         if (false === $resolved || !$this->directEntry($parent, $resolved, true)) {
@@ -365,7 +422,12 @@ final class InstalledArtifactCache
 
         // Startup may use ordinary OS aliases (/var on macOS). Deletion has
         // separate strict root checks; lock acquisition is not deletion.
-        return (new LockFactory(new FlockStore($resolved, removeOnRelease: true)))->createLock($identity);
+        return $resolved;
+    }
+
+    private function lockFactory(string $directory): LockFactory
+    {
+        return new LockFactory(new FlockStore($directory, removeOnRelease: true));
     }
 
     private function resolvedRoot(string $root, bool $allowWorkingDirectory = false): string

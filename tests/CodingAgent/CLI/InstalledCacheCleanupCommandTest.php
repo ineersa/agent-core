@@ -77,4 +77,32 @@ final class InstalledCacheCleanupCommandTest extends TestCase
             $f->close();
         }
     }
+
+    public function testSourceCleanupPreflightLogsStructuredRefusal(): void
+    {
+        $f = new InstalledArtifactFixture();
+        try {
+            $f->write('.hatfield/settings.yaml', "logging:\n  path: logs\n  level: critical\n");
+            $process = new Process([...AgentTestExecutable::sourceConsoleCommand(), 'cache:installed:cleanup'], $f->root, [
+                'HOME' => $f->directory('home'),
+                'HATFIELD_CWD' => $f->root,
+                'HATFIELD_CACHE_DIR' => 'relative-cache',
+                'HATFIELD_SESSION_ID' => false,
+            ]);
+            $process->run();
+            $this->assertFalse($process->isSuccessful());
+            $this->assertStringContainsString('requires an absolute HATFIELD_CACHE_DIR: relative-cache', $process->getErrorOutput());
+            $logs = glob($f->path('logs').'/agent-*.log');
+            $this->assertCount(1, $logs);
+            $records = file($logs[0], \FILE_IGNORE_NEW_LINES);
+            $this->assertCount(1, $records);
+            $record = json_decode($records[0], true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertSame('installed_artifact.skip', $record['message']);
+            $this->assertSame('INFO', $record['level_name']);
+            $this->assertSame('relative_cleanup_root', $record['context']['reason']);
+            $this->assertDirectoryDoesNotExist($f->path('relative-cache'));
+        } finally {
+            $f->close();
+        }
+    }
 }
