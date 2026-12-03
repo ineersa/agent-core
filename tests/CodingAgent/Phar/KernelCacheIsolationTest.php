@@ -28,8 +28,8 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
         $this->assertNotNull($kernel, 'Kernel must be booted by IsolatedKernelTestCase::setUp()');
         $cacheDir = $kernel->getCacheDir();
 
-        // Source mode honors HATFIELD_CACHE_DIR override (ParaTest sets a
-        // relative per-worker root) then appends /<env> only — no XDG
+        // Source mode honors HATFIELD_CACHE_DIR override (the test bootstrap
+        // sets an absolute per-process root) then appends /<env> only — no XDG
         // installed root and no artifact identity segment.
         $override = getenv('HATFIELD_CACHE_DIR');
         if (false !== $override && '' !== $override) {
@@ -69,7 +69,7 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
         $serverArray = $_SERVER;
         $other = new Kernel('test', false);
         try {
-            // Workers share one cache root; the project-local default is what separates projects.
+            // Kernels in one test process share its cache root; the project-local default separates projects.
             putenv('HATFIELD_CACHE_DIR');
             chdir($otherProject);
             $other->boot();
