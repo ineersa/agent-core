@@ -125,7 +125,13 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             } elseif ('fifo' === $type) {
                 $this->assertTrue(posix_mkfifo($path, 0600));
             } else {
-                $path = 'outside' === $type ? $this->directory.'/missing/elsewhere.log' : $this->directory.'/unrelated.log';
+                if ('outside' === $type) {
+                    mkdir($this->directory.'/outside');
+                    $path = $this->directory.'/outside/'.basename($path);
+                    file_put_contents($path, 'outside');
+                } else {
+                    $path = $this->directory.'/unrelated.log';
+                }
                 $this->connection->update('background_process', ['log_path' => $path, 'status_path' => substr($path, 0, -4).'.status'], ['id' => $id]);
             }
         }
@@ -148,6 +154,56 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $lock->release();
         ($this->task)();
         $this->assertNull($this->store->snapshot($locked));
+    }
+
+    #[TestWith(['file'])]
+    #[TestWith(['unsearchable'])]
+    #[TestWith(['symlink'])]
+    public function testUncertainStorageRootIsKeptWithoutChangingOwnerValidation(string $kind): void
+    {
+        $root = $this->directory.'/storage';
+        $target = $this->directory.'/target';
+        if ('file' === $kind) {
+            file_put_contents($root, 'not a directory');
+        } elseif ('symlink' === $kind) {
+            mkdir($target);
+            symlink($target, $root);
+        } else {
+            mkdir($root);
+        }
+        $id = $this->job(files: false);
+        $prefix = $root.'/'.basename($this->prefix($id));
+        $this->connection->update('background_process', ['log_path' => $prefix.'.log', 'status_path' => $prefix.'.status'], ['id' => $id]);
+        if ('file' !== $kind) {
+            // Fixture writes use the verified real target, never the symlink.
+            $destination = 'symlink' === $kind ? $target : $root;
+            $this->assertSame($destination, realpath($destination));
+            foreach (['pid', 'status', 'log'] as $extension) {
+                file_put_contents($destination.'/'.basename($prefix).'.'.$extension, 'evidence');
+            }
+        }
+        $config = new BackgroundProcessConfig(storageDir: $root);
+        $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
+        $manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
+        if ('unsearchable' === $kind) {
+            chmod($root, 0600);
+        }
+        try {
+            $this->assertFalse($manager->cleanupFinishedRecord($id, 'retention-owner', Clock::get()->now()->modify('-1 day')));
+            $this->assertNotNull($this->store->snapshot($id));
+            if ('symlink' === $kind) {
+                $this->assertTrue($lifecycle->ownsSidecarPaths($prefix.'.log', $prefix.'.status'), 'Existing live owners retain symlink-root validation.');
+            }
+        } finally {
+            if ('unsearchable' === $kind) {
+                chmod($root, 0700);
+            }
+        }
+        if ('file' !== $kind) {
+            foreach (['pid', 'status', 'log'] as $extension) {
+                $this->assertSame('evidence', file_get_contents($prefix.'.'.$extension));
+            }
+        }
     }
 
     public function testCandidateBoundAndCursorPassAnInvalidPrefix(): void
@@ -214,8 +270,10 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
                 $this->markTestSkipped('PID namespace unavailable: '.buffer($probe->getStderr()));
             }
         }
-        // Pipe readiness/release is the barrier. The namespace variant also
-        // proves the cleanup process need not be able to interpret the job PID.
+        // Real writers and PID namespaces prove the no-signal contract, including
+        // PID reuse; an in-memory fixture cannot prove OS process survival.
+        // Pipe readiness/release is the barrier. Three-second timeouts are only
+        // safety caps, never synchronization or a required elapsed-time window.
         foreach ([false, true] as $codeMode) {
             $id = $this->job(['finished_at' => null, 'status' => 'running', 'code_mode_id' => $codeMode ? 'live-code-mode' : null]);
             $log = $this->prefix($id).'.log';
@@ -227,8 +285,13 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
                 $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
                 $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
                 $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
+                // A finished job may have the same numeric PID as this live job.
+                // Retention must remove its evidence without probing/signalling it.
+                $reusedPid = $this->job(['pid' => (int) $line]);
                 for ($i = 0; $i < 3; ++$i) {
                     ($this->task)();
+                    $this->assertNull($this->store->snapshot($reusedPid));
+                    $this->assertSidecars($reusedPid, false);
                     $this->assertSidecars($id, true);
                     $this->assertSame('running', $this->store->snapshot($id)?->status->value);
                     $this->assertSame('evidence', file_get_contents($log));

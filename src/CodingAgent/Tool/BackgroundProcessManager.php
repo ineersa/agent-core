@@ -774,9 +774,12 @@ final class BackgroundProcessManager
             }
             if (null !== $retentionCutoff) {
                 $prefix = '' === $runId ? '' : hash('sha256', $runId).'-';
+                clearstatcache(true, $this->config->storageDir);
                 // Only native Bash names, directly in this mount's canonical
                 // storage. Never interpret arbitrary persisted paths as authority.
                 if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($record->logPath))
+                    || !is_dir($this->config->storageDir) || !is_readable($this->config->storageDir)
+                    || !is_executable($this->config->storageDir) || is_link($this->config->storageDir)
                     || \dirname($record->logPath) !== realpath($this->config->storageDir)) {
                     return false;
                 }

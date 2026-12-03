@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Logging\SessionResourceSamplerSchedule;
 use Ineersa\CodingAgent\Logging\SessionResourceSamplerTask;
 use Ineersa\CodingAgent\Logging\TelemetrySessionKeyProvider;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\BackgroundProcessCleanupTask;
 use Monolog\Level;
 use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -20,6 +21,7 @@ use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Scheduler\Generator\MessageContext;
+use Symfony\Component\Scheduler\Messenger\ServiceCallMessage;
 use Symfony\Component\Yaml\Yaml;
 
 #[CoversClass(SessionResourceSamplerTask::class)]
@@ -255,7 +257,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                 $container = $kernel->getContainer()->get('test.service_container');
                 $provider = $container->get('scheduler.provider.default');
                 $jobs = $provider->getSchedule()->getRecurringMessages();
-                $this->assertCount(2, $jobs);
+                $this->assertCount(3, $jobs);
 
                 $payloadTypes = [];
                 foreach ($jobs as $job) {
@@ -269,12 +271,16 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     $payloadTypes[] = $messages[0]::class;
                     if ($messages[0] instanceof SessionResourceSampleMessage) {
                         $this->assertSame('every 60 seconds', (string) $job->getTrigger());
+                    } elseif ($messages[0] instanceof ServiceCallMessage) {
+                        $this->assertSame(BackgroundProcessCleanupTask::class, $messages[0]->getServiceId());
+                        $this->assertSame('every 300 seconds', (string) $job->getTrigger());
                     }
                 }
                 sort($payloadTypes);
                 $this->assertSame([
                     SessionResourceSampleMessage::class,
                     RunCommandMessage::class,
+                    ServiceCallMessage::class,
                 ], $payloadTypes);
 
                 $handlers = iterator_to_array(
@@ -316,7 +322,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     ->get('scheduler.provider.default')
                     ->getSchedule()
                     ->getRecurringMessages();
-                $this->assertCount(1, $disabledJobs);
+                $this->assertCount(2, $disabledJobs);
                 foreach ($disabledJobs as $job) {
                     $messages = iterator_to_array($job->getMessages(new MessageContext(
                         'default',

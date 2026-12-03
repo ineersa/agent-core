@@ -574,6 +574,14 @@ final class ProcessLifecycle
             return false;
         }
         $pidPath = substr($statusPath, 0, -7).'.pid';
+        // Preflight the whole set before removing even the PID. The shared
+        // ownership probe is also used by live owners and is not deletion policy.
+        foreach ([$pidPath, $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return false;
+            }
+        }
         // PID first: interrupted deletion leaves a row with incomplete identity,
         // so same-intent replay refuses instead of launching another command.
         foreach ([$pidPath, $statusPath, $logPath] as $path) {
@@ -605,9 +613,6 @@ final class ProcessLifecycle
         }
 
         $configuredStorageDir = $this->config->storageDir;
-        if (is_link($configuredStorageDir) || is_link($directory)) {
-            return false;
-        }
         if (is_dir($configuredStorageDir)) {
             $canonicalStorageDir = realpath($configuredStorageDir);
             $canonicalRecordDirectory = realpath($directory);
@@ -628,7 +633,7 @@ final class ProcessLifecycle
 
         foreach ([$logPath, $statusPath, $expectedPidPath] as $path) {
             clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+            if (is_link($path)) {
                 return false;
             }
         }
