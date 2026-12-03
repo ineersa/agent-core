@@ -620,7 +620,7 @@ final class ProcessLifecycle
     }
 
     /**
-     * Hold the complete bounded batch before reading its reference snapshot.
+     * Hold the available subset before reading its reference snapshot.
      * Never wait for a busy owner; missing/inaccessible directories remain unknown.
      *
      * @param list<string> $statusPaths
@@ -667,7 +667,7 @@ final class ProcessLifecycle
     /**
      * Delete only this record's exact .log/.status/.pid sibling set, after
      * verifying it belongs directly to the configured storage directory.
-     * Caller must retain withSidecarLock() through metadata retirement.
+     * Caller must retain the exact sidecar lock through metadata retirement.
      *
      * @return bool false for invalid paths or a sidecar removal failure
      */

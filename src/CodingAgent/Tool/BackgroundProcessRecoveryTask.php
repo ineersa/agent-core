@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use Doctrine\DBAL\Exception\RetryableException;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Psr\Log\LoggerInterface;
@@ -33,34 +33,72 @@ final class BackgroundProcessRecoveryTask
     {
         $cutoff = Clock::get()->now()->modify('-'.BackgroundProcessCleanupTask::RETENTION_SECONDS.' seconds');
         $candidates = $this->store->recoveryCandidates($this->afterId, self::BATCH_SIZE);
+        $paths = [];
+        $initial = [];
         foreach ($candidates as $candidate) {
-            $this->afterId = (int) $candidate['id'];
-            $this->attempt((string) $candidate['status_path'], (string) $candidate['session_id'], function () use ($candidate, $cutoff): bool {
-                $current = $this->store->recoveryCandidate((int) $candidate['id']);
-                if (null === $current || $current['status_path'] !== $candidate['status_path'] || $current['session_id'] !== $candidate['session_id']) {
-                    return false;
-                }
-                $run = (string) $current['session_id'];
-                $prefix = '' === $run ? '' : hash('sha256', $run).'-';
-                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.status$/D', basename((string) $current['status_path']))) {
-                    return false;
-                }
-                $evidence = $this->lifecycle->readRecoveryEvidence((string) $current['log_path'], (string) $current['status_path'], $cutoff);
-                if (null === $evidence || $this->store->referencesSidecars((string) $current['status_path'], (int) $current['id'])) {
-                    return false;
-                }
-                $this->store->recoverBashExit((int) $current['id'], $evidence['exit'], $evidence['finishedAt']);
-
-                return true;
-            });
+            $id = $this->afterId = (int) $candidate['id'];
+            $status = ProcessLifecycle::canonicalSidecarPath((string) $candidate['status_path']);
+            if (null !== $status) {
+                $paths[$id] = $status;
+                $initial[$id] = $candidate;
+            }
         }
         if (\count($candidates) < self::BATCH_SIZE) {
             $this->afterId = 0;
         }
-        $this->recoverOrphans($cutoff);
+        $orphans = $this->orphanCandidates($cutoff);
+        $locks = $this->lifecycle->trySidecarLocks([...array_values($paths), ...$orphans]);
+        try {
+            if ([] === $locks) {
+                return;
+            }
+            $ids = array_keys(array_filter($paths, static fn (string $path): bool => isset($locks[$path])));
+            $current = [] === $ids ? [] : $this->store->recoveryCandidatesForIds($ids);
+            $references = $this->store->sidecarReferences(array_keys($locks));
+            $exits = [];
+            foreach ($current as $record) {
+                $id = (int) $record['id'];
+                $status = $paths[$id];
+                if ($record !== $initial[$id] || ($references[$status] ?? []) !== [$id]
+                    || ProcessLifecycle::canonicalSidecarPath((string) $record['status_path']) !== $status) {
+                    continue;
+                }
+                $run = (string) $record['session_id'];
+                $prefix = '' === $run ? '' : hash('sha256', $run).'-';
+                $log = ProcessLifecycle::canonicalSidecarPath((string) $record['log_path']);
+                if (null === $log || 1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.status$/D', basename($status))) {
+                    continue;
+                }
+                $evidence = $this->readEvidence($log, $status, $cutoff, $run);
+                if (null !== $evidence) {
+                    $exits[$id] = $evidence;
+                }
+            }
+            if ([] !== $exits) {
+                $this->store->recoverBashExits($exits);
+            }
+            foreach ($orphans as $status) {
+                if (!isset($locks[$status]) || isset($references[$status])) {
+                    continue;
+                }
+                $log = substr($status, 0, -7).'.log';
+                if (null !== $this->readEvidence($log, $status, $cutoff, null)) {
+                    try {
+                        $this->lifecycle->deleteLockedRecordSidecars($log, $status);
+                    } catch (\Throwable $exception) {
+                        $this->logFailure($exception, null);
+                    }
+                }
+            }
+        } finally {
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
+        }
     }
 
-    private function recoverOrphans(\DateTimeImmutable $cutoff): void
+    /** @return list<string> */
+    private function orphanCandidates(\DateTimeImmutable $cutoff): array
     {
         $directory = $this->config->storageDir;
         clearstatcache(true, $directory);
@@ -68,12 +106,13 @@ final class BackgroundProcessRecoveryTask
             || $directory !== realpath($directory)) {
             $this->files = null;
 
-            return;
+            return [];
         }
         // Carry the unsorted directory stream, not an inventory, across passes.
         // Mutation/restart may skip or repeat positions; a wrong position only
         // delays work. Every candidate is freshly validated under its exact lock.
         $this->files ??= new \FilesystemIterator($directory, \FilesystemIterator::SKIP_DOTS);
+        $orphans = [];
         for ($scanned = 0; $scanned < self::BATCH_SIZE && $this->files->valid(); ++$scanned) {
             $name = $this->files->getFilename();
             $this->files->next();
@@ -81,36 +120,35 @@ final class BackgroundProcessRecoveryTask
                 continue;
             }
             $status = $directory.'/'.$name;
-            $this->attempt($status, null, function () use ($status, $cutoff): bool {
-                $log = substr($status, 0, -7).'.log';
-                if (null === $this->lifecycle->readRecoveryEvidence($log, $status, $cutoff)
-                    || $this->store->referencesSidecars($status)) {
-                    return false;
-                }
-
-                return $this->lifecycle->deleteLockedRecordSidecars($log, $status);
-            });
+            if (null !== $this->readEvidence(substr($status, 0, -7).'.log', $status, $cutoff, null)) {
+                $orphans[] = $status;
+            }
         }
         if (!$this->files->valid()) {
             $this->files = null;
         }
+
+        return $orphans;
     }
 
-    /** @param callable(): bool $operation */
-    private function attempt(string $status, ?string $run, callable $operation): void
+    /** @return array{exit: NativeProcessExitDTO, finishedAt: \DateTimeImmutable}|null */
+    private function readEvidence(string $log, string $status, \DateTimeImmutable $cutoff, ?string $run): ?array
     {
         try {
-            $this->lifecycle->tryWithSidecarLock($status, $operation);
-        } catch (RetryableException $exception) {
-            // Do not multiply SQLite's busy wait across a whole page. The next
-            // scheduler tick continues from the carried cursor after contention.
-            throw $exception;
+            return $this->lifecycle->readRecoveryEvidence($log, $status, $cutoff);
         } catch (\Throwable $exception) {
-            // A local I/O failure preserves evidence and must not hide its cause.
-            $this->logger->warning('background_process.recovery_failed', [
-                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_failed',
-                'run_id' => $run, 'session_id' => $run, 'exception' => $exception, 'message' => $exception->getMessage(),
-            ]);
+            $this->logFailure($exception, $run);
+
+            return null;
         }
+    }
+
+    private function logFailure(\Throwable $exception, ?string $run): void
+    {
+        // A local I/O failure preserves evidence and must not hide its cause.
+        $this->logger->warning('background_process.recovery_failed', [
+            'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_failed',
+            'run_id' => $run, 'session_id' => $run, 'exception' => $exception, 'message' => $exception->getMessage(),
+        ]);
     }
 }

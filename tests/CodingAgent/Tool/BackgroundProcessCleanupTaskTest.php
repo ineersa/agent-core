@@ -10,6 +10,8 @@ use Amp\TimeoutCancellation;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -291,15 +293,43 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $first = $this->job(files: false);
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
-            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000)
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
             INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
             SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         ($this->task)();
         $this->assertNull($this->store->snapshot($first));
-        $this->assertSame(19501, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        $this->assertSame(501, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
         ($this->task)();
-        $this->assertSame(19001, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+        $this->assertSame(1, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
+    }
+
+    public function testLargeCatalogUsesConstantQueriesForFileBearingRetention(): void
+    {
+        // Real SQLite statement count is the scaling contract; elapsed time is
+        // reported for inspection, never used as a timing-dependent assertion.
+        $this->job(files: false);
+        $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
+        $this->connection->executeStatement(<<<'SQL'
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 33999)
+            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            SQL, [$prefix, $prefix]);
+        foreach ($this->connection->fetchAllAssociative('SELECT log_path, status_path FROM background_process ORDER BY finished_at, id LIMIT 500') as $row) {
+            foreach ([$row['log_path'], $row['status_path'], substr($row['status_path'], 0, -7).'.pid'] as $path) {
+                file_put_contents($path, "0 0\n");
+                touch($path, (new \DateTimeImmutable('2026-12-01 12:00:00'))->getTimestamp());
+            }
+        }
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        $start = hrtime(true);
+        ($this->task)();
+        $elapsed = (hrtime(true) - $start) / 1_000_000;
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        fwrite(\STDERR, \sprintf("retention_fixture rows=34000 candidates=500 queries=%d elapsed_ms=%.3f\n", \count($queries), $elapsed));
+        $this->assertCount(4, $queries, 'Selection, locked recheck, reference snapshot and bulk retirement are constant per pass.');
+        $this->assertSame(33500, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
     }
 
     #[TestWith([false])]
@@ -353,6 +383,12 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->assertSame(0, $exit);
             $this->assertSame('alive', file_get_contents($log));
         }
+    }
+
+    /** @param array<string, mixed> $options */
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
     }
 
     /** @param array<string, mixed> $changes */

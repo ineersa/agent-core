@@ -758,62 +758,85 @@ final class BackgroundProcessManager
     /**
      * Permanent deletion removes finished metadata and its exact native sidecars
      * under the same lock used for launch, attachment and acceptance.
-     * Retention additionally rechecks passive eligibility and skips busy locks.
      */
     public function cleanupFinishedRecord(int $recordId, string $runId, ?\DateTimeImmutable $retentionCutoff = null): bool
     {
-        $record = null === $retentionCutoff ? $this->store->snapshot($recordId) : $this->store->expiredSnapshot($recordId, $retentionCutoff);
+        $record = $this->store->snapshot($recordId);
         if (null === $record || $record->sessionId !== $runId) {
             return false;
+        }
+        if (null !== $retentionCutoff) {
+            return 1 === $this->cleanupExpiredRecords([$record], $retentionCutoff);
         }
 
         $statusPath = ProcessLifecycle::canonicalSidecarPath($record->statusPath);
         if (null === $statusPath) {
             return false;
         }
-        $cleanup = function () use ($recordId, $runId, $statusPath, $retentionCutoff): bool {
-            $record = null === $retentionCutoff ? $this->store->snapshot($recordId) : $this->store->expiredSnapshot($recordId, $retentionCutoff);
+
+        return $this->lifecycle->withSidecarLock($statusPath, function () use ($recordId, $runId, $statusPath): bool {
+            $record = $this->store->snapshot($recordId);
             if (null === $record || $record->sessionId !== $runId || null === $record->finishedAt
                 || ProcessLifecycle::canonicalSidecarPath($record->statusPath) !== $statusPath) {
                 return false;
             }
             $logPath = ProcessLifecycle::canonicalSidecarPath($record->logPath);
-            if (null === $logPath) {
-                return false;
-            }
-            if (null !== $retentionCutoff) {
-                $prefix = '' === $runId ? '' : hash('sha256', $runId).'-';
-                clearstatcache(true, $this->config->storageDir);
-                // Only native Bash names, directly in this mount's canonical
-                // storage. Never interpret arbitrary persisted paths as authority.
-                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($logPath))
-                    || !is_dir($this->config->storageDir) || !is_readable($this->config->storageDir)
-                    || !is_executable($this->config->storageDir) || is_link($this->config->storageDir)
-                    || \dirname($logPath) !== realpath($this->config->storageDir)
-                    || !$this->lifecycle->ownsSidecarPaths($logPath, $statusPath)) {
-                    return false;
-                }
-                // Missing sidecars need only row retirement: no other reference
-                // can lose a file. Avoid scanning the catalog for those rows.
-                $hasSidecars = false;
-                foreach ([$logPath, $statusPath, substr($statusPath, 0, -7).'.pid'] as $path) {
-                    clearstatcache(true, $path);
-                    $hasSidecars = $hasSidecars || file_exists($path) || is_link($path);
-                }
-                if ($hasSidecars && $this->store->referencesSidecars($statusPath, $recordId)) {
-                    return false;
-                }
-            }
-            if (!$this->lifecycle->deleteLockedRecordSidecars($logPath, $statusPath)) {
+            if (null === $logPath || !$this->lifecycle->deleteLockedRecordSidecars($logPath, $statusPath)) {
                 return false;
             }
 
             return null !== $this->processDecision($recordId, $runId, BashProcessActionEnum::DeleteFinished);
-        };
+        });
+    }
 
-        return null === $retentionCutoff
-            ? $this->lifecycle->withSidecarLock($statusPath, $cleanup)
-            : $this->lifecycle->tryWithSidecarLock($statusPath, $cleanup);
+    /** @param list<BashProcessRecordDTO> $records */
+    public function cleanupExpiredRecords(array $records, \DateTimeImmutable $cutoff): int
+    {
+        $candidates = [];
+        $paths = [];
+        foreach ($records as $record) {
+            $statusPath = ProcessLifecycle::canonicalSidecarPath($record->statusPath);
+            if (null !== $statusPath) {
+                $candidates[$record->id] = $record;
+                $paths[$record->id] = $statusPath;
+            }
+        }
+        $locks = $this->lifecycle->trySidecarLocks(array_values($paths));
+        try {
+            $ids = array_keys(array_filter($paths, static fn (string $path): bool => isset($locks[$path])));
+            if ([] === $ids) {
+                return 0;
+            }
+            $current = $this->store->expiredSnapshotsForIds($ids, $cutoff);
+            $references = $this->store->sidecarReferences(array_keys($locks));
+            $removed = [];
+            foreach ($current as $record) {
+                $candidate = $candidates[$record->id];
+                $statusPath = $paths[$record->id];
+                if ($record->sessionId !== $candidate->sessionId || $record->statusPath !== $candidate->statusPath
+                    || $record->logPath !== $candidate->logPath || ($references[$statusPath] ?? []) !== [$record->id]) {
+                    continue;
+                }
+                try {
+                    if ($this->deleteExpiredSidecars($record, $statusPath)) {
+                        $removed[] = $record->id;
+                    }
+                } catch (\Throwable $exception) {
+                    // A local failure must not block unrelated finished records.
+                    $this->logger->warning('background_process.retention_failed', [
+                        'component' => 'tool.background_process', 'event_type' => 'background_process.retention_failed',
+                        'run_id' => $record->sessionId, 'session_id' => $record->sessionId,
+                        'record_id' => $record->id, 'exception' => $exception, 'message' => $exception->getMessage(),
+                    ]);
+                }
+            }
+
+            return [] === $removed ? 0 : $this->store->deleteExpiredRecords($removed, $cutoff);
+        } finally {
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
+        }
     }
 
     /**
@@ -856,6 +879,24 @@ final class BackgroundProcessManager
                 $onError($record, $error);
             }
         }
+    }
+
+    private function deleteExpiredSidecars(BashProcessRecordDTO $record, string $statusPath): bool
+    {
+        $logPath = ProcessLifecycle::canonicalSidecarPath($record->logPath);
+        $prefix = '' === $record->sessionId ? '' : hash('sha256', $record->sessionId).'-';
+        $directory = $this->config->storageDir;
+        clearstatcache(true, $directory);
+        // Only native Bash names, directly in this mount's canonical storage.
+        // Never interpret arbitrary persisted paths as authority.
+        if (null === $logPath || ProcessLifecycle::canonicalSidecarPath($record->statusPath) !== $statusPath
+            || 1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.log$/D', basename($logPath))
+            || !is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
+            || \dirname($logPath) !== realpath($directory)) {
+            return false;
+        }
+
+        return $this->lifecycle->deleteLockedRecordSidecars($logPath, $statusPath);
     }
 
     private function superviseTimeout(BashProcessRecordDTO $record): void

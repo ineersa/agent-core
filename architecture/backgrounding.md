@@ -95,6 +95,12 @@ Canonical callers retain the same key bytes as older versions. Native wrapper
 ownership markers and persisted-path lookups use that canonical location too;
 duplicate persisted identities refuse ownership rather than choosing a row.
 
+Both periodic passes acquire the available subset of candidate locks before one
+streaming catalog-reference read. Only that locked subset may be processed; its
+locks remain held through file removal and bulk metadata writes. Eligibility is
+rechecked by candidate IDs in one query, so the reference guard does not require
+a catalog scan per file. Busy candidates remain without blocking free candidates.
+
 - Invocation cleanup releases the local native handle. When session and tool-call
   identity exist, foreground PID/status/log sidecars remain as replay evidence;
   release does not delete them or expose private work through `bg_status`.

@@ -12,6 +12,8 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
+use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -181,6 +183,16 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->assertFileExists($prefix.'.log');
     }
 
+    public function testAliasedRecordPathsRecoverThroughTheCanonicalLocation(): void
+    {
+        [$id, $prefix] = $this->job(false);
+        $alias = $this->directory.'/./'.basename($prefix);
+        $this->connection->update('background_process', ['log_path' => $alias.'.log', 'status_path' => $alias.'.status'], ['id' => $id]);
+        ($this->task)();
+        $this->assertNotNull($this->store->snapshot($id)->finishedAt);
+        $this->assertFileExists($prefix.'.status');
+    }
+
     public function testMismatchedSessionHashDoesNotAuthorizeRecovery(): void
     {
         [$id, $prefix] = $this->job(false);
@@ -206,6 +218,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
 
     public function testLaunchLockAndNewRegistrationPreventOrphanRemoval(): void
     {
+        [$free] = $this->job(false);
         $prefix = $this->directory.'/'.hash('sha256', 'owner').'-'.hash('sha256', 'launch');
         $this->sidecars($prefix, "0 0\n");
         $lock = $this->locks->createLock('bash.sidecars.'.hash('sha256', $prefix.'.status'));
@@ -213,6 +226,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         try {
             ($this->task)();
             $this->assertFileExists($prefix.'.status');
+            $this->assertNotNull($this->store->snapshot($free)->finishedAt, 'A busy orphan must not block a free metadata candidate.');
             $id = $this->store->insertRecord(['session_id' => 'owner', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
             // Registration changed while the launch lock was held. Incomplete
             // writer evidence then keeps this active record in every later phase.
@@ -264,6 +278,18 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->assertNull($this->store->snapshot($id)->finishedAt);
         $this->assertFileExists($prefix.'.pid');
         $this->assertTrue(file_exists($prefix.'.status'));
+    }
+
+    public function testManyOrphansUseOneReferenceSnapshot(): void
+    {
+        for ($i = 0; $i < 501; ++$i) {
+            $this->sidecars($this->directory.'/'.hash('sha256', 'batch-orphan-'.$i), "0 0\n", false);
+        }
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        ($this->task)();
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        $this->assertCount(2, $queries, 'One candidate selection and one locked reference snapshot, independent of orphan count.');
     }
 
     public function testMetadataAndDirectoryWorkAreBoundedWithoutDependingOnEntryOrder(): void
@@ -397,6 +423,12 @@ PHP;
             fclose($server);
         }
         $this->assertStringContainsString("still writing\n", file_get_contents($prefix.'.log'));
+    }
+
+    /** @param array<string, mixed> $options */
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
     }
 
     /** @return array{int, string, string} */

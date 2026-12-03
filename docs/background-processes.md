@@ -98,7 +98,8 @@ Cleanup validates all three exact files, removes the PID file first, then status
 and log, and finally the row. A crash partway through keeps the row with incomplete
 native identity: replay refuses with an unknown-outcome error, and a later pass
 finishes cleanup. Permanent session deletion still removes its finished jobs
-without waiting for retention.
+without waiting for retention, subject to the same path-safety checks: if the
+storage directory cannot be resolved safely, its job evidence is retained.
 
 ### Conservative recovery of leftovers
 
