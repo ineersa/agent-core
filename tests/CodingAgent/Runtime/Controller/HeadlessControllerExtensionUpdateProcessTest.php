@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tests\Extension;
+namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Tests\Extension\Support\ThrowingExtension;
@@ -18,7 +18,7 @@ use Symfony\Component\Lock\Store\FlockStore;
  * descriptors its consumers inherit from the controller.
  */
 #[Group('controller-replay')]
-final class ExtensionInstallationLocksProcessTest extends ControllerReplayE2eTestCase
+final class HeadlessControllerExtensionUpdateProcessTest extends ControllerReplayE2eTestCase
 {
     private ExtensionUpdateFixture $fixture;
 
@@ -80,11 +80,12 @@ final class ExtensionInstallationLocksProcessTest extends ControllerReplayE2eTes
     /** Each process logs the fixture's failure after its loading operation ended. */
     private function waitUntilEveryProcessLoadedExtensions(): void
     {
-        $log = $this->tempDir.'/.hatfield/logs/agent-'.date('Y-m-d').'.log';
         $deadline = microtime(true) + 10;
         do {
             $loaded = [];
-            foreach (is_file($log) ? file($log) : [] as $line) {
+            // Logs rotate daily, so a run may span two files.
+            $lines = array_merge(...array_map(file(...), glob($this->tempDir.'/.hatfield/logs/agent-*.log')));
+            foreach ($lines as $line) {
                 $record = json_decode($line, true);
                 if ('Extension startup diagnostics' === ($record['message'] ?? null)) {
                     $loaded[] = $record['extra']['pid'];
