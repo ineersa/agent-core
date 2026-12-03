@@ -15,6 +15,8 @@ final class ProjectTaskHooksTest extends TestCase
     {
         $fixture = new WorkspaceFixture();
         $path = getenv('PATH');
+        $server = $_SERVER;
+        $env = $_ENV;
         try {
             $hooks = $fixture->root.'/.hatfield/task-hooks';
             (new Filesystem())->mirror(\dirname(__DIR__, 3).'/task-hooks', $hooks);
@@ -32,7 +34,8 @@ final class ProjectTaskHooksTest extends TestCase
                 file_put_contents($bin.'/'.$command, "#!/bin/sh\nprintf '%s %s\\n' '$command' \"\$*\" >> commands\n");
                 chmod($bin.'/'.$command, 0o700);
             }
-            putenv('PATH='.$bin.':'.$path);
+            $_ENV['PATH'] = $_SERVER['PATH'] = $bin.':'.$path;
+            putenv('PATH='.$_ENV['PATH']);
             foreach ([$worktree, $fixture->root] as $target) {
                 $plugin = $target.'/.claude-plugin/hatfield-360';
                 foreach (['proper-lockfile', 'retry', '@anthropic-ai/claude-agent-sdk'] as $package) {
@@ -98,6 +101,8 @@ XML);
             $this->assertDirectoryExists($worktree);
             $this->assertSame($updated, file_get_contents($parentIml));
         } finally {
+            $_SERVER = $server;
+            $_ENV = $env;
             putenv(false === $path ? 'PATH' : 'PATH='.$path);
             $fixture->close();
         }
