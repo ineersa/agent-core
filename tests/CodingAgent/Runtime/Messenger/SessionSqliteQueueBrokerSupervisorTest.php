@@ -346,6 +346,63 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         }
     }
 
+    public function testShutdownLogsFailedMaintenanceEvenWhenBrokerExitsSuccessfully(): void
+    {
+        $this->assertSame($this->tmpDir, realpath($this->tmpDir));
+        $script = $this->tmpDir.'/maintenance-broker.php';
+        $this->assertFileDoesNotExist($script);
+        $this->assertFalse(is_link($script));
+        file_put_contents($script, <<<'PHP'
+            <?php
+            if (posix_setsid() < 0) {
+                exit(1);
+            }
+            pcntl_sigprocmask(SIG_BLOCK, [SIGTERM]);
+            fwrite(STDOUT, '{"event":"ready","max_payload":1040000,"max_connections":64}'."\n");
+            if (SIGTERM !== pcntl_sigwaitinfo([SIGTERM])) {
+                exit(2);
+            }
+            fwrite(STDERR, "unstructured diagnostic\n");
+            fwrite(STDERR, '{"event":"maintenance","outcome":"failed",');
+            fwrite(STDERR, '"error":"no such collation sequence: legacy"}'."\n");
+            exit(0);
+            PHP);
+        $logger = new TestLogger();
+        $supervisor = new SessionSqliteQueueBrokerSupervisor($logger, $this->runtimeConfig());
+        $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'broker-maintenance');
+
+        // Attach an owned fixture after its readiness handshake to isolate the shutdown boundary.
+        $process = new Process([\PHP_BINARY, $script], $this->tmpDir, ['HATFIELD_SESSION_ID' => false], new InputStream(), 5.0);
+        $process->start();
+        try {
+            $this->assertTrue($process->waitUntil(static fn (string $type, string $output): bool => Process::OUT === $type && str_ends_with($output, "\n")));
+            $pid = $process->getPid();
+            $this->assertNotNull($pid);
+            $process->setTimeout(null);
+            new \ReflectionProperty($supervisor, 'paths')->setValue($supervisor, $paths);
+        } finally {
+            new \ReflectionProperty($supervisor, 'process')->setValue($supervisor, $process);
+            $supervisor->shutdownUntil(microtime(true) + 5.0);
+        }
+
+        $this->assertSame(0, $process->getExitCode());
+        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level']));
+        $this->assertCount(1, $warnings);
+        $this->assertSame([
+            'component' => 'SessionSqliteQueueBrokerSupervisor',
+            'session_id' => $paths->sessionId,
+            'run_id' => $paths->sessionId,
+            'pid' => $pid,
+            'event_type' => 'sqlite_queue.broker.maintenance',
+            'outcome' => 'failed',
+            'error' => 'no such collation sequence: legacy',
+        ], $warnings[0]['context']);
+        $notices = array_values(array_filter($logger->records, static fn (array $record): bool => 'sqlite_queue.broker.stderr_non_json' === ($record['context']['event_type'] ?? null)));
+        $this->assertCount(1, $notices);
+        $this->assertSame('Syntax error', $notices[0]['context']['error']);
+        $this->assertStringNotContainsString('unstructured diagnostic', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+    }
+
     private function runtimeConfig(): RuntimeProcessConfig
     {
         $locator = $this->createStub(AppExecutableLocator::class);
