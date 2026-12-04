@@ -250,12 +250,13 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
     ];
 
     // DB schema must be ready before the test / controller-replay / TUI
-    // lanes start.  Migrate once (fast, idempotent). Bound by remaining wall
+    // lanes start. Prewarm the replay children’s debug container in this same step.
+    // Migrate once (idempotent). Bound by remaining wall
     // so an unbounded migrate cannot outlive the absolute 210s budget.
     castor_check_fail_if_wall_exceeded($checkWallDeadline, 'before test database migration');
     $migrateTimeout = min(30, castor_check_remaining_wall_seconds($checkWallDeadline));
     $migrate = run_quiet_command(timeout_check_command(
-        qa_check_run_env_command().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration',
+        qa_check_run_env_command().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration',
         $migrateTimeout,
     ));
     if (0 !== $migrate->getExitCode()) {
