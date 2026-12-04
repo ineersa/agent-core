@@ -83,7 +83,7 @@ final class NativeSidecarLockPruneTask
             error_clear_last();
             $held = @flock($handle, \LOCK_EX | \LOCK_NB, $busy);
             if (!$held) {
-                if (!$busy) {
+                if (0 === $busy) {
                     $this->logFailure('acquire');
                 }
 
