@@ -543,11 +543,11 @@ final class ProcessStore
                 WHERE d.run_id = p.session_id AND d.deferred_id = p.code_mode_id
                   AND d.tool_name = 'code_mode' AND d.backgrounded_at IS NOT NULL)
             SQL, [
-                'id' => $recordId,
-                'finished' => BackgroundProcessStatusEnum::Finished->value,
-                'running' => BackgroundProcessStatusEnum::Running->value,
-                'now' => Clock::get()->now()->format('Y-m-d H:i:s'),
-            ]);
+            'id' => $recordId,
+            'finished' => BackgroundProcessStatusEnum::Finished->value,
+            'running' => BackgroundProcessStatusEnum::Running->value,
+            'now' => Clock::get()->now()->format('Y-m-d H:i:s'),
+        ]);
     }
 
     /** @param list<int> $ids */

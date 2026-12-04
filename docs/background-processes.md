@@ -145,6 +145,11 @@ to the session owner. After the catalog entry is removed, leftover temporary
 workspaces depend on the host’s temporary-file policy, which varies by platform
 and can defer cleanup based on activity.
 
+A read-only measurement on 4 December 2026 found 36 `/tmp/hcm*` workspaces
+(about 468 MiB logical size), all still cataloged and none eligible for retirement
+that day. That host runs temporary-file cleanup daily with a 30-day age policy;
+this is a fallback, not a seven-day workspace-removal guarantee.
+
 A detached descendant can keep inherited output open after PHP exits. Its log
 writes do not restart the seven-day clock, and late output may be lost after
 removal. Ambiguous paths and log/PID-only fragments can remain indefinitely.

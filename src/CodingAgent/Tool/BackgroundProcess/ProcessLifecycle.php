@@ -672,34 +672,6 @@ final class ProcessLifecycle
             && $this->removeRegularSidecar($status);
     }
 
-    /** @return array{string, string, string}|null */
-    private function validatedRemovalPaths(string $logPath, string $statusPath): ?array
-    {
-        $logPath = self::canonicalSidecarPath($logPath);
-        $statusPath = self::canonicalSidecarPath($statusPath);
-        if (null === $logPath || null === $statusPath || !$this->ownsSidecarPaths($logPath, $statusPath)) {
-            return null;
-        }
-        $paths = [substr($statusPath, 0, -7).'.pid', $statusPath, $logPath];
-        // Preflight the whole set before removing even the PID. The shared
-        // ownership probe is also used by live owners and is not deletion policy.
-        foreach ($paths as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
-                return null;
-            }
-        }
-
-        return $paths;
-    }
-
-    private function removeRegularSidecar(string $path): bool
-    {
-        clearstatcache(true, $path);
-
-        return !is_link($path) && (is_file($path) ? @unlink($path) : !file_exists($path));
-    }
-
     /** Validate the exact native sidecar set without deleting or signaling it. */
     public function ownsSidecarPaths(string $logPath, string $statusPath): bool
     {
@@ -742,6 +714,34 @@ final class ProcessLifecycle
         }
 
         return true;
+    }
+
+    /** @return array{string, string, string}|null */
+    private function validatedRemovalPaths(string $logPath, string $statusPath): ?array
+    {
+        $logPath = self::canonicalSidecarPath($logPath);
+        $statusPath = self::canonicalSidecarPath($statusPath);
+        if (null === $logPath || null === $statusPath || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $paths = [substr($statusPath, 0, -7).'.pid', $statusPath, $logPath];
+        // Preflight the whole set before removing even the PID. The shared
+        // ownership probe is also used by live owners and is not deletion policy.
+        foreach ($paths as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return null;
+            }
+        }
+
+        return $paths;
+    }
+
+    private function removeRegularSidecar(string $path): bool
+    {
+        clearstatcache(true, $path);
+
+        return !is_link($path) && (is_file($path) ? @unlink($path) : !file_exists($path));
     }
 
     /** @return array{raw: string, mtime: int}|null */
