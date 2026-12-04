@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
+use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -18,11 +20,14 @@ final class BackgroundProcessRecoveryTask
 {
     public const int BATCH_SIZE = 500;
 
+    private const int CODE_MODE_RETENTION_SECONDS = 7 * 86400;
+
     private int $afterId = 0;
     private ?\FilesystemIterator $files = null;
 
     public function __construct(
         private readonly ProcessStore $store,
+        private readonly BackgroundProcessRepository $records,
         private readonly ProcessLifecycle $lifecycle,
         private readonly BackgroundProcessConfig $config,
         private readonly LoggerInterface $logger,
@@ -31,7 +36,9 @@ final class BackgroundProcessRecoveryTask
 
     public function __invoke(): void
     {
-        $cutoff = Clock::get()->now()->modify('-'.BackgroundProcessCleanupTask::RETENTION_SECONDS.' seconds');
+        $now = Clock::get()->now();
+        $cutoff = $now->modify('-'.BackgroundProcessCleanupTask::RETENTION_SECONDS.' seconds');
+        $codeModeCutoff = $now->getTimestamp() - self::CODE_MODE_RETENTION_SECONDS;
         $candidates = $this->store->recoveryCandidates($this->afterId, self::BATCH_SIZE);
         $paths = [];
         $initial = [];
@@ -46,10 +53,10 @@ final class BackgroundProcessRecoveryTask
         if (\count($candidates) < self::BATCH_SIZE) {
             $this->afterId = 0;
         }
-        $orphans = $this->orphanCandidates($cutoff);
+        $orphans = $this->orphanCandidates($cutoff, $codeModeCutoff);
         $keys = array_unique([...array_values($paths), ...$orphans]);
         foreach (array_chunk($keys, ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
-            $this->recoverChunk($chunk, $paths, $initial, $orphans, $cutoff);
+            $this->recoverChunk($chunk, $paths, $initial, $orphans, $cutoff, $codeModeCutoff);
         }
     }
 
@@ -59,7 +66,7 @@ final class BackgroundProcessRecoveryTask
      * @param array<int, array<string, mixed>> $initial
      * @param list<string>                     $orphans
      */
-    private function recoverChunk(array $chunk, array $paths, array $initial, array $orphans, \DateTimeImmutable $cutoff): void
+    private function recoverChunk(array $chunk, array $paths, array $initial, array $orphans, \DateTimeImmutable $cutoff, int $codeModeCutoff): void
     {
         $locks = $this->lifecycle->trySidecarLocks($chunk);
         try {
@@ -80,7 +87,15 @@ final class BackgroundProcessRecoveryTask
                 $run = (string) $record['session_id'];
                 $prefix = '' === $run ? '' : hash('sha256', $run).'-';
                 $log = ProcessLifecycle::canonicalSidecarPath((string) $record['log_path']);
-                if (null === $log || 1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.status$/D', basename($status))) {
+                if (null === $log) {
+                    continue;
+                }
+                if (null !== $record['code_mode_id']) {
+                    $this->recoverCodeMode($id, $run, (string) $record['code_mode_id'], $log, $status, $codeModeCutoff, BackgroundProcessStatusEnum::Running->value === $record['status']);
+
+                    continue;
+                }
+                if (1 !== preg_match('/^'.$prefix.'[a-f0-9]{64}\.status$/D', basename($status))) {
                     continue;
                 }
                 $evidence = $this->readEvidence($log, $status, $cutoff, $run);
@@ -96,7 +111,12 @@ final class BackgroundProcessRecoveryTask
                     continue;
                 }
                 $log = substr($status, 0, -7).'.log';
-                if (null !== $this->readEvidence($log, $status, $cutoff, null)) {
+                if ($this->isRetirableOrphan($log, $status, $cutoff, $codeModeCutoff)) {
+                    if (str_starts_with(basename($status), 'code-mode-')) {
+                        $this->retireCodeMode($log, $status);
+
+                        continue;
+                    }
                     try {
                         $this->lifecycle->deleteLockedRecordSidecars($log, $status);
                     } catch (\Throwable $exception) {
@@ -111,8 +131,60 @@ final class BackgroundProcessRecoveryTask
         }
     }
 
+    private function recoverCodeMode(int $id, string $run, string $invocation, string $log, string $status, int $codeModeCutoff, bool $running): void
+    {
+        if ('' === $run || '' === $invocation || basename($status) !== 'code-mode-'.hash('sha256', $run).'-'.hash('sha256', $invocation).'.status') {
+            return;
+        }
+        $mtime = $this->readCodeModeExitMtime($log, $status, $run);
+        if (null === $mtime) {
+            return;
+        }
+        if ($running) {
+            $this->store->classifyForegroundCodeModeExit($id);
+        }
+        if ($mtime >= $codeModeCutoff || !$this->store->canRetireCodeModeRecord($id)) {
+            return;
+        }
+        $this->retireCodeMode($log, $status, $run, $invocation);
+    }
+
+    private function retireCodeMode(string $log, string $status, ?string $run = null, ?string $invocation = null): void
+    {
+        try {
+            if (!$this->lifecycle->deleteLockedRecordSidecars($log, $status, keepStatus: true)) {
+                return;
+            }
+        } catch (\Throwable $exception) {
+            $this->logFailure($exception, $run);
+
+            return;
+        }
+        // Keep the native marker until catalog deletion succeeds. A failed DB
+        // write leaves a tracked retry; a failed final unlink leaves a rowless retry.
+        if (null !== $run && null !== $invocation) {
+            $this->records->removeCodeModeLaunch($run, $invocation);
+        }
+        try {
+            $this->lifecycle->deleteLockedCodeModeStatus($log, $status);
+        } catch (\Throwable $exception) {
+            $this->logFailure($exception, $run);
+        }
+    }
+
+    private function isRetirableOrphan(string $log, string $status, \DateTimeImmutable $cutoff, int $codeModeCutoff): bool
+    {
+        if (str_starts_with(basename($status), 'code-mode-')) {
+            $mtime = $this->readCodeModeExitMtime($log, $status, null);
+
+            return null !== $mtime && $mtime < $codeModeCutoff;
+        }
+
+        return null !== $this->readEvidence($log, $status, $cutoff, null);
+    }
+
     /** @return list<string> */
-    private function orphanCandidates(\DateTimeImmutable $cutoff): array
+    private function orphanCandidates(\DateTimeImmutable $cutoff, int $codeModeCutoff): array
     {
         $directory = $this->config->storageDir;
         clearstatcache(true, $directory);
@@ -130,11 +202,11 @@ final class BackgroundProcessRecoveryTask
         for ($scanned = 0; $scanned < self::BATCH_SIZE && $this->files->valid(); ++$scanned) {
             $name = $this->files->getFilename();
             $this->files->next();
-            if (1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', $name)) {
+            if (1 !== preg_match('/^(?:[a-f0-9]{64}(?:-[a-f0-9]{64})?|code-mode-[a-f0-9]{64}-[a-f0-9]{64})\.status$/D', $name)) {
                 continue;
             }
             $status = $directory.'/'.$name;
-            if (null !== $this->readEvidence(substr($status, 0, -7).'.log', $status, $cutoff, null)) {
+            if ($this->isRetirableOrphan(substr($status, 0, -7).'.log', $status, $cutoff, $codeModeCutoff)) {
                 $orphans[] = $status;
             }
         }
@@ -150,6 +222,17 @@ final class BackgroundProcessRecoveryTask
     {
         try {
             return $this->lifecycle->readRecoveryEvidence($log, $status, $cutoff);
+        } catch (\Throwable $exception) {
+            $this->logFailure($exception, $run);
+
+            return null;
+        }
+    }
+
+    private function readCodeModeExitMtime(string $log, string $status, ?string $run): ?int
+    {
+        try {
+            return $this->lifecycle->readCodeModeExitMtime($log, $status);
         } catch (\Throwable $exception) {
             $this->logFailure($exception, $run);
 
