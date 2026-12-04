@@ -138,9 +138,20 @@ Chunks without acquired locks skip the catalog read.
   stops them at controller start and shutdown. `ProcessStore` classifies observed
   foreground exits as terminal without inventing background-start/end events;
   `started_at` remains a notification claim and `finished_at` a launch fence.
-  Neither periodic pass sweeps code-mode evidence: its direct log redirection
-  permits a descendant to keep writing after the immediate script exits, so a
-  one-field marker and Completed deferred metadata do not prove writer drain. See
+  The recovery pass also classifies native normal exits, regardless of marker
+  age or receipt state. The host bridge uses `exec` for PHP, so the wrapper's
+  one-field wait marker (canonical decimal 0–127 followed by LF) proves the
+  immediate PHP process exited, not that inherited output descriptors drained.
+  Maintenance never probes or signals a PID. Once status-file mtime is strictly
+  older than seven days, it can remove the exact `code-mode-<run hash>-<invocation hash>` native
+  siblings, PID first, and the catalog row. Deferred calls need matching Completed
+  metadata and, if backgrounded there, a consumed receipt keyed by deferred ID;
+  standalone launches need their retirement fence. Rowless exact sets need no
+  metadata but cannot have any sibling references. Recovery shares the bounded
+  row and directory scans and rechecks under the nonblocking sidecar lock.
+  Descendant writes do not extend retention and late output may be lost. Deferred
+  metadata, receipts, workspaces, replies, attachments and canonical results are
+  outside this deletion. See
   [code mode](code-mode-and-scheduling.md#background-and-launch-evidence).
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).

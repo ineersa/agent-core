@@ -123,12 +123,25 @@ Directory position and the row cursor are in-memory progress hints, not ownershi
 proof; restarts and directory changes can delay reclamation. If orphan removal
 loses its status marker in a crash, a surviving log/PID fragment stays untouched.
 
-**Code-mode records and files are not swept.** A code-mode exit marker can exist
-while a detached descendant still holds inherited log output open. Age and a
-completed deferred call do not prove that writer has stopped. Newly observed
-foreground code-mode exits are classified as finished, but existing leftovers,
-one-field or synthetic markers, unknown names, and log/PID-only orphans can remain
-indefinitely. Cleanup deliberately does not promise to remove every old file.
+### Finished code-mode retention
+
+Maintenance classifies a code-mode job as finished when the native wrapper
+records a normal exit of the immediate PHP process, even if the evidence is young
+or its completion has not been consumed. It does not inspect or signal PIDs.
+Only a canonical decimal exit code from 0 through 127 followed by a newline
+qualifies; missing, malformed, synthetic and signal-range markers do not.
+
+The exact native PID, status and log files and their catalog entry are eligible
+for removal once the status file's modification time is more than seven days old.
+A deferred call must be completed, with a consumed receipt if it was backgrounded.
+A standalone invocation instead needs a recorded retirement fence. A rowless set can qualify
+without deferred metadata, but only if no catalog entry references any sibling.
+Workspaces, replies, deferred metadata, receipts, attachments and canonical
+results are not removed by this maintenance.
+
+A detached descendant can keep inherited output open after PHP exits. Its log
+writes do not restart the seven-day clock, and late output may be lost after
+removal. Ambiguous paths and log/PID-only fragments can remain indefinitely.
 
 ## Recurring work: `schedule`
 

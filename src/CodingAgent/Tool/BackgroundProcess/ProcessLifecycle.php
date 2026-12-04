@@ -324,43 +324,29 @@ final class ProcessLifecycle
      */
     public function readRecoveryEvidence(string $logPath, string $statusPath, \DateTimeImmutable $cutoff): ?array
     {
-        $directory = $this->config->storageDir;
-        clearstatcache(true, $directory);
-        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
-            || \dirname($statusPath) !== realpath($directory)
-            || 1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
-            || !$this->ownsSidecarPaths($logPath, $statusPath)) {
-            return null;
-        }
-        $prefix = substr($statusPath, 0, -7);
-        foreach ([$prefix.'.pid', $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
-                return null;
-            }
-            if (is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $cutoff->getTimestamp())) {
-                return null;
-            }
-        }
-        if (!is_file($statusPath) || false === ($size = filesize($statusPath)) || $size > 32) {
-            return null;
-        }
-        $raw = @file_get_contents($statusPath, length: 33);
-        if (false === $raw) {
-            $this->logger->warning('background_process.recovery_marker_unreadable', [
-                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_marker_unreadable',
-                'run_id' => null, 'session_id' => null, 'error' => error_get_last()['message'] ?? 'Marker read failed.',
-            ]);
-
-            return null;
-        }
-        if (1 !== preg_match('/^(0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})\n$/D', $raw, $matches)
-            || (int) $matches[1] > 255 || (int) $matches[2] > 255
-            || false === ($modified = filemtime($statusPath)) || $modified >= $cutoff->getTimestamp()) {
+        $marker = $this->readRecoveryMarker($logPath, $statusPath, $cutoff->getTimestamp());
+        if (null === $marker || 1 !== preg_match('/^(0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})\n$/D', $marker['raw'], $matches)
+            || (int) $matches[1] > 255 || (int) $matches[2] > 255) {
             return null;
         }
 
-        return ['exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]), 'finishedAt' => (new \DateTimeImmutable('@'.$modified))->setTimezone($cutoff->getTimezone())];
+        return [
+            'exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]),
+            'finishedAt' => (new \DateTimeImmutable('@'.$marker['mtime']))->setTimezone($cutoff->getTimezone()),
+        ];
+    }
+
+    /** Native status mtime, only when the wrapper proves its immediate PHP child exited. */
+    public function readCodeModeExitMtime(string $logPath, string $statusPath): ?int
+    {
+        $marker = $this->readRecoveryMarker($logPath, $statusPath, null);
+        // Code mode's wrapper waits for the immediate PHP process, not its
+        // descendants. Signal-range codes can also mean an interrupted wait.
+        if (null === $marker || 1 !== preg_match('/^(0|[1-9][0-9]{0,2})\n$/D', $marker['raw'], $matches) || (int) $matches[1] > 127) {
+            return null;
+        }
+
+        return $marker['mtime'];
     }
 
     public function readNativeExit(?string $statusPath): ?NativeProcessExitDTO
@@ -731,6 +717,48 @@ final class ProcessLifecycle
         }
 
         return true;
+    }
+
+    /** @return array{raw: string, mtime: int}|null */
+    private function readRecoveryMarker(string $logPath, string $statusPath, ?int $bashCutoff): ?array
+    {
+        $directory = $this->config->storageDir;
+        $codeMode = null === $bashCutoff;
+        clearstatcache(true, $directory);
+        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
+            || \dirname($statusPath) !== realpath($directory)
+            || ($codeMode && $directory !== realpath($directory))
+            || 1 !== preg_match($codeMode ? '/^code-mode-[a-f0-9]{64}-[a-f0-9]{64}\.status$/D' : '/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
+            || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $prefix = substr($statusPath, 0, -7);
+        foreach ([$prefix.'.pid', $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
+                return null;
+            }
+            if (null !== $bashCutoff && is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $bashCutoff)) {
+                return null;
+            }
+        }
+        if (!is_file($statusPath) || false === ($size = filesize($statusPath)) || $size > 32) {
+            return null;
+        }
+        $raw = @file_get_contents($statusPath, length: 33);
+        if (false === $raw) {
+            $this->logger->warning('background_process.recovery_marker_unreadable', [
+                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_marker_unreadable',
+                'run_id' => null, 'session_id' => null, 'error' => error_get_last()['message'] ?? 'Marker read failed.',
+            ]);
+
+            return null;
+        }
+        if (false === ($modified = filemtime($statusPath)) || (null !== $bashCutoff && $modified >= $bashCutoff)) {
+            return null;
+        }
+
+        return ['raw' => $raw, 'mtime' => $modified];
     }
 
     private function sidecarLockKey(string $statusPath): string
