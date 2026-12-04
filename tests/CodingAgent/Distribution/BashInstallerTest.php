@@ -55,6 +55,8 @@ final class BashInstallerTest extends TestCase
             $this->assertFileExists($installDir.'/hatfield');
             $this->assertTrue(is_executable($installDir.'/hatfield'));
             $this->assertNoInstallTemps($installDir);
+            $this->assertStringNotContainsString('Usage:', $process->getOutput().$process->getErrorOutput());
+            $this->assertStringNotContainsString('install:publish [options]', $process->getOutput().$process->getErrorOutput());
             $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
             $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash);
             $payload .= "// second build\n";
@@ -418,14 +420,16 @@ PHP;
         $server = null;
         try {
             $this->writeFixture($install.'/hatfield', 'original');
-            $payload = "#!/usr/bin/env php\n<?php\nif ((\$argv[1] ?? '') !== '--version') { fwrite(STDERR, 'original unknown command'); exit(2); } echo 'Hatfield old';\n";
+            $diagnostic = "probe stdout: literal \\n and 100%\n";
+            $payload = "#!/usr/bin/env php\n<?php\nif ((\$argv[1] ?? '') !== '--version') { echo ".var_export("probe stdout: literal \\n and 100%\n", true)."; fwrite(STDERR, \"original unknown command\\n\\n\"); exit(2); } echo 'Hatfield old';\n";
             $this->writeFixture($fixture.'/hatfield.phar', $payload);
             $this->writeFixture($fixture.'/SHA256SUMS', hash('sha256', $payload)."  hatfield.phar\n");
             $server = $this->startServer($fixture);
             $process = new Process(['bash', ProjectDir::get().'/installer/bash-installer', '--install-dir='.$install, '--version=v9.9.9'], $fixture, ['HOME' => $fixture, 'HATFIELD_INSTALLER_BASE_URL' => $server['url']]);
             $process->run();
             $this->assertFalse($process->isSuccessful());
-            $this->assertStringContainsString('original unknown command', $process->getErrorOutput());
+            $this->assertStringContainsString($diagnostic."\033[31;31mERROR: this release does not support install:publish", $process->getOutput());
+            $this->assertSame("original unknown command\n\n", $process->getErrorOutput());
             $this->assertStringContainsString("use the installer from that release's tag", $process->getOutput());
             $this->assertSame('original', file_get_contents($install.'/hatfield'));
             $this->assertDirectoryDoesNotExist($install.'/.hatfield-versions');
