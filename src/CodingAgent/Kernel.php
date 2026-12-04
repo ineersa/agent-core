@@ -112,6 +112,18 @@ class Kernel extends BaseKernel
         return $this->resolveWritableDir('HATFIELD_LOG_DIR', self::HATFIELD_LOG_DIR);
     }
 
+    /** @return array<string, mixed> */
+    protected function getKernelParameters(): array
+    {
+        $parameters = parent::getKernelParameters();
+        // Symfony's internal ServicesBundle uses this key to enable the debug
+        // reference.php and schema.json dump passes. Hatfield must not write
+        // to its source or packaged config tree. Keep .kernel.config_dir for lint:yaml.
+        unset($parameters['.kernel.bundles_definition']);
+
+        return $parameters;
+    }
+
     protected function getContainerClass(): string
     {
         // Several project kernels can boot in one process. Generated lazy
