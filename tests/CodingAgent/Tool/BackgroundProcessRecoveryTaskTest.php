@@ -8,11 +8,15 @@ use Amp\ByteStream\BufferedReader;
 use Amp\Process\Process;
 use Amp\TimeoutCancellation;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\CountingLockStore;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -57,7 +61,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
         $this->connection = self::getContainer()->get(Connection::class);
         $this->store = self::getContainer()->get(ProcessStore::class);
-        $this->task = new BackgroundProcessRecoveryTask($this->store, $this->lifecycle, $config, new NullLogger());
+        $this->task = new BackgroundProcessRecoveryTask($this->store, self::getContainer()->get(BackgroundProcessRepository::class), $this->lifecycle, $config, new NullLogger());
     }
 
     protected function tearDown(): void
@@ -69,7 +73,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
 
     #[TestWith([false])]
     #[TestWith([true])]
-    public function testCompletedCodeModeRemainsEvenAfterReceiptConsumption(bool $background): void
+    public function testCompletedCodeModeRetiresAfterSevenDaysAndReceiptConsumption(bool $background): void
     {
         [$id, $prefix, $invocation] = $this->job(true);
         $this->deferred($invocation, 'completed', $background);
@@ -83,10 +87,209 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         mkdir($this->directory.'/workspace');
         file_put_contents($this->directory.'/workspace/keep', 'workspace');
         $this->connection->update('background_process', ['code_mode_launch' => json_encode(['workspace' => $this->directory.'/workspace'])], ['id' => $id]);
+        $cutoff = Clock::get()->now()->modify('-7 days')->getTimestamp();
+        touch($prefix.'.status', $cutoff + 1);
+        ($this->task)();
+        $this->assertSame($background ? 'running' : 'finished', $this->store->snapshot($id)->status->value);
+        $this->assertFileExists($prefix.'.status');
+        touch($prefix.'.status', $cutoff);
+        ($this->task)();
+        $this->assertSame($background ? 'running' : 'finished', $this->store->snapshot($id)->status->value);
+        $this->assertFileExists($prefix.'.status');
+        touch($prefix.'.status', $cutoff - 1);
+        touch($prefix.'.log', $cutoff + 1);
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($id));
+        foreach (['pid', 'status', 'log'] as $suffix) {
+            $this->assertFileDoesNotExist($prefix.'.'.$suffix);
+        }
+        $this->assertSame('completed', $this->connection->fetchOne('SELECT status FROM tool_deferred_completion WHERE deferred_id = ?', [$invocation]));
+        if ($background) {
+            $this->assertSame('consumed', $this->connection->fetchOne('SELECT disposition FROM background_completion_receipt WHERE identity = ?', [$invocation]));
+        }
+        $this->assertSame('workspace', file_get_contents($this->directory.'/workspace/keep'));
+    }
+
+    #[TestWith(["-1\n"])]
+    #[TestWith(["128\n"])]
+    #[TestWith(["255\n"])]
+    #[TestWith(["00\n"])]
+    #[TestWith(["0 0\n"])]
+    #[TestWith(["0\r\n"])]
+    #[TestWith(['0'])]
+    public function testAmbiguousCodeModeMarkersAreNotClassifiedOrRemoved(string $marker): void
+    {
+        [$id, $prefix, $invocation] = $this->job(true, $marker);
+        $this->deferred($invocation, 'completed', false);
+        touch($prefix.'.status', Clock::get()->now()->modify('-8 days')->getTimestamp());
+        ($this->task)();
+        $this->assertSame('running', $this->store->snapshot($id)->status->value);
+        $this->assertFileExists($prefix.'.status');
+    }
+
+    #[TestWith(['missing', false, false, false])]
+    #[TestWith(['pending', false, false, false])]
+    #[TestWith(['completed', true, false, false])]
+    #[TestWith(['missing', false, true, false])]
+    #[TestWith(['missing', false, true, true])]
+    #[TestWith(['completed', false, true, false])]
+    #[TestWith(['completed', false, true, true])]
+    public function testCodeModeClassificationDoesNotDependOnRetirementGates(string $deferred, bool $background, bool $standalone, bool $fenced): void
+    {
+        [$id, $prefix, $invocation] = $this->job(true, "127\n");
+        if ('missing' !== $deferred) {
+            $this->deferred($invocation, $deferred, $background);
+        }
+        $fence = $fenced ? '2026-12-03 12:00:00' : null;
+        $this->connection->update('background_process', [
+            'code_mode_launch' => json_encode(['standaloneTurn' => $standalone ? 0 : null]),
+            'finished_at' => $fence,
+        ], ['id' => $id]);
+        touch($prefix.'.status', Clock::get()->now()->modify('-8 days')->getTimestamp());
+        ($this->task)();
+        if ($fenced && 'missing' === $deferred) {
+            $this->assertNull($this->store->snapshot($id));
+            $this->assertFileDoesNotExist($prefix.'.status');
+
+            return;
+        }
+        $this->assertSame($background ? 'running' : 'finished', $this->store->snapshot($id)->status->value);
+        $this->assertNull($this->connection->fetchOne('SELECT started_at FROM background_process WHERE id = ?', [$id]));
+        $this->assertFileExists($prefix.'.status');
+    }
+
+    public function testRecoveryDoesNotPublishOrConsumeAnotherOwnersBackgroundClaim(): void
+    {
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('code-mode maintenance observation');
+        [$id, $prefix, $invocation] = $this->job(true, run: $run);
+        $this->deferred($invocation, 'completed', true, $run);
+        touch($prefix.'.status', Clock::get()->now()->modify('-8 days')->getTimestamp());
+        $this->connection->insert('background_completion_receipt', [
+            'identity' => $invocation, 'source_run_id' => $run, 'accepted_destination_run_id' => $run,
+            'destination_run_id' => $run, 'root_run_id' => $run, 'text' => '', 'forwarded_text' => '',
+            'disposition' => 'forwarding', 'origin' => '[]',
+        ]);
+        $other = self::getContainer()->get(HatfieldSessionStore::class)->createSession('other maintenance owner');
+        [$foreground] = $this->job(true, run: $other);
+        $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+        $stdout = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
+        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
+        try {
+            $this->store->observeCodeModeBackgroundJob($run, $invocation, false);
+            $this->assertSame(['background_job.started'], array_column(iterator_to_array($sink->drain($run)), 'type'));
+            $claim = $this->connection->fetchOne('SELECT started_at FROM background_process WHERE id = ?', [$id]);
+            $this->assertIsString($claim);
+            ($this->task)();
+            $this->assertSame('running', $this->store->snapshot($id)->status->value);
+            $this->assertSame('finished', $this->store->snapshot($foreground)->status->value);
+            $this->assertFileExists($prefix.'.status');
+            $this->assertSame($claim, $this->connection->fetchOne('SELECT started_at FROM background_process WHERE id = ?', [$id]));
+            $this->assertNull($this->store->snapshot($id)->finishedAt);
+            $this->assertSame([], iterator_to_array($sink->drain($run)));
+            $this->assertSame([], iterator_to_array($sink->drain($other)));
+            $this->store->observeCodeModeBackgroundJob($run, $invocation, true);
+            $this->assertSame(['background_job.ended'], array_column(iterator_to_array($sink->drain($run)), 'type'));
+        } finally {
+            putenv(false === $stdout ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$stdout);
+        }
+    }
+
+    public function testCodeModeDeleteFailurePreservesMarkerForTrackedRetry(): void
+    {
+        [$id, $prefix, $invocation] = $this->job(true);
+        $this->deferred($invocation, 'completed', false);
+        touch($prefix.'.status', Clock::get()->now()->getTimestamp() - 8 * 86400);
+        $this->connection->executeStatement("CREATE TEMP TRIGGER refuse_code_mode_delete BEFORE DELETE ON background_process BEGIN SELECT RAISE(ABORT, 'injected catalog refusal'); END");
+        try {
+            try {
+                ($this->task)();
+                $this->fail('Catalog failure must propagate.');
+            } catch (DbalException $exception) {
+                $this->assertStringContainsString('injected catalog refusal', $exception->getMessage());
+            }
+            $this->assertNotNull($this->store->snapshot($id));
+            $this->assertFileDoesNotExist($prefix.'.pid');
+            $this->assertFileDoesNotExist($prefix.'.log');
+            $this->assertFileExists($prefix.'.status');
+            $this->assertSame("0\n", file_get_contents($prefix.'.status'));
+        } finally {
+            $this->connection->executeStatement('DROP TRIGGER refuse_code_mode_delete');
+        }
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        ($this->task)();
+        $this->assertNull($this->store->snapshot($id));
+        $this->assertFileDoesNotExist($prefix.'.status');
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        $this->assertSame([], array_values(array_filter($queries, static fn (string $query): bool => str_starts_with($query, 'UPDATE background_process'))));
+    }
+
+    public function testYoungStatusKeepsCodeModeWithOldCatalogTimestampsAndWrongReceiptKeepsItWhenOld(): void
+    {
+        [$id, $prefix, $invocation] = $this->job(true);
+        $this->deferred($invocation, 'completed', true);
+        $old = '2026-11-01 00:00:00';
+        $this->connection->update('background_process', [
+            'created_at' => $old, 'started_at' => $old, 'updated_at' => $old, 'finished_at' => $old,
+            'status' => 'finished',
+        ], ['id' => $id]);
+        $this->connection->insert('background_completion_receipt', [
+            'identity' => 'other-'.$invocation, 'source_run_id' => 'owner', 'accepted_destination_run_id' => 'owner',
+            'destination_run_id' => 'owner', 'root_run_id' => 'owner', 'text' => '', 'forwarded_text' => '',
+            'disposition' => 'consumed', 'origin' => '[]',
+        ]);
+        touch($prefix.'.status', Clock::get()->now()->getTimestamp() - 8 * 86400);
         ($this->task)();
         $this->assertNotNull($this->store->snapshot($id));
         $this->assertFileExists($prefix.'.status');
-        $this->assertSame('workspace', file_get_contents($this->directory.'/workspace/keep'));
+        $this->connection->update('background_completion_receipt', ['identity' => $invocation], ['identity' => 'other-'.$invocation]);
+        touch($prefix.'.status', Clock::get()->now()->getTimestamp());
+        ($this->task)();
+        $this->assertNotNull($this->store->snapshot($id));
+        $this->assertFileExists($prefix.'.status');
+    }
+
+    public function testOldCodeModeOrphansNeedExactNamesAndNoSiblingReferences(): void
+    {
+        $stem = $this->directory.'/code-mode-'.hash('sha256', 'rowless').'-';
+        $paths = [];
+        foreach (['status-only', 'young', 'boundary', 'bad-marker', 'bad-name', 'referenced', 'symlink'] as $case) {
+            $prefix = $stem.('bad-name' === $case ? 'bad' : hash('sha256', $case));
+            $this->sidecars($prefix, 'bad-marker' === $case ? "0 0\n" : "0\n", 'status-only' !== $case);
+            if ('young' !== $case) {
+                touch($prefix.'.status', Clock::get()->now()->modify('boundary' === $case ? '-7 days' : '-8 days')->getTimestamp());
+            }
+            $paths[$case] = $prefix;
+        }
+        // Status-only is the on-disk state after catalog deletion but before marker cleanup.
+        $this->assertFileExists($paths['status-only'].'.status');
+        unlink($paths['symlink'].'.log');
+        symlink($paths['status-only'].'.status', $paths['symlink'].'.log');
+        $this->store->insertRecord(['session_id' => 'unrelated', 'log_path' => $this->directory.'/./'.basename($paths['referenced']).'.pid']);
+        ($this->task)();
+        $this->assertFileDoesNotExist($paths['status-only'].'.status');
+        unset($paths['status-only']);
+        foreach ($paths as $prefix) {
+            $this->assertFileExists($prefix.'.status');
+        }
+    }
+
+    public function testAmbiguousTrackedCodeModeIdentityIsUntouched(): void
+    {
+        [$conflicting, $exact, $invocation] = $this->job(true);
+        $this->deferred($invocation, 'completed', false);
+        $this->store->insertRecord(['session_id' => 'unrelated', 'status_path' => $this->directory.'/./'.basename($exact).'.pid']);
+        [$mismatched, $wrong, $invocation] = $this->job(true);
+        $this->deferred($invocation, 'completed', false);
+        $this->connection->update('background_process', ['session_id' => 'different-owner'], ['id' => $mismatched]);
+        foreach ([$exact, $wrong] as $prefix) {
+            touch($prefix.'.status', Clock::get()->now()->modify('-8 days')->getTimestamp());
+        }
+        ($this->task)();
+        foreach ([$conflicting => $exact, $mismatched => $wrong] as $id => $prefix) {
+            $this->assertSame('running', $this->store->snapshot($id)->status->value);
+            $this->assertFileExists($prefix.'.status');
+        }
     }
 
     #[TestWith(['0 0\n', 'finished', 0])]
@@ -255,7 +458,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
             symlink($this->directory, $this->directory.'/alias');
             $config = new BackgroundProcessConfig(storageDir: $this->directory.'/alias');
             $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
-            $this->task = new BackgroundProcessRecoveryTask($this->store, $lifecycle, $config, new NullLogger());
+            $this->task = new BackgroundProcessRecoveryTask($this->store, self::getContainer()->get(BackgroundProcessRepository::class), $lifecycle, $config, new NullLogger());
         } elseif ('outside' === $case) {
             mkdir($this->directory.'/nested');
             $nested = $this->directory.'/nested/'.basename($prefix);
@@ -286,7 +489,11 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
     public function testManyOrphansProgressThroughBoundedLockChunks(): void
     {
         for ($i = 0; $i < 129; ++$i) {
-            $this->sidecars($this->directory.'/'.hash('sha256', 'batch-orphan-'.$i), "0 0\n", false);
+            $hash = hash('sha256', 'batch-orphan-'.$i);
+            $codeMode = 0 === $i % 2;
+            $prefix = $this->directory.'/'.($codeMode ? 'code-mode-'.hash('sha256', 'owner').'-' : '').$hash;
+            $this->sidecars($prefix, $codeMode ? "0\n" : "0 0\n", false);
+            touch($prefix.'.status', Clock::get()->now()->modify('-8 days')->getTimestamp());
         }
         $sql = self::getContainer()->get('test.sql_logger');
         $sql->records = [];
@@ -339,13 +546,13 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
     public function testMetadataAndDirectoryWorkAreBoundedWithoutDependingOnEntryOrder(): void
     {
         for ($i = 0; $i < 501; ++$i) {
-            $this->job(false, "0 0\n", files: false);
+            $this->job(0 === $i % 2, files: false);
         }
-        [$last] = $this->job(false);
+        [$last] = $this->job(true);
         ($this->task)();
-        $this->assertNull($this->store->snapshot($last)->finishedAt);
+        $this->assertSame('running', $this->store->snapshot($last)->status->value);
         ($this->task)();
-        $this->assertNotNull($this->store->snapshot($last)->finishedAt);
+        $this->assertSame('finished', $this->store->snapshot($last)->status->value);
         $paths = [];
         for ($i = 0; $i < 1001; ++$i) {
             $prefix = $this->directory.'/'.hash('sha256', 'orphan-'.$i);
@@ -409,7 +616,7 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         }
     }
 
-    public function testNativeCodeModeExitMarkerMustNotRemoveAnInheritedLiveLogWriter(): void
+    public function testOldNativeCodeModeExitAllowsRetiringLogWithInheritedLiveWriter(): void
     {
         // The native direct-redirection contract cannot be proved with fixture
         // markers: an exited script can leave a descendant holding its stdout.
@@ -435,7 +642,7 @@ PHP;
         $afterExit = escapeshellarg(\PHP_BINARY).' -r '.escapeshellarg('$s=stream_socket_client($argv[1]); fwrite($s,"exit\n"); fclose($s);').' '.escapeshellarg($address);
         $writer = null;
         try {
-            $this->lifecycle->launchProcess(escapeshellarg(\PHP_BINARY).' '.escapeshellarg($script).' '.escapeshellarg($address), $prefix.'.pid', $prefix.'.log', $prefix.'.status', $afterExit);
+            $this->lifecycle->launchProcess('cd '.escapeshellarg($this->directory).' && exec '.escapeshellarg(\PHP_BINARY).' '.escapeshellarg($script).' '.escapeshellarg($address), $prefix.'.pid', $prefix.'.log', $prefix.'.status', $afterExit);
             $seen = [];
             for ($i = 0; $i < 2; ++$i) {
                 $socket = stream_socket_accept($server, 5);
@@ -453,11 +660,11 @@ PHP;
             $this->assertSame(['exit', 'writer'], $seen);
             $this->assertSame("0\n", file_get_contents($prefix.'.status'));
             foreach (['pid', 'log', 'status'] as $extension) {
-                touch($prefix.'.'.$extension, (new \DateTimeImmutable('2026-12-01 12:00:00 UTC'))->getTimestamp());
+                touch($prefix.'.'.$extension, (new \DateTimeImmutable('2026-11-25 12:00:00 UTC'))->getTimestamp());
             }
             ($this->task)();
-            $this->assertFileExists($prefix.'.log', 'Native script exit did not drain this live inherited writer.');
-            $this->assertNotNull($this->store->snapshot($id));
+            $this->assertFileDoesNotExist($prefix.'.log');
+            $this->assertNull($this->store->snapshot($id));
         } finally {
             if (\is_resource($writer)) {
                 fwrite($writer, "release\n");
@@ -466,7 +673,7 @@ PHP;
             }
             fclose($server);
         }
-        $this->assertStringContainsString("still writing\n", file_get_contents($prefix.'.log'));
+        $this->assertFileDoesNotExist($prefix.'.log');
     }
 
     /** @param array<string, mixed> $options */
@@ -476,11 +683,11 @@ PHP;
     }
 
     /** @return array{int, string, string} */
-    private function job(bool $codeMode, ?string $marker = null, bool $files = true): array
+    private function job(bool $codeMode, ?string $marker = null, bool $files = true, string $run = 'owner'): array
     {
         $invocation = bin2hex(random_bytes(16));
-        $prefix = $this->directory.'/'.($codeMode ? 'code-mode-' : '').hash('sha256', 'owner').'-'.hash('sha256', $invocation);
-        $id = $this->store->insertRecord(['session_id' => 'owner', 'code_mode_id' => $codeMode ? $invocation : null, 'code_mode_launch' => '{}', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
+        $prefix = $this->directory.'/'.($codeMode ? 'code-mode-' : '').hash('sha256', $run).'-'.hash('sha256', $invocation);
+        $id = $this->store->insertRecord(['session_id' => $run, 'code_mode_id' => $codeMode ? $invocation : null, 'code_mode_launch' => '{}', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
         if ($files) {
             $this->sidecars($prefix, $marker ?? ($codeMode ? "0\n" : "0 0\n"));
         }
@@ -496,11 +703,11 @@ PHP;
         }
     }
 
-    private function deferred(string $invocation, string $status, bool $background): void
+    private function deferred(string $invocation, string $status, bool $background, string $run = 'owner'): void
     {
         $record = new DeferredToolCompletion();
         $record->deferredId = $invocation;
-        $record->runId = 'owner';
+        $record->runId = $run;
         $record->toolCallId = $invocation;
         $record->toolName = 'code_mode';
         $record->status = DeferredToolCompletionStatusEnum::from($status);

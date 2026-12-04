@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tool\BackgroundProcess;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\BashProcessSnapshotDTO;
@@ -508,6 +509,47 @@ final class ProcessStore
         return $decision;
     }
 
+    /** Read the retirement gates under the invocation sidecar lock. */
+    public function canRetireCodeModeRecord(int $recordId): bool
+    {
+        return (bool) $this->entityManager->getConnection()->fetchOne(<<<'SQL'
+            SELECT CASE WHEN d.id IS NOT NULL THEN
+                CASE WHEN json_valid(p.code_mode_launch) THEN json_type(p.code_mode_launch, '$.standaloneTurn') IS NOT 'integer' ELSE 0 END
+                AND d.status = :completed AND (d.backgrounded_at IS NULL OR EXISTS (
+                    SELECT 1 FROM background_completion_receipt r
+                    WHERE r.identity = d.deferred_id AND r.disposition = :consumed
+                ))
+            ELSE p.finished_at IS NOT NULL AND CASE WHEN json_valid(p.code_mode_launch) THEN
+                json_type(p.code_mode_launch, '$.standaloneTurn') = 'integer'
+            END END
+            FROM background_process p
+            LEFT JOIN tool_deferred_completion d ON d.deferred_id = p.code_mode_id
+                AND d.run_id = p.session_id AND d.tool_name = 'code_mode'
+            WHERE p.id = :id AND p.code_mode_id IS NOT NULL
+            SQL, [
+            'id' => $recordId,
+            'completed' => DeferredToolCompletionStatusEnum::Completed->value,
+            'consumed' => BackgroundCompletionDispositionEnum::Consumed->value,
+        ]);
+    }
+
+    /** Passive recovery never claims or settles a background notification. */
+    public function classifyForegroundCodeModeExit(int $recordId): void
+    {
+        $this->entityManager->getConnection()->executeStatement(<<<'SQL'
+            UPDATE background_process AS p SET status = :finished, updated_at = :now
+            WHERE p.id = :id AND p.code_mode_id IS NOT NULL AND p.status = :running AND p.started_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM tool_deferred_completion d
+                WHERE d.run_id = p.session_id AND d.deferred_id = p.code_mode_id
+                  AND d.tool_name = 'code_mode' AND d.backgrounded_at IS NOT NULL)
+            SQL, [
+            'id' => $recordId,
+            'finished' => BackgroundProcessStatusEnum::Finished->value,
+            'running' => BackgroundProcessStatusEnum::Running->value,
+            'now' => Clock::get()->now()->format('Y-m-d H:i:s'),
+        ]);
+    }
+
     /** @param list<int> $ids */
     private function expiredQueryForIds(array $ids, \DateTimeImmutable $cutoff): QueryBuilder
     {
@@ -517,9 +559,9 @@ final class ProcessStore
     private function recoveryQuery(): QueryBuilder
     {
         return $this->entityManager->getConnection()->createQueryBuilder()
-            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path')
+            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.code_mode_id', 'p.status')
             ->from('background_process', 'p')
-            ->where("p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
+            ->where("p.code_mode_id IS NOT NULL OR (p.finished_at IS NULL AND p.status IN ('running', 'stopped'))");
     }
 
     private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder

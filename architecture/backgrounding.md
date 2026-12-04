@@ -118,8 +118,9 @@ Chunks without acquired locks skip the catalog read.
   PIDs or changes status. Code-mode rows, orphan files and running rows are excluded.
   Bounded evidence intentionally permits same-intent re-execution if a result was
   not committed before a crash and the session is repaired only after retention.
-- `BackgroundProcessRecoveryTask` separately examines at most 500 unfinished Bash
-  rows and 500 unsorted directory entries every 300 seconds. Exact Bash identities
+- `BackgroundProcessRecoveryTask` separately examines at most 500 rows (unfinished
+  Bash and code-mode share the budget) and 500 unsorted directory entries every
+  300 seconds. Exact Bash identities
   and normal two-field drained-writer markers are mandatory; every existing
   sidecar must be older than one day. Under the project-local sidecar lock it
   rechecks each row, records positive Bash exits without PID observation, and
@@ -149,9 +150,27 @@ Chunks without acquired locks skip the catalog read.
   stops them at controller start and shutdown. `ProcessStore` classifies observed
   foreground exits as terminal without inventing background-start/end events;
   `started_at` remains a notification claim and `finished_at` a launch fence.
-  Neither periodic pass sweeps code-mode evidence: its direct log redirection
-  permits a descendant to keep writing after the immediate script exits, so a
-  one-field marker and Completed deferred metadata do not prove writer drain. See
+  The recovery pass silently classifies unclaimed foreground exits, regardless of
+  marker age. Its guarded write excludes claimed starts and deferred background
+  admissions; only the owner publishes background observations. The host bridge uses `exec` for PHP, so the wrapper's
+  one-field wait marker (canonical decimal 0–127 followed by LF) proves the
+  immediate PHP process exited, not that inherited output descriptors drained.
+  Maintenance never probes or signals a PID. Once status-file mtime is strictly
+  older than seven days, it can remove the exact `code-mode-<run hash>-<invocation hash>` native
+  siblings and the catalog row. It removes PID, log, catalog row, then status so
+  interrupted retirement retains the native proof. Deferred calls need matching Completed
+  metadata and, if backgrounded there, a consumed receipt keyed by deferred ID;
+  standalone launches need their retirement fence and no contradictory deferred metadata. Rowless exact sets need no
+  metadata but cannot have any sibling references. Recovery shares the bounded
+  row and directory scans and rechecks under the nonblocking sidecar lock.
+  Descendant writes do not extend retention and late output may be lost. Deferred
+  metadata, receipts, workspaces, replies, attachments and canonical results are
+  outside this deletion. To avoid permanent dead-owner backlog, retirement does
+  not wait for an owner to observe an exit after completion and receipt
+  consumption; in that rare case a live owner may retain a stale running indicator.
+  Existing owner lifecycle handles workspace cleanup; once a catalog row is gone,
+  any leftover temporary workspace is subject to the host’s temporary-file policy
+  (for example, a 30-day age policy that activity may defer). See
   [code mode](code-mode-and-scheduling.md#background-and-launch-evidence).
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).

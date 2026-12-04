@@ -103,10 +103,11 @@ storage directory cannot be resolved safely, its job evidence is retained.
 
 ### Conservative recovery of leftovers
 
-A separate scheduler pass examines at most 500 unfinished Bash records and 500
-direct storage-directory entries every 300 seconds. It requires an exact known
-Bash filename, a normal **two-field exit-and-writer status marker**, and every
-existing sidecar to be older than one day. It never probes PIDs, signals work,
+A separate scheduler pass examines at most 500 records (unfinished Bash and
+code-mode records share the budget) and 500 direct storage-directory entries
+every 300 seconds. Bash recovery requires an exact known filename, a normal
+**two-field exit-and-writer status marker**, and every existing sidecar to be
+older than one day. It never probes PIDs, signals work,
 walks subdirectories or follows symlinks. Unreadable, non-regular or uncertain
 evidence is kept. Native launch and recovery use the same project-local sidecar
 lock with unchanged canonical keys.
@@ -129,12 +130,35 @@ Directory position and the row cursor are in-memory progress hints, not ownershi
 proof; restarts and directory changes can delay reclamation. If orphan removal
 loses its status marker in a crash, a surviving log/PID fragment stays untouched.
 
-**Code-mode records and files are not swept.** A code-mode exit marker can exist
-while a detached descendant still holds inherited log output open. Age and a
-completed deferred call do not prove that writer has stopped. Newly observed
-foreground code-mode exits are classified as finished, but existing leftovers,
-one-field or synthetic markers, unknown names, and log/PID-only orphans can remain
-indefinitely. Cleanup deliberately does not promise to remove every old file.
+### Finished code-mode retention
+
+Maintenance silently classifies foreground code-mode jobs as finished when the
+native wrapper records a normal exit of the immediate PHP process, even if the
+evidence is young. It leaves background notification state to the owner and does
+not inspect or signal PIDs.
+Only a canonical decimal exit code from 0 through 127 followed by a newline
+qualifies; missing, malformed, synthetic and signal-range markers do not.
+
+The exact native PID, status and log files and their catalog entry are eligible
+for removal once the status file's modification time is more than seven days old.
+A deferred call must be completed, with a consumed receipt if it was backgrounded.
+A standalone invocation instead needs a recorded retirement fence; contradictory
+standalone and deferred metadata is retained. A rowless set can qualify
+without deferred metadata, but only if no catalog entry references any sibling.
+Workspaces, replies, deferred metadata, receipts, attachments and canonical
+results are not removed by this maintenance. Workspace cleanup normally belongs
+to the session owner. After the catalog entry is removed, leftover temporary
+workspaces depend on the host’s temporary-file policy, which varies by platform
+and can defer cleanup based on activity.
+
+A read-only measurement on 4 December 2026 found 36 `/tmp/hcm*` workspaces
+(about 468 MiB logical size), all still cataloged and none eligible for retirement
+that day. That host runs temporary-file cleanup daily with a 30-day age policy;
+this is a fallback, not a seven-day workspace-removal guarantee.
+
+A detached descendant can keep inherited output open after PHP exits. Its log
+writes do not restart the seven-day clock, and late output may be lost after
+removal. Ambiguous paths and log/PID-only fragments can remain indefinitely.
 
 ## Recurring work: `schedule`
 
