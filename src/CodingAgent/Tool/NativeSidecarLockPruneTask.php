@@ -65,7 +65,14 @@ final class NativeSidecarLockPruneTask
         }
         // Never create locks in maintenance. Preflight rejects special files;
         // this protocol coordinates with cooperating acquirers, not arbitrary renames.
-        $handle = @fopen($path, 'r');
+        // Like Symfony, prefer a writable handle for filesystems that need it
+        // for exclusive locks, with a read-only fallback for existing files.
+        error_clear_last();
+        $handle = @fopen($path, 'r+b');
+        if (false === $handle) {
+            error_clear_last();
+            $handle = @fopen($path, 'rb');
+        }
         if (false === $handle) {
             $this->logFailure('open');
 
@@ -73,6 +80,7 @@ final class NativeSidecarLockPruneTask
         }
         $held = false;
         try {
+            error_clear_last();
             $held = @flock($handle, \LOCK_EX | \LOCK_NB, $busy);
             if (!$held) {
                 if (!$busy) {
@@ -93,12 +101,16 @@ final class NativeSidecarLockPruneTask
             }
             // Unlink while exclusively held. Only new Symfony acquirers reject
             // stale opened inodes; old versions must not overlap this protocol.
+            error_clear_last();
             if (!@unlink($path)) {
                 $this->logFailure('unlink');
             }
         } finally {
-            if ($held && !@flock($handle, \LOCK_UN)) {
-                $this->logFailure('release');
+            if ($held) {
+                error_clear_last();
+                if (!@flock($handle, \LOCK_UN)) {
+                    $this->logFailure('release');
+                }
             }
             fclose($handle);
         }

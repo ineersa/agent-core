@@ -125,6 +125,62 @@ final class NativeSidecarLockPruneTaskTest extends IsolatedKernelTestCase
         $this->exerciseInodeRace('prune', 'KEPT');
     }
 
+    #[TestWith(['silent', null])]
+    #[TestWith(['warning', 'injected acquire warning'])]
+    #[TestWith(['fallback', null])]
+    public function testAcquireFailureLogsOnlyItsOwnWarningAndClosesHandle(string $mode, ?string $error): void
+    {
+        $dir = TestDirectoryIsolation::createProjectTempDir('sidecar-locks-error');
+        try {
+            $path = $this->fixture($dir, 'failed-acquire', Clock::get()->now()->getTimestamp() - 172800);
+            // Isolate PHP's namespaced filesystem hooks to this subprocess.
+            $script = <<<'PHP'
+namespace Ineersa\CodingAgent\Tool {
+    function fopen(string $path, string $mode) {
+        $GLOBALS['openModes'][] = $mode;
+        if ('fallback' === $GLOBALS['argv'][3] && 'r+b' === $mode) {
+            trigger_error('injected writable open refusal', E_USER_WARNING);
+            return false;
+        }
+        $handle = \fopen($path, $mode);
+        trigger_error('unrelated earlier warning', E_USER_WARNING);
+        return $handle;
+    }
+    function flock($handle, int $operation, &$blocked = null): bool {
+        $GLOBALS['observedHandle'] = $handle;
+        $blocked = 0;
+        if ('warning' === $GLOBALS['argv'][3]) {
+            trigger_error('injected acquire warning', E_USER_WARNING);
+        }
+        return false;
+    }
+}
+namespace {
+    require $argv[1].'/vendor/autoload.php';
+    $logger = new \Ineersa\AgentCore\Tests\Support\TestLogger();
+    (new \Ineersa\CodingAgent\Tool\NativeSidecarLockPruneTask($argv[2], $logger))();
+    echo json_encode([$logger->records, is_resource($GLOBALS['observedHandle']), $GLOBALS['openModes']], JSON_THROW_ON_ERROR), "\n";
+}
+PHP;
+            $env = getenv();
+            unset($env['HATFIELD_SESSION_ID']);
+            $child = Process::start([\PHP_BINARY, '-r', $script, ProjectDir::get(), $dir, $mode], $dir, $env);
+            try {
+                $line = (new BufferedReader($child->getStdout()))->readUntil("\n", new TimeoutCancellation(2));
+                $this->assertSame([[['level' => 'warning', 'message' => 'background_process.sidecar_lock_prune_failed', 'context' => [
+                    'component' => 'tool.background_process', 'event_type' => 'background_process.sidecar_lock_prune_failed',
+                    'run_id' => null, 'session_id' => null, 'operation' => 'acquire', 'error' => $error,
+                ]]], false, 'fallback' === $mode ? ['r+b', 'rb'] : ['r+b']], json_decode($line, true, flags: \JSON_THROW_ON_ERROR));
+                $this->assertFileExists($path);
+            } finally {
+                $child->getStdin()->close();
+                $this->assertSame(0, $child->join(new TimeoutCancellation(2)));
+            }
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
+    }
+
     private function exerciseInodeRace(string $mode, string $expected): void
     {
         // Independent PHP isolates the namespaced open/flock barrier and proves

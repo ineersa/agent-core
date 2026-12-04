@@ -95,7 +95,7 @@ Canonical callers retain the same key bytes as older versions. Native wrapper
 ownership markers and persisted-path lookups use that canonical location too;
 duplicate persisted identities refuse ownership rather than choosing a row.
 
-Both periodic passes process their bounded candidates in chunks of at most 64
+The cleanup and recovery passes process their bounded candidates in chunks of at most 64
 keys to limit simultaneously held lock-file descriptors. Each chunk acquires
 its available subset, rechecks eligibility by candidate IDs, and streams one
 catalog-reference snapshot under those locks. Only that locked subset may be
