@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E;
 
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\Config\ConfigCache;
 
 /**
  * Cold-controller stop protocol only.
@@ -20,8 +21,16 @@ final class ControllerReplayBackgroundBashTest extends ControllerReplayE2eTestCa
 {
     public function testStopCommandReturnsCorrelatedUnavailableResultWithoutLaunchingWork(): void
     {
+        $cacheRoot = $this->controllerSubprocessEnv()['HATFIELD_CACHE_DIR'];
+        $containers = glob($cacheRoot.'/test/*KernelTestDebugContainer_*.php.meta') ?: [];
+        $this->assertCount(1, $containers, 'Castor setup must prewarm the replay debug container before controller startup');
+        $metadata = $containers[0];
+        $this->assertTrue((new ConfigCache(substr($metadata, 0, -5), true))->isFresh(), 'Replay must start with a fresh debug container');
+        $metadataInode = fileinode($metadata);
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
+        clearstatcache(true, $metadata);
+        $this->assertSame($metadataInode, fileinode($metadata), 'Controller and broker must reuse the prewarmed container, not republish its metadata');
         $this->writeCommand(['v' => 1, 'id' => 'stop-missing', 'type' => 'stop_bash', 'runId' => $this->sessionId,
             'payload' => ['record_id' => 2147483647]]);
         $events = $this->collectEventsUntil('bg_process.stop.completed', 5);
