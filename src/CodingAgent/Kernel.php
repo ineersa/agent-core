@@ -112,6 +112,7 @@ class Kernel extends BaseKernel
         return $this->resolveWritableDir('HATFIELD_LOG_DIR', self::HATFIELD_LOG_DIR);
     }
 
+    /** @return array<string, mixed> */
     protected function getKernelParameters(): array
     {
         $parameters = parent::getKernelParameters();
