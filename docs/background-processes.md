@@ -110,9 +110,15 @@ every 300 seconds. Bash recovery requires an exact known filename, a normal
 older than one day. It never probes PIDs, signals work,
 walks subdirectories or follows symlinks. Unreadable, non-regular or uncertain
 evidence is kept. Native launch and recovery use the same project-local sidecar
-lock across installed versions and the supported sandbox layout.
-Sessions started through an aliased project path on an older version must be
-restarted; canonical-path sessions keep byte-identical lock keys across upgrades.
+lock with unchanged canonical keys.
+
+**Restart all sessions when upgrading from v0.0.99 or older; mixed versions are
+not supported for native sidecar lock removal.** Exclusive sidecar locks now
+remove their file on release. A separate periodic pass prunes old, empty native
+lock files in `.hatfield/locks/bash-sidecars` only when it can acquire them
+without waiting; busy and uncertain files are retained. The lock filename does
+not identify the job, so pruning does not check whether its catalog row or
+native evidence still exists.
 
 With this positive writer-drain evidence, a stale Bash row can be marked finished
 (preserving a recorded stop cause); ordinary retention then handles it, including
