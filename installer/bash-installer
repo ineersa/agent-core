@@ -344,7 +344,9 @@ publish_root="${TMPDIR_INSTALL}/publish"
 mkdir -p "${publish_root}/home" "${publish_root}/cache" "${publish_root}/logs" "${publish_root}/cwd"
 candidate=("${tmp_bin}")
 if [[ "${static}" != "true" ]]; then candidate=(php "${tmp_bin}"); fi
-if ! (cd "${publish_root}/cwd" && HOME="${publish_root}/home" HATFIELD_CACHE_DIR="${publish_root}/cache" HATFIELD_LOG_DIR="${publish_root}/logs" "${candidate[@]}" install:publish --help); then
+# Keep successful help quiet; a file preserves failed diagnostics byte-for-byte.
+if ! (cd "${publish_root}/cwd" && HOME="${publish_root}/home" HATFIELD_CACHE_DIR="${publish_root}/cache" HATFIELD_LOG_DIR="${publish_root}/logs" "${candidate[@]}" install:publish --help) >"${publish_root}/probe-output" 2>&1; then
+  cat "${publish_root}/probe-output"
   output "ERROR: this release does not support install:publish; use the installer from that release's tag. The candidate's error is shown above." "error"
   exit 1
 fi
