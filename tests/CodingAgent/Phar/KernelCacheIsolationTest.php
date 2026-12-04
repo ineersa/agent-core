@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Phar;
 
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Source-checkout cache contract.
@@ -84,6 +88,91 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
             $_ENV = $envArray;
             $_SERVER = $serverArray;
             TestDirectoryIsolation::removeDirectory($otherProject);
+        }
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function debugConfigCases(): iterable
+    {
+        foreach (['dev', 'test'] as $environment) {
+            yield $environment.' without generated files' => [$environment, false];
+            yield $environment.' with existing generated files' => [$environment, true];
+        }
+    }
+
+    #[DataProvider('debugConfigCases')]
+    public function testDebugCompilationDoesNotGenerateOrTrackConfigArtifacts(string $environment, bool $existingFiles): void
+    {
+        $project = ProjectDir::get();
+        $root = TestDirectoryIsolation::createProjectTempDir('kernel-config');
+        $filesystem = new Filesystem();
+        $config = $root.'/config';
+        $artifacts = [$config.'/reference.php', $config.'/schema.json'];
+
+        try {
+            self::assertSame($root, realpath($root));
+            $filesystem->mkdir($config);
+            self::assertSame($config, realpath($config));
+            $filesystem->mirror($project.'/config', $config);
+            foreach ($artifacts as $artifact) {
+                $filesystem->remove($artifact);
+                if ($existingFiles) {
+                    $filesystem->dumpFile($artifact, "existing artifact\n");
+                }
+            }
+
+            // Service and entity discovery reads these inputs; compilation writes only to the fixture.
+            foreach (['src', 'tests', 'vendor'] as $directory) {
+                $filesystem->symlink($project.'/'.$directory, $root.'/'.$directory);
+            }
+            $filesystem->copy($project.'/composer.json', $root.'/composer.json');
+            $kernel = new class($environment, $root) extends Kernel {
+                public function __construct(string $environment, private readonly string $root)
+                {
+                    parent::__construct($environment, true);
+                }
+
+                public function getProjectDir(): string
+                {
+                    return $this->root;
+                }
+
+                public function getCacheDir(): string
+                {
+                    return $this->root.'/cache';
+                }
+
+                public function createContainerBuilder(): ContainerBuilder
+                {
+                    $this->initializeBundles();
+
+                    return $this->buildContainer();
+                }
+            };
+            $container = $kernel->createContainerBuilder();
+            // FrameworkExtension uses this private parameter for lint:yaml before compilation removes it.
+            self::assertSame($config, $container->getParameter('.kernel.config_dir'));
+            $container->compile();
+            $resources = array_map(static fn ($resource): string => (string) $resource, $container->getResources());
+            foreach ($artifacts as $artifact) {
+                if ($existingFiles) {
+                    self::assertSame("existing artifact\n", file_get_contents($artifact));
+                } else {
+                    self::assertFileDoesNotExist($artifact);
+                }
+                self::assertNotContains($artifact, $resources, 'Generated file must not invalidate the container cache.');
+            }
+
+            $bundleDefinitions = require $config.'/bundles.php';
+            $expectedBundles = array_keys(array_filter(
+                $bundleDefinitions,
+                static fn (array $environments): bool => $environments[$environment] ?? $environments['all'] ?? false,
+            ));
+            // Symfony also registers internal bundles that are not declared in bundles.php.
+            $registeredBundles = array_intersect(array_values($container->getParameter('kernel.bundles')), array_keys($bundleDefinitions));
+            self::assertEqualsCanonicalizing($expectedBundles, array_values($registeredBundles));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($root);
         }
     }
 }
