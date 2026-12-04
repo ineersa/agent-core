@@ -3,6 +3,8 @@ imports:
   - { resource: services/chatgpt.yaml }
 
 parameters:
+    app.native_sidecar_lock_directory: '%app.cwd%/.hatfield/locks/bash-sidecars'
+
     # Default HATFIELD_CAPTURE_ERRORS to enabled; overridable via env var.
     env(HATFIELD_CAPTURE_ERRORS): '1'
 
@@ -694,7 +696,12 @@ services:
   hatfield.bash.sidecar_lock_store:
     class: Symfony\Component\Lock\Store\FlockStore
     arguments:
-      - '%app.cwd%/.hatfield/locks/bash-sidecars'
+      $lockPath: '%app.native_sidecar_lock_directory%'
+      $removeOnRelease: true
+
+  Ineersa\CodingAgent\Tool\NativeSidecarLockPruneTask:
+    arguments:
+      $lockDirectory: '%app.native_sidecar_lock_directory%'
 
   hatfield.bash.sidecar_lock_factory:
     class: Symfony\Component\Lock\LockFactory

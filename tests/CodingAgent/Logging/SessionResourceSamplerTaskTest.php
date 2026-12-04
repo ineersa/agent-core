@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Logging\TelemetrySessionKeyProvider;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\BackgroundProcessCleanupTask;
 use Ineersa\CodingAgent\Tool\BackgroundProcessRecoveryTask;
+use Ineersa\CodingAgent\Tool\NativeSidecarLockPruneTask;
 use Monolog\Level;
 use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -258,7 +259,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                 $container = $kernel->getContainer()->get('test.service_container');
                 $provider = $container->get('scheduler.provider.default');
                 $jobs = $provider->getSchedule()->getRecurringMessages();
-                $this->assertCount(4, $jobs);
+                $this->assertCount(5, $jobs);
 
                 $payloadTypes = [];
                 $maintenance = [];
@@ -280,10 +281,11 @@ final class SessionResourceSamplerTaskTest extends TestCase
                 }
                 sort($payloadTypes);
                 sort($maintenance);
-                $this->assertSame([BackgroundProcessCleanupTask::class, BackgroundProcessRecoveryTask::class], $maintenance);
+                $this->assertSame([BackgroundProcessCleanupTask::class, BackgroundProcessRecoveryTask::class, NativeSidecarLockPruneTask::class], $maintenance);
                 $this->assertSame([
                     SessionResourceSampleMessage::class,
                     RunCommandMessage::class,
+                    ServiceCallMessage::class,
                     ServiceCallMessage::class,
                     ServiceCallMessage::class,
                 ], $payloadTypes);
@@ -327,7 +329,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     ->get('scheduler.provider.default')
                     ->getSchedule()
                     ->getRecurringMessages();
-                $this->assertCount(3, $disabledJobs);
+                $this->assertCount(4, $disabledJobs);
                 foreach ($disabledJobs as $job) {
                     $messages = iterator_to_array($job->getMessages(new MessageContext(
                         'default',

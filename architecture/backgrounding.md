@@ -129,6 +129,17 @@ Chunks without acquired locks skip the catalog read.
   spellings, without resolving symlinks. Carried positions affect progress only;
   busy locks, unknown files and ambiguous evidence remain. Database contention
   aborts the page rather than multiplying busy waits across all candidates.
+- Native sidecar locks keep their canonical keys and dedicated project FlockStore,
+  with exclusive removal on release enabled. Restart every session when upgrading
+  from v0.0.99 or older; mixed versions are unsupported because an older waiter
+  can acquire an unlinked inode alongside a new holder. The new Symfony mode
+  validates the inode after acquisition. `NativeSidecarLockPruneTask` scans at
+  most 500 direct entries of `.hatfield/locks/bash-sidecars` every 300 seconds.
+  It acquires at most one lock at a time and unlinks while holding it after
+  rechecking inode, type, size and age (at least one day). Symfony's truncated,
+  hashed filenames cannot be mapped back to a job, so pruning cannot check for
+  catalog rows or process sidecars. This cooperates with new lock acquirers; it
+  does not protect against arbitrary filesystem mutation.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
 - Code-mode scripts are separate native processes with their own catalog rows,
