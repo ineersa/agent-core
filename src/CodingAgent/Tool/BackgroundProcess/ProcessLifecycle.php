@@ -324,43 +324,29 @@ final class ProcessLifecycle
      */
     public function readRecoveryEvidence(string $logPath, string $statusPath, \DateTimeImmutable $cutoff): ?array
     {
-        $directory = $this->config->storageDir;
-        clearstatcache(true, $directory);
-        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
-            || \dirname($statusPath) !== realpath($directory)
-            || 1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
-            || !$this->ownsSidecarPaths($logPath, $statusPath)) {
-            return null;
-        }
-        $prefix = substr($statusPath, 0, -7);
-        foreach ([$prefix.'.pid', $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
-                return null;
-            }
-            if (is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $cutoff->getTimestamp())) {
-                return null;
-            }
-        }
-        if (!is_file($statusPath) || false === ($size = filesize($statusPath)) || $size > 32) {
-            return null;
-        }
-        $raw = @file_get_contents($statusPath, length: 33);
-        if (false === $raw) {
-            $this->logger->warning('background_process.recovery_marker_unreadable', [
-                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_marker_unreadable',
-                'run_id' => null, 'session_id' => null, 'error' => error_get_last()['message'] ?? 'Marker read failed.',
-            ]);
-
-            return null;
-        }
-        if (1 !== preg_match('/^(0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})\n$/D', $raw, $matches)
-            || (int) $matches[1] > 255 || (int) $matches[2] > 255
-            || false === ($modified = filemtime($statusPath)) || $modified >= $cutoff->getTimestamp()) {
+        $marker = $this->readRecoveryMarker($logPath, $statusPath, $cutoff->getTimestamp());
+        if (null === $marker || 1 !== preg_match('/^(0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})\n$/D', $marker['raw'], $matches)
+            || (int) $matches[1] > 255 || (int) $matches[2] > 255) {
             return null;
         }
 
-        return ['exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]), 'finishedAt' => (new \DateTimeImmutable('@'.$modified))->setTimezone($cutoff->getTimezone())];
+        return [
+            'exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]),
+            'finishedAt' => (new \DateTimeImmutable('@'.$marker['mtime']))->setTimezone($cutoff->getTimezone()),
+        ];
+    }
+
+    /** Native status mtime, only when the wrapper proves its immediate PHP child exited. */
+    public function readCodeModeExitMtime(string $logPath, string $statusPath): ?int
+    {
+        $marker = $this->readRecoveryMarker($logPath, $statusPath, null);
+        // Code mode's wrapper waits for the immediate PHP process, not its
+        // descendants. Signal-range codes can also mean an interrupted wait.
+        if (null === $marker || 1 !== preg_match('/^(0|[1-9][0-9]{0,2})\n$/D', $marker['raw'], $matches) || (int) $matches[1] > 127) {
+            return null;
+        }
+
+        return $marker['mtime'];
     }
 
     public function readNativeExit(?string $statusPath): ?NativeProcessExitDTO
@@ -655,38 +641,35 @@ final class ProcessLifecycle
      *
      * @return bool false for invalid paths or a sidecar removal failure
      */
-    public function deleteLockedRecordSidecars(string $logPath, string $statusPath): bool
+    public function deleteLockedRecordSidecars(string $logPath, string $statusPath, bool $keepStatus = false): bool
     {
-        $logPath = self::canonicalSidecarPath($logPath);
-        $statusPath = self::canonicalSidecarPath($statusPath);
-        if (null === $logPath || null === $statusPath) {
+        $paths = $this->validatedRemovalPaths($logPath, $statusPath);
+        if (null === $paths) {
             return false;
-        }
-        if (!$this->ownsSidecarPaths($logPath, $statusPath)) {
-            return false;
-        }
-        $pidPath = substr($statusPath, 0, -7).'.pid';
-        // Preflight the whole set before removing even the PID. The shared
-        // ownership probe is also used by live owners and is not deletion policy.
-        foreach ([$pidPath, $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
-                return false;
-            }
         }
         // PID first: interrupted deletion leaves a row with incomplete identity,
         // so same-intent replay refuses instead of launching another command.
-        foreach ([$pidPath, $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
-                return false;
-            }
-            if (is_file($path) && !@unlink($path)) {
+        [$pid, $status, $log] = $paths;
+        foreach ($keepStatus ? [$pid, $log] : $paths as $path) {
+            if (!$this->removeRegularSidecar($path)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Finish code-mode retirement after the other siblings and catalog row are gone. */
+    public function deleteLockedCodeModeStatus(string $logPath, string $statusPath): bool
+    {
+        $paths = $this->validatedRemovalPaths($logPath, $statusPath);
+        if (null === $paths) {
+            return false;
+        }
+        [$pid, $status, $log] = $paths;
+
+        return str_starts_with(basename($status), 'code-mode-') && !file_exists($pid) && !file_exists($log)
+            && $this->removeRegularSidecar($status);
     }
 
     /** Validate the exact native sidecar set without deleting or signaling it. */
@@ -731,6 +714,76 @@ final class ProcessLifecycle
         }
 
         return true;
+    }
+
+    /** @return array{string, string, string}|null */
+    private function validatedRemovalPaths(string $logPath, string $statusPath): ?array
+    {
+        $logPath = self::canonicalSidecarPath($logPath);
+        $statusPath = self::canonicalSidecarPath($statusPath);
+        if (null === $logPath || null === $statusPath || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $paths = [substr($statusPath, 0, -7).'.pid', $statusPath, $logPath];
+        // Preflight the whole set before removing even the PID. The shared
+        // ownership probe is also used by live owners and is not deletion policy.
+        foreach ($paths as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return null;
+            }
+        }
+
+        return $paths;
+    }
+
+    private function removeRegularSidecar(string $path): bool
+    {
+        clearstatcache(true, $path);
+
+        return !is_link($path) && (is_file($path) ? @unlink($path) : !file_exists($path));
+    }
+
+    /** @return array{raw: string, mtime: int}|null */
+    private function readRecoveryMarker(string $logPath, string $statusPath, ?int $bashCutoff): ?array
+    {
+        $directory = $this->config->storageDir;
+        $codeMode = null === $bashCutoff;
+        clearstatcache(true, $directory);
+        if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
+            || \dirname($statusPath) !== realpath($directory)
+            || ($codeMode && $directory !== realpath($directory))
+            || 1 !== preg_match($codeMode ? '/^code-mode-[a-f0-9]{64}-[a-f0-9]{64}\.status$/D' : '/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
+            || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $prefix = substr($statusPath, 0, -7);
+        foreach ([$prefix.'.pid', $statusPath, $logPath] as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
+                return null;
+            }
+            if (null !== $bashCutoff && is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $bashCutoff)) {
+                return null;
+            }
+        }
+        if (!is_file($statusPath) || false === ($size = filesize($statusPath)) || $size > 32) {
+            return null;
+        }
+        $raw = @file_get_contents($statusPath, length: 33);
+        if (false === $raw) {
+            $this->logger->warning('background_process.recovery_marker_unreadable', [
+                'component' => 'tool.background_process', 'event_type' => 'background_process.recovery_marker_unreadable',
+                'run_id' => null, 'session_id' => null, 'error' => error_get_last()['message'] ?? 'Marker read failed.',
+            ]);
+
+            return null;
+        }
+        if (false === ($modified = filemtime($statusPath)) || (null !== $bashCutoff && $modified >= $bashCutoff)) {
+            return null;
+        }
+
+        return ['raw' => $raw, 'mtime' => $modified];
     }
 
     private function sidecarLockKey(string $statusPath): string
