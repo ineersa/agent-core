@@ -9,6 +9,8 @@ use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Config\Resource\FileExistenceResource;
+use Symfony\Component\Config\Resource\FileResource;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\Filesystem\Filesystem;
 
@@ -19,7 +21,8 @@ use Symfony\Component\Filesystem\Filesystem;
  * Symfony containers under `<root>/<environment>` with no artifact
  * identity segment. Installed PHAR/native identity isolation is proven
  * by PharSmokeTest and PharArtifactCacheRelocationTest against real
- * archives — this class only covers the source path on a booted kernel.
+ * archives — this class covers source paths on booted kernels and direct
+ * debug container compilation.
  */
 class KernelCacheIsolationTest extends IsolatedKernelTestCase
 {
@@ -110,9 +113,9 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
         $artifacts = [$config.'/reference.php', $config.'/schema.json'];
 
         try {
-            self::assertSame($root, realpath($root));
+            $this->assertSame($root, realpath($root));
             $filesystem->mkdir($config);
-            self::assertSame($config, realpath($config));
+            $this->assertSame($config, realpath($config));
             $filesystem->mirror($project.'/config', $config);
             foreach ($artifacts as $artifact) {
                 $filesystem->remove($artifact);
@@ -151,16 +154,21 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
             };
             $container = $kernel->createContainerBuilder();
             // FrameworkExtension uses this private parameter for lint:yaml before compilation removes it.
-            self::assertSame($config, $container->getParameter('.kernel.config_dir'));
+            $this->assertSame($config, $container->getParameterBag()->unescapeValue($container->getParameter('.kernel.config_dir')));
             $container->compile();
-            $resources = array_map(static fn ($resource): string => (string) $resource, $container->getResources());
+            $resources = array_map(
+                static fn ($resource): string => $resource instanceof FileResource || $resource instanceof FileExistenceResource
+                    ? $resource->getResource()
+                    : (string) $resource,
+                $container->getResources(),
+            );
             foreach ($artifacts as $artifact) {
                 if ($existingFiles) {
-                    self::assertSame("existing artifact\n", file_get_contents($artifact));
+                    $this->assertSame("existing artifact\n", file_get_contents($artifact));
                 } else {
-                    self::assertFileDoesNotExist($artifact);
+                    $this->assertFileDoesNotExist($artifact);
                 }
-                self::assertNotContains($artifact, $resources, 'Generated file must not invalidate the container cache.');
+                $this->assertNotContains($artifact, $resources, 'Generated file must not invalidate the container cache.');
             }
 
             $bundleDefinitions = require $config.'/bundles.php';
@@ -170,7 +178,7 @@ class KernelCacheIsolationTest extends IsolatedKernelTestCase
             ));
             // Symfony also registers internal bundles that are not declared in bundles.php.
             $registeredBundles = array_intersect(array_values($container->getParameter('kernel.bundles')), array_keys($bundleDefinitions));
-            self::assertEqualsCanonicalizing($expectedBundles, array_values($registeredBundles));
+            $this->assertEqualsCanonicalizing($expectedBundles, array_values($registeredBundles));
         } finally {
             TestDirectoryIsolation::removeDirectory($root);
         }
