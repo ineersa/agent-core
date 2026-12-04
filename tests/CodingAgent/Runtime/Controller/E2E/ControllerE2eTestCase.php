@@ -152,11 +152,8 @@ abstract class ControllerE2eTestCase extends TestCase
         @proc_close($this->process);
         $this->process = null;
 
-        // Log survivor pid/cmdline before clearing the ownership list.
-        // Immediate emptiness is not an exit contract: SIGKILL
-        // delivery is not acknowledgment, and no deterministic wait facility
-        // exists here without timing polls banned by root test rules.
-        $this->logControllerProcessSurvivors();
+        // proc_close acknowledges only the root, not signalled descendants.
+        // Leave survivor detection to the gate's final ownership/leak scans.
         $this->trackedControllerPids = [];
     }
 
@@ -721,43 +718,6 @@ YAML;
         $fields = preg_split('/\s+/', $rest) ?: [];
 
         return 'Z' !== ($fields[0] ?? '');
-    }
-
-    /**
-     * @return list<int>
-     */
-    protected function survivingTrackedControllerPids(): array
-    {
-        $survivors = [];
-        foreach ($this->trackedControllerPids as $pid) {
-            if ($this->isSameUidProcess($pid) && $this->isControllerPidAlive($pid)) {
-                $survivors[] = $pid;
-            }
-        }
-
-        return $survivors;
-    }
-
-    protected function logControllerProcessSurvivors(): void
-    {
-        $survivors = $this->survivingTrackedControllerPids();
-
-        if ([] === $survivors) {
-            return;
-        }
-
-        $names = [];
-        foreach ($survivors as $pid) {
-            $cmdline = (string) @file_get_contents("/proc/{$pid}/cmdline");
-            $names[] = "  PID {$pid}: ".str_replace("\0", ' ', $cmdline ?: '(unknown)');
-        }
-
-        fwrite(
-            \STDERR,
-            '[WARNING] Controller E2E process ownership: '.\count($survivors)
-            ." tracked PIDs still alive after teardown:\n"
-            .implode("\n", $names)."\n",
-        );
     }
 
     /**
