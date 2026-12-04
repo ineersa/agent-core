@@ -514,7 +514,8 @@ final class ProcessStore
     {
         return (bool) $this->entityManager->getConnection()->fetchOne(<<<'SQL'
             SELECT CASE WHEN d.id IS NOT NULL THEN
-                d.status = :completed AND (d.backgrounded_at IS NULL OR EXISTS (
+                CASE WHEN json_valid(p.code_mode_launch) THEN json_type(p.code_mode_launch, '$.standaloneTurn') IS NOT 'integer' ELSE 0 END
+                AND d.status = :completed AND (d.backgrounded_at IS NULL OR EXISTS (
                     SELECT 1 FROM background_completion_receipt r
                     WHERE r.identity = d.deferred_id AND r.disposition = :consumed
                 ))
@@ -532,10 +533,21 @@ final class ProcessStore
         ]);
     }
 
-    /** Caller holds the invocation lock and has removed the exact native sidecars. */
-    public function deleteRetiredCodeModeRecord(int $recordId): void
+    /** Passive recovery never claims or settles a background notification. */
+    public function classifyForegroundCodeModeExit(int $recordId): void
     {
-        $this->entityManager->getConnection()->executeStatement('DELETE FROM background_process WHERE id = ? AND code_mode_id IS NOT NULL', [$recordId]);
+        $this->entityManager->getConnection()->executeStatement(<<<'SQL'
+            UPDATE background_process AS p SET status = :finished, updated_at = :now
+            WHERE p.id = :id AND p.code_mode_id IS NOT NULL AND p.status = :running AND p.started_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM tool_deferred_completion d
+                WHERE d.run_id = p.session_id AND d.deferred_id = p.code_mode_id
+                  AND d.tool_name = 'code_mode' AND d.backgrounded_at IS NOT NULL)
+            SQL, [
+                'id' => $recordId,
+                'finished' => BackgroundProcessStatusEnum::Finished->value,
+                'running' => BackgroundProcessStatusEnum::Running->value,
+                'now' => Clock::get()->now()->format('Y-m-d H:i:s'),
+            ]);
     }
 
     /** @param list<int> $ids */
@@ -547,7 +559,7 @@ final class ProcessStore
     private function recoveryQuery(): QueryBuilder
     {
         return $this->entityManager->getConnection()->createQueryBuilder()
-            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.code_mode_id')
+            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.code_mode_id', 'p.status')
             ->from('background_process', 'p')
             ->where("p.code_mode_id IS NOT NULL OR (p.finished_at IS NULL AND p.status IN ('running', 'stopped'))");
     }

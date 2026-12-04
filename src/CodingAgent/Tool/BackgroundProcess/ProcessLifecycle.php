@@ -641,38 +641,63 @@ final class ProcessLifecycle
      *
      * @return bool false for invalid paths or a sidecar removal failure
      */
-    public function deleteLockedRecordSidecars(string $logPath, string $statusPath): bool
+    public function deleteLockedRecordSidecars(string $logPath, string $statusPath, bool $keepStatus = false): bool
     {
-        $logPath = self::canonicalSidecarPath($logPath);
-        $statusPath = self::canonicalSidecarPath($statusPath);
-        if (null === $logPath || null === $statusPath) {
+        $paths = $this->validatedRemovalPaths($logPath, $statusPath);
+        if (null === $paths) {
             return false;
-        }
-        if (!$this->ownsSidecarPaths($logPath, $statusPath)) {
-            return false;
-        }
-        $pidPath = substr($statusPath, 0, -7).'.pid';
-        // Preflight the whole set before removing even the PID. The shared
-        // ownership probe is also used by live owners and is not deletion policy.
-        foreach ([$pidPath, $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
-                return false;
-            }
         }
         // PID first: interrupted deletion leaves a row with incomplete identity,
         // so same-intent replay refuses instead of launching another command.
-        foreach ([$pidPath, $statusPath, $logPath] as $path) {
-            clearstatcache(true, $path);
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
-                return false;
-            }
-            if (is_file($path) && !@unlink($path)) {
+        [$pid, $status, $log] = $paths;
+        foreach ($keepStatus ? [$pid, $log] : $paths as $path) {
+            if (!$this->removeRegularSidecar($path)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Finish code-mode retirement after the other siblings and catalog row are gone. */
+    public function deleteLockedCodeModeStatus(string $logPath, string $statusPath): bool
+    {
+        $paths = $this->validatedRemovalPaths($logPath, $statusPath);
+        if (null === $paths) {
+            return false;
+        }
+        [$pid, $status, $log] = $paths;
+
+        return str_starts_with(basename($status), 'code-mode-') && !file_exists($pid) && !file_exists($log)
+            && $this->removeRegularSidecar($status);
+    }
+
+    /** @return array{string, string, string}|null */
+    private function validatedRemovalPaths(string $logPath, string $statusPath): ?array
+    {
+        $logPath = self::canonicalSidecarPath($logPath);
+        $statusPath = self::canonicalSidecarPath($statusPath);
+        if (null === $logPath || null === $statusPath || !$this->ownsSidecarPaths($logPath, $statusPath)) {
+            return null;
+        }
+        $paths = [substr($statusPath, 0, -7).'.pid', $statusPath, $logPath];
+        // Preflight the whole set before removing even the PID. The shared
+        // ownership probe is also used by live owners and is not deletion policy.
+        foreach ($paths as $path) {
+            clearstatcache(true, $path);
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return null;
+            }
+        }
+
+        return $paths;
+    }
+
+    private function removeRegularSidecar(string $path): bool
+    {
+        clearstatcache(true, $path);
+
+        return !is_link($path) && (is_file($path) ? @unlink($path) : !file_exists($path));
     }
 
     /** Validate the exact native sidecar set without deleting or signaling it. */

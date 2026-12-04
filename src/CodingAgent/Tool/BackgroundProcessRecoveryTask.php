@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
+use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
+use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeProcessExitDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -25,6 +27,7 @@ final class BackgroundProcessRecoveryTask
 
     public function __construct(
         private readonly ProcessStore $store,
+        private readonly BackgroundProcessRepository $records,
         private readonly ProcessLifecycle $lifecycle,
         private readonly BackgroundProcessConfig $config,
         private readonly LoggerInterface $logger,
@@ -88,7 +91,7 @@ final class BackgroundProcessRecoveryTask
                     continue;
                 }
                 if (null !== $record['code_mode_id']) {
-                    $this->recoverCodeMode($id, $run, (string) $record['code_mode_id'], $log, $status, $codeModeCutoff);
+                    $this->recoverCodeMode($id, $run, (string) $record['code_mode_id'], $log, $status, $codeModeCutoff, BackgroundProcessStatusEnum::Running->value === $record['status']);
 
                     continue;
                 }
@@ -109,6 +112,11 @@ final class BackgroundProcessRecoveryTask
                 }
                 $log = substr($status, 0, -7).'.log';
                 if ($this->isRetirableOrphan($log, $status, $cutoff, $codeModeCutoff)) {
+                    if (str_starts_with(basename($status), 'code-mode-')) {
+                        $this->retireCodeMode($log, $status);
+
+                        continue;
+                    }
                     try {
                         $this->lifecycle->deleteLockedRecordSidecars($log, $status);
                     } catch (\Throwable $exception) {
@@ -123,7 +131,7 @@ final class BackgroundProcessRecoveryTask
         }
     }
 
-    private function recoverCodeMode(int $id, string $run, string $invocation, string $log, string $status, int $codeModeCutoff): void
+    private function recoverCodeMode(int $id, string $run, string $invocation, string $log, string $status, int $codeModeCutoff, bool $running): void
     {
         if ('' === $run || '' === $invocation || basename($status) !== 'code-mode-'.hash('sha256', $run).'-'.hash('sha256', $invocation).'.status') {
             return;
@@ -132,19 +140,35 @@ final class BackgroundProcessRecoveryTask
         if (null === $mtime) {
             return;
         }
-        $this->store->observeCodeModeBackgroundJob($run, $invocation, true);
+        if ($running) {
+            $this->store->classifyForegroundCodeModeExit($id);
+        }
         if ($mtime >= $codeModeCutoff || !$this->store->canRetireCodeModeRecord($id)) {
             return;
         }
+        $this->retireCodeMode($log, $status, $run, $invocation);
+    }
+
+    private function retireCodeMode(string $log, string $status, ?string $run = null, ?string $invocation = null): void
+    {
         try {
-            $removed = $this->lifecycle->deleteLockedRecordSidecars($log, $status);
+            if (!$this->lifecycle->deleteLockedRecordSidecars($log, $status, keepStatus: true)) {
+                return;
+            }
         } catch (\Throwable $exception) {
             $this->logFailure($exception, $run);
 
             return;
         }
-        if ($removed) {
-            $this->store->deleteRetiredCodeModeRecord($id);
+        // Keep the native marker until catalog deletion succeeds. A failed DB
+        // write leaves a tracked retry; a failed final unlink leaves a rowless retry.
+        if (null !== $run && null !== $invocation) {
+            $this->records->removeCodeModeLaunch($run, $invocation);
+        }
+        try {
+            $this->lifecycle->deleteLockedCodeModeStatus($log, $status);
+        } catch (\Throwable $exception) {
+            $this->logFailure($exception, $run);
         }
     }
 
