@@ -111,6 +111,15 @@ recover basic session entries from events. It cannot recover DB-only renames,
 pending questions, child supervision, queues or background records. SQLite WAL
 with `synchronous=NORMAL` can lose recent transactions on machine/power failure.
 
+On healthy shutdown, the session queue broker checkpoints and truncates its WAL
+and compacts the queue database when enough unused space can be reclaimed.
+Maintenance runs when the remaining shutdown budget allows; a forced stop can
+interrupt it, and the next healthy shutdown tries again. An interrupted,
+uncommitted VACUUM preserves the prior logical database through SQLite transaction
+recovery, not necessarily identical file sizes; if already committed, compaction
+may already be complete. This does not compact `.hatfield/state.sqlite` or remove
+conversation history.
+
 Large tool outputs are temporary inspection files, not permanent attachments.
 Their notices can remain in history after files expire or are cleared on
 controller restart/shutdown. Save important output into a project file explicitly.

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b67e3ab4d952323e8e45b64ab853bfe1",
+    "content-hash": "f87205bbe41241f0d23c635dbbc6a0c6",
     "packages": [
         {
             "name": "amphp/amp",
@@ -3072,16 +3072,17 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/sqlite-queue.git",
-                "reference": "16bdfcdd8fcb1e469b2cd0db9f996b831feac175"
+                "reference": "70f29dc1eebbd6f5b325bb0935197c225af7a0c9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/sqlite-queue/zipball/16bdfcdd8fcb1e469b2cd0db9f996b831feac175",
-                "reference": "16bdfcdd8fcb1e469b2cd0db9f996b831feac175",
+                "url": "https://api.github.com/repos/ineersa/sqlite-queue/zipball/70f29dc1eebbd6f5b325bb0935197c225af7a0c9",
+                "reference": "70f29dc1eebbd6f5b325bb0935197c225af7a0c9",
                 "shasum": ""
             },
             "require": {
                 "amphp/amp": "^3.1",
+                "amphp/process": "^2.1.2",
                 "amphp/socket": "^2.4",
                 "amphp/sync": "^2.3",
                 "ext-sqlite3": "*",
@@ -3100,7 +3101,6 @@
                 "ext-pdo_sqlite": "*",
                 "ext-posix": "*",
                 "friendsofphp/php-cs-fixer": "^3.95",
-                "jolicode/castor": "^1.0",
                 "phpstan/phpstan": "^2.1",
                 "phpstan/phpstan-phpunit": "^2.0",
                 "phpstan/phpstan-strict-rules": "^2.0",
@@ -3148,7 +3148,7 @@
                 "source": "https://github.com/ineersa/sqlite-queue/tree/main",
                 "issues": "https://github.com/ineersa/sqlite-queue/issues"
             },
-            "time": "2026-11-09T00:55:04+00:00"
+            "time": "2026-12-04T17:40:22+00:00"
         },
         {
             "name": "ineersa/symfony-ai-openai-chatgpt-platform",

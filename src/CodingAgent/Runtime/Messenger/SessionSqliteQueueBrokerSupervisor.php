@@ -220,12 +220,13 @@ final class SessionSqliteQueueBrokerSupervisor
         }
 
         $sessionId = $this->paths?->sessionId;
+        $pid = $this->process->getPid();
         $remaining = max(0.0, $deadline - microtime(true));
         $this->logger->info('Shutting down session sqlite-queue broker', [
             'component' => 'SessionSqliteQueueBrokerSupervisor',
             'event_type' => 'sqlite_queue.broker.shutdown_begin',
             'session_id' => $sessionId,
-            'pid' => $this->process->getPid(),
+            'pid' => $pid,
             'pgid' => $this->processGroupId,
             'grace_seconds' => $remaining,
         ]);
@@ -252,6 +253,7 @@ final class SessionSqliteQueueBrokerSupervisor
         }
 
         $this->drainStreams();
+        $this->logShutdownStderr($sessionId, $pid);
         $this->process = null;
         $this->processGroupId = null;
         $this->ready = false;
@@ -395,6 +397,45 @@ final class SessionSqliteQueueBrokerSupervisor
                 $this->advertisedMaxConnections = $maxConnections;
                 $this->ready = true;
             }
+        }
+    }
+
+    private function logShutdownStderr(?string $sessionId, ?int $pid): void
+    {
+        $context = [
+            'component' => 'SessionSqliteQueueBrokerSupervisor',
+            'session_id' => $sessionId,
+            'run_id' => $sessionId,
+            'pid' => $pid,
+        ];
+        // Read the retained tail once after the final drain, so writes split
+        // across stream reads are joined and diagnostics are not logged twice.
+        // Keep the bounded raw tail unchanged for startup and unexpected exits.
+        foreach (explode("\n", $this->stderrTail) as $line) {
+            if ('' === trim($line)) {
+                continue;
+            }
+
+            try {
+                $event = json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
+            } catch (\JsonException $exception) {
+                $this->logger->info('Ignoring non-JSON sqlite-queue broker stderr line', $context + [
+                    'event_type' => 'sqlite_queue.broker.stderr_non_json',
+                    'error' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            if (!\is_array($event) || BrokerEventEnum::Maintenance->value !== ($event['event'] ?? null) || !\is_string($event['outcome'] ?? null)) {
+                continue;
+            }
+
+            $this->logger->warning('Session sqlite-queue broker shutdown maintenance did not complete', $context + [
+                'event_type' => 'sqlite_queue.broker.maintenance',
+                'outcome' => $event['outcome'],
+                'error' => \is_string($event['error'] ?? null) ? $event['error'] : null,
+            ]);
         }
     }
 
