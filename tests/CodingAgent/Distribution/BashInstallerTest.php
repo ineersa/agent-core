@@ -420,7 +420,7 @@ PHP;
         $server = null;
         try {
             $this->writeFixture($install.'/hatfield', 'original');
-            $diagnostic = "probe stdout: literal \\n and 100%\noriginal unknown command\n\n";
+            $diagnostic = "probe stdout: literal \\n and 100%\n";
             $payload = "#!/usr/bin/env php\n<?php\nif ((\$argv[1] ?? '') !== '--version') { echo ".var_export("probe stdout: literal \\n and 100%\n", true)."; fwrite(STDERR, \"original unknown command\\n\\n\"); exit(2); } echo 'Hatfield old';\n";
             $this->writeFixture($fixture.'/hatfield.phar', $payload);
             $this->writeFixture($fixture.'/SHA256SUMS', hash('sha256', $payload)."  hatfield.phar\n");
@@ -429,6 +429,7 @@ PHP;
             $process->run();
             $this->assertFalse($process->isSuccessful());
             $this->assertStringContainsString($diagnostic."\033[31;31mERROR: this release does not support install:publish", $process->getOutput());
+            $this->assertSame("original unknown command\n\n", $process->getErrorOutput());
             $this->assertStringContainsString("use the installer from that release's tag", $process->getOutput());
             $this->assertSame('original', file_get_contents($install.'/hatfield'));
             $this->assertDirectoryDoesNotExist($install.'/.hatfield-versions');
