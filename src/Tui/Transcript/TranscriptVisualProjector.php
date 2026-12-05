@@ -91,15 +91,10 @@ final class TranscriptVisualProjector
                 && 'pending' === ($block->meta['status'] ?? 'pending')) {
                 return false;
             }
-            if (TranscriptBlockKindEnum::ToolCall === $block->kind && null === $node->secondary) {
+            if (TranscriptBlockKindEnum::ToolCall === $block->kind && !$this->hasTerminalResult($block)) {
                 return false;
             }
-            if (TranscriptBlockKindEnum::ToolResult === $block->kind
-                && !\array_key_exists('is_error', $block->meta)
-                && true !== ($block->meta['cancelled'] ?? false)
-                && true !== ($block->meta['timed_out'] ?? false)
-                && true !== ($block->meta['backgrounded'] ?? false)
-                && true !== ($block->meta['subagent_final'] ?? false)) {
+            if (TranscriptBlockKindEnum::ToolResult === $block->kind && !$this->isTerminalResult($block)) {
                 return false;
             }
         }
@@ -220,6 +215,28 @@ final class TranscriptVisualProjector
         }
 
         return $blocks;
+    }
+
+    private function hasTerminalResult(TranscriptBlock $call): bool
+    {
+        // Structured subagent results deliberately render separately from their
+        // calls. Display pairing must not decide execution terminality.
+        foreach ($this->toolResultIdsByCallId[$this->toolCallIdMeta($call) ?? ''] ?? [] as $id) {
+            if ($this->isTerminalResult($this->blocksById[$id])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isTerminalResult(TranscriptBlock $block): bool
+    {
+        return !$block->streaming && (\array_key_exists('is_error', $block->meta)
+            || true === ($block->meta['cancelled'] ?? false)
+            || true === ($block->meta['timed_out'] ?? false)
+            || true === ($block->meta['backgrounded'] ?? false)
+            || true === ($block->meta['subagent_final'] ?? false));
     }
 
     /**

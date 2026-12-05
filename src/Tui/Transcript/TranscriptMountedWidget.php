@@ -43,6 +43,8 @@ final class TranscriptMountedWidget extends ContainerWidget
 
     private int $finalCount = 0;
 
+    private bool $renderedFinalNodes = false;
+
     public function __construct(
         private readonly TuiTheme $theme,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
@@ -80,9 +82,16 @@ final class TranscriptMountedWidget extends ContainerWidget
         return $this->applyPatch($this->projector->applyChangeSet($changes));
     }
 
-    public function hasFinalNodes(): bool
+    public function beforeRender(): void
     {
-        return $this->finalCount > 0;
+        // Initial binding precedes the first frame. Pending final flags alone
+        // must never turn startup resource discovery into a scrollback-clearing replay.
+        $this->renderedFinalNodes = $this->finalCount > 0;
+    }
+
+    public function hasCommittedNodes(): bool
+    {
+        return $this->renderedFinalNodes;
     }
 
     /** Returns whether previously committed rows changed and require immediate replay. */
@@ -143,7 +152,7 @@ final class TranscriptMountedWidget extends ContainerWidget
     private function renderPrefix(int $count): ?array
     {
         $context = $this->getContext();
-        if (0 === $count || null === $context) {
+        if (!$this->renderedFinalNodes || 0 === $count || null === $context) {
             return null;
         }
         $renderContext = new RenderContext($context->getTerminalColumns(), $context->getTerminalRows());

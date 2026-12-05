@@ -701,7 +701,7 @@ final class ChatScreen
     private function committedResourceRows(): ?array
     {
         $context = $this->loadedResourcesWidget->getContext();
-        if (!$this->transcriptWidget->hasFinalNodes() || null === $context) {
+        if (!$this->transcriptWidget->hasCommittedNodes() || null === $context) {
             return null;
         }
 

@@ -131,7 +131,10 @@ class ChatScreenTest extends TestCase
         $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, implode("\n", array_map(static fn (int $i): string => \sprintf('HISTORY_%03d', $i), range(1, 70))));
         $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 2, 'Live', streaming: true);
         $screen->setTranscriptBlocks([$history, $live]);
-        $render();
+        $screen->setLoadedResourcesSummary(new LoadedResourcesSummaryDTO([new LoadedResourceSectionDTO('Themes', [new LoadedResourceItemDTO('default')])]));
+        $firstFrame = $render();
+        $this->assertStringNotContainsString("\x1b[2J", $firstFrame, 'Pre-paint resources are not a change to committed chrome.');
+        $this->assertStringNotContainsString("\x1b[3J", $firstFrame);
         $scrollback = $buffer->getScrollback();
         for ($i = 0; $i < 10; ++$i) {
             $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live->with(text: 'Live '.$i)]));

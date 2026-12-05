@@ -35,23 +35,23 @@ final class TuiCommittedRenderingE2eTest extends TestCase
             stream_set_timeout($control, 5);
             $this->assertSame("ready\n", fgets($control));
             $tmux->waitForCaptureContains($pane, 'FRAME_0', timeout: 5);
-            $historySize = static fn (): int => (int) trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{history_size}'])->mustRun()->getOutput());
+            $historySize = static fn (): int => (int) trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{history_size}'], timeout: 5)->mustRun()->getOutput());
             $baseline = $historySize();
             $send = static function (string $command, string $response = "rendered\n") use ($control): void {
                 fwrite($control, $command."\n");
                 fflush($control);
                 self::assertSame($response, fgets($control), 'Probe must acknowledge the completed frame.');
             };
-            new Process(['tmux', 'copy-mode', '-t', $pane->paneId, '-u'])->mustRun();
-            $copyPosition = trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{pane_in_mode}:#{scroll_position}'])->mustRun()->getOutput());
+            new Process(['tmux', 'copy-mode', '-t', $pane->paneId, '-u'], timeout: 5)->mustRun();
+            $copyPosition = trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{pane_in_mode}:#{scroll_position}'], timeout: 5)->mustRun()->getOutput());
             $this->assertStringStartsWith('1:', $copyPosition);
             for ($i = 1; $i <= 20; ++$i) {
                 $send('step');
             }
             $tmux->waitForCaptureContains($pane, 'FRAME_20', timeout: 5);
             $this->assertSame($baseline, $historySize(), 'A clipped ticking tool header and parallel live cards must not grow history.');
-            $this->assertSame($copyPosition, trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{pane_in_mode}:#{scroll_position}'])->mustRun()->getOutput()));
-            new Process(['tmux', 'send-keys', '-t', $pane->paneId, '-X', 'cancel'])->mustRun();
+            $this->assertSame($copyPosition, trim(new Process(['tmux', 'display-message', '-p', '-t', $pane->paneId, '#{pane_in_mode}:#{scroll_position}'], timeout: 5)->mustRun()->getOutput()));
+            new Process(['tmux', 'send-keys', '-t', $pane->paneId, '-X', 'cancel'], timeout: 5)->mustRun();
             $beforePopup = $tmux->capturePlain($pane);
             $send('open');
             $tmux->waitForCaptureContains($pane, 'POPUP_SENTINEL_1', timeout: 5);

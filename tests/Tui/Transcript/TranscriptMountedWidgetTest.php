@@ -64,6 +64,38 @@ final class TranscriptMountedWidgetTest extends TestCase
         $this->assertSame([true, true], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
     }
 
+    public function testSeparateSubagentResultReleasesTheCallAndFollowingNodes(): void
+    {
+        $widget = $this->widget();
+        $call = new TranscriptBlock('call', Kind::ToolCall, 'run', 1, 'subagent', ['tool_call_id' => 'call', 'tool_name' => 'subagent']);
+        $progress = new SubagentProgressSnapshotDTO('running', 'scout', 'agent_1', 'child_1', 'Task', 'test/model', 'medium');
+        $result = new TranscriptBlock('result', Kind::ToolResult, 'run', 2, '', ['tool_call_id' => 'call', 'tool_name' => 'subagent', 'subagent_progress' => $progress], streaming: true);
+        $later = new TranscriptBlock('later', Kind::System, 'run', 3, 'Later');
+        $widget->setBlocks([$call, $result, $later]);
+        $this->assertSame([false, false, false], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
+        $widget->applyChangeSet(TranscriptChangeSet::incremental([$result->with(streaming: false, meta: [...$result->meta, 'subagent_final' => true, 'is_error' => false])]));
+        $this->assertSame([true, true, true], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
+    }
+
+    public function testReorderedAndPrunedCommittedPrefixesRequireReplay(): void
+    {
+        $widget = $this->widget();
+        $tui = new Tui(terminal: new VirtualTerminal(columns: 80, rows: 24));
+        $tui->add($widget);
+        $a = new TranscriptBlock('a', Kind::System, 'run', 1, 'A');
+        $b = new TranscriptBlock('b', Kind::System, 'run', 2, 'B');
+        $widget->setBlocks([$a, $b]);
+        $tui->requestRender();
+        $tui->processRender();
+        $this->assertFalse($widget->setBlocks([$a, $b]));
+        $this->assertTrue($widget->setBlocks([
+            new TranscriptBlock('b', Kind::System, 'run', 1, 'B'),
+            new TranscriptBlock('a', Kind::System, 'run', 2, 'A'),
+        ]));
+        $this->assertTrue($widget->applyChangeSet(TranscriptChangeSet::full([$a])));
+        $this->assertFalse($widget->applyChangeSet(TranscriptChangeSet::full([$a])));
+    }
+
     public function testReorderClearsFinalFlagsBeyondTheFormerBoundary(): void
     {
         $widget = $this->widget();
@@ -82,6 +114,7 @@ final class TranscriptMountedWidgetTest extends TestCase
         $final = new TranscriptBlock('final', Kind::System, 'run', 1, 'Committed');
         $live = new TranscriptBlock('live', Kind::AssistantMessage, 'run', 2, 'Live', streaming: true);
         $widget->setBlocks([$final, $live]);
+        $tui->requestRender();
         $tui->processRender();
         $this->assertFalse($widget->applyChangeSet(TranscriptChangeSet::incremental([$live->with(text: 'Live changed')])));
         $this->assertFalse($widget->applyChangeSet(TranscriptChangeSet::incremental([$final->with(meta: ['invisible' => true])])));
