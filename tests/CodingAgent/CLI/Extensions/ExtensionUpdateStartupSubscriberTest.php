@@ -177,7 +177,6 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
         $this->fixture->filesystem->mkdir($root);
         $this->fixture->filesystem->symlink($this->fixture->directory, $root.'/vendor');
         $this->assertSame('', $this->dispatch('', commandName: 'messenger:consume'));
-        $this->assertSame('', $this->dispatch('', options: ['--headless' => true]));
         $this->assertSame('', $this->dispatch('', options: ['--controller' => true]));
         $this->assertSame('', $this->dispatch('', interactive: false));
         putenv('HATFIELD_SESSION_ID=owned-child');
@@ -192,7 +191,6 @@ final class ExtensionUpdateStartupSubscriberTest extends TestCase
     private function dispatch(string $answer, string $commandName = 'agent', array $options = [], bool $interactive = true, ?\Closure $afterGate = null): string
     {
         $command = new Command($commandName);
-        $command->addOption('headless', mode: InputOption::VALUE_NONE);
         $command->addOption('controller', mode: InputOption::VALUE_NONE);
         $input = new ArrayInput($options, $command->getDefinition());
         $input->setInteractive($interactive);

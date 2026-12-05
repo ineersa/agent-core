@@ -7,7 +7,8 @@ namespace Ineersa\CodingAgent\Runtime\Protocol;
 /**
  * Command from the client (TUI/process) to the agent runtime.
  *
- * In JSONL mode, this is serialized line-by-line to stdout of the headless process.
+ * In JSONL mode, the client serializes this line-by-line and writes it to the
+ * controller process's stdin.
  * Each command carries a unique client-assigned id for ACK correlation.
  */
 final readonly class RuntimeCommand

@@ -35,7 +35,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  *   distinguishable crash.
  *
  * HATFIELD_CAPTURE_ERRORS=1 (default, user-facing mode):
- *   In controller/headless mode: emits a protocol.error JSONL on stdout
+ *   In controller mode: emits a protocol.error JSONL on stdout
  *   as a final best-effort notification before Symfony exits non-zero.
  *   Logs the exception for diagnostics.
  */
@@ -62,13 +62,13 @@ final class ConsoleErrorSubscriber implements EventSubscriberInterface
             throw $exception;
         }
 
-        // Last-resort: in controller/headless mode, try to emit a final
+        // Last-resort: in controller mode, try to emit a final
         // protocol.error so the TUI/controller client sees the failure
         // before the process exits. This only fires when exceptions escape
         // all RuntimeExceptionBoundary boundaries.
         if ('agent' === $commandName) {
             $input = $event->getInput();
-            if ($input->hasParameterOption('--controller') || $input->hasParameterOption('--headless')) {
+            if ($input->hasParameterOption('--controller')) {
                 $this->emitControllerError($exception);
             }
         }

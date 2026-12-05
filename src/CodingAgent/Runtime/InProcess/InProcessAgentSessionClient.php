@@ -59,9 +59,9 @@ use Symfony\Component\Uid\Uuid;
  *
  * The AgentSessionClient service alias points here, so the controller's own
  * command handlers use this client inside the controller process. AgentCommand
- * also uses it for --headless mode and for the TUI when --transport is not
- * "process"; the TUI default is JsonlProcessAgentSessionClient. It must stay
- * behaviorally equivalent to JsonlProcessAgentSessionClient.
+ * also uses it for the TUI when --transport is not "process"; the TUI default
+ * is JsonlProcessAgentSessionClient. It must stay behaviorally equivalent to
+ * JsonlProcessAgentSessionClient.
  */
 final class InProcessAgentSessionClient implements AgentSessionClient
 {

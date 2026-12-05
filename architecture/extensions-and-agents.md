@@ -6,7 +6,7 @@
 
 `ExtensionUpdateStartupSubscriber` handles `ConsoleEvents::COMMAND` at priority
 256, before `ExtensionLoaderSubscriber` at priority 0. Only the owning interactive
-`agent` invocation participates; headless/controller/worker/child and noninteractive
+`agent` invocation participates; controller/worker/child and noninteractive
 commands do not. `extensions.auto_update: false` skips this phase. A process-local completion flag also excludes same-process
 `/reload`, whose already-declared classes cannot be replaced.
 
