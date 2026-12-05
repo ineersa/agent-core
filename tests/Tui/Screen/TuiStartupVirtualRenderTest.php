@@ -50,6 +50,18 @@ final class TuiStartupVirtualRenderTest extends TestCase
     }
 
     #[Test]
+    public function testTemporarySessionIsMarkedInTheFooterInsteadOfItsId(): void
+    {
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, temporary: true);
+
+        $screen = $harness->plainScreenText();
+
+        $this->assertStringContainsString('temporary', $screen, 'The footer must say the session is temporary');
+        $this->assertStringNotContainsString(self::SESSION_ID, $screen, 'A temporary session shows no ID: it cannot be resumed');
+        $this->assertStringContainsString('● idle', $screen, 'The rest of the startup layout is unchanged');
+    }
+
+    #[Test]
     public function testFooterRendersElapsedTimeToMinutePrecision(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);

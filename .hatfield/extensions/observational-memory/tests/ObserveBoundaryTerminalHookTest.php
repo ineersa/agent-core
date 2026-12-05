@@ -50,6 +50,15 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
         yield 'disallowed project' => [false, false];
     }
 
+    public function testTemporarySessionIsNeverObserved(): void
+    {
+        $api = $this->api();
+        $api->expects($this->once())->method('isTemporarySession')->with('run-1')->willReturn(true);
+        $api->expects($this->never())->method('dispatchExtensionAgentJob');
+
+        (new ObserveBoundaryTerminalHook($api, new NullLogger(), true))->onAfterTurnCommit(new AfterTurnCommitHookContextDTO('run-1', 1, 'completed', [new AfterTurnCommitEventSummaryDTO(9, 'agent_end', ['reason' => 'completed'])], 0));
+    }
+
     public function testCheckoutInspectionStaysOutsideCommittedTurnPath(): void
     {
         $api = $this->api();

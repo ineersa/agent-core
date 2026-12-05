@@ -81,19 +81,21 @@ final class HatfieldSessionStore
      * If file creation fails after DB insert, the session row is
      * removed from the DB to avoid silently inconsistent state.
      *
-     * @param string $prompt Optional initial prompt for metadata
+     * @param string $prompt    Optional initial prompt for metadata
+     * @param bool   $temporary Not kept: hidden from listings, never resumable, deleted when it ends
      *
      * @return string The session/run ID (numeric string)
      *
      * @throws \RuntimeException if session creation cannot complete
      */
-    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null): string
+    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null, bool $temporary = false): string
     {
         $session = new HatfieldSession();
         $session->cwd = $this->appConfig->cwd;
         $session->prompt = '' !== $prompt ? $prompt : null;
         $session->goal = $goal;
         $session->draft = $draft;
+        $session->temporary = $temporary;
         $session->model = $model?->toString();
         $session->modelProvider = $model?->providerId;
         $session->modelName = $model?->modelName;
@@ -202,6 +204,11 @@ final class HatfieldSessionStore
         }
         if (\array_key_exists('parent_id', $meta)) {
             $entity->parentId = \is_string($meta['parent_id']) ? $meta['parent_id'] : null;
+            // A child shares its parent's lifetime: it is kept only if the parent is kept.
+            $parent = null === $entity->parentId ? null : $this->fetchEntityOrNull($entity->parentId);
+            if (null !== $parent) {
+                $entity->temporary = $parent->temporary;
+            }
             $dirty = true;
         }
         if (\array_key_exists('root_id', $meta)) {
@@ -237,7 +244,7 @@ final class HatfieldSessionStore
         $id = $this->parsePositiveSessionId($sessionId);
 
         return null !== $id && false !== $this->entityManager->getConnection()->fetchOne(
-            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0',
+            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0 AND is_temporary = 0',
             [$id],
         );
     }
@@ -476,6 +483,13 @@ final class HatfieldSessionStore
         // Scope deletion to the DB-issued identity, including numeric aliases.
         $sessionId = (string) $id;
         $sessionDir = $this->getSessionDir($sessionId);
+        // A temporary session must not outlive its deletion, so its files go before
+        // the row: a failed removal then keeps the row, and with it the retention
+        // candidate, instead of an orphan directory that startup recovery would
+        // rebuild as a kept session.
+        if ($entity->temporary) {
+            (new Filesystem())->remove($sessionDir);
+        }
         $shutdown = new ControllerSessionShutdownEvent($sessionId, permanentDeletion: true);
 
         $connection = $this->entityManager->getConnection();

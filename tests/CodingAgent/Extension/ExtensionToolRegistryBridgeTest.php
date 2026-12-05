@@ -94,6 +94,25 @@ final class ExtensionToolRegistryBridgeTest extends TestCase
         $bridge->isChildRun('unknown');
     }
 
+    public function testTemporaryIdentityNeverReadsAnUnresolvableRootAsKept(): void
+    {
+        $relationships = $this->createStub(RunRelationshipReaderInterface::class);
+        $relationships->method('readParentRunId')->willReturnMap([
+            ['native-child', 'native-parent'], ['native-parent', 'native-child'], ['orphan', 'nowhere'],
+        ]);
+        $bridge = $this->bridgeFor(new ToolRegistry(), runRelationships: $relationships);
+
+        // No session row anywhere: an unknown root is never reported as kept.
+        foreach (['nowhere', 'native-child', 'orphan'] as $runId) {
+            try {
+                $bridge->isTemporarySession($runId);
+                $this->fail(\sprintf('Run "%s" has no root session and must not look kept.', $runId));
+            } catch (\RuntimeException $exception) {
+                $this->assertStringContainsString('cannot be established', $exception->getMessage());
+            }
+        }
+    }
+
     // ── Basic registration flow ──
 
     public function testRegisterToolForwardsToRegistry(): void

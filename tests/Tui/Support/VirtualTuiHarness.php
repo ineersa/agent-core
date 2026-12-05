@@ -38,6 +38,7 @@ final class VirtualTuiHarness
         ?ThemePalette $palette = null,
         ?TuiTranscriptConfig $displayConfig = null,
         ?TranscriptDisplayState $displayState = null,
+        bool $temporary = false,
     ) {
         $this->terminal = new VirtualTerminal(columns: $columns, rows: $rows);
         $palette ??= self::defaultVirtualPalette();
@@ -48,6 +49,7 @@ final class VirtualTuiHarness
             promptEditor: new PromptEditor(),
             displayConfig: $displayConfig ?? new TuiTranscriptConfig(),
             displayState: $displayState ?? new TranscriptDisplayState(),
+            temporary: $temporary,
         );
         $this->tui = new SessionTui(terminal: $this->terminal);
         $this->screen->mount($this->tui);

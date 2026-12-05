@@ -94,6 +94,7 @@ final readonly class InteractiveMode
      * @param AgentSessionClient   $client    The runtime session client
      * @param StartRunRequest|null $request   Optional pre-configured start request (from AgentCommand)
      * @param string               $sessionId Existing session ID to resume; empty = new session
+     * @param bool                 $temporary Start the first session as temporary (from --temporary)
      *
      * @return int Console exit code
      */
@@ -101,6 +102,7 @@ final readonly class InteractiveMode
         AgentSessionClient $client,
         ?StartRunRequest $request = null,
         string $sessionId = '',
+        bool $temporary = false,
     ): int {
         $shutdownSignal = null;
         // Only record intent here: a signal can interrupt a Doctrine flush or
@@ -132,6 +134,7 @@ final readonly class InteractiveMode
         $targetSessionId = $sessionId;
         $targetRequest = $request;
         $isDraft = '' === $sessionId && '' === ($request->prompt ?? '');
+        $isTemporary = $temporary;
 
         // Set true once per session switch and intentionally never reset
         // to false — every later switch iteration also needs a fresh
@@ -158,13 +161,13 @@ final readonly class InteractiveMode
         while (null === $readShutdownSignal()) {
             // ── Initialize session state ──
             if ($isDraft) {
-                $state = $this->sessionInit->initializeDraft($targetRequest);
+                $state = $this->sessionInit->initializeDraft($targetRequest, temporary: $isTemporary);
             } elseif ('' !== $targetSessionId) {
                 $state = $this->sessionInit->initialize($targetSessionId, $targetRequest);
             } else {
                 // Fresh session — pass through any initial request so
                 // `bin/console agent --prompt ...` starts a run immediately.
-                $state = $this->sessionInit->initialize('', $targetRequest);
+                $state = $this->sessionInit->initialize('', $targetRequest, temporary: $isTemporary);
             }
 
             if (null !== $readShutdownSignal()) {
@@ -188,6 +191,7 @@ final readonly class InteractiveMode
                 $this->promptEditor,
                 $displayConfig,
                 $state->transcriptDisplayState,
+                temporary: $state->temporary,
             );
             $screen->mount($tui);
 
@@ -294,7 +298,7 @@ final readonly class InteractiveMode
                 $reloadIntent = $services->switch->consumePendingReload();
                 $switchTarget = $services->switch->consumePendingSwitch();
                 $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
-                $this->deleteDraft($state);
+                $endedAsDraft = $this->deleteDraft($state);
                 $state->draft = false;
                 if (null !== $readShutdownSignal()) {
                     break;
@@ -339,15 +343,24 @@ final readonly class InteractiveMode
                     // attach() starts a fresh session-scoped controller.
                     $client->shutdown();
 
+                    // A temporary session ends here. Its controller wrote into the
+                    // session directory, so it is deleted only after that controller
+                    // stopped. A temporary draft was already discarded above.
+                    if ($state->temporary && !$endedAsDraft) {
+                        $this->sessionStore->deleteSession($state->sessionId);
+                    }
+
                     $needsTerminalClear = true;
                     if ($switchTarget->isDraft) {
                         $isDraft = true;
                         $targetSessionId = '';
                         $targetRequest = $switchTarget->request;
+                        $isTemporary = $switchTarget->temporary;
                     } else {
                         $isDraft = false;
                         $targetSessionId = $switchTarget->sessionId;
                         $targetRequest = null;
+                        $isTemporary = false;
                     }
                 } else {
                     // ── Normal exit (Ctrl+D) — cursor cleanup ──
@@ -379,11 +392,15 @@ final readonly class InteractiveMode
         return Command::SUCCESS;
     }
 
-    private function deleteDraft(?TuiSessionState $state): void
+    private function deleteDraft(?TuiSessionState $state): bool
     {
-        if (null !== $state && $state->draft) {
-            $this->sessionStore->deleteDraft($state->sessionId);
+        if (null === $state || !$state->draft) {
+            return false;
         }
+
+        $this->sessionStore->deleteDraft($state->sessionId);
+
+        return true;
     }
 
     /**

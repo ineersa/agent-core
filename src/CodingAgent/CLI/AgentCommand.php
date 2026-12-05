@@ -91,6 +91,9 @@ final class AgentCommand
         #[Option(description: 'Resume an existing session by ID')]
         string $resume = '',
 
+        #[Option(description: 'Start a temporary session: deleted when it ends, never listed or resumable. Cannot be combined with --resume')]
+        bool $temporary = false,
+
         #[Option(description: 'Model identifier (e.g. deepseek/deepseek-v4-pro)')]
         string $model = '',
 
@@ -190,7 +193,7 @@ final class AgentCommand
                 return $this->runHeadless($output);
             }
 
-            return $this->runTui($transport, $prompt, $resume, $model, $reasoning);
+            return $this->runTui($transport, $prompt, $resume, $model, $reasoning, $temporary);
         } catch (\Throwable $e) {
             $this->logger->error('Unhandled exception in agent command', [
                 'exception' => $e,
@@ -199,8 +202,12 @@ final class AgentCommand
         }
     }
 
-    private function runTui(string $transport, string $prompt, string $resume, string $model = '', string $reasoning = ''): int
+    private function runTui(string $transport, string $prompt, string $resume, string $model = '', string $reasoning = '', bool $temporary = false): int
     {
+        if ($temporary && '' !== $resume) {
+            throw new \RuntimeException('--temporary cannot be combined with --resume: a temporary session is deleted when it ends and cannot be resumed.');
+        }
+
         $client = $this->resolveClient($transport);
 
         $sessionId = '';
@@ -223,6 +230,7 @@ final class AgentCommand
                     ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
                     : self::buildInitialRequest($prompt, $model, $reasoning),
                 sessionId: $sessionId,
+                temporary: $temporary,
             );
         } catch (\Throwable $exception) {
             $this->extensionEvents->close('failure', $exception->getMessage());
@@ -231,9 +239,39 @@ final class AgentCommand
         }
         // Reload and session switches shut the client down, which clears the
         // selection, so only a final quit of a selected session closes it.
+        $endedTemporarySessionId = $this->endedTemporarySessionId();
         $this->extensionEvents->close();
+        $this->deleteEndedTemporarySession($client, $endedTemporarySessionId);
 
         return $exitCode;
+    }
+
+    /**
+     * The temporary session a final quit ends with, read before the close clears
+     * the selection. Only a started session is selected; a temporary draft that
+     * was never submitted is discarded by InteractiveMode itself.
+     */
+    private function endedTemporarySessionId(): ?string
+    {
+        $sessionId = $this->extensionEvents->sessionId();
+
+        return '' !== $sessionId && true === $this->sessionStore->findSession($sessionId)?->temporary ? $sessionId : null;
+    }
+
+    /**
+     * Delete a temporary session after its final quit, once SessionClosing has been
+     * published. The controller wrote into the session directory, so it is stopped
+     * before the deletion; a normal session is left to process exit as before.
+     */
+    private function deleteEndedTemporarySession(AgentSessionClient $client, ?string $sessionId): void
+    {
+        // InteractiveMode already deleted a temporary session the user switched away from.
+        if (null === $sessionId || !$this->sessionStore->exists($sessionId)) {
+            return;
+        }
+
+        $client->shutdown();
+        $this->sessionStore->deleteSession($sessionId);
     }
 
     /**

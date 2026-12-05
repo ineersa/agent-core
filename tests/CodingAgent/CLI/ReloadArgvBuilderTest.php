@@ -98,4 +98,23 @@ final class ReloadArgvBuilderTest extends TestCase
             ReloadArgvBuilder::build(['php', 'bin/console', 'agent', '--prompt=hi'], ''),
         );
     }
+
+    #[Test]
+    public function testDropsTemporaryInEveryFormForResumeAndDraft(): void
+    {
+        // --temporary is refused together with --resume, and applies only to the
+        // session a launch starts, never to one chosen since with /new or /resume.
+        $this->assertSame(
+            ['php', 'bin/console', 'agent', '--resume=7'],
+            ReloadArgvBuilder::build(['php', 'bin/console', 'agent', '--temporary'], '7'),
+        );
+        $this->assertSame(
+            ['php', 'bin/console', 'agent'],
+            ReloadArgvBuilder::build(['php', 'bin/console', 'agent', '--temporary=1'], ''),
+        );
+        $this->assertSame(
+            ['php', 'bin/console', 'agent'],
+            ReloadArgvBuilder::build(['php', 'bin/console', 'agent', '--no-temporary'], ''),
+        );
+    }
 }

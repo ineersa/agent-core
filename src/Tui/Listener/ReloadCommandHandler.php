@@ -40,6 +40,17 @@ final class ReloadCommandHandler implements SlashCommandHandler
 
     public function handle(SlashCommand $command): CommandResult
     {
+        // Reload relaunches the process from its original argv, which cannot
+        // carry a /temporary session: a started one would be refused as
+        // --resume, an unsubmitted one would come back as a persisted session.
+        if ($this->state->temporary) {
+            return new TranscriptMessage(
+                'Temporary sessions cannot be reloaded: the relaunch cannot carry the temporary status. Use /new to reload into a normal session.',
+                'system',
+                'error',
+            );
+        }
+
         // Unattached runtime metadata cannot strand the screen in restoration.
         // Local drafts and paste/question input below still receive protection.
         if ($this->state->sessionReady && $this->state->activity->isActive()) {

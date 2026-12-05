@@ -26,9 +26,9 @@ interface TuiSessionSwitchServiceInterface
     public function requestResume(string $sessionId): void;
 
     /**
-     * Request a switch to a fresh draft session.
+     * Request a switch to a fresh draft session, optionally a temporary one.
      */
-    public function requestNewDraft(?StartRunRequest $request = null): void;
+    public function requestNewDraft(?StartRunRequest $request = null, bool $temporary = false): void;
 
     /**
      * Request a full-process settings reload (/reload) for the current session.

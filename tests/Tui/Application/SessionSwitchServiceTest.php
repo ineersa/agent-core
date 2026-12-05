@@ -98,6 +98,20 @@ final class SessionSwitchServiceTest extends TestCase
         $this->assertSame($req, $target->request);
     }
 
+    public function testRequestTemporaryDraftMarksTheTargetTemporary(): void
+    {
+        $service = $this->createService();
+
+        $service->requestNewDraft(temporary: true);
+
+        $target = $service->consumePendingSwitch();
+        $this->assertNotNull($target);
+        $this->assertTrue($target->isDraft);
+        $this->assertNull($target->sessionId);
+        $this->assertTrue($target->temporary);
+        $this->assertNull($service->consumePendingSwitch());
+    }
+
     /**
      * Fresh-ownership: each iteration gets its own switch service; pending
      * switch state is instance-local and never shared.

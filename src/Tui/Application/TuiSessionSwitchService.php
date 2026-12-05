@@ -38,6 +38,7 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
     private ?string $pendingResumeSessionId = null;
     private ?StartRunRequest $pendingDraftRequest = null;
     private bool $isPendingDraft = false;
+    private bool $isPendingTemporaryDraft = false;
     private ?ProcessReloadIntentDTO $pendingReload = null;
 
     public function __construct(
@@ -60,6 +61,7 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
         $this->cancelCurrentRun();
         $this->pendingResumeSessionId = $sessionId;
         $this->isPendingDraft = false;
+        $this->isPendingTemporaryDraft = false;
         $this->tui->stop();
     }
 
@@ -69,14 +71,16 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
      * Same cancel semantics as {@see requestResume()}, but the next
      * interactive iteration allocates a fresh draft instead of attaching.
      *
-     * @param StartRunRequest|null $request optional pre-configured
-     *                                      request with explicit model or reasoning selection
+     * @param StartRunRequest|null $request   optional pre-configured
+     *                                        request with explicit model or reasoning selection
+     * @param bool                 $temporary start the draft as a temporary session
      */
-    public function requestNewDraft(?StartRunRequest $request = null): void
+    public function requestNewDraft(?StartRunRequest $request = null, bool $temporary = false): void
     {
         $this->cancelCurrentRun();
         $this->pendingDraftRequest = $request;
         $this->isPendingDraft = true;
+        $this->isPendingTemporaryDraft = $temporary;
         $this->tui->stop();
     }
 
@@ -125,6 +129,7 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
                 isDraft: true,
                 sessionId: null,
                 request: $this->pendingDraftRequest,
+                temporary: $this->isPendingTemporaryDraft,
             );
         } elseif (null !== $this->pendingResumeSessionId) {
             $target = new TuiSessionSwitchTargetDTO(
@@ -139,6 +144,7 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
         $this->pendingResumeSessionId = null;
         $this->pendingDraftRequest = null;
         $this->isPendingDraft = false;
+        $this->isPendingTemporaryDraft = false;
 
         return $target;
     }

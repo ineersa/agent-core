@@ -29,6 +29,9 @@ final class SessionCommandRegistrar implements TuiListenerRegistrar
         // ── Bind /new slash command ──
         $registry->bind('new', new NewSessionCommandHandler($context->switch));
 
+        // ── Bind /temporary slash command ──
+        $registry->bind('temporary', new TemporarySessionCommandHandler($context->switch));
+
         // ── Bind /resume slash command ──
         $registry->bind('resume', new ResumeSessionCommandHandler(
             $context->switch,

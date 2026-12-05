@@ -21,11 +21,13 @@ final readonly class TuiSessionSwitchTargetDTO
      *                                        False: resume an existing session.
      * @param string|null          $sessionId session ID to resume (non-null when $isDraft is false)
      * @param StartRunRequest|null $request   optional initial request for a fresh draft
+     * @param bool                 $temporary The fresh draft is a temporary session
      */
     public function __construct(
         public bool $isDraft,
         public ?string $sessionId,
         public ?StartRunRequest $request,
+        public bool $temporary = false,
     ) {
     }
 }

@@ -133,6 +133,7 @@ final class ResumeSessionCommandHandlerTest extends IsolatedKernelTestCase
 
             public function requestNewDraft(
                 ?StartRunRequest $request = null,
+                bool $temporary = false,
             ): void {
             }
 

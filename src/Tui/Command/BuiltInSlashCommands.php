@@ -28,6 +28,12 @@ final class BuiltInSlashCommands
                 acceptsArguments: false,
             ),
             new CommandMetadata(
+                name: 'temporary',
+                description: 'Start a temporary session (deleted when it ends)',
+                usage: '/temporary',
+                acceptsArguments: false,
+            ),
+            new CommandMetadata(
                 name: 'resume',
                 aliases: ['r'],
                 description: 'Resume or switch to another session',

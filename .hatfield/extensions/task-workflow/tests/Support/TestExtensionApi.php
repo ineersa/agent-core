@@ -145,6 +145,11 @@ final class TestExtensionApi implements ExtensionApiInterface
         return false;
     }
 
+    public function isTemporarySession(string $runId): bool
+    {
+        return false;
+    }
+
     public function agent(): AgentRunnerInterface
     {
         throw new \LogicException('unused');

@@ -71,6 +71,13 @@ process remains fail-closed for that dispatch path.
 
 ## Run identity
 
+`isTemporarySession($runId)` reports whether the root session of a run is a
+temporary session, following persisted parent sessions and the operational
+parent link of native children the same way as `isChildRun`. Runs of a
+temporary session are temporary. Unknown identity throws, so a failed lookup
+never reads as "kept": extensions that retain anything per session skip
+temporary sessions, while their search and recall paths stay independent of it.
+
 `isChildRun($runId)` returns true for a known named subagent or fork, false only
 for a known main run. Persisted sessions use the authoritative session registry
 (including fork parentage); native children use the operational relationship

@@ -205,6 +205,7 @@ final class TuiSessionState
         string $sessionId,
         bool $resuming = false,
         public bool $draft = false,
+        public bool $temporary = false,
     ) {
         $this->sessionId = $sessionId;
         $this->resuming = $resuming;
