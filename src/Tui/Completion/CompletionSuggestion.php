@@ -25,6 +25,7 @@ final readonly class CompletionSuggestion
         public string $description,
         public int $replacementStart,
         public int $replacementLength,
+        public bool $truncateFromStart = false,
     ) {
     }
 }

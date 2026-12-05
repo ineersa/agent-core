@@ -254,6 +254,7 @@ final class McpPickerController
         $list ??= new SelectListWidget(items: [], maxVisible: SelectListKeybindings::MAX_VISIBLE, keybindings: SelectListKeybindings::standard());
         $this->header ??= new TextWidget();
         $this->header->setText($heading);
+        $items = PickerListLabelFormatter::formatItems($items, $this->tui->getTerminal()->getColumns());
         $list->setItems($items);
         foreach ($items as $index => $item) {
             if ($item['value'] === $selected) {

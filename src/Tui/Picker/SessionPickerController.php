@@ -267,7 +267,7 @@ final class SessionPickerController
         ]));
 
         $listWidget = new SelectListWidget(
-            items: self::buildItemsStatic($this->sessions),
+            items: PickerListLabelFormatter::formatItems(self::buildItemsStatic($this->sessions), $tui->getTerminal()->getColumns()),
             maxVisible: SelectListKeybindings::MAX_VISIBLE,
             keybindings: $kb,
         );
@@ -415,7 +415,7 @@ final class SessionPickerController
             $header->setText($this->screen->theme()->muted(self::RESUME_HEADER));
         }
 
-        $listWidget->setItems(self::buildItemsStatic($this->sessions));
+        $listWidget->setItems(PickerListLabelFormatter::formatItems(self::buildItemsStatic($this->sessions), $this->tui->getTerminal()->getColumns()));
         // Other processes may add sessions meanwhile; follow the confirmed
         // session by identity so Enter never targets a neighbour.
         $listWidget->setSelectedIndex($this->positions[$confirmedSessionId ?? ''] ?? $this->returnIndex);
@@ -439,7 +439,7 @@ final class SessionPickerController
             }
         }
 
-        $listWidget->setItems(self::buildItemsStatic($this->sessions));
+        $listWidget->setItems(PickerListLabelFormatter::formatItems(self::buildItemsStatic($this->sessions), $this->tui->getTerminal()->getColumns()));
         $listWidget->setSelectedIndex($index);
     }
 

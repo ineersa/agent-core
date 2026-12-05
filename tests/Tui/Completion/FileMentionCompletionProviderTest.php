@@ -43,6 +43,8 @@ final class FileMentionCompletionProviderTest extends TestCase
 
         $this->assertCount(1, $suggestions);
         $this->assertSame('@src/foo.php', $suggestions[0]->display);
+        $this->assertTrue($suggestions[0]->truncateFromStart);
+        $this->assertSame('@src/foo.php ', $suggestions[0]->insertText);
     }
 
     #[Test]

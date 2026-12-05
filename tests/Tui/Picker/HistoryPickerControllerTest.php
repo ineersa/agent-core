@@ -34,7 +34,9 @@ use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Tui;
+use Symfony\Component\Tui\Widget\SelectListWidget;
 
 #[CoversClass(HistoryPickerController::class)]
 final class HistoryPickerControllerTest extends TestCase
@@ -68,6 +70,27 @@ final class HistoryPickerControllerTest extends TestCase
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
 
         $this->assertFalse(self::pickerOpen($controller));
+    }
+
+    public function testLongMultilineHistoryItemsOccupyOneRow(): void
+    {
+        foreach ([40, 80, 200] as $columns) {
+            $harness = new VirtualTuiHarness(columns: $columns);
+            $history = new HistoryView(entries: array_map(
+                static fn (int $id): HistoryEntryView => new HistoryEntryView($id, 'Prompt '.$id.' '.str_repeat("界 long\ntext\t", 60), $id),
+                range(1, 12),
+            ), selectedAnchor: 1);
+            $provider = $this->createStub(HistoryProviderInterface::class);
+            $provider->method('forSession')->willReturn($history);
+            $picker = new HistoryPickerController($harness->tui(), $harness->screen(), $this->state, $provider, $this->createStub(TuiSessionSwitchServiceInterface::class));
+            $picker->open();
+            $list = $harness->tui()->getFocus();
+            $this->assertInstanceOf(SelectListWidget::class, $list);
+            $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+            $list->handleInput("\x1b[B");
+            $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+            $picker->closePicker();
+        }
     }
 
     /**

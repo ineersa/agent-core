@@ -69,6 +69,7 @@ final class HistoryPickerController
         $theme = $screen->theme();
         $initialSelectedIndex = self::initialSelectedIndex($history);
         $items = self::buildItems($history, $theme);
+        $items = PickerListLabelFormatter::formatItems($items, $tui->getTerminal()->getColumns());
 
         $listWidget = new SelectListWidget(
             items: $items,

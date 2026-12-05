@@ -7,6 +7,7 @@ namespace Ineersa\Tui\Listener;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\Tui\Layout\InputPriority;
+use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Widget\SelectListKeybindings;
@@ -102,6 +103,7 @@ final readonly class BackgroundBashInputListener implements TuiListenerRegistrar
             foreach ($candidates as $index => $option) {
                 $items[] = ['label' => $option['label'], 'value' => (string) $index];
             }
+            $items = PickerListLabelFormatter::formatItems($items, $context->tui->getTerminal()->getColumns());
             $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE);
             $list->onSelect(static function (SelectEvent $event) use ($choose): void {
                 $choose((int) $event->getItem()['value']);

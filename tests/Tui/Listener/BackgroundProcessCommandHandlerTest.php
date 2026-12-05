@@ -80,6 +80,27 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         yield 'in-process' => [InProcessAgentSessionClient::class];
     }
 
+    public function testLongMultilineBackgroundWorkOccupiesOneRowAfterConfirmation(): void
+    {
+        $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'code_mode', 'code_mode call-'.$id.' | run:visible | invocation:work-'.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01'), toolCallId: 'call-'.$id), range(1, 12));
+        foreach ([40, 80, 200] as $columns) {
+            $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], $work), columns: $columns);
+            try {
+                $this->open();
+                $rows = $this->list()->render(new RenderContext($columns, 1000));
+                $this->assertCount(11, $rows);
+                $this->assertStringContainsString('work-1 ', $rows[0]);
+                $this->assertStringContainsString('work-2 ', $rows[1]);
+                $this->harness->sendInput("\r");
+                $this->harness->sendInput("\x1b");
+                $this->assertCount(11, $this->list()->render(new RenderContext($columns, 1000)));
+                $this->harness->sendInput("\x1b");
+            } finally {
+                $this->harness->stopInputLoop();
+            }
+        }
+    }
+
     #[DataProvider('clients')]
     public function testOpeningSnapshotSurvivesConfirmationTicksAndChangesUntilReopened(string $clientClass): void
     {
@@ -332,7 +353,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         return $process;
     }
 
-    private function mount(string $clientClass, ?BackgroundWorkSnapshotDTO $snapshot = null, ?\Closure $send = null): void
+    private function mount(string $clientClass, ?BackgroundWorkSnapshotDTO $snapshot = null, ?\Closure $send = null, int $columns = 120): void
     {
         $this->native = self::getContainer()->get($clientClass);
         $client = $this->createMock(AgentSessionClient::class);
@@ -354,7 +375,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
 
             return $this->native->stopBackgroundProcess($runId, $id);
         });
-        $this->harness = new VirtualTuiHarness(sessionId: 'visible');
+        $this->harness = new VirtualTuiHarness(columns: $columns, sessionId: 'visible');
         $state = new TuiSessionState('visible');
         $catalog = new SlashCommandCatalog();
         $registrar = self::getContainer()->get(BackgroundProcessCommandRegistrar::class);

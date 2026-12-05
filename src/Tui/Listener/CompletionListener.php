@@ -94,7 +94,7 @@ final class CompletionListener implements TuiListenerRegistrar
         // ── Priority 90: completion input routing ───────────────────
         $context->tui->addListener(
             static function (InputEvent $event) use (
-                $state, $provider, $screen, $editor, $menu, $editorWidget,
+                $state, $provider, $screen, $editor, $menu, $editorWidget, $context,
             ): void {
                 $data = $event->getData();
                 $keys = $editorWidget->getKeybindings();
@@ -133,7 +133,7 @@ final class CompletionListener implements TuiListenerRegistrar
 
                     if ([] !== $suggestions) {
                         $state->open($suggestions);
-                        $menu->open($screen, $state);
+                        $menu->open($screen, $state, $context->tui->getTerminal());
                         $screen->requestRender();
                         $event->stopPropagation();
 
@@ -201,7 +201,7 @@ final class CompletionListener implements TuiListenerRegistrar
 
                     if ([] !== $suggestions) {
                         $state->open($suggestions);
-                        $menu->open($screen, $state);
+                        $menu->open($screen, $state, $context->tui->getTerminal());
                         $screen->requestRender();
 
                         return;
