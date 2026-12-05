@@ -133,7 +133,8 @@ final class SubagentLivePickerController
                 $statusLabel .= ', backgrounded';
             }
             $runShort = \strlen($child->agentRunId) > 12 ? substr($child->agentRunId, 0, 12).'…' : $child->agentRunId;
-            $label = \sprintf('%s [%s] %s run:%s — %s', $child->agentName, $statusLabel, $child->artifactId, $runShort, $task);
+            // Keep the selectable identity ahead of free text when a narrow row truncates.
+            $label = \sprintf('%s %s [%s] run:%s — %s', $child->artifactId, $child->agentName, $statusLabel, $runShort, $task);
             $ctxFormatted = ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow);
             $suffix = FooterStateInitializer::shortModelName($child->model);
             if (null !== $ctxFormatted) {
@@ -176,6 +177,7 @@ final class SubagentLivePickerController
 
         // Picker rows are an open-time snapshot. Catalog updates appear after reopening.
         $items = self::buildItems($children);
+        $items = PickerListLabelFormatter::formatItems($items, $tui->getTerminal()->getColumns());
         $this->openItems = $items;
         $listWidget = new SelectListWidget(
             items: $items,

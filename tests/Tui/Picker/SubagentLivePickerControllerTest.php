@@ -47,6 +47,7 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Tui\Input\Keybindings;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
@@ -103,6 +104,29 @@ final class SubagentLivePickerControllerTest extends TestCase
         $this->assertTrue($picker->isOpen());
         $this->assertStringContainsString('Completed inventory task', $harness->plainScreenText());
         $this->assertSame([], $state->subagentLiveCatalog->activeRunIds());
+    }
+
+    public function testLongMultilineChildItemsOccupyOneRow(): void
+    {
+        foreach ([40, 80, 200] as $columns) {
+            $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'long-children');
+            $state = new TuiSessionState('long-children');
+            $client = $this->createStub(AgentSessionClient::class);
+            $client->method('backgroundWork')->willReturn(new BackgroundWorkSnapshotDTO(children: array_map(
+                static fn (int $id): BackgroundChildStatusDTO => new BackgroundChildStatusDTO('run-'.$id, 'artifact-'.$id, 'scout', str_repeat("界 long\n task\t", 60), 'provider/model', 'low', 'running', true),
+                range(1, 12),
+            ), work: []));
+            $picker = $this->picker($harness, $state, $client);
+            $picker->open();
+            $list = $harness->tui()->getFocus();
+            $this->assertInstanceOf(SelectListWidget::class, $list);
+            $rows = $list->render(new RenderContext($columns, 1000));
+            $this->assertCount(11, $rows);
+            $this->assertStringContainsString('artifact-1', implode("\n", $rows));
+            $list->handleInput("\x1b[B");
+            $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+            $picker->closePicker();
+        }
     }
 
     public function testOpenShowsRunningAgentsAndForksBeforeCompletedInventory(): void

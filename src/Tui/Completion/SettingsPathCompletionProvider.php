@@ -55,6 +55,7 @@ final readonly class SettingsPathCompletionProvider implements CompletionProvide
                 description: $isGroup ? 'settings group' : 'setting',
                 replacementStart: $replacementStart,
                 replacementLength: $replacementLength,
+                truncateFromStart: true,
             );
         }
 

@@ -6,11 +6,13 @@ namespace Ineersa\Tui\Listener;
 
 use Ineersa\Tui\Completion\CompletionState;
 use Ineersa\Tui\Completion\CompletionSuggestion;
+use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Symfony\Component\Tui\Event\SelectionChangeEvent;
+use Symfony\Component\Tui\Terminal\TerminalInterface;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
@@ -54,7 +56,7 @@ final class CompletionMenu
      * Safe to call when already open — the previous overlay is torn down
      * first so callers don't need to track close-before-open manually.
      */
-    public function open(ChatScreen $screen, CompletionState $state): void
+    public function open(ChatScreen $screen, CompletionState $state, TerminalInterface $terminal): void
     {
         if (null !== $this->container) {
             $this->close($screen);
@@ -71,14 +73,14 @@ final class CompletionMenu
         $this->container->add($header);
 
         $this->listWidget = new SelectListWidget(
-            items: self::buildItems($state->getSuggestions(), $this->theme, 0),
+            items: self::buildItems($state->getSuggestions(), $this->theme, 0, $terminal->getColumns()),
             maxVisible: SelectListKeybindings::MAX_VISIBLE,
         );
         $this->listWidget->setSelectedIndex(0);
         $this->listWidget->onSelectionChange(
-            function (SelectionChangeEvent $event) use ($state): void {
+            function (SelectionChangeEvent $event) use ($state, $terminal): void {
                 $selectedIndex = (int) $event->getValue();
-                $items = self::buildItems($state->getSuggestions(), $this->theme, $selectedIndex);
+                $items = self::buildItems($state->getSuggestions(), $this->theme, $selectedIndex, $terminal->getColumns());
                 // setItems() resets selection to index 0; setSelectedIndex() restores it.
                 // Neither dispatches SelectionChangeEvent (only handleInput() does), so no
                 // re-entry guard is needed here.
@@ -134,6 +136,7 @@ final class CompletionMenu
         array $suggestions,
         TuiTheme $theme,
         int $selectedIndex,
+        int $columns,
     ): array {
         $items = [];
         foreach ($suggestions as $i => $s) {
@@ -154,7 +157,7 @@ final class CompletionMenu
                 $item['description'] = $description;
             }
 
-            $items[] = $item;
+            $items[] = PickerListLabelFormatter::formatItems([$item], $columns, $s->truncateFromStart)[0];
         }
 
         return $items;
