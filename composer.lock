@@ -9713,7 +9713,7 @@
             "version": "dev-tui-committed-live-regions",
             "source": {
                 "type": "git",
-                "url": "git@github.com:ineersa/tui.git",
+                "url": "https://github.com/ineersa/tui.git",
                 "reference": "fa2acc577661a461f5bd05955722caea5baf214d"
             },
             "dist": {
@@ -9763,6 +9763,9 @@
                 "terminal",
                 "tui"
             ],
+            "support": {
+                "source": "https://github.com/ineersa/tui/tree/tui-committed-live-regions"
+            },
             "time": "2026-12-05T02:59:03+00:00"
         },
         {
