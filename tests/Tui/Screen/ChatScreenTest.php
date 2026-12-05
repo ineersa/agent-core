@@ -26,6 +26,7 @@ use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
@@ -104,7 +105,9 @@ class ChatScreenTest extends TestCase
             promptEditor: new PromptEditor());
     }
 
-    public function testCommittedFramesAndOverlaysPreservePhysicalScrollback(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testCommittedFramesAndOverlaysPreservePhysicalScrollback(bool $emptyFirst): void
     {
         $output = new VirtualTerminal(columns: 100, rows: 30);
         $terminal = $this->createStub(TerminalInterface::class);
@@ -115,7 +118,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('write')->willReturnCallback($output->write(...));
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
-        $tui = new SessionTui(terminal: $terminal);
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
         $theme = new DefaultTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'split', new PromptEditor());
         $screen->mount($tui);
@@ -128,6 +131,20 @@ class ChatScreenTest extends TestCase
 
             return $delta;
         };
+        if ($emptyFirst) {
+            $render();
+            $emptyHistory = $buffer->getScrollback();
+            $emptyScreen = $buffer->getScreen();
+            $popup = new TextWidget(implode("\n", array_fill(0, 15, 'EMPTY_SESSION_POPUP')));
+            $screen->insertOverlayAfterEditor($popup);
+            $this->assertStringNotContainsString("\x1b[2J", $render());
+            $this->assertStringContainsString('EMPTY_SESSION_POPUP', $buffer->getScreen());
+            $this->assertSame($emptyHistory, $buffer->getScrollback());
+            $screen->removeOverlay($popup);
+            $render();
+            $this->assertSame($emptyHistory, $buffer->getScrollback());
+            $this->assertSame($emptyScreen, $buffer->getScreen());
+        }
         $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, implode("\n", array_map(static fn (int $i): string => \sprintf('HISTORY_%03d', $i), range(1, 70))));
         $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 2, 'Live', streaming: true);
         $screen->setTranscriptBlocks([$history, $live]);

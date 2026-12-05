@@ -29,7 +29,7 @@ if (false === $control) {
 stream_set_timeout($control, 10);
 $clock = new MockClock('2026-12-01T00:00:00+00:00');
 Clock::set($clock);
-$tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT));
+$tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT), committedRegions: true);
 $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'committed-probe', new PromptEditor());
 $screen->mount($tui);
 $screen->setWorkingVisible(false);

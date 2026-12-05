@@ -9713,13 +9713,13 @@
             "version": "dev-tui-committed-live-regions",
             "source": {
                 "type": "git",
-                "url": "https://github.com/ineersa/tui.git",
-                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64"
+                "url": "git@github.com:ineersa/tui.git",
+                "reference": "fa2acc577661a461f5bd05955722caea5baf214d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/tui/zipball/859344a0c062419fb233613bbb4147e4aecd0c64",
-                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64",
+                "url": "https://api.github.com/repos/ineersa/tui/zipball/fa2acc577661a461f5bd05955722caea5baf214d",
+                "reference": "fa2acc577661a461f5bd05955722caea5baf214d",
                 "shasum": ""
             },
             "require": {
@@ -9763,10 +9763,7 @@
                 "terminal",
                 "tui"
             ],
-            "support": {
-                "source": "https://github.com/ineersa/tui/tree/tui-committed-live-regions"
-            },
-            "time": "2026-12-05T01:27:26+00:00"
+            "time": "2026-12-05T02:59:03+00:00"
         },
         {
             "name": "symfony/type-info",

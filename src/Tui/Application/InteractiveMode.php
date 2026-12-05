@@ -181,7 +181,7 @@ final readonly class InteractiveMode
             );
 
             // ── Build screen and mount widget tree ──
-            $tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT, $this->logger, $state->sessionId));
+            $tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT, $this->logger, $state->sessionId), committedRegions: true);
             $screen = new ChatScreen(
                 $theme,
                 $state->sessionId,

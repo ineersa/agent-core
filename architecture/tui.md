@@ -92,7 +92,10 @@ implement selection rendering. `tui.theme` selects a YAML theme from
 `~/.hatfield/themes`).
 
 Hatfield uses Symfony's renderer and `ScreenWriter` with committed/live regions on
-physical terminals. `TranscriptVisualProjector` determines node stability and
+physical terminals. `InteractiveMode` constructs the chat `SessionTui` with
+`committedRegions: true`, selecting split rendering from the first frame even
+without committed transcript rows. Setup keeps the default legacy mode; there is
+no runtime toggle or setting. `TranscriptVisualProjector` determines node stability and
 `TranscriptMountedWidget` flags only a contiguous stable prefix with `finalize()`.
 Assistant text and thinking wait for the projection's `message_completed` fact,
 not merely the end of a content stream. Tool calls wait for terminal results;
