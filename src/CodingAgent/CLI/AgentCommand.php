@@ -21,7 +21,6 @@ use Ineersa\Tui\Application\InteractiveMode;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
-use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Unified agent command — interactive TUI by default, plus a controller mode.
@@ -111,13 +110,7 @@ final class AgentCommand
 
         #[Option(description: 'Disable prompt template auto-discovery and settings-loaded templates; --prompt-template paths still load')]
         bool $noPromptTemplates = false,
-
-        ?OutputInterface $output = null,
     ): int {
-        if (null === $output) {
-            throw new \RuntimeException('AgentCommand requires OutputInterface');
-        }
-
         try {
             // Override CWD before any service access when --cwd is provided.
             // This ensures app.cwd reflects the requested directory, not the
