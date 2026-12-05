@@ -16,6 +16,36 @@ use Symfony\Component\Tui\Widget\SelectListWidget;
 #[CoversClass(CompletionMenu::class)]
 final class CompletionMenuTest extends TestCase
 {
+    public function testNavigationRebuildUsesCurrentWidthAndKeepsPathTails(): void
+    {
+        foreach (['', str_repeat('detail ', 60)] as $description) {
+            $harness = new VirtualTuiHarness(columns: 200, rows: 100);
+            $state = new CompletionState();
+            $state->open(array_map(static fn (int $id): CompletionSuggestion => new CompletionSuggestion(
+                display: str_repeat('shared.directory.', 30).'leaf-'.$id,
+                insertText: 'full-path-'.$id,
+                description: $description,
+                replacementStart: 0,
+                replacementLength: 0,
+                truncateFromStart: true,
+            ), range(1, 12)));
+            $menu = new CompletionMenu($harness->screen()->theme());
+            $menu->open($harness->screen(), $state, $harness->terminal());
+            $list = new \ReflectionProperty($menu, 'listWidget')->getValue($menu);
+            $this->assertInstanceOf(SelectListWidget::class, $list);
+            foreach ([80, 40] as $columns) {
+                $harness->terminal()->simulateResize($columns, 100);
+                $menu->handleNavigationInput("\x1b[B");
+                $rows = $list->render(new RenderContext($columns, 1000));
+                $this->assertCount(11, $rows);
+                $this->assertStringContainsString('leaf-1', $rows[0]);
+                $this->assertStringContainsString('leaf-2', $rows[1]);
+            }
+            $this->assertSame('full-path-3', $state->acceptSelected($menu->selectedValue())?->insertText);
+            $menu->close($harness->screen());
+        }
+    }
+
     public function testLongMultilineSuggestionsHaveOneRowAndKeepHighlightedSelection(): void
     {
         foreach ([40, 80, 200] as $columns) {
@@ -29,7 +59,7 @@ final class CompletionMenuTest extends TestCase
                 replacementLength: 0,
             ), range(100, 111)));
             $menu = new CompletionMenu($harness->screen()->theme());
-            $menu->open($harness->screen(), $state, $columns);
+            $menu->open($harness->screen(), $state, $harness->terminal());
             $list = new \ReflectionProperty($menu, 'listWidget')->getValue($menu);
             $this->assertInstanceOf(SelectListWidget::class, $list);
             $rows = $list->render(new RenderContext($columns, 1000));

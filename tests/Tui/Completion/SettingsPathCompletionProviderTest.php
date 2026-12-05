@@ -63,6 +63,8 @@ final class SettingsPathCompletionProviderTest extends TestCase
             $this->assertNotContains('tui.transcript.thinking.visible', $tuiPaths);
             $this->assertSame(\strlen('/settings-show '), $tuiDot[0]->replacementStart);
             $this->assertSame(\strlen('tui.'), $tuiDot[0]->replacementLength);
+            $this->assertTrue($tuiDot[0]->truncateFromStart);
+            $this->assertSame($tuiDot[0]->display, $tuiDot[0]->insertText);
             $partial = array_map(
                 static fn ($s) => $s->display,
                 $provider->getSuggestions(CompletionContext::forCursorAtEnd('/settings-show tui.t')),

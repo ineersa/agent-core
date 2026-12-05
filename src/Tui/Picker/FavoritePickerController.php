@@ -181,7 +181,7 @@ final class FavoritePickerController
             $label = \sprintf(
                 '%s %s',
                 $marker,
-                $refStr,
+                PickerListLabelFormatter::sanitizeTitle($refStr),
             );
 
             $items[] = [

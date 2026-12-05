@@ -78,7 +78,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
             $elapsed = null === $process->startedAt ? '' : \sprintf(' | %ds', max(0, Clock::get()->now()->getTimestamp() - $process->startedAt->getTimestamp()));
             $items[] = [
                 'value' => (string) $index,
-                'label' => \sprintf('%s [%s]%s | %s', $process->kind, $process->status, $elapsed, $text),
+                'label' => \sprintf('%s %s [%s]%s | %s', $process->id, $process->kind, $process->status, $elapsed, $text),
             ];
         }
         $title = 'Background Bash/code mode: Enter asks to cancel, Esc closes';

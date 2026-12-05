@@ -82,12 +82,15 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
 
     public function testLongMultilineBackgroundWorkOccupiesOneRowAfterConfirmation(): void
     {
-        $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'code_mode', 'Work '.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible']), range(1, 12));
+        $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'code_mode', 'code_mode call-'.$id.' | run:visible | invocation:work-'.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01'), toolCallId: 'call-'.$id), range(1, 12));
         foreach ([40, 80, 200] as $columns) {
             $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], $work), columns: $columns);
             try {
                 $this->open();
-                $this->assertCount(11, $this->list()->render(new RenderContext($columns, 1000)));
+                $rows = $this->list()->render(new RenderContext($columns, 1000));
+                $this->assertCount(11, $rows);
+                $this->assertStringContainsString('work-1 ', $rows[0]);
+                $this->assertStringContainsString('work-2 ', $rows[1]);
                 $this->harness->sendInput("\r");
                 $this->harness->sendInput("\x1b");
                 $this->assertCount(11, $this->list()->render(new RenderContext($columns, 1000)));

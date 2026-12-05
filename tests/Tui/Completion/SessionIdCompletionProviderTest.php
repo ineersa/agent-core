@@ -65,7 +65,7 @@ final class SessionIdCompletionProviderTest extends IsolatedKernelTestCase
                 $state = new CompletionState();
                 $state->open($this->provider->getSuggestions(CompletionContext::forCursorAtEnd('/'.$command.' ')));
                 $menu = new CompletionMenu($harness->screen()->theme());
-                $menu->open($harness->screen(), $state, $columns);
+                $menu->open($harness->screen(), $state, $harness->terminal());
                 $list = new \ReflectionProperty($menu, 'listWidget')->getValue($menu);
                 $this->assertInstanceOf(SelectListWidget::class, $list);
                 $rows = $list->render(new RenderContext($columns, 1000));

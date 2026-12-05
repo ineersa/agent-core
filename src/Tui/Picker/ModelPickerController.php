@@ -206,8 +206,8 @@ final class ModelPickerController
                 $pointer,
                 $star,
                 $isCurrent
-                    ? $theme->color(ThemeColorEnum::Accent, $refStr)
-                    : $refStr,
+                    ? $theme->color(ThemeColorEnum::Accent, PickerListLabelFormatter::sanitizeTitle($refStr))
+                    : PickerListLabelFormatter::sanitizeTitle($refStr),
             );
 
             $items[] = [

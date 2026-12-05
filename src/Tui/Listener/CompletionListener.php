@@ -133,7 +133,7 @@ final class CompletionListener implements TuiListenerRegistrar
 
                     if ([] !== $suggestions) {
                         $state->open($suggestions);
-                        $menu->open($screen, $state, $context->tui->getTerminal()->getColumns());
+                        $menu->open($screen, $state, $context->tui->getTerminal());
                         $screen->requestRender();
                         $event->stopPropagation();
 
@@ -201,7 +201,7 @@ final class CompletionListener implements TuiListenerRegistrar
 
                     if ([] !== $suggestions) {
                         $state->open($suggestions);
-                        $menu->open($screen, $state, $context->tui->getTerminal()->getColumns());
+                        $menu->open($screen, $state, $context->tui->getTerminal());
                         $screen->requestRender();
 
                         return;

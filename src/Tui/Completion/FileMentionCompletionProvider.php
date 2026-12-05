@@ -151,6 +151,7 @@ final readonly class FileMentionCompletionProvider implements CompletionProvider
             description: '',
             replacementStart: $token->replacementStart,
             replacementLength: $token->replacementLength,
+            truncateFromStart: true,
         );
     }
 

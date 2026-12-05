@@ -21,6 +21,40 @@ final class PickerListLabelFormatterTest extends TestCase
         $this->assertSame('Title continued', PickerListLabelFormatter::sanitizeTitle("* Title\ncontinued"));
     }
 
+    public function testFormattingPreservesFixedMarkerColumnsAndAnsiColors(): void
+    {
+        foreach ([40, 80, 200] as $columns) {
+            $items = PickerListLabelFormatter::formatItems([
+                ['value' => 'plain', 'label' => '     provider/model'],
+                ['value' => 'current', 'label' => "\x1b[31m❯\x1b[0m \x1b[33m★\x1b[0m  provider/model"],
+                ['value' => 'favorite', 'label' => "\x1b[33m*\x1b[0m provider/model"],
+                ['value' => 'not-favorite', 'label' => '  provider/model'],
+            ], $columns);
+            $this->assertSame('     provider/model', $items[0]['label']);
+            $this->assertSame('❯ ★  provider/model', AnsiUtils::stripAnsiCodes($items[1]['label']));
+            $this->assertStringContainsString("\x1b[31m", $items[1]['label']);
+            $this->assertSame('* provider/model', AnsiUtils::stripAnsiCodes($items[2]['label']));
+            $this->assertStringContainsString("\x1b[33m", $items[2]['label']);
+            $this->assertSame('  provider/model', $items[3]['label']);
+        }
+    }
+
+    public function testPathTruncationPreservesDistinctTailsAndStyles(): void
+    {
+        foreach ([40, 80, 200] as $columns) {
+            $items = PickerListLabelFormatter::formatItems([
+                ['value' => 'a', 'label' => "\x1b[31m".str_repeat('界.directory.', 40).'repository'."\x1b[0m", 'description' => 'setting'],
+                ['value' => 'b', 'label' => str_repeat('界.directory.', 40).'remote', 'description' => 'setting'],
+            ], $columns, truncateFromStart: true);
+            $this->assertStringStartsWith('…', AnsiUtils::stripAnsiCodes($items[0]['label']));
+            $this->assertStringEndsWith('repository', AnsiUtils::stripAnsiCodes($items[0]['label']));
+            $this->assertStringEndsWith('remote', AnsiUtils::stripAnsiCodes($items[1]['label']));
+            $this->assertStringContainsString("\x1b[31m", $items[0]['label']);
+            $list = new SelectListWidget($items);
+            $this->assertCount(2, $list->render(new RenderContext($columns, 1000)));
+        }
+    }
+
     public function testFormattedItemsOccupyOneRowAndKeepValuesAndSelection(): void
     {
         foreach ([40, 80, 200] as $columns) {
