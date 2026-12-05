@@ -143,7 +143,8 @@ class ChatScreenTest extends TestCase
             $screen->removeOverlay($popup);
             $render();
             $this->assertSame($emptyHistory, $buffer->getScrollback());
-            $this->assertSame($emptyScreen, $buffer->getScreen());
+            // The popup grows the owned region; unused rows stay above the bottom-anchored live content.
+            $this->assertSame(ltrim($emptyScreen, "\n"), ltrim($buffer->getScreen(), "\n"));
         }
         $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, implode("\n", array_map(static fn (int $i): string => \sprintf('HISTORY_%03d', $i), range(1, 70))));
         $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 2, 'Live', streaming: true);
@@ -215,6 +216,56 @@ class ChatScreenTest extends TestCase
         $screen->setTranscriptBlocks([new TranscriptBlock('fresh', TranscriptBlockKindEnum::System, 'split', 4, 'FRESH_AFTER_CLEAR')]);
         $render();
         $this->assertStringContainsString('FRESH_AFTER_CLEAR', $buffer->getScreen());
+    }
+
+    public function testShortSessionCompletionShrinkKeepsFooterAtLastOwnedRow(): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $screen = new ChatScreen($theme, 'SHORT_SESSION_FOOTER', new PromptEditor());
+        $screen->mount($tui);
+        $screen->setTranscriptBlocks([new TranscriptBlock('short', TranscriptBlockKindEnum::System, 'short', 1, 'SHORT_TRANSCRIPT')]);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $render = static function () use ($tui, $output, $buffer): void {
+            $tui->requestRender();
+            $tui->processRender();
+            $buffer->write($output->consumeOutput());
+        };
+        $render();
+        $history = $buffer->getScrollback();
+        $menu = new CompletionMenu($theme);
+        $state = new CompletionState();
+        $state->open(array_map(static fn (int $i): CompletionSuggestion => new CompletionSuggestion('CHOICE_'.$i, 'insert', '', 0, 0), range(1, 10)));
+        $menu->open($screen, $state, $terminal);
+        $render();
+        $rows = explode("\n", $buffer->getScreen());
+        $footerRows = array_keys(array_filter($rows, static fn (string $row): bool => str_contains($row, 'SHORT_SESSION_FOOTER')));
+        $this->assertCount(1, $footerRows);
+        $lastOwnedRow = $footerRows[0];
+        $this->assertStringContainsString('CHOICE_1', $buffer->getScreen());
+        $this->assertSame($history, $buffer->getScrollback());
+
+        $state->open([new CompletionSuggestion('NARROW_CHOICE', 'insert', '', 0, 0)]);
+        $menu->open($screen, $state, $terminal);
+        $render();
+        $this->assertStringContainsString('NARROW_CHOICE', $buffer->getScreen());
+        $this->assertStringNotContainsString('CHOICE_1', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
+        $this->assertSame($history, $buffer->getScrollback());
+
+        $menu->close($screen);
+        $render();
+        $this->assertStringNotContainsString('NARROW_CHOICE', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_TRANSCRIPT', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
+        $this->assertSame($history, $buffer->getScrollback());
     }
 
     public function testOverlayMountsAreTransientAndCanBeRemovedTogether(): void
