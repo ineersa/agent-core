@@ -376,7 +376,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
         $terminal->method('start');
         $terminal->method('stop');
 
-        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
+        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen = new ChatScreen(
             new DefaultTheme(new ThemePalette('question-paint', [])),
             'question-paint',

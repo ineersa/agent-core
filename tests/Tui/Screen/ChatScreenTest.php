@@ -4,19 +4,34 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Screen;
 
+use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
+use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceSectionDTO;
+use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
+use Ineersa\Tui\Completion\CompletionState;
+use Ineersa\Tui\Completion\CompletionSuggestion;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterDataProvider;
+use Ineersa\Tui\Listener\CompletionMenu;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Terminal\TerminalInterface;
+use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
@@ -88,6 +103,185 @@ class ChatScreenTest extends TestCase
             theme: $theme,
             sessionId: 'test-session',
             promptEditor: new PromptEditor());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testCommittedFramesAndOverlaysPreservePhysicalScrollback(bool $emptyFirst): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
+        $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $screen = new ChatScreen($theme, 'split', new PromptEditor());
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $render = static function () use ($tui, $output, $buffer): string {
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        if ($emptyFirst) {
+            $render();
+            $emptyHistory = $buffer->getScrollback();
+            $emptyScreen = $buffer->getScreen();
+            $popup = new TextWidget(implode("\n", array_fill(0, 15, 'EMPTY_SESSION_POPUP')));
+            $screen->insertOverlayAfterEditor($popup);
+            $this->assertStringNotContainsString("\x1b[2J", $render());
+            $this->assertStringContainsString('EMPTY_SESSION_POPUP', $buffer->getScreen());
+            $this->assertSame($emptyHistory, $buffer->getScrollback());
+            $screen->removeOverlay($popup);
+            $render();
+            $this->assertSame($emptyHistory, $buffer->getScrollback());
+            // The popup grows the owned region; unused rows stay above the bottom-anchored live content.
+            $this->assertSame(ltrim($emptyScreen, "\n"), ltrim($buffer->getScreen(), "\n"));
+        }
+        $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, implode("\n", array_map(static fn (int $i): string => \sprintf('HISTORY_%03d', $i), range(1, 70))));
+        $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 2, 'Live', streaming: true);
+        $screen->setTranscriptBlocks([$history, $live]);
+        $screen->setLoadedResourcesSummary(new LoadedResourcesSummaryDTO([new LoadedResourceSectionDTO('Themes', [new LoadedResourceItemDTO('default')])]));
+        $firstFrame = $render();
+        $this->assertStringNotContainsString("\x1b[2J", $firstFrame, 'Pre-paint resources are not a change to committed chrome.');
+        $this->assertStringNotContainsString("\x1b[3J", $firstFrame);
+        $scrollback = $buffer->getScrollback();
+        for ($i = 0; $i < 10; ++$i) {
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live->with(text: 'Live '.$i)]));
+            $delta = $render();
+            $this->assertStringNotContainsString("\x1b[2J", $delta);
+            $this->assertStringNotContainsString("\x1b[3J", $delta);
+            $this->assertSame($scrollback, $buffer->getScrollback());
+        }
+
+        $baselineScreen = $buffer->getScreen();
+        foreach ([true, false] as $beforeEditor) {
+            $overlay = new TextWidget("POPUP_ROW_1\nPOPUP_ROW_2\nPOPUP_ROW_3");
+            if ($beforeEditor) {
+                $screen->insertOverlayBeforeEditor($overlay);
+            } else {
+                $screen->insertOverlayAfterEditor($overlay);
+            }
+            $render();
+            $this->assertStringContainsString('POPUP_ROW_1', $buffer->getScreen());
+            $this->assertSame($scrollback, $buffer->getScrollback());
+            $screen->removeOverlay($overlay);
+            $render();
+            $this->assertSame($scrollback, $buffer->getScrollback());
+            $this->assertSame($baselineScreen, $buffer->getScreen());
+        }
+        $completion = new CompletionMenu($theme);
+        $state = new CompletionState();
+        $state->open([new CompletionSuggestion('COMPLETION_ROW', 'insert', '', 0, 0)]);
+        $completion->open($screen, $state, $terminal);
+        $render();
+        $this->assertStringContainsString('COMPLETION_ROW', $buffer->getScreen());
+        $this->assertSame($scrollback, $buffer->getScrollback());
+        $completion->close($screen);
+        $render();
+        $this->assertSame($baselineScreen, $buffer->getScreen());
+
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live->with(text: 'FINAL_ANSWER', streaming: false, meta: [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true])]));
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([new TranscriptBlock('next', TranscriptBlockKindEnum::System, 'split', 3, implode("\n", array_fill(0, 35, 'NEXT_TURN')))]));
+        $render();
+        $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
+        for ($i = 1; $i <= 70; ++$i) {
+            $this->assertSame(1, substr_count($all, \sprintf('HISTORY_%03d', $i)));
+        }
+        $this->assertSame(1, substr_count($all, 'FINAL_ANSWER'));
+
+        $screen->setExtensionWarning('fixture', 'late warning');
+        $this->assertSame(1, substr_count($render(), "\x1b[2J"));
+        $screen->setExtensionWarning('fixture', 'late warning');
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $summary = new LoadedResourcesSummaryDTO([new LoadedResourceSectionDTO('Agents', [new LoadedResourceItemDTO('scout')])]);
+        $screen->setLoadedResourcesSummary($summary);
+        $this->assertSame(1, substr_count($render(), "\x1b[2J"));
+        $screen->setLoadedResourcesSummary($summary);
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$history->with(text: 'REPLACED_HISTORY')]));
+        $this->assertSame(1, substr_count($render(), "\x1b[2J"));
+        $this->assertStringContainsString('REPLACED_HISTORY', implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen());
+        $screen->setTranscriptBlocks([]);
+        $this->assertSame(1, substr_count($render(), "\x1b[2J"));
+        $screen->setTranscriptBlocks([new TranscriptBlock('fresh', TranscriptBlockKindEnum::System, 'split', 4, 'FRESH_AFTER_CLEAR')]);
+        $render();
+        $this->assertStringContainsString('FRESH_AFTER_CLEAR', $buffer->getScreen());
+    }
+
+    public function testShortSessionCompletionShrinkKeepsFooterAtLastOwnedRow(): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $screen = new ChatScreen($theme, 'SHORT_SESSION_FOOTER', new PromptEditor());
+        $screen->mount($tui);
+        $screen->setTranscriptBlocks([new TranscriptBlock('short', TranscriptBlockKindEnum::System, 'short', 1, 'SHORT_TRANSCRIPT')]);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $render = static function () use ($tui, $output, $buffer): void {
+            $tui->requestRender();
+            $tui->processRender();
+            $buffer->write($output->consumeOutput());
+        };
+        $render();
+        $history = $buffer->getScrollback();
+        $menu = new CompletionMenu($theme);
+        $state = new CompletionState();
+        $state->open(array_map(static fn (int $i): CompletionSuggestion => new CompletionSuggestion('CHOICE_'.$i, 'insert', '', 0, 0), range(1, 10)));
+        $menu->open($screen, $state, $terminal);
+        $render();
+        $rows = explode("\n", $buffer->getScreen());
+        $footerRows = array_keys(array_filter($rows, static fn (string $row): bool => str_contains($row, 'SHORT_SESSION_FOOTER')));
+        $this->assertCount(1, $footerRows);
+        $lastOwnedRow = $footerRows[0];
+        $this->assertStringContainsString('CHOICE_1', $buffer->getScreen());
+        $this->assertSame($history, $buffer->getScrollback());
+
+        $state->open([new CompletionSuggestion('NARROW_CHOICE', 'insert', '', 0, 0)]);
+        $menu->open($screen, $state, $terminal);
+        $render();
+        $this->assertStringContainsString('NARROW_CHOICE', $buffer->getScreen());
+        $this->assertStringNotContainsString('CHOICE_1', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
+        $this->assertSame($history, $buffer->getScrollback());
+
+        $menu->close($screen);
+        $render();
+        $this->assertStringNotContainsString('NARROW_CHOICE', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_TRANSCRIPT', $buffer->getScreen());
+        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
+        $this->assertSame($history, $buffer->getScrollback());
+    }
+
+    public function testOverlayMountsAreTransientAndCanBeRemovedTogether(): void
+    {
+        $this->screen->mount($this->tui);
+        $before = new TextWidget('question');
+        $after = new ContainerWidget();
+        $after->add(new TextWidget('completion'));
+        $this->screen->insertOverlayBeforeEditor($before);
+        $this->screen->insertOverlayAfterEditor($after);
+
+        $this->assertTrue($before->isTransient());
+        $this->assertTrue($after->isTransient());
+        $this->assertTrue($this->screen->removeAllOverlays());
+        $this->assertFalse($this->screen->hasInputOverlay());
+        $this->assertFalse($this->screen->removeAllOverlays());
     }
 
     public function testBackgroundRowsStayBelowEditorAcrossOverlayAndAttentionRemoval(): void

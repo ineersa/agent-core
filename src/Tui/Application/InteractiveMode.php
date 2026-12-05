@@ -181,7 +181,7 @@ final readonly class InteractiveMode
             );
 
             // ── Build screen and mount widget tree ──
-            $tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT, $this->logger, $state->sessionId));
+            $tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT, $this->logger, $state->sessionId), committedRegions: true);
             $screen = new ChatScreen(
                 $theme,
                 $state->sessionId,
@@ -198,7 +198,12 @@ final readonly class InteractiveMode
             $services = $this->compositionFactory->create($tui, $screen, $state, $client);
             $this->extensionSessionContext->bindState($state);
             try {
-                $tui->setSensitiveOverlayCleanup($services->mcpPicker->hideAuthorizationUrl(...));
+                $tui->setSensitiveOverlayCleanup(static function () use ($services, $screen): bool {
+                    $sensitive = $services->mcpPicker->hideAuthorizationUrl();
+                    $overlays = $screen->removeAllOverlays();
+
+                    return $sensitive || $overlays;
+                });
 
                 // Resume mounts only a restoring notice. The owner's sealed transfer
                 // replaces it atomically through the tick poller after validation.

@@ -426,7 +426,7 @@ final class CompletionListenerTest extends TestCase
 
         $editor = new PromptEditor();
         $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), 'autocomplete-viewport', $editor);
-        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
+        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen->mount($tui);
 
         $catalog = new SlashCommandCatalog();

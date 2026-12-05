@@ -250,6 +250,7 @@ final readonly class AssistantStreamProjectionSubscriber implements EventSubscri
             }
             $event->state->removeNativeTextBlocksExcept($event->runId(), $messageId, $textIds);
             $event->state->orderMessageContent($ids);
+            $event->state->markAssistantMessagesCompleted($event->runId(), $messageId);
 
             return;
         }
@@ -298,6 +299,8 @@ final readonly class AssistantStreamProjectionSubscriber implements EventSubscri
                 $this->projectToolCall($event, $tc, $messageId);
             }
         }
+
+        $event->state->markAssistantMessagesCompleted($event->runId(), $messageId);
     }
 
     public function onMessageFailed(TranscriptProjectionEvent $event): void

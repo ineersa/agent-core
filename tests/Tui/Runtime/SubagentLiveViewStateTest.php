@@ -15,6 +15,13 @@ use PHPUnit\Framework\TestCase;
 /** @covers \Ineersa\Tui\Runtime\SubagentLiveViewState */
 final class SubagentLiveViewStateTest extends TestCase
 {
+    public function testLoadingPlaceholderStaysLive(): void
+    {
+        $view = new SubagentLiveViewState();
+        $blocks = $view->placeholderTranscriptFor($this->child('run-a', 'agent_a'));
+        $this->assertTrue($blocks[0]->streaming);
+    }
+
     public function testEnterResetsProjectedStateFromCatalogChild(): void
     {
         $view = new SubagentLiveViewState();

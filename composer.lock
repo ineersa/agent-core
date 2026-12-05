@@ -9714,12 +9714,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/tui.git",
-                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64"
+                "reference": "7f4869bf89e203986e5431eccae07127f6ed3898"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/tui/zipball/859344a0c062419fb233613bbb4147e4aecd0c64",
-                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64",
+                "url": "https://api.github.com/repos/ineersa/tui/zipball/7f4869bf89e203986e5431eccae07127f6ed3898",
+                "reference": "7f4869bf89e203986e5431eccae07127f6ed3898",
                 "shasum": ""
             },
             "require": {
@@ -9766,7 +9766,7 @@
             "support": {
                 "source": "https://github.com/ineersa/tui/tree/tui-committed-live-regions"
             },
-            "time": "2026-12-05T01:27:26+00:00"
+            "time": "2026-12-05T03:25:57+00:00"
         },
         {
             "name": "symfony/type-info",

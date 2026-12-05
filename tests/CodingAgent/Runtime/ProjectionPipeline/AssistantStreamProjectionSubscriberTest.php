@@ -45,6 +45,14 @@ final class AssistantStreamProjectionSubscriberTest extends TestCase
         $this->assertSame('call', $blocks[2]->meta['tool_call_id']);
         $this->assertSame('second', $blocks[3]->meta['item_id']);
         $this->assertCount(5, array_unique(array_column($blocks, 'id')));
+        foreach ([$blocks[0], $blocks[1], $blocks[3], $blocks[4]] as $block) {
+            $this->assertTrue($block->meta['message_completed'] ?? null);
+        }
+        $this->assertArrayNotHasKey('message_completed', $blocks[2]->meta);
+        $serializer = AttributeSerializerValidatorTestFactory::serializer(withBackedEnumNormalizer: true);
+        $restored = $serializer->denormalize($serializer->normalize($blocks[4]), TranscriptBlock::class);
+        $this->assertInstanceOf(TranscriptBlock::class, $restored);
+        $this->assertTrue($restored->meta['message_completed'] ?? null);
         $this->projector->accept($completion);
         $this->assertCount(5, $this->projector->blocks());
     }
@@ -68,14 +76,20 @@ final class AssistantStreamProjectionSubscriberTest extends TestCase
         $content = array_values(array_filter($session->transcript, static fn ($block): bool => TranscriptBlockKindEnum::System !== $block->kind));
         $this->assertSame(['Summary', 'same', 'read()', 'same', 'Answer'], array_column($content, 'text'));
         $this->assertSame(array_column($this->projector->blocks(), 'id'), array_column($content, 'id'));
+        $this->assertTrue($content[4]->meta['message_completed'] ?? null);
     }
 
     public function testRetryDropsOldNativeMessagesButLeavesUnphasedTextAlone(): void
     {
         $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'native', 'item_id' => 'old', 'output_index' => 0, 'phase' => 'commentary', 'text' => 'Old attempt']));
         $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'other', 'block_id' => 'plain', 'text' => 'Plain']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageFailed->value, 'run', 0, ['message_id' => 'step']));
+        $this->assertFalse($this->projector->blocks()[0]->streaming);
+        $this->assertArrayNotHasKey('message_completed', $this->projector->blocks()[0]->meta);
         $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageStarted->value, 'run', 0, ['step_id' => 'step']));
-        $this->assertSame(['Plain'], array_column($this->projector->blocks(), 'text'));
+        $blocks = $this->projector->blocks();
+        $this->assertSame(['Plain', 'Assistant message failed'], array_column($blocks, 'text'));
+        $this->assertArrayNotHasKey('message_completed', $blocks[0]->meta);
     }
 
     private function completion(): RuntimeEvent

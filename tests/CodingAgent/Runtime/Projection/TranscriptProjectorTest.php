@@ -35,6 +35,9 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 #[CoversClass(TranscriptProjectionState::class)]
 #[CoversClass(TranscriptBlock::class)]
 #[CoversClass(TranscriptBlockKindEnum::class)]
+#[CoversClass(AssistantStreamProjectionSubscriber::class)]
+#[CoversClass(CancellationProjectionSubscriber::class)]
+#[CoversClass(RunLifecycleProjectionSubscriber::class)]
 final class TranscriptProjectorTest extends TestCase
 {
     private const string RUN_ID = 'run_1';
@@ -370,6 +373,69 @@ final class TranscriptProjectorTest extends TestCase
 
     // ── message_completed and message_failed ─────────────────────────────────
 
+    public function testMessageCompletionUpsertsAlreadyStoppedTextAndThinking(): void
+    {
+        foreach (['text', 'thinking'] as $kind) {
+            $this->accept('assistant.'.$kind.'_started', ['message_id' => 'a1', 'block_id' => $kind]);
+            $this->accept('assistant.'.$kind.'_completed', ['block_id' => $kind, $kind => 'Partial']);
+        }
+        foreach ($this->projector->blocks() as $block) {
+            $this->assertFalse($block->streaming);
+            $this->assertArrayNotHasKey('message_completed', $block->meta);
+        }
+        $this->projector->drainChanges();
+
+        $this->accept('assistant.message_completed', ['message_id' => 'a1']);
+
+        $upserts = $this->projector->drainChanges()->upserts;
+        $this->assertSame(['text', 'thinking'], array_column($upserts, 'id'));
+        foreach ($upserts as $block) {
+            $this->assertSame(true, $block->meta['message_completed'] ?? null);
+        }
+    }
+
+    #[DataProvider('assistantTerminalEvents')]
+    public function testTerminalEventMarksOnlySurvivingNonStreamingAssistantBlocks(string $type, bool $removesStreaming): void
+    {
+        foreach (['text' => 'text', 'thinking' => 'thinking', 'other' => 'text', 'active' => 'text'] as $id => $kind) {
+            $runId = 'other' === $id ? 'other-run' : self::RUN_ID;
+            $this->accept('assistant.'.$kind.'_started', ['message_id' => $id, 'block_id' => $id], $runId);
+            if ('active' !== $id) {
+                $this->accept('assistant.'.$kind.'_completed', ['block_id' => $id, $kind => 'Partial'], $runId);
+            }
+        }
+        $this->projector->drainChanges();
+
+        $this->accept($type);
+
+        $changes = $this->projector->drainChanges();
+        $this->assertSame($removesStreaming ? ['active'] : [], $changes->removals);
+        $blocks = array_column($this->projector->blocks(), null, 'id');
+        $this->assertArrayNotHasKey('message_completed', $blocks['other']->meta);
+        if (!$removesStreaming) {
+            $this->assertTrue($blocks['active']->streaming);
+            $this->assertArrayNotHasKey('message_completed', $blocks['active']->meta);
+        }
+        if ('turn.cancelled' === $type) {
+            $this->accept('assistant.text_started', ['message_id' => 'next', 'block_id' => 'next']);
+            $this->accept('assistant.text_completed', ['message_id' => 'next', 'block_id' => 'next', 'text' => 'Next turn']);
+            $next = array_column($this->projector->blocks(), null, 'id')['next'];
+            $this->assertArrayNotHasKey('message_completed', $next->meta);
+        }
+        foreach (['text', 'thinking'] as $id) {
+            $this->assertSame(true, $blocks[$id]->meta['message_completed'] ?? null);
+        }
+        $this->assertSame(['text', 'thinking'], \array_slice(array_column($changes->upserts, 'id'), 0, 2));
+    }
+
+    public static function assistantTerminalEvents(): iterable
+    {
+        yield ['run.completed', false];
+        yield ['run.failed', true];
+        yield ['run.cancelled', true];
+        yield ['turn.cancelled', true];
+    }
+
     public function testMessageCompletedFinalizesStreamingBlocks(): void
     {
         $this->accept('assistant.text_started', [
@@ -400,6 +466,7 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame('a1_t0', $blocks[0]->id);
         $this->assertSame('Partial text...', $blocks[0]->text);
         $this->assertFalse($blocks[0]->streaming);
+        $this->assertArrayNotHasKey('message_completed', $blocks[0]->meta);
         $this->assertSame(TranscriptBlockKindEnum::Error, $blocks[1]->kind);
         $this->assertSame('API rate limit exceeded', $blocks[1]->text);
         $this->assertSame('a1', $blocks[1]->meta['message_id']);
@@ -480,6 +547,8 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(TranscriptBlockKindEnum::AssistantMessage, $msgBlock->kind);
         $this->assertSame('I will help you.', $msgBlock->text);
         $this->assertFalse($msgBlock->streaming);
+        $this->assertSame(true, $thinkBlock->meta['message_completed'] ?? null);
+        $this->assertSame(true, $msgBlock->meta['message_completed'] ?? null);
     }
 
     public function testMessageCompletedReconstructsThinkingOnlyWhenTextEmpty(): void
