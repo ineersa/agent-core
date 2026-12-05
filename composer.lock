@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f87205bbe41241f0d23c635dbbc6a0c6",
+    "content-hash": "572e96296e42b2851097779838200d30",
     "packages": [
         {
             "name": "amphp/amp",
@@ -9710,16 +9710,16 @@
         },
         {
             "name": "symfony/tui",
-            "version": "v8.2.0",
+            "version": "dev-tui-committed-live-regions",
             "source": {
                 "type": "git",
-                "url": "https://github.com/symfony/tui.git",
-                "reference": "a4921c22d92d4f195618dbb9c95dfca7b4bcac2a"
+                "url": "https://github.com/ineersa/tui.git",
+                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/tui/zipball/a4921c22d92d4f195618dbb9c95dfca7b4bcac2a",
-                "reference": "a4921c22d92d4f195618dbb9c95dfca7b4bcac2a",
+                "url": "https://api.github.com/repos/ineersa/tui/zipball/859344a0c062419fb233613bbb4147e4aecd0c64",
+                "reference": "859344a0c062419fb233613bbb4147e4aecd0c64",
                 "shasum": ""
             },
             "require": {
@@ -9742,7 +9742,6 @@
                     "/Tests/"
                 ]
             },
-            "notification-url": "https://packagist.org/downloads/",
             "license": [
                 "MIT"
             ],
@@ -9765,27 +9764,9 @@
                 "tui"
             ],
             "support": {
-                "source": "https://github.com/symfony/tui/tree/v8.2.0"
+                "source": "https://github.com/ineersa/tui/tree/tui-committed-live-regions"
             },
-            "funding": [
-                {
-                    "url": "https://symfony.com/sponsor",
-                    "type": "custom"
-                },
-                {
-                    "url": "https://github.com/fabpot",
-                    "type": "github"
-                },
-                {
-                    "url": "https://github.com/nicolas-grekas",
-                    "type": "github"
-                },
-                {
-                    "url": "https://tidelift.com/funding/github/packagist/symfony/symfony",
-                    "type": "tidelift"
-                }
-            ],
-            "time": "2026-11-18T09:16:18+00:00"
+            "time": "2026-12-05T01:27:26+00:00"
         },
         {
             "name": "symfony/type-info",
@@ -14222,6 +14203,12 @@
             "version": "dev-main",
             "alias": "1.0.0-BETA1",
             "alias_normalized": "1.0.0.0-beta1"
+        },
+        {
+            "package": "symfony/tui",
+            "version": "dev-tui-committed-live-regions",
+            "alias": "8.3.x-dev",
+            "alias_normalized": "8.3.9999999.9999999-dev"
         }
     ],
     "minimum-stability": "dev",
@@ -14234,7 +14221,8 @@
         "symfony/ai-generic-platform": 10,
         "symfony/ai-mistral-platform": 10,
         "symfony/ai-open-responses-platform": 20,
-        "symfony/ai-platform": 10
+        "symfony/ai-platform": 10,
+        "symfony/tui": 20
     },
     "prefer-stable": true,
     "prefer-lowest": false,
