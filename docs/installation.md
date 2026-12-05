@@ -142,7 +142,7 @@ it does not protect already-running sessions' later lazy loads or coordinate wit
 external Composer commands. Running sessions do not block updates,
 but can mix old and new extension code afterwards; restart them after an update.
 
-Headless/controller commands, workers, child runs and `--no-interaction`
+`agent --controller` commands, workers, child runs and `--no-interaction`
 invocations do not check for updates. Same-process `/reload` does not check again
 because PHP cannot replace already-declared extension classes. The Extensions tab
 in `hatfield setup` installs and configures packages, but does not implicitly

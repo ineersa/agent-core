@@ -10,14 +10,9 @@ use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Protocol\JsonlCodec;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -26,11 +21,9 @@ use Ineersa\Tui\Application\InteractiveMode;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
-use Symfony\Component\Console\Command\Command;
-use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Unified agent command — interactive TUI by default, plus headless/controller modes.
+ * Unified agent command — interactive TUI by default, plus a controller mode.
  *
  * Public installs expose this as the default `hatfield` entrypoint. Session data
  * lives under .hatfield/sessions/<session-id>/events.jsonl.
@@ -40,7 +33,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     description: 'Launch an interactive Hatfield coding-agent session',
     help: <<<'HELP'
 Starts the Hatfield coding-agent TUI in the current directory (or --cwd).
-Headless/controller options are for automation and internal process topology.
+The --controller option is for automation and internal process topology.
 
   hatfield
   hatfield --cwd=/path/to/project
@@ -76,9 +69,6 @@ final class AgentCommand
      * @param list<string> $promptTemplate
      */
     public function __invoke(
-        #[Option(description: 'Run in headless JSONL protocol mode (stdin/stdout)')]
-        bool $headless = false,
-
         #[Option(description: 'Run in controller event-loop mode (stdin/stdout, non-blocking)')]
         bool $controller = false,
 
@@ -123,13 +113,7 @@ final class AgentCommand
 
         #[Option(description: 'Disable prompt template auto-discovery and settings-loaded templates; --prompt-template paths still load')]
         bool $noPromptTemplates = false,
-
-        ?OutputInterface $output = null,
     ): int {
-        if (null === $output) {
-            throw new \RuntimeException('AgentCommand requires OutputInterface');
-        }
-
         try {
             // Override CWD before any service access when --cwd is provided.
             // This ensures app.cwd reflects the requested directory, not the
@@ -178,7 +162,7 @@ final class AgentCommand
             // safe for concurrent controller+consumer processes.
             // Applies explicit generated application then transport migration lists.
             // Running here ensures migrations complete before any
-            // controller/TUI/headless path accesses the DB.
+            // controller/TUI path accesses the DB.
             ($this->startupDatabaseMigrator)();
 
             // Extension loading is handled by ExtensionLoaderSubscriber
@@ -187,10 +171,6 @@ final class AgentCommand
 
             if ($controller) {
                 return $this->runController();
-            }
-
-            if ($headless) {
-                return $this->runHeadless($output);
             }
 
             return $this->runTui($transport, $prompt, $resume, $model, $reasoning, $temporary);
@@ -318,171 +298,6 @@ final class AgentCommand
     private function runController(): int
     {
         return $this->controller->run();
-    }
-
-    private function runHeadless(OutputInterface $output): int
-    {
-        $stdin = fopen('php://stdin', 'rb');
-        if (false === $stdin) {
-            throw new \RuntimeException('Cannot open stdin for headless mode');
-        }
-
-        $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-            type: 'runtime_ready',
-            runId: '',
-            seq: 0,
-            payload: ['version' => '1.0', 'transport' => 'in-process'],
-        )));
-
-        while ($line = fgets($stdin)) {
-            $trimmed = trim($line);
-            if ('' === $trimmed) {
-                continue;
-            }
-
-            try {
-                $command = JsonlCodec::decodeCommand($trimmed);
-            } catch (\Throwable $e) {
-                $this->logger->warning('Headless JSONL decode error', [
-                    'exception' => $e,
-                    'raw_input' => mb_substr($trimmed, 0, 500),
-                ]);
-                $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-                    type: 'protocol_error',
-                    runId: '',
-                    seq: 0,
-                    payload: ['error' => $e->getMessage()],
-                )));
-                continue;
-            }
-
-            $this->handleHeadlessCommand($command, $output);
-        }
-
-        return Command::SUCCESS;
-    }
-
-    private function handleHeadlessCommand(RuntimeCommand $command, OutputInterface $output): void
-    {
-        match ($command->type) {
-            'start_run' => $this->handleHeadlessStart($command, $output),
-            'user_message' => $this->handleHeadlessMessage($command, $output),
-            'cancel' => $this->handleHeadlessCancel($command, $output),
-            'resume' => $this->handleHeadlessResume($command, $output),
-            default => $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-                type: 'protocol_error',
-                runId: $command->runId ?? '',
-                seq: 0,
-                payload: ['error' => \sprintf('Unknown command type: "%s"', $command->type)],
-            ))),
-        };
-    }
-
-    private function handleHeadlessStart(RuntimeCommand $command, OutputInterface $output): void
-    {
-        $prompt = (string) ($command->payload['prompt'] ?? '');
-        $model = isset($command->payload['model']) ? (string) $command->payload['model'] : null;
-        $reasoning = isset($command->payload['reasoning']) ? (string) $command->payload['reasoning'] : null;
-        $client = $this->inProcessClient;
-
-        // Parent entrypoint allocates the session with the real prompt.
-        $runId = $this->sessionStore->createSession($prompt);
-
-        // Non-blocking: dispatches StartRun to run_control transport.
-        // Events are committed to the canonical event store, not written to stdout.
-        $handle = $client->start(new StartRunRequest(
-            prompt: $prompt,
-            runId: $runId,
-            model: '' !== $model ? $model : null,
-            reasoning: '' !== $reasoning ? $reasoning : null,
-        ));
-
-        $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-            type: 'run_started',
-            runId: $handle->runId,
-            seq: 1,
-            payload: ['status' => 'running'],
-        )));
-
-        // Note: --headless mode does NOT forward subsequent events to stdout.
-        // Use --controller for full event forwarding: the controller streams
-        // committed and transient runtime events on its stdout.
-    }
-
-    private function handleHeadlessResume(RuntimeCommand $command, OutputInterface $output): void
-    {
-        $runId = $command->runId ?? '';
-        if ('' === $runId || !$this->sessionStore->exists($runId)) {
-            $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-                type: 'protocol_error',
-                runId: $runId,
-                seq: 0,
-                payload: ['error' => '' === $runId ? 'resume requires runId' : \sprintf('Session "%s" not found.', $runId)],
-            )));
-
-            return;
-        }
-
-        $client = $this->inProcessClient;
-        $handle = $client->attach($runId);
-
-        $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-            type: 'run_resumed',
-            runId: $handle->runId,
-            seq: 1,
-            payload: ['status' => $handle->status],
-        )));
-
-        // Note: --headless mode does NOT forward subsequent events to stdout.
-        // Use --controller for full event forwarding.
-    }
-
-    private function handleHeadlessMessage(RuntimeCommand $command, OutputInterface $output): void
-    {
-        $runId = $command->runId ?? '';
-        if ('' === $runId) {
-            $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-                type: 'protocol_error',
-                runId: '',
-                seq: 0,
-                payload: ['error' => 'user_message requires runId'],
-            )));
-
-            return;
-        }
-
-        $client = $this->inProcessClient;
-        $client->send($runId, new UserCommand(
-            type: UserCommandTypeEnum::Message,
-            text: (string) ($command->payload['text'] ?? ''),
-        ));
-
-        $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-            type: 'message_accepted',
-            runId: $runId,
-            seq: 0,
-            payload: ['commandId' => $command->id],
-        )));
-
-        // Note: --headless mode does NOT forward subsequent events to stdout.
-        // Use --controller for full event forwarding.
-    }
-
-    private function handleHeadlessCancel(RuntimeCommand $command, OutputInterface $output): void
-    {
-        $runId = $command->runId ?? '';
-        if ('' === $runId) {
-            return;
-        }
-
-        $client = $this->inProcessClient;
-        $client->cancel($runId);
-
-        $output->write(JsonlCodec::encodeEvent(new RuntimeEvent(
-            type: 'run_cancelled',
-            runId: $runId,
-            seq: 0,
-        )));
     }
 
     private function resolveClient(string $transport): AgentSessionClient

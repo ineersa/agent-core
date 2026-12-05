@@ -37,7 +37,7 @@ final class ExtensionUpdateStartupSubscriber implements EventSubscriberInterface
         $sessionId = getenv('HATFIELD_SESSION_ID');
         $ownedWorker = false !== $sessionId && '' !== $sessionId;
         if (self::$checked || 'agent' !== $event->getCommand()?->getName() || !$input->isInteractive()
-            || true === $input->getOption('headless') || true === $input->getOption('controller')
+            || true === $input->getOption('controller')
             || $ownedWorker
         ) {
             return;

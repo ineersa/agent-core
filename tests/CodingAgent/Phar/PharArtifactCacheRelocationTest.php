@@ -20,8 +20,6 @@ use Symfony\Component\Process\Process;
  * path B after removing A still constructs InteractiveMode and resolves the
  * configured active theme via ThemeRegistry::getOrThrow().
  *
- * Note: `agent --headless` constructs ThemeRegistry (DI) but never calls
- * getOrThrow() / InteractiveMode::run(), so an empty registry would not fail.
  * The real active-theme path is the TUI entry (`agent`); `--transport=in-process`
  * avoids spawning controller/messenger workers while still calling getOrThrow().
  */
