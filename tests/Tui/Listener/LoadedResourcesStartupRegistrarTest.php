@@ -132,7 +132,10 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
 
         $before = $harness->plainScreenText();
         $harness->startInputLoop();
+        $harness->tui()->processRender();
+        $harness->terminal()->consumeOutput();
         $harness->sendInput($sequence);
+        $this->assertSame(1, substr_count($harness->terminal()->getOutput(), "\x1b[2J"), 'Ctrl+R must explicitly replay committed chrome.');
         $after = $harness->plainScreenText();
 
         $this->assertNotSame($before, $after);

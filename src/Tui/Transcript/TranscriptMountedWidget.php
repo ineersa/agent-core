@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\Tui\Theme\TuiTheme;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Style\Direction;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -34,6 +35,14 @@ final class TranscriptMountedWidget extends ContainerWidget
      */
     private array $nodes = [];
 
+    /** @var array<string, TranscriptVisualNode> */
+    private array $sources = [];
+
+    /** @var list<string> */
+    private array $order = [];
+
+    private int $finalCount = 0;
+
     public function __construct(
         private readonly TuiTheme $theme,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
@@ -54,24 +63,99 @@ final class TranscriptMountedWidget extends ContainerWidget
      *
      * @param list<TranscriptBlock> $blocks
      */
-    public function setBlocks(array $blocks): void
+    public function setBlocks(array $blocks): bool
     {
-        $this->applyPatch($this->projector->replaceAll($blocks));
+        return $this->applyPatch($this->projector->replaceAll($blocks));
     }
 
     /**
      * Incremental apply for ordinary projector deltas (tail stream/update/remove).
      */
-    public function applyChangeSet(TranscriptChangeSet $changes): void
+    public function applyChangeSet(TranscriptChangeSet $changes): bool
     {
         if ($changes->isEmpty() && !$changes->isFull()) {
-            return;
+            return false;
         }
 
-        $this->applyPatch($this->projector->applyChangeSet($changes));
+        return $this->applyPatch($this->projector->applyChangeSet($changes));
     }
 
-    private function applyPatch(TranscriptVisualPatch $patch): void
+    public function hasFinalNodes(): bool
+    {
+        return $this->finalCount > 0;
+    }
+
+    /** Returns whether previously committed rows changed and require immediate replay. */
+    private function applyPatch(TranscriptVisualPatch $patch): bool
+    {
+        $touchesFinal = $patch->isFull();
+        foreach ($patch->upserts as $node) {
+            $touchesFinal = $touchesFinal || (($this->nodes[$node->key] ?? null)?->isFinal() ?? false);
+        }
+        foreach ($patch->removals as $key) {
+            $touchesFinal = $touchesFinal || (($this->nodes[$key] ?? null)?->isFinal() ?? false);
+        }
+        $oldFinalCount = $this->finalCount;
+        $before = $touchesFinal ? $this->renderPrefix($oldFinalCount) : null;
+
+        $this->reconcilePatch($patch);
+
+        if ($patch->isFull()) {
+            $this->sources = [];
+        }
+        foreach ($patch->removals as $key) {
+            unset($this->sources[$key]);
+        }
+        foreach ($patch->upserts as $node) {
+            $this->sources[$node->key] = $node;
+        }
+        if (null !== $patch->order) {
+            $this->order = $patch->order;
+        }
+
+        // Pure tail tokens only reconsider the first live node, never walk history.
+        // Structural patches and edits to final sources explicitly recheck the prefix.
+        if ($touchesFinal || null !== $patch->order) {
+            $this->finalCount = 0;
+        }
+        while (isset($this->order[$this->finalCount])) {
+            $key = $this->order[$this->finalCount];
+            if (!$this->projector->isStable($this->sources[$key])) {
+                break;
+            }
+            $this->nodes[$key]->finalize();
+            ++$this->finalCount;
+        }
+        $resetThrough = null !== $patch->order ? \count($this->order) : $oldFinalCount;
+        for ($i = $this->finalCount; $i < $resetThrough && isset($this->order[$i]); ++$i) {
+            $this->nodes[$this->order[$i]]->finalize(false);
+        }
+
+        return null !== $before && $before !== $this->renderPrefix($oldFinalCount);
+    }
+
+    /**
+     * Render only on exceptional edits to committed sources, through Symfony's renderer.
+     * Comparing rows rather than DTO identity avoids replay for invisible metadata changes.
+     *
+     * @return list<list<string>>|null
+     */
+    private function renderPrefix(int $count): ?array
+    {
+        $context = $this->getContext();
+        if (0 === $count || null === $context) {
+            return null;
+        }
+        $renderContext = new RenderContext($context->getTerminalColumns(), $context->getTerminalRows());
+        $rows = [];
+        foreach (\array_slice($this->order, 0, $count) as $key) {
+            $rows[] = $context->renderWidget($this->nodes[$key], $renderContext);
+        }
+
+        return $rows;
+    }
+
+    private function reconcilePatch(TranscriptVisualPatch $patch): void
     {
         if ($patch->isFull()) {
             $this->reconcileFull($patch);
@@ -97,7 +181,7 @@ final class TranscriptMountedWidget extends ContainerWidget
         foreach ($patch->upserts as $node) {
             $existing = $this->nodes[$node->key] ?? null;
             if (null === $existing) {
-                $this->applyPatch($this->projector->replaceAll($this->projector->exportBlocks()));
+                $this->reconcileFull($this->projector->replaceAll($this->projector->exportBlocks()));
 
                 return;
             }
@@ -105,7 +189,7 @@ final class TranscriptMountedWidget extends ContainerWidget
             $bound = $this->bind($existing, $node);
             if ($bound !== $existing) {
                 // ContainerWidget cannot splice a mid-list child replacement.
-                $this->applyPatch($this->projector->replaceAll($this->projector->exportBlocks()));
+                $this->reconcileFull($this->projector->replaceAll($this->projector->exportBlocks()));
 
                 return;
             }
@@ -134,7 +218,7 @@ final class TranscriptMountedWidget extends ContainerWidget
             $bound = $this->bind($existing, $node);
             if ($bound !== $existing) {
                 // Kind/shape change on an existing key cannot be spliced mid-list.
-                $this->applyPatch($this->projector->replaceAll($this->projector->exportBlocks()));
+                $this->reconcileFull($this->projector->replaceAll($this->projector->exportBlocks()));
 
                 return;
             }

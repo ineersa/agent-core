@@ -129,6 +129,7 @@ final class SubagentLiveViewState
                     $child->statusLabel(),
                     $child->artifactId,
                 ),
+                streaming: true,
             ),
         ];
     }

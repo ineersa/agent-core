@@ -61,7 +61,7 @@ final readonly class LoadedResourcesStartupRegistrar implements TuiListenerRegis
             $event->stopPropagation();
 
             $screen->toggleLoadedResourcesExpanded();
-            $tui->requestRender();
+            $tui->requestRender(force: true);
         }, priority: InputPriority::EXTENSION_DEFAULT);
     }
 }

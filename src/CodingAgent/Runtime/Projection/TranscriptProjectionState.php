@@ -18,6 +18,8 @@ namespace Ineersa\CodingAgent\Runtime\Projection;
  */
 final class TranscriptProjectionState
 {
+    public const string MESSAGE_COMPLETED_META_KEY = 'message_completed';
+
     /** @var array<string, TranscriptBlock> indexed by block ID */
     private array $blocks = [];
 
@@ -528,6 +530,25 @@ final class TranscriptProjectionState
             if (($block->meta['message_id'] ?? '') === $messageId && $block->streaming) {
                 $this->updateBlock($id, $block->finalize());
             }
+        }
+    }
+
+    /**
+     * Record message completion independently of individual content streams stopping.
+     * A null message ID marks surviving assistant content across the run.
+     */
+    public function markAssistantMessagesCompleted(string $runId, ?string $messageId = null): void
+    {
+        foreach ($this->blocks as $id => $block) {
+            if ($block->runId !== $runId || $block->streaming
+                || (TranscriptBlockKindEnum::AssistantMessage !== $block->kind && TranscriptBlockKindEnum::AssistantThinking !== $block->kind)
+                || (null !== $messageId && ($block->meta['message_id'] ?? '') !== $messageId)
+                || true === ($block->meta[self::MESSAGE_COMPLETED_META_KEY] ?? null)
+            ) {
+                continue;
+            }
+
+            $this->updateBlock($id, $block->with(meta: array_replace($block->meta, [self::MESSAGE_COMPLETED_META_KEY => true])));
         }
     }
 

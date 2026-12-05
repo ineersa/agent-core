@@ -198,7 +198,12 @@ final readonly class InteractiveMode
             $services = $this->compositionFactory->create($tui, $screen, $state, $client);
             $this->extensionSessionContext->bindState($state);
             try {
-                $tui->setSensitiveOverlayCleanup($services->mcpPicker->hideAuthorizationUrl(...));
+                $tui->setSensitiveOverlayCleanup(static function () use ($services, $screen): bool {
+                    $sensitive = $services->mcpPicker->hideAuthorizationUrl();
+                    $overlays = $screen->removeAllOverlays();
+
+                    return $sensitive || $overlays;
+                });
 
                 // Resume mounts only a restoring notice. The owner's sealed transfer
                 // replaces it atomically through the tick poller after validation.

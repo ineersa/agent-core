@@ -101,7 +101,7 @@ final class ChatScreen
     /* ── Mount flag ── */
     private bool $mounted = false;
 
-    /** @var array<int, true> */
+    /** @var array<int, AbstractWidget> */
     private array $inputOverlays = [];
 
     public function __construct(
@@ -309,12 +309,20 @@ final class ChatScreen
 
     public function setLoadedResourcesSummary(?LoadedResourcesSummaryDTO $summary): void
     {
+        $before = $this->committedResourceRows();
         $this->loadedResourcesWidget->setSummary($summary);
+        if (null !== $before && $before !== $this->committedResourceRows()) {
+            $this->requestRender(force: true);
+        }
     }
 
     public function setExtensionWarning(string $name, ?string $message): void
     {
+        $before = $this->committedResourceRows();
         $this->loadedResourcesWidget->setExtensionWarning($name, $message);
+        if (null !== $before && $before !== $this->committedResourceRows()) {
+            $this->requestRender(force: true);
+        }
     }
 
     public function hasLoadedResourcesBlock(): bool
@@ -334,7 +342,9 @@ final class ChatScreen
      */
     public function setTranscriptBlocks(array $blocks): void
     {
-        $this->transcriptWidget->setBlocks($blocks);
+        if ($this->transcriptWidget->setBlocks($blocks)) {
+            $this->requestRender(force: true);
+        }
     }
 
     /**
@@ -344,7 +354,9 @@ final class ChatScreen
      */
     public function applyTranscriptChangeSet(TranscriptChangeSet $changes): void
     {
-        $this->transcriptWidget->applyChangeSet($changes);
+        if ($this->transcriptWidget->applyChangeSet($changes)) {
+            $this->requestRender(force: true);
+        }
     }
 
     /**
@@ -554,8 +566,9 @@ final class ChatScreen
         $this->tui->remove($this->compactHeaderWidget);
 
         // Add the overlay (appended after status / above the compact header).
+        $widget->transient();
         $this->tui->add($widget);
-        $this->inputOverlays[spl_object_id($widget)] = true;
+        $this->inputOverlays[spl_object_id($widget)] = $widget;
         $this->backgroundRowsWidget->reserveModalOverlay($widget);
 
         // Restore compact header + editor area widgets in original mount order.
@@ -595,8 +608,9 @@ final class ChatScreen
         $this->tui->remove($this->backgroundRowsWidget);
 
         // Add the overlay (appended after the editor).
+        $widget->transient();
         $this->tui->add($widget);
-        $this->inputOverlays[spl_object_id($widget)] = true;
+        $this->inputOverlays[spl_object_id($widget)] = $widget;
 
         // Reserve overlay height before restoring the below-editor tail.
         $this->backgroundRowsWidget->reserveOverlay($widget);
@@ -617,6 +631,17 @@ final class ChatScreen
         $this->tui?->remove($widget);
         $this->backgroundRowsWidget->releaseOverlay($widget);
         unset($this->inputOverlays[spl_object_id($widget)]);
+    }
+
+    /** Remove transient rows before the terminal is restored on stop. */
+    public function removeAllOverlays(): bool
+    {
+        $removed = [] !== $this->inputOverlays;
+        foreach ($this->inputOverlays as $widget) {
+            $this->removeOverlay($widget);
+        }
+
+        return $removed;
     }
 
     public function hasInputOverlay(): bool
@@ -670,6 +695,17 @@ final class ChatScreen
     public function sessionId(): string
     {
         return $this->sessionId;
+    }
+
+    /** @return list<string>|null */
+    private function committedResourceRows(): ?array
+    {
+        $context = $this->loadedResourcesWidget->getContext();
+        if (!$this->transcriptWidget->hasFinalNodes() || null === $context) {
+            return null;
+        }
+
+        return $this->loadedResourcesWidget->render(new RenderContext($context->getTerminalColumns(), $context->getTerminalRows()));
     }
 
     /**

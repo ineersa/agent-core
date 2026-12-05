@@ -23,10 +23,9 @@ final class SessionTuiTest extends TestCase
         $tui->start();
         $tui->processRender();
         $calls = 0;
-        $tui->setSensitiveOverlayCleanup(static function () use (&$calls, $text, $tui, $flush): bool {
+        $tui->setSensitiveOverlayCleanup(static function () use (&$calls, $text, $flush): bool {
             ++$calls;
             $text->setText('cleaned');
-            $tui->requestRender();
 
             return $flush;
         });

@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\Tui\Tests\Transcript;
+
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum as Kind;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Transcript\TranscriptMountedWidget;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Tui\Terminal\VirtualTerminal;
+use Symfony\Component\Tui\Tui;
+
+final class TranscriptMountedWidgetTest extends TestCase
+{
+    #[DataProvider('blockStates')]
+    public function testCommitRule(Kind $kind, array $meta, bool $streaming, bool $final): void
+    {
+        $widget = $this->widget();
+        $widget->setBlocks([new TranscriptBlock('block', $kind, 'run', 1, 'Visible content', $meta, $streaming)]);
+        $this->assertSame($final, array_values($widget->all())[0]->isFinal());
+    }
+
+    public static function blockStates(): iterable
+    {
+        foreach ([Kind::AssistantMessage, Kind::AssistantThinking] as $kind) {
+            yield $kind->value.' stopped segment' => [$kind, [], false, false];
+            yield $kind->value.' streaming' => [$kind, [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true], true, false];
+            yield $kind->value.' completed' => [$kind, [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true], false, true];
+        }
+        yield 'call awaiting result' => [Kind::ToolCall, ['tool_name' => 'bash', 'tool_call_id' => 'call'], false, false];
+        yield 'running result' => [Kind::ToolResult, ['tool_name' => 'bash'], true, false];
+        $card = ['tool_name' => 'subagent', 'subagent_progress' => new SubagentProgressSnapshotDTO('running', 'scout', 'agent_1', 'child_1', 'Task', 'test/model', 'medium')];
+        yield 'live subagent card' => [Kind::ToolResult, $card, true, false];
+        yield 'unsettled subagent card' => [Kind::ToolResult, $card, false, false];
+        yield 'terminal subagent card' => [Kind::ToolResult, [...$card, 'subagent_final' => true], false, true];
+        foreach (['is_error' => false, 'cancelled' => true, 'timed_out' => true, 'backgrounded' => true] as $key => $value) {
+            yield 'terminal '.$key => [Kind::ToolResult, ['tool_name' => 'bash', $key => $value], false, true];
+        }
+        foreach ([Kind::Question, Kind::Approval] as $kind) {
+            yield $kind->value.' pending' => [$kind, ['status' => 'pending'], false, false];
+            yield $kind->value.' answered' => [$kind, ['status' => 'answered'], false, true];
+        }
+        foreach ([Kind::UserMessage, Kind::System, Kind::Error, Kind::Cancelled, Kind::Progress] as $kind) {
+            yield $kind->value => [$kind, [], false, true];
+            yield $kind->value.' streaming' => [$kind, [], true, false];
+        }
+    }
+
+    public function testFinalPrefixWaitsForEarlierExchange(): void
+    {
+        $widget = $this->widget();
+        $call = new TranscriptBlock('call', Kind::ToolCall, 'run', 1, 'bash', ['tool_call_id' => 'call', 'tool_name' => 'bash']);
+        $later = new TranscriptBlock('later', Kind::System, 'run', 2, 'Later');
+        $widget->setBlocks([$call, $later]);
+        $this->assertSame([false, false], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
+        $widget->applyChangeSet(TranscriptChangeSet::incremental([new TranscriptBlock('result', Kind::ToolResult, 'run', 3, 'Done', ['tool_call_id' => 'call', 'tool_name' => 'bash', 'is_error' => false])]));
+        $this->assertSame([true, true], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
+    }
+
+    public function testReorderClearsFinalFlagsBeyondTheFormerBoundary(): void
+    {
+        $widget = $this->widget();
+        $a = new TranscriptBlock('a', Kind::System, 'run', 1, 'A');
+        $b = new TranscriptBlock('b', Kind::System, 'run', 2, 'B');
+        $widget->setBlocks([$a, $b]);
+        $widget->setBlocks([new TranscriptBlock('pending', Kind::Question, 'run', 0, 'Pending', ['status' => 'pending']), $a, $b]);
+        $this->assertSame([false, false, false], array_map(static fn ($node) => $node->isFinal(), array_values($widget->all())));
+    }
+
+    public function testOnlyChangedCommittedRowsRequireReplay(): void
+    {
+        $widget = $this->widget();
+        $tui = new Tui(terminal: new VirtualTerminal(columns: 80, rows: 24));
+        $tui->add($widget);
+        $final = new TranscriptBlock('final', Kind::System, 'run', 1, 'Committed');
+        $live = new TranscriptBlock('live', Kind::AssistantMessage, 'run', 2, 'Live', streaming: true);
+        $widget->setBlocks([$final, $live]);
+        $tui->processRender();
+        $this->assertFalse($widget->applyChangeSet(TranscriptChangeSet::incremental([$live->with(text: 'Live changed')])));
+        $this->assertFalse($widget->applyChangeSet(TranscriptChangeSet::incremental([$final->with(meta: ['invisible' => true])])));
+        $this->assertTrue($widget->applyChangeSet(TranscriptChangeSet::incremental([$final->with(text: 'Committed changed')])));
+        $this->assertTrue($widget->setBlocks([$live]));
+        $this->assertFalse($widget->setBlocks([]));
+        $this->assertFalse(array_values($widget->all())[0]->isFinal(), 'Welcome is replaced on first submission, so it stays live.');
+    }
+
+    private function widget(): TranscriptMountedWidget
+    {
+        return new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])));
+    }
+}

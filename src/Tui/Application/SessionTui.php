@@ -24,6 +24,7 @@ final class SessionTui extends Tui
         $this->removeSensitiveOverlay = null;
         try {
             if (null !== $cleanup && $cleanup()) {
+                $this->requestRender();
                 $this->processRender();
             }
         } finally {

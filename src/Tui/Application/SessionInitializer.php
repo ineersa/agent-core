@@ -113,7 +113,7 @@ final readonly class SessionInitializer
         if ($state->resuming) {
             $state->sessionReady = false;
 
-            return [$this->blockFactory->system($state->sessionId, 'Restoring session...', 0)];
+            return [$this->blockFactory->system($state->sessionId, 'Restoring session...', 0)->with(streaming: true)];
         }
 
         return [$this->blockFactory->system('' !== $state->sessionId ? $state->sessionId : '(new draft)',

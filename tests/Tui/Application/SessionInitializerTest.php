@@ -30,6 +30,7 @@ final class SessionInitializerTest extends IsolatedKernelTestCase
         $this->assertSame(7, $state->lastSeq);
         $this->assertSame('Restoring session...', $blocks[0]->text);
         $this->assertSame(0, $blocks[0]->seq);
+        $this->assertTrue($blocks[0]->streaming, 'The bootstrap placeholder must remain in the live region.');
     }
 
     public function testBuildInitialTranscriptFreshSessionReturnsWelcome(): void
