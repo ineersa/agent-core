@@ -70,18 +70,20 @@ final class ObserveBoundaryJobHandlerTest extends OmTestCase
     }
 
     #[DataProvider('excluded')]
-    public function testExcludedOrInvalidJobsNeverConnect(bool $child, bool $worktree, array $payload): void
+    public function testExcludedOrInvalidJobsNeverConnect(bool $child, bool $worktree, bool $temporary, array $payload): void
     {
         $http = new MockHttpClient(function (): never { $this->fail('Excluded job contacted Librarian.'); });
-        (new ObserveBoundaryJobHandler(new NullLogger(), $http))->handle($this->api($child, $worktree), $payload, null, null);
+        // A job dispatched directly to this handler is rechecked at the write boundary.
+        (new ObserveBoundaryJobHandler(new NullLogger(), $http))->handle($this->api($child, $worktree, $temporary), $payload, null, null);
         $this->assertSame(0, $http->getRequestsCount());
     }
 
     public static function excluded(): iterable
     {
         $payload = ['run_id' => 'session', 'terminal_end_seq' => 148, 'terminal_status' => 'completed'];
-        yield 'child/fork' => [true, false, $payload];
-        yield 'worktree' => [false, true, $payload];
-        yield 'invalid' => [false, false, ['terminal_end_seq' => -1]];
+        yield 'child/fork' => [true, false, false, $payload];
+        yield 'worktree' => [false, true, false, $payload];
+        yield 'temporary session' => [false, false, true, $payload];
+        yield 'invalid' => [false, false, false, ['terminal_end_seq' => -1]];
     }
 }

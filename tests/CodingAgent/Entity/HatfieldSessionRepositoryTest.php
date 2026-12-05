@@ -83,5 +83,10 @@ final class HatfieldSessionRepositoryTest extends IsolatedKernelTestCase
         $this->assertSame([$expiredTemporary, $expiredDraft, $expiredChild], $ids($repository->findTemporaryUpdatedBefore($cutoff, 10)));
         $this->assertSame([], $repository->findTemporaryUpdatedBefore($at->modify('-26 hours'), 10));
         $this->assertSame([$expiredTemporary], $ids($repository->findTemporaryUpdatedBefore($cutoff, 1)));
+
+        // The deletion-boundary recheck answers with the same rule, for one session.
+        $this->assertTrue($repository->isTemporaryUpdatedBefore((int) $expiredTemporary, $cutoff));
+        $this->assertFalse($repository->isTemporaryUpdatedBefore((int) $expiredChild, $at->modify('-25 hours')));
+        $this->assertFalse($repository->isTemporaryUpdatedBefore(999999999, $cutoff));
     }
 }

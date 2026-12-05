@@ -14,7 +14,8 @@ Unpromoted drafts are hidden from session lists and cannot be resumed. Closing
 Hatfield normally or with SIGINT/SIGTERM removes the current unpromoted draft,
 as does leaving it with `/new` or `/resume`. `/reload` discards an unpromoted draft
 and opens a fresh one. SIGKILL or a crash can leave hidden drafts behind; there is
-no automatic cleanup of those leftovers. Promoted sessions are retained.
+no automatic cleanup of those leftovers. Promoted sessions are retained, unless
+the session is temporary (see below).
 
 ## Temporary sessions
 

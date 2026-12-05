@@ -179,32 +179,33 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     }
 
     #[Test]
-    public function finalQuitDeletesOnlyTheSelectedTemporarySessionAfterItsControllerStopped(): void
+    public function finalQuitDeletesTheEndedTemporarySessionAfterItsControllerStopped(): void
     {
         $temporary = $this->sessionStore->createSession('secret', temporary: true);
         $kept = $this->sessionStore->createSession('kept');
         $agentCommand = $this->resolveContainerAgentCommand();
-        $extensionEvents = self::getContainer()->get(ExtensionSessionEventPublisher::class);
-        $endedTemporarySessionId = new \ReflectionMethod(AgentCommand::class, 'endedTemporarySessionId');
-
-        $this->assertNull($endedTemporarySessionId->invoke($agentCommand), 'Nothing is selected before the TUI starts');
-        $extensionEvents->select($kept, false);
-        $this->assertNull($endedTemporarySessionId->invoke($agentCommand), 'A normal session survives its final quit');
-        $extensionEvents->select($temporary, false);
-        $this->assertSame($temporary, $endedTemporarySessionId->invoke($agentCommand));
 
         $client = $this->createMock(AgentSessionClient::class);
         $client->expects($this->once())->method('shutdown')->willReturnCallback(function () use ($temporary): void {
-            // The controller wrote into the session directory: it must be gone before the deletion.
+            // The controller wrote into the session directory: it must be stopped before the deletion.
             $this->assertTrue($this->sessionStore->exists($temporary));
         });
         $deleteEndedTemporarySession = new \ReflectionMethod(AgentCommand::class, 'deleteEndedTemporarySession');
-        $deleteEndedTemporarySession->invoke($agentCommand, $client, $endedTemporarySessionId->invoke($agentCommand));
-        // Already deleted: a repeated call neither stops the client again nor fails.
         $deleteEndedTemporarySession->invoke($agentCommand, $client, $temporary);
-
         $this->assertNull($this->sessionStore->findSession($temporary));
         $this->assertDirectoryDoesNotExist($this->sessionStore->resolveSessionsBasePath().'/'.$temporary);
+
+        // Removed by retention while its TUI stayed open: the controller may still write into
+        // the directory, so it is stopped, and the missing row is not an error.
+        $alreadyRemoved = $this->createMock(AgentSessionClient::class);
+        $alreadyRemoved->expects($this->once())->method('shutdown');
+        $deleteEndedTemporarySession->invoke($agentCommand, $alreadyRemoved, $temporary);
+
+        // The final quit of an ordinary session leaves its client to process exit as before.
+        $ordinary = $this->createMock(AgentSessionClient::class);
+        $ordinary->expects($this->never())->method('shutdown');
+        $deleteEndedTemporarySession->invoke($agentCommand, $ordinary, null);
+
         $this->assertNotNull($this->sessionStore->findSession($kept));
     }
 

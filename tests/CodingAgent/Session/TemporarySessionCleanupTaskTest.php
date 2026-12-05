@@ -6,12 +6,14 @@ namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
+use Ineersa\CodingAgent\Session\Event\SessionDeletedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\TemporarySessionCleanupTask;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
 
@@ -124,6 +126,35 @@ final class TemporarySessionCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertNull($store->findSession($second));
         $this->assertDirectoryDoesNotExist($base.'/'.$first);
         $this->assertDirectoryDoesNotExist($base.'/'.$second);
+    }
+
+    public function testACandidateRefreshedByAcceptedInputDuringAnEarlierDeletionIsKept(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $repository = self::getContainer()->get(HatfieldSessionRepository::class);
+        $logger = new TestLogger();
+        $first = $store->createSession('expired temporary', temporary: true);
+        $second = $store->createSession('refreshed temporary', temporary: true);
+        Clock::get()->sleep(86401);
+        // Accepted input lands in the second candidate while the first one's
+        // deletion is still publishing its extension notification.
+        $refresh = static function () use ($repository, $second): void {
+            $repository->recordActivity($second, Clock::get()->now());
+        };
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        $dispatcher->addListener(SessionDeletedEvent::class, $refresh);
+        try {
+            (new TemporarySessionCleanupTask($repository, $store, $logger))();
+        } finally {
+            $dispatcher->removeListener(SessionDeletedEvent::class, $refresh);
+        }
+
+        $this->assertNull($store->findSession($first));
+        $this->assertNotNull($store->findSession($second), 'A session that received input is no longer expired');
+        $completed = end($logger->records);
+        $this->assertSame(2, $completed['context']['candidate_count']);
+        $this->assertSame(1, $completed['context']['removed_count']);
+        $this->assertSame(1, $completed['context']['skipped_count']);
     }
 
     public function testTaskRunsEveryThirtyMinutesOnTheDefaultSchedule(): void

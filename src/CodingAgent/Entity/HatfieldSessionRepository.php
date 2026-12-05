@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -205,16 +206,33 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
      */
     public function findTemporaryUpdatedBefore(\DateTimeImmutable $before, int $limit): array
     {
+        return $this->temporaryUpdatedBeforeQuery($before)
+            ->orderBy('updated_at', 'ASC')
+            ->addOrderBy('id', 'ASC')
+            ->setMaxResults($limit)
+            ->fetchAllAssociative();
+    }
+
+    /**
+     * Whether one session still is an expired temporary session, for a deletion
+     * reached after the candidate read.
+     */
+    public function isTemporaryUpdatedBefore(int $sessionId, \DateTimeImmutable $before): bool
+    {
+        return false !== $this->temporaryUpdatedBeforeQuery($before)
+            ->andWhere('id = :id')
+            ->setParameter('id', $sessionId)
+            ->fetchOne();
+    }
+
+    private function temporaryUpdatedBeforeQuery(\DateTimeImmutable $before): QueryBuilder
+    {
         return $this->getEntityManager()->getConnection()->createQueryBuilder()
             ->select('id')
             ->from('hatfield_session')
             ->where('is_temporary = 1')
             ->andWhere('updated_at < :before')
-            ->setParameter('before', $this->formatCatalogBound($before, new \DateTimeZone(date_default_timezone_get())))
-            ->orderBy('updated_at', 'ASC')
-            ->addOrderBy('id', 'ASC')
-            ->setMaxResults($limit)
-            ->fetchAllAssociative();
+            ->setParameter('before', $this->formatCatalogBound($before, new \DateTimeZone(date_default_timezone_get())));
     }
 
     private function formatCatalogBound(\DateTimeImmutable $bound, \DateTimeZone $timezone): string

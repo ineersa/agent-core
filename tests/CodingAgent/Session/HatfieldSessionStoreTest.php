@@ -28,6 +28,7 @@ use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -292,6 +293,18 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testDiscardingAPromotedTemporaryDraftKeepsItsRowAndFiles(): void
+    {
+        $id = $this->store->createSession(draft: true, temporary: true);
+        $this->store->promoteDraft($id, 'First prompt', null);
+        $directory = $this->store->resolveSessionsBasePath().'/'.$id;
+
+        $this->store->deleteDraft($id);
+
+        $this->assertFileExists($directory.'/events.jsonl', 'A stale draft discard must not touch a promoted session');
+        $this->assertTrue($this->store->findSession($id)->temporary);
+    }
+
     public function testCreateSessionCreatesDirectoryAndMetadata(): void
     {
         $sessionId = $this->store->createSession('Hello');
@@ -358,9 +371,13 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertFalse($this->store->exists('nonexistent-session-id'));
     }
 
-    public function testDeleteSessionRemovesDbRowAndDirectory(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testDeleteSessionRemovesDbRowAndDirectory(bool $temporary): void
     {
-        $sessionId = $this->store->createSession('delete-me');
+        // A temporary root's files go before its row, so the permanent-deletion
+        // dispatch must still find the child registry inside those files.
+        $sessionId = $this->store->createSession('delete-me', temporary: $temporary);
         $sessionPath = $this->store->resolveSessionsBasePath().'/'.$sessionId;
         $this->assertTrue($this->store->exists($sessionId));
         $this->assertDirectoryExists($sessionPath);

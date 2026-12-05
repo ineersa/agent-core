@@ -204,7 +204,7 @@ final class AgentCommand
         }
 
         try {
-            $exitCode = $this->interactiveMode->run(
+            $result = $this->interactiveMode->run(
                 client: $client,
                 request: '' === $sessionId && '' === $prompt && ('' !== $model || '' !== $reasoning)
                     ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
@@ -219,39 +219,28 @@ final class AgentCommand
         }
         // Reload and session switches shut the client down, which clears the
         // selection, so only a final quit of a selected session closes it.
-        $endedTemporarySessionId = $this->endedTemporarySessionId();
         $this->extensionEvents->close();
-        $this->deleteEndedTemporarySession($client, $endedTemporarySessionId);
+        // Published SessionClosing first: deletion is the step that ends a temporary session.
+        $this->deleteEndedTemporarySession($client, $result->endedTemporarySessionId);
 
-        return $exitCode;
+        return $result->exitCode;
     }
 
     /**
-     * The temporary session a final quit ends with, read before the close clears
-     * the selection. Only a started session is selected; a temporary draft that
-     * was never submitted is discarded by InteractiveMode itself.
-     */
-    private function endedTemporarySessionId(): ?string
-    {
-        $sessionId = $this->extensionEvents->sessionId();
-
-        return '' !== $sessionId && true === $this->sessionStore->findSession($sessionId)?->temporary ? $sessionId : null;
-    }
-
-    /**
-     * Delete a temporary session after its final quit, once SessionClosing has been
+     * Delete the temporary session the TUI ended with, once SessionClosing has been
      * published. The controller wrote into the session directory, so it is stopped
      * before the deletion; a normal session is left to process exit as before.
      */
     private function deleteEndedTemporarySession(AgentSessionClient $client, ?string $sessionId): void
     {
         // InteractiveMode already deleted a temporary session the user switched away from.
-        if (null === $sessionId || !$this->sessionStore->exists($sessionId)) {
+        if (null === $sessionId) {
             return;
         }
 
         $client->shutdown();
-        $this->sessionStore->deleteSession($sessionId);
+        // Retention may already have removed a session left idle for a day.
+        $this->sessionStore->deleteSession($sessionId, allowMissing: true);
     }
 
     /**
