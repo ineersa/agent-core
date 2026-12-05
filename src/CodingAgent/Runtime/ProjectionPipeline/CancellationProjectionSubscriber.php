@@ -70,7 +70,8 @@ final readonly class CancellationProjectionSubscriber implements EventSubscriber
 
         // Canonical step abortion clears the operation, not the human-input
         // queue. Only accepted run cancellation or termination closes questions.
-        $state->removeActiveStreamingBlocks($event->runId());
+        $state->removeOrphanedToolCallBlocks($event->runId());
+        $state->removeActiveStreamingBlocks($event->runId(), retainInterruptedToolResults: true);
         $state->markAssistantMessagesCompleted($event->runId());
         $state->addCancelledBlock($event->runId(), $reason, 'turn');
     }
@@ -81,7 +82,8 @@ final readonly class CancellationProjectionSubscriber implements EventSubscriber
         $state = $event->state;
         $reason = (string) ($p['reason'] ?? 'user_cancelled');
 
-        $state->removeActiveStreamingBlocks($event->runId());
+        $state->removeOrphanedToolCallBlocks($event->runId());
+        $state->removeActiveStreamingBlocks($event->runId(), retainInterruptedToolResults: true);
         $state->markAssistantMessagesCompleted($event->runId());
         $state->cancelPendingQuestions($event->runId());
         $state->addCancelledBlock($event->runId(), $reason, 'run');

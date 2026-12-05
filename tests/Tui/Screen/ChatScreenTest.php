@@ -7,10 +7,18 @@ namespace Ineersa\Tui\Tests\Screen;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceSectionDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
+use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\AssistantStreamProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\CancellationProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\Completion\CompletionState;
@@ -25,6 +33,7 @@ use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -266,6 +275,63 @@ class ChatScreenTest extends TestCase
         $this->assertStringContainsString('SHORT_TRANSCRIPT', $buffer->getScreen());
         $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
         $this->assertSame($history, $buffer->getScrollback());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testTextFollowUpCommitsAfterAbandonedOrInterruptedTool(bool $started): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $screen = new ChatScreen($theme, 'interrupted', new PromptEditor());
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new AssistantStreamProjectionSubscriber());
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
+        $dispatcher->addSubscriber(new CancellationProjectionSubscriber());
+        $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $apply = static function (string $type, array $payload) use ($projector, $screen, $tui, $output, $buffer): void {
+            $projector->accept(new RuntimeEvent($type, 'interrupted', 0, $payload));
+            $screen->applyTranscriptChangeSet($projector->drainChanges());
+            $tui->requestRender();
+            $tui->processRender();
+            $buffer->write($output->consumeOutput());
+        };
+        $apply('tool_call.arguments_completed', ['tool_call_id' => 'call', 'tool_name' => 'bash', 'arguments' => ['command' => 'work']]);
+        if ($started) {
+            $apply('tool_execution.started', ['tool_call_id' => 'call', 'tool_name' => 'bash']);
+            $apply('tool_execution.output_delta', ['tool_call_id' => 'call', 'delta' => "\nPARTIAL_OUTPUT"]);
+            $apply('run.failed', ['error' => 'Permanent worker failure']);
+            $this->assertStringContainsString('PARTIAL_OUTPUT', $buffer->getScreen());
+            $this->assertStringContainsString('Cancelled', $buffer->getScreen());
+            $this->assertStringNotContainsString('Running…', $buffer->getScreen());
+            $result = array_column($projector->blocks(), null, 'id')['tool_result_call'];
+            $this->assertTrue($result->meta['cancelled']);
+            $this->assertFalse($result->streaming);
+        } else {
+            $apply('turn.cancelled', []);
+            $apply('run.cancelled', []);
+        }
+        $apply('assistant.message_completed', ['message_id' => 'follow-up', 'text' => 'FOLLOW_UP_ANSWER']);
+        $nodes = new TranscriptMountedWidget($theme);
+        $nodes->setBlocks($projector->blocks());
+        foreach ($nodes->all() as $node) {
+            $this->assertTrue($node->isFinal(), 'Interrupted work must not hold back the completed text-only follow-up.');
+        }
+        $apply('assistant.message_completed', ['message_id' => 'later', 'text' => implode("\n", array_fill(0, 60, 'LATER_TEXT'))]);
+        $this->assertSame(1, substr_count(implode("\n", $buffer->getScrollback()), 'FOLLOW_UP_ANSWER'));
+        if ($started) {
+            $this->assertStringContainsString('PARTIAL_OUTPUT', implode("\n", $buffer->getScrollback()));
+        }
     }
 
     public function testOverlayMountsAreTransientAndCanBeRemovedTogether(): void

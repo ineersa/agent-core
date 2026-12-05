@@ -371,23 +371,24 @@ final class TranscriptProjectionState
     }
 
     /**
-     * Remove all still-streaming blocks for the given run.
-     *
-     * Streaming blocks represent transient in-progress UI state
-     * (thinking deltas, partial tool-call placeholders, Running\u2026
-     * tool results) that must not become permanent history.  When a turn
-     * is cancelled, a run fails, or a run is cancelled, these blocks are
-     * discarded so they don't appear in the transcript on resume/replay.
-     *
-     * Completed (non-streaming) blocks from the same run are preserved.
-     * Cancellation blocks added after this call are themselves
-     * non-streaming so they survive.
+     * Discard transient streaming blocks for the given run. On interruption,
+     * retain captured tool output; a later canonical result replaces it in place.
      */
-    public function removeActiveStreamingBlocks(string $runId): void
+    public function removeActiveStreamingBlocks(string $runId, bool $retainInterruptedToolResults = false): void
     {
         foreach ($this->blocks as $id => $block) {
             if ($block->streaming && $block->runId === $runId) {
-                $this->removeBlock($id);
+                if ($retainInterruptedToolResults && TranscriptBlockKindEnum::ToolResult === $block->kind) {
+                    // ToolExecutionStart seeds this placeholder before appending real output.
+                    $output = str_starts_with($block->text, 'Running…') ? substr($block->text, \strlen('Running…')) : $block->text;
+                    $this->updateBlock($id, $block->with(
+                        text: 'Cancelled'.('' !== $output ? "\n".$output : ''),
+                        streaming: false,
+                        meta: array_replace($block->meta, ['cancelled' => true, 'is_error' => true]),
+                    ));
+                } else {
+                    $this->removeBlock($id);
+                }
             }
         }
     }
@@ -471,13 +472,13 @@ final class TranscriptProjectionState
      * Common in parallel LLM responses where multiple non-empty tool calls
      * are emitted but only one is actually accepted for execution.
      */
-    public function removeOrphanedToolCallBlocks(): void
+    public function removeOrphanedToolCallBlocks(?string $runId = null): void
     {
         /** @var array<string, true> $executedIds */
         $executedIds = [];
 
         foreach ($this->blocks as $block) {
-            if (TranscriptBlockKindEnum::ToolResult !== $block->kind) {
+            if (TranscriptBlockKindEnum::ToolResult !== $block->kind || (null !== $runId && $block->runId !== $runId)) {
                 continue;
             }
             $callId = $block->meta['tool_call_id'] ?? '';
@@ -486,13 +487,13 @@ final class TranscriptProjectionState
             }
         }
 
-        // Nothing executed yet — keep all ToolCall blocks.
-        if ([] === $executedIds) {
+        // A scoped terminal sweep removes calls even when nothing executed.
+        if (null === $runId && [] === $executedIds) {
             return;
         }
 
         foreach ($this->blocks as $id => $block) {
-            if (TranscriptBlockKindEnum::ToolCall !== $block->kind) {
+            if (TranscriptBlockKindEnum::ToolCall !== $block->kind || (null !== $runId && $block->runId !== $runId)) {
                 continue;
             }
 

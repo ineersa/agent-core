@@ -43,9 +43,6 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             // the LLM emits multiple non-empty tool calls but the runtime
             // only accepts one).
             RuntimeEventTypeEnum::TurnStarted->value => 'onTurnStarted',
-            RuntimeEventTypeEnum::RunCompleted->value => 'onRunCompleted',
-            RuntimeEventTypeEnum::RunFailed->value => 'onRunFailed',
-            RuntimeEventTypeEnum::RunCancelled->value => 'onRunCancelled',
         ];
     }
 
@@ -394,21 +391,6 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
      * the next turn's content appears.
      */
     public function onTurnStarted(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunCompleted(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunFailed(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunCancelled(TranscriptProjectionEvent $event): void
     {
         $event->state->removeOrphanedToolCallBlocks();
     }

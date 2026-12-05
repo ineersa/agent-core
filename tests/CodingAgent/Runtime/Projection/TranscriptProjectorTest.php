@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Projection;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -24,7 +25,11 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -856,6 +861,100 @@ final class TranscriptProjectorTest extends TestCase
 
     // ── Orphan cleanup ───────────────────────────────────────────────────────
 
+    #[DataProvider('toolTerminalEvents')]
+    public function testTerminalEventRemovesUnexecutedToolCallLiveAndOnReplay(RuntimeEventTypeEnum $type, RunEvent $terminal): void
+    {
+        foreach (['orphan' => self::RUN_ID, 'other' => 'other-run'] as $id => $runId) {
+            $this->accept('tool_call.arguments_completed', [
+                'tool_call_id' => $id, 'tool_name' => 'bash', 'arguments' => ['command' => 'ls'],
+            ], $runId);
+        }
+        $this->assertSame(['tool_call_orphan', 'tool_call_other'], array_column($this->projector->blocks(), 'id'));
+        $this->projector->drainChanges();
+        $this->accept($type->value);
+        $this->assertSame(['tool_call_orphan'], $this->projector->drainChanges()->removals);
+        $this->assertContains('tool_call_other', array_column($this->projector->blocks(), 'id'));
+
+        $this->replayToolEvents([new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::LlmStepCompleted->value, [
+            'step_id' => 'step',
+            'assistant_message' => ['role' => 'assistant', 'tool_calls' => [['id' => 'orphan', 'name' => 'bash', 'arguments' => ['command' => 'ls']]]],
+        ]), $terminal], $type);
+        $this->assertNotContains('tool_call_orphan', array_column($this->projector->blocks(), 'id'));
+    }
+
+    #[DataProvider('toolTerminalEvents')]
+    public function testReplayExecutionStartWithoutTerminalResult(RuntimeEventTypeEnum $type, RunEvent $terminal): void
+    {
+        $this->replayToolEvents([new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::ToolExecutionStart->value, [
+            'tool_call_id' => 'executed', 'tool_name' => 'bash', 'arguments' => ['command' => 'ls'],
+        ]), new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::ToolExecutionUpdate->value, [
+            'tool_call_id' => 'executed', 'delta' => 'partial output',
+        ]), $terminal], $type);
+
+        $blocks = array_column($this->projector->blocks(), null, 'id');
+        $this->assertArrayHasKey('tool_call_executed', $blocks);
+        $this->assertArrayHasKey('tool_result_executed', $blocks);
+        $this->assertStringEndsWith('partial output', $blocks['tool_result_executed']->text);
+        $this->assertSame('bash', $blocks['tool_result_executed']->meta['tool_name']);
+        if (RuntimeEventTypeEnum::RunCompleted === $type) {
+            $this->assertTrue($blocks['tool_result_executed']->streaming);
+        } else {
+            $this->assertArrayHasKey('tool_result_executed', $blocks);
+            $this->assertFalse($blocks['tool_result_executed']->streaming);
+            $this->assertTrue($blocks['tool_result_executed']->meta['cancelled']);
+            $this->assertTrue($blocks['tool_result_executed']->meta['is_error']);
+            $this->assertSame("Cancelled\npartial output", $blocks['tool_result_executed']->text);
+        }
+
+        if (RuntimeEventTypeEnum::RunFailed === $type) {
+            $this->accept('assistant.message_completed', ['message_id' => 'next', 'text' => 'Recovered answer']);
+            $answer = array_column($this->projector->blocks(), null, 'id')['msg_next'];
+            $this->assertSame('Recovered answer', $answer->text);
+            $this->assertTrue($answer->meta[TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY]);
+            foreach ($this->projector->blocks() as $block) {
+                $this->assertFalse($block->streaming);
+            }
+        }
+    }
+
+    public function testInterruptionStripsOnlyTheSeededRunningPlaceholder(): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'call', 'tool_name' => 'bash']);
+        $this->accept('tool_execution.output_delta', ['tool_call_id' => 'call', 'delta' => 'Running… real output']);
+        $this->accept('run.failed');
+        $result = array_column($this->projector->blocks(), null, 'id')['tool_result_call'];
+        $this->assertSame("Cancelled\nRunning… real output", $result->text);
+    }
+
+    public function testAttachedShellResultReplacesInterruptedReplayBlock(): void
+    {
+        $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
+        $result = new ToolCallResult(self::RUN_ID, 1, 'shell', 1, 'key', 'executed', 0, [
+            'tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'Actual result']],
+        ]);
+        $this->replayToolEvents([
+            new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::ToolExecutionStart->value, ['tool_call_id' => 'executed', 'tool_name' => 'bash', 'arguments' => ['command' => 'ls']]),
+            new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::LlmStepAborted->value),
+            new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::AgentEnd->value, ['reason' => 'cancelled']),
+            new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload($result)),
+        ], RuntimeEventTypeEnum::ToolExecutionCompleted);
+
+        $results = array_values(array_filter($this->projector->blocks(), static fn (TranscriptBlock $block): bool => TranscriptBlockKindEnum::ToolResult === $block->kind));
+        $this->assertCount(1, $results);
+        $this->assertSame('tool_result_executed', $results[0]->id);
+        $this->assertSame('Actual result', $results[0]->text);
+        $this->assertFalse($results[0]->streaming);
+        $this->assertArrayNotHasKey('cancelled', $results[0]->meta);
+    }
+
+    public static function toolTerminalEvents(): iterable
+    {
+        yield 'turn cancelled' => [RuntimeEventTypeEnum::TurnCancelled, new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::LlmStepAborted->value)];
+        foreach (['cancelled' => RuntimeEventTypeEnum::RunCancelled, 'failed' => RuntimeEventTypeEnum::RunFailed, 'completed' => RuntimeEventTypeEnum::RunCompleted] as $reason => $type) {
+            yield $reason => [$type, new RunEvent(self::RUN_ID, 0, 1, RunEventTypeEnum::AgentEnd->value, ['reason' => $reason])];
+        }
+    }
+
     public function testTurnStartedRemovesOrphanedToolCallBlocks(): void
     {
         // Simulate a parallel LLM response: three ToolCall blocks but only
@@ -1556,7 +1655,7 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertFalse($block->streaming);
     }
 
-    public function testTurnCancelledRemovesStreamingBlocksAndCreatesCancelledBlock(): void
+    public function testTurnCancelledSettlesStreamingToolResultAndCreatesCancelledBlock(): void
     {
         $this->accept('tool_call.started', [
             'tool_call_id' => 'tc_01', 'tool_name' => 'bash',
@@ -1572,13 +1671,16 @@ final class TranscriptProjectorTest extends TestCase
         $this->accept('turn.cancelled', ['reason' => 'user_cancelled']);
 
         $blocks = $this->projector->blocks();
-        $this->assertCount(1, $blocks, 'Only the cancellation block should remain; streaming blocks must be removed');
-        $this->assertSame(TranscriptBlockKindEnum::Cancelled, $blocks[0]->kind);
-        $this->assertStringContainsString('turn cancelled', $blocks[0]->text);
+        $this->assertCount(2, $blocks);
+        $this->assertSame(TranscriptBlockKindEnum::ToolResult, $blocks[0]->kind);
+        $this->assertFalse($blocks[0]->streaming);
+        $this->assertTrue($blocks[0]->meta['cancelled']);
+        $this->assertSame(TranscriptBlockKindEnum::Cancelled, $blocks[1]->kind);
+        $this->assertStringContainsString('turn cancelled', $blocks[1]->text);
         $this->assertFalse($blocks[0]->streaming);
     }
 
-    public function testRunCancelledRemovesStreamingBlocksAndCreatesCancelledBlock(): void
+    public function testRunCancelledSettlesStreamingToolResultAndCreatesCancelledBlock(): void
     {
         $this->accept('tool_call.started', [
             'tool_call_id' => 'tc_01', 'tool_name' => 'read',
@@ -1590,9 +1692,12 @@ final class TranscriptProjectorTest extends TestCase
         $this->accept('run.cancelled', ['reason' => 'provider_aborted']);
 
         $blocks = $this->projector->blocks();
-        $this->assertCount(1, $blocks, 'Only the cancellation block should remain; streaming blocks must be removed');
+        $this->assertCount(2, $blocks);
+        $this->assertSame(TranscriptBlockKindEnum::ToolResult, $blocks[0]->kind);
+        $this->assertFalse($blocks[0]->streaming);
+        $this->assertTrue($blocks[0]->meta['cancelled']);
 
-        $cancelBlock = $blocks[0];
+        $cancelBlock = $blocks[1];
         $this->assertSame(TranscriptBlockKindEnum::Cancelled, $cancelBlock->kind);
         $this->assertStringContainsString('run cancelled', $cancelBlock->text);
         $this->assertStringContainsString('provider_aborted', $cancelBlock->text);
@@ -2273,6 +2378,45 @@ final class TranscriptProjectorTest extends TestCase
         $result = $this->projector->blocks()[0];
         $this->assertSame("tasks:\n  -\n    number: 1", $result->text);
         $this->assertArrayNotHasKey('structuredContent', $result->meta);
+    }
+
+    /** @param list<RunEvent> $events */
+    private function replayToolEvents(array $events, RuntimeEventTypeEnum $terminalType): void
+    {
+        // Use canonical timestamp precision, not wall-clock microseconds lost by archive serialization.
+        $events = array_map(static fn (RunEvent $event): RunEvent => new RunEvent($event->runId, $event->seq, $event->turnNo, $event->type, $event->payload, new \DateTimeImmutable('2026-12-05T00:00:00+00:00')), $events);
+        $directory = TestDirectoryIsolation::createProjectTempDir('tool-projection');
+        try {
+            $sessions = ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), $directory);
+            $this->assertSame($directory.'/.hatfield/sessions/'.self::RUN_ID.'/events.jsonl', $sessions->resolveSessionEventsPath(self::RUN_ID));
+            $store = HistoryEventStoreFactory::create($sessions, $events);
+            $this->projector->reset();
+            $serializer = AttributeSerializerValidatorTestFactory::serializer();
+            $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
+            foreach ($events as $event) {
+                $runtime = $mapper->toRuntimeEvent($event);
+                $this->assertNotNull($runtime);
+                $this->projector->accept($runtime);
+            }
+            $live = $this->projector->blocks();
+            $this->projector->reset();
+            $stored = $store->allFor(self::RUN_ID);
+            $this->assertCount(\count($events), $stored);
+            $first = $mapper->toRuntimeEvent($stored[0]);
+            $this->assertNotNull($first);
+            $this->projector->accept($first);
+            $this->assertSame(RunEventTypeEnum::ToolExecutionStart->value === $stored[0]->type ? ['tool_call_executed', 'tool_result_executed'] : ['tool_call_orphan'], array_column($this->projector->blocks(), 'id'));
+            $last = $first;
+            foreach (\array_slice($stored, 1) as $event) {
+                $last = $mapper->toRuntimeEvent($event);
+                $this->assertNotNull($last);
+                $this->projector->accept($last);
+            }
+            $this->assertSame($terminalType->value, $last->type);
+            $this->assertEquals($live, $this->projector->blocks(), 'Persisted replay must match the live projection.');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
