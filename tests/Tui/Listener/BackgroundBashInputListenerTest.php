@@ -45,6 +45,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -92,6 +93,26 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
     {
         yield 'legacy' => ["\x02"];
         yield 'kitty' => ["\x1b[98;5u"];
+    }
+
+    public function testLongMultilineBackgroundCandidatesOccupyOneRow(): void
+    {
+        $candidates = array_map(static fn (int $id): ChildBackgroundCandidateDTO => new ChildBackgroundCandidateDTO('invocation-'.$id, 'call-'.$id, 'Tool '.$id.' '.str_repeat("界 long\n text\t", 60)), range(1, 12));
+        foreach ([40, 80, 200] as $columns) {
+            $client = $this->createStub(AgentSessionClient::class);
+            $harness = $this->mount($this->visibleRunId, $client, snapshot: new BackgroundWorkSnapshotDTO([], [], $candidates), columns: $columns);
+            try {
+                $harness->sendInput("\x02");
+                $list = $harness->tui()->getFocus();
+                $this->assertInstanceOf(SelectListWidget::class, $list);
+                $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+                $list->handleInput("\x1b[B");
+                $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+                $harness->sendInput("\x1b");
+            } finally {
+                $harness->stopInputLoop();
+            }
+        }
     }
 
     public function testCandidateDiscoveryDoesNotEnforceNativeDeadlines(): void
@@ -340,12 +361,12 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         return $record;
     }
 
-    private function mount(string $runId, AgentSessionClient $client, ?TuiSessionState $state = null, ?BackgroundWorkSnapshotDTO $snapshot = null): VirtualTuiHarness
+    private function mount(string $runId, AgentSessionClient $client, ?TuiSessionState $state = null, ?BackgroundWorkSnapshotDTO $snapshot = null, int $columns = 120): VirtualTuiHarness
     {
         $runtimeClient = self::getContainer()->get(JsonlProcessAgentSessionClient::class);
         $client->method('foregroundBash')->willReturnCallback($runtimeClient->foregroundBash(...));
         $client->method('backgroundWork')->willReturn($snapshot ?? new BackgroundWorkSnapshotDTO([], []));
-        $harness = new VirtualTuiHarness(sessionId: $runId);
+        $harness = new VirtualTuiHarness(columns: $columns, sessionId: $runId);
         $state ??= new TuiSessionState($runId);
         $context = $this->context = $this->buildTuiContext()
             ->withTui($harness->tui())

@@ -75,7 +75,7 @@ final class ModelPickerController
         $kb = SelectListKeybindings::withFavoriteToggle();
 
         // ── Build items: favorites-first with markers ──
-        $items = $this->buildItems();
+        $items = PickerListLabelFormatter::formatItems($this->buildItems(), $tui->getTerminal()->getColumns());
 
         $listWidget = new SelectListWidget(
             items: $items,
@@ -88,7 +88,7 @@ final class ModelPickerController
         $logger = $this->logger;
 
         $listWidget->onInput(static function (string $data) use (
-            $screen, $state, $modelService, $listWidget, $logger,
+            $screen, $state, $modelService, $listWidget, $logger, $tui,
         ): bool {
             if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite')) {
                 return false;
@@ -120,6 +120,7 @@ final class ModelPickerController
 
             // Rebuild items with updated favorite markers
             $newItems = ModelPickerController::buildItemsStatic($modelService, $state, $screen->theme());
+            $newItems = PickerListLabelFormatter::formatItems($newItems, $tui->getTerminal()->getColumns());
             $listWidget->setItems($newItems);
 
             // Restore selection to the same model if it's still visible

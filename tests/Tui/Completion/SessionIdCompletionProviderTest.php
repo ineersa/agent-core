@@ -12,14 +12,18 @@ use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\CompletionProviderRegistry;
+use Ineersa\Tui\Completion\CompletionState;
 use Ineersa\Tui\Completion\CompletionSuggestion;
 use Ineersa\Tui\Completion\SessionIdCompletionProvider;
 use Ineersa\Tui\Listener\CompletionListener;
+use Ineersa\Tui\Listener\CompletionMenu;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
+use Symfony\Component\Tui\Render\RenderContext;
+use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Uid\UuidV7;
 
 /**
@@ -49,6 +53,32 @@ final class SessionIdCompletionProviderTest extends IsolatedKernelTestCase
     }
 
     // ── Context detection (no catalog query needed) ─────────────────────
+
+    public function testSessionCommandsRenderLongMultilineTitlesAsSingleRows(): void
+    {
+        foreach (range(1, 12) as $id) {
+            $this->sessionStore->createSession('Title '.$id.' '.str_repeat("界 long\n title\t", 60));
+        }
+        foreach (['resume', 'r', 'rename'] as $command) {
+            foreach ([40, 80, 200] as $columns) {
+                $harness = new VirtualTuiHarness(columns: $columns);
+                $state = new CompletionState();
+                $state->open($this->provider->getSuggestions(CompletionContext::forCursorAtEnd('/'.$command.' ')));
+                $menu = new CompletionMenu($harness->screen()->theme());
+                $menu->open($harness->screen(), $state, $columns);
+                $list = new \ReflectionProperty($menu, 'listWidget')->getValue($menu);
+                $this->assertInstanceOf(SelectListWidget::class, $list);
+                $rows = $list->render(new RenderContext($columns, 1000));
+                $this->assertCount(11, $rows);
+                $id = trim($state->getSuggestions()[0]->insertText);
+                $this->assertStringContainsString('#'.$id.' —', $rows[0]);
+                if ($columns > 40) {
+                    $this->assertStringContainsString('Session '.$id, $rows[0]);
+                }
+                $menu->close($harness->screen());
+            }
+        }
+    }
 
     #[Test]
     public function virtualCompletionUsesBoundedCatalogQueryWithExactTitlesAndPrefix(): void

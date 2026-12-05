@@ -34,6 +34,7 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 
 /**
@@ -214,6 +215,37 @@ class ModelPickerControllerTest extends TestCase
     }
 
     // ── Helpers ──
+
+    public function testLongModelAndFavoriteItemsOccupyOneRowAfterToggle(): void
+    {
+        $data = $this->standardAiData();
+        $definition = $data['providers']['llama_cpp']['models']['flash'];
+        $models = [];
+        foreach (range(1, 12) as $id) {
+            $key = 'model-'.$id.'-'.str_repeat('wide界', 60);
+            $models[$key] = array_replace($definition, ['id' => $key]);
+        }
+        $data['providers']['llama_cpp']['models'] = $models;
+        $service = $this->buildService(['providers' => $data['providers']]);
+        foreach ([40, 80, 200] as $columns) {
+            foreach ([false, true] as $favorites) {
+                $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'picker');
+                $picker = $favorites
+                    ? new FavoritePickerController($harness->tui(), $harness->screen(), $service, new NullLogger())
+                    : new ModelPickerController($harness->tui(), $harness->screen(), new TuiSessionState('picker'), $service, $this->appConfig, new NullLogger());
+                $picker->open();
+                $list = $harness->tui()->getFocus();
+                $this->assertInstanceOf(SelectListWidget::class, $list);
+                $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+                $list->setSelectedIndex(2);
+                $selected = $list->getSelectedItem();
+                $list->handleInput($favorites ? ' ' : "\x06");
+                $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+                $this->assertSame($selected['value'], $list->getSelectedItem()['value']);
+                $picker->closePicker();
+            }
+        }
+    }
 
     /**
      * Create a test TuiTheme with an empty palette (plain-text markers).

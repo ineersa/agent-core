@@ -61,7 +61,7 @@ final class FavoritePickerController
         // Space toggles favorite; keep Ctrl+F unbound for this picker.
         $kb = SelectListKeybindings::withSpaceFavoriteToggle();
 
-        $items = $this->buildItems();
+        $items = PickerListLabelFormatter::formatItems($this->buildItems(), $tui->getTerminal()->getColumns());
 
         $listWidget = new SelectListWidget(
             items: $items,
@@ -74,7 +74,7 @@ final class FavoritePickerController
         $logger = $this->logger;
 
         $listWidget->onInput(static function (string $data) use (
-            $modelService, $listWidget, $screen, $logger,
+            $modelService, $listWidget, $screen, $logger, $tui,
         ): bool {
             // Space toggles favorite; match through the list's shared parser.
             if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite_space')) {
@@ -107,6 +107,7 @@ final class FavoritePickerController
 
             // Rebuild items with updated favorite markers
             $newItems = FavoritePickerController::buildFavoritesItems($modelService, $screen->theme());
+            $newItems = PickerListLabelFormatter::formatItems($newItems, $tui->getTerminal()->getColumns());
             $listWidget->setItems($newItems);
 
             // Restore selection

@@ -13,6 +13,7 @@ use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandHandler;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Footer\ContextUsageFormatter;
+use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Utility\ThrowableMessage;
@@ -82,6 +83,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
         }
         $title = 'Background Bash/code mode: Enter asks to cancel, Esc closes';
         $header = new TextWidget(text: $title);
+        $items = PickerListLabelFormatter::formatItems($items, $context->tui->getTerminal()->getColumns());
         $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE);
         $this->pending = null;
         $selected = 0;

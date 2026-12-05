@@ -41,7 +41,9 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
+use Symfony\Component\Tui\Widget\SelectListWidget;
 
 #[CoversClass(McpPickerController::class)]
 final class McpPickerControllerTest extends TestCase
@@ -105,6 +107,30 @@ final class McpPickerControllerTest extends TestCase
         $picker->open();
         $this->assertStringContainsString('No MCP servers configured (see docs/mcp.md)', $harness->plainScreenText());
         $harness->stopInputLoop();
+    }
+
+    public function testLongMultilineServerItemsOccupyOneRow(): void
+    {
+        $servers = [];
+        foreach (range(1, 12) as $id) {
+            $servers['Server '.$id.' '.str_repeat("界 long\n name\t", 60)] = ['url' => 'https://example.test'];
+        }
+        $this->writeMcpJson($servers);
+        $paths = new SettingsPathResolver($this->projectRoot, $this->homeDir);
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        foreach ([40, 80, 200] as $columns) {
+            $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'run');
+            $state = new TuiSessionState('run');
+            $client = $this->createStub(AgentSessionClient::class);
+            $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, new McpReconnectAction($provider, $client, $state, new NullLogger()), new McpCredentialActions(TestMcpConfigLoaderFactory::create($paths, $this->projectRoot), new McpCredentialStorage($paths, new Filesystem())), new McpAuthProcess(TestProcessRuntime::source()));
+            $picker->open();
+            $list = $harness->tui()->getFocus();
+            $this->assertInstanceOf(SelectListWidget::class, $list);
+            $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+            $list->handleInput("\x1b[B");
+            $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
+            $picker->close();
+        }
     }
 
     public function testRegistrationOnlyCredentialsCanBeClearedButNotDuringActiveRun(): void

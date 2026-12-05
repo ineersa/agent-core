@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Listener;
 
 use Ineersa\Tui\Completion\CompletionState;
 use Ineersa\Tui\Completion\CompletionSuggestion;
+use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -54,7 +55,7 @@ final class CompletionMenu
      * Safe to call when already open — the previous overlay is torn down
      * first so callers don't need to track close-before-open manually.
      */
-    public function open(ChatScreen $screen, CompletionState $state): void
+    public function open(ChatScreen $screen, CompletionState $state, int $columns): void
     {
         if (null !== $this->container) {
             $this->close($screen);
@@ -71,14 +72,14 @@ final class CompletionMenu
         $this->container->add($header);
 
         $this->listWidget = new SelectListWidget(
-            items: self::buildItems($state->getSuggestions(), $this->theme, 0),
+            items: self::buildItems($state->getSuggestions(), $this->theme, 0, $columns),
             maxVisible: SelectListKeybindings::MAX_VISIBLE,
         );
         $this->listWidget->setSelectedIndex(0);
         $this->listWidget->onSelectionChange(
-            function (SelectionChangeEvent $event) use ($state): void {
+            function (SelectionChangeEvent $event) use ($state, $columns): void {
                 $selectedIndex = (int) $event->getValue();
-                $items = self::buildItems($state->getSuggestions(), $this->theme, $selectedIndex);
+                $items = self::buildItems($state->getSuggestions(), $this->theme, $selectedIndex, $columns);
                 // setItems() resets selection to index 0; setSelectedIndex() restores it.
                 // Neither dispatches SelectionChangeEvent (only handleInput() does), so no
                 // re-entry guard is needed here.
@@ -134,6 +135,7 @@ final class CompletionMenu
         array $suggestions,
         TuiTheme $theme,
         int $selectedIndex,
+        int $columns,
     ): array {
         $items = [];
         foreach ($suggestions as $i => $s) {
@@ -157,6 +159,6 @@ final class CompletionMenu
             $items[] = $item;
         }
 
-        return $items;
+        return PickerListLabelFormatter::formatItems($items, $columns);
     }
 }
