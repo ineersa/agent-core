@@ -59,15 +59,13 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
 
     protected function tearDown(): void
     {
-        // A manager that launched nothing holds no launch handle, so it observes each row's current
-        // record even when a case replaced that row under one status path.
-        $observer = $this->newManager();
+        // Stops go through the production grace (the config default): stopByRecordId() then returns
+        // only once the wrapper's own exit marker or death has settled the row, which the zero-grace
+        // managers this class tests do not wait for.
+        $stopper = $this->newManager(config: new BackgroundProcessConfig(storageDir: $this->directory.'/bg'));
         foreach ($this->store->sessionSnapshots($this->runId) as $record) {
-            $this->manager->stopByRecordId($record->id, $this->runId);
-            // A zero-grace stop can return before an accepted row is finished: its terminal native
-            // observation finishes it, and a synthetic stop marker is none.
-            $this->awaitObservedExit($observer, $record->statusPath, $this->runId, $record->pid);
-            $this->assertTrue($this->manager->cleanupFinishedRecord($record->id, $this->runId));
+            $stopper->stopByRecordId($record->id, $this->runId);
+            $this->assertTrue($stopper->cleanupFinishedRecord($record->id, $this->runId));
         }
         $this->manager->cleanupSessionSidecars([$this->runId]);
         // The class shares one kernel while the database rolls back, so the next case reuses
@@ -384,8 +382,19 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertSame([], $this->store->sessionSnapshots($foreign));
             $sweeper = $this->newManager();
             $this->assertSame(0, $sweeper->cleanupSessionSidecars([$this->runId, $child]));
+            // Zero grace can return after signaling but before either wrapper exits.
+            // A synthetic stop marker is not a terminal native observation.
+            $deadline = hrtime(true) + 2_000_000_000;
             foreach ([[$local, $this->runId], [$nested, $child]] as [$owned, $sessionId]) {
-                $this->awaitObservedExit($this->manager, $owned->statusPath, $sessionId, $owned->pid);
+                do {
+                    $observation = $this->manager->observeNativeByStatusPath($owned->statusPath, $sessionId);
+                    $this->assertNotNull($observation);
+                    if (null !== $observation->finishedAt) {
+                        break;
+                    }
+                    \Amp\delay(0.01);
+                } while (hrtime(true) < $deadline);
+                $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$owned->pid);
             }
             $foreignObservation = $this->manager->observeNativeByStatusPath($other->statusPath, $foreign);
             $this->assertNotNull($foreignObservation);
@@ -529,37 +538,9 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         return new BackgroundProcessControllerSessionLifecycleListener(self::getContainer()->get(BackgroundProcessCompletionPoller::class), $this->store, $this->manager, new NullLogger());
     }
 
-    /**
-     * Zero grace can return after signaling but before the wrapper exits.
-     * A synthetic stop marker is not a terminal native observation, so keep observing
-     * until the wrapper's exit is proven before asserting anything about its row.
-     * The deadline is only a safety cap: the observation synchronizes, never time.
-     * $manager must know the launch: the launching manager is the only one that knows
-     * a launch without a durable row, while one that launched nothing resolves the
-     * row's current record instead of through a handle that may name a replaced record.
-     */
-    private function awaitObservedExit(BackgroundProcessManager $manager, string $statusPath, string $sessionId, ?int $pid): void
+    private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null, ?BackgroundProcessConfig $config = null): BackgroundProcessManager
     {
-        $observation = null;
-        $deadline = hrtime(true) + 2_000_000_000;
-        while (true) {
-            $observation = $manager->observeNativeByStatusPath($statusPath, $sessionId);
-            $this->assertNotNull($observation);
-            if (null !== $observation->finishedAt) {
-                return;
-            }
-            // Decide on a fresh observation: a yield made first could outlive the deadline after an exit.
-            if (hrtime(true) >= $deadline) {
-                break;
-            }
-            \Amp\delay(0.01);
-        }
-        $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$pid);
-    }
-
-    private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null): BackgroundProcessManager
-    {
-        $config = new BackgroundProcessConfig(storageDir: $storageDir ?? $this->directory.'/bg', stopGraceSeconds: 0);
+        $config ??= new BackgroundProcessConfig(storageDir: $storageDir ?? $this->directory.'/bg', stopGraceSeconds: 0);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), new LockFactory(new FlockStore()), TestProcessRuntime::source());
 
         return new BackgroundProcessManager($this->store, $lifecycle, $config, $logger ?? new NullLogger());
