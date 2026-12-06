@@ -9,6 +9,7 @@ use League\CommonMark\Extension\CommonMark\CommonMarkCoreExtension;
 use League\CommonMark\Extension\GithubFlavoredMarkdownExtension;
 use League\CommonMark\Node\Block\AbstractBlock;
 use League\CommonMark\Parser\MarkdownParser;
+use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Widget\Markdown\DarkTerminalTheme;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
 use Tempest\Highlight\Highlighter;
@@ -41,9 +42,20 @@ final readonly class MarkdownRenderSupport
         $this->highlighter = new Highlighter(new DarkTerminalTheme());
     }
 
-    public function create(string $text): MarkdownWidget
+    /**
+     * $firstLinePrefix is drawn on the first row inside a gutter $indent columns wide; every
+     * other row is indented by the same amount. Without an explicit indent the gutter is as
+     * wide as the prefix.
+     */
+    public function create(string $text, string $firstLinePrefix = '', ?int $indent = null): GutterMarkdownWidget
     {
-        return new MarkdownWidget($text, new MarkdownParser($this->environment), $this->highlighter);
+        return new GutterMarkdownWidget(
+            $text,
+            new MarkdownParser($this->environment),
+            $this->highlighter,
+            $firstLinePrefix,
+            $indent ?? AnsiUtils::visibleWidth($firstLinePrefix),
+        );
     }
 
     /** The last top-level block is still mutable, including lists, fences and tables. */
