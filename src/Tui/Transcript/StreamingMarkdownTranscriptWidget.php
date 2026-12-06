@@ -94,7 +94,7 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
             // Native MarkdownWidget separates blocks with a styled blank row.
             // Chunk-owned bottom padding uses the same chrome styling path;
             // an unstyled container gap would differ at canonical completion.
-            $chunkStyle = $style->withPadding([$padding?->top ?? 0, $padding?->right ?? 0, ($padding?->bottom ?? 0) + 1, $padding?->left ?? 0]);
+            $chunkStyle = $style->withPadding([$padding->top, $padding->right, $padding->bottom + 1, $padding->left]);
             if ($this->stableEndLine > $previousEndLine) {
                 // Freeze each newly stable slice. Later reference definitions must
                 // not shrink rows that have already reached native scrollback.
