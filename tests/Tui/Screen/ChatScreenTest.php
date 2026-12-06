@@ -114,6 +114,75 @@ class ChatScreenTest extends TestCase
             promptEditor: new PromptEditor());
     }
 
+    #[TestWith(['identical'])]
+    #[TestWith(['changed'])]
+    #[TestWith(['shortened'])]
+    #[TestWith(['removed'])]
+    public function testProgressiveMarkdownScrollback(string $completion): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
+        $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $render = static function () use ($tui, $output, $buffer): string {
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, 'RETAINED_HISTORY');
+        $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 2, 'ROW_001', streaming: true);
+        $screen->setTranscriptBlocks([$history, $live]);
+        $render();
+        for ($i = 2; $i <= 50; ++$i) {
+            $live = $live->with(text: $live->text."\n\n".\sprintf('ROW_%03d', $i));
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live]));
+            $delta = $render();
+            $this->assertStringNotContainsString("\x1b[2J", $delta);
+            $this->assertStringNotContainsString("\x1b[3J", $delta);
+            $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
+            preg_match_all('/ROW_\d{3}/', $all, $matches);
+            $this->assertSame(array_map(static fn (int $n): string => \sprintf('ROW_%03d', $n), range(1, $i)), $matches[0]);
+        }
+        $this->assertStringContainsString('ROW_001', implode("\n", $buffer->getScrollback()));
+        if ('removed' === $completion) {
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([], ['live']));
+        } else {
+            $text = match ($completion) {
+                'shortened' => 'CANONICAL_SHORT',
+                'changed' => str_replace('ROW_001', 'EDIT001', $live->text),
+                default => $live->text,
+            };
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live->with(text: $text, streaming: false, meta: [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true])]));
+        }
+        $delta = $render();
+        $replays = \in_array($completion, ['removed', 'shortened'], true) ? 1 : 0;
+        $this->assertSame($replays, substr_count($delta, "\x1b[2J"));
+        $this->assertSame($replays, substr_count($delta, "\x1b[3J"));
+        $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
+        $this->assertSame(1, substr_count($all, 'RETAINED_HISTORY'));
+        if ($replays > 0) {
+            $this->assertStringNotContainsString('ROW_', $all);
+            $this->assertSame('shortened' === $completion ? 1 : 0, substr_count($all, 'CANONICAL_SHORT'));
+        } else {
+            $this->assertStringNotContainsString('ROW_001', $delta);
+            $this->assertStringNotContainsString('EDIT001', $delta);
+            preg_match_all('/ROW_\d{3}/', $all, $matches);
+            $this->assertSame(array_map(static fn (int $n): string => \sprintf('ROW_%03d', $n), range(1, 50)), $matches[0]);
+        }
+    }
+
     #[TestWith([false])]
     #[TestWith([true])]
     public function testCommittedFramesAndOverlaysPreservePhysicalScrollback(bool $emptyFirst): void

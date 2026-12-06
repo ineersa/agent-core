@@ -97,11 +97,22 @@ physical terminals. `InteractiveMode` constructs the chat `SessionTui` with
 without committed transcript rows. Setup keeps the default legacy mode; there is
 no runtime toggle or setting. `TranscriptVisualProjector` determines node stability and
 `TranscriptMountedWidget` flags only a contiguous stable prefix with `finalize()`.
-Assistant text and thinking wait for the projection's `message_completed` fact,
+Assistant text and visible thinking commit all but the last top-level CommonMark
+block through separate prefix/tail widgets. Parsing uses the rendering environment;
+the source boundary only advances during a stream. The last paragraph, open fence,
+growing list or table remains live until another block follows. Hidden thinking is
+unchanged. The whole message waits for the projection's `message_completed` fact,
 not merely the end of a content stream. Tool calls wait for terminal results;
 pending questions and approvals hold back all subsequent nodes. Loading placeholders
 stay live. Completed nodes commit the header and loaded resources above them too.
-Long streaming text remains live and may be clipped until message completion.
+The current live block can still be clipped when taller than the terminal.
+
+Canonical completion of a progressively committed message is a lazy edit, without
+an explicit forced render. If shortening brings the committed row count below
+already-scrolled rows, the writer replays automatically. The same replay applies
+when retry or cancellation removes a partially committed message: scrollback then
+matches the remaining transcript. Active streaming assistant blocks are removed
+on cancellation; stopped segments are retained and marked completed.
 
 Normal frames repaint only the live tail; committed transcript lines reach native
 scrollback once. Changes to already-final nodes compare rendered rows and request

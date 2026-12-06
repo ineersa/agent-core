@@ -43,6 +43,8 @@ final class TranscriptMountedWidget extends ContainerWidget
 
     private int $finalCount = 0;
 
+    private bool $hasFinalPart = false;
+
     private bool $renderedFinalNodes = false;
 
     public function __construct(
@@ -86,7 +88,7 @@ final class TranscriptMountedWidget extends ContainerWidget
     {
         // Initial binding precedes the first frame. Pending final flags alone
         // must never turn startup resource discovery into a scrollback-clearing replay.
-        $this->renderedFinalNodes = $this->finalCount > 0;
+        $this->renderedFinalNodes = $this->finalCount > 0 || $this->hasFinalPart;
     }
 
     public function hasCommittedNodes(): bool
@@ -138,6 +140,17 @@ final class TranscriptMountedWidget extends ContainerWidget
         $resetThrough = null !== $patch->order ? \count($this->order) : $oldFinalCount;
         for ($i = $this->finalCount; $i < $resetThrough && isset($this->order[$i]); ++$i) {
             $this->nodes[$this->order[$i]]->finalize(false);
+        }
+
+        // A first live message may contribute its own stable prefix. Later
+        // messages must not commit across an earlier pending exchange or tail.
+        $this->hasFinalPart = false;
+        $partsThrough = null !== $patch->order ? \count($this->order) : $this->finalCount + 1;
+        for ($i = $this->finalCount; $i < $partsThrough && isset($this->order[$i]); ++$i) {
+            $widget = $this->nodes[$this->order[$i]];
+            if ($widget instanceof StreamingMarkdownTranscriptWidget) {
+                $this->hasFinalPart = $widget->finalizeStablePart($i === $this->finalCount) || $this->hasFinalPart;
+            }
         }
 
         return null !== $before && $before !== $this->renderPrefix($oldFinalCount);

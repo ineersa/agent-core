@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Transcript;
 
+use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
+use Ineersa\CodingAgent\Config\TuiTranscriptThinkingConfig;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum as Kind;
@@ -13,6 +15,7 @@ use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
@@ -122,6 +125,31 @@ final class TranscriptMountedWidgetTest extends TestCase
         $this->assertTrue($widget->setBlocks([$live]));
         $this->assertFalse($widget->setBlocks([]));
         $this->assertFalse(array_values($widget->all())[0]->isFinal(), 'Welcome is replaced on first submission, so it stays live.');
+    }
+
+    #[TestWith([Kind::AssistantMessage])]
+    #[TestWith([Kind::AssistantThinking])]
+    public function testStreamingPartsRespectTheFinalPrefix(Kind $kind): void
+    {
+        $widget = $this->widget();
+        $live = new TranscriptBlock('live', $kind, 'run', 2, "First paragraph\n\nSecond paragraph", streaming: true);
+        $widget->setBlocks([$live]);
+        $message = array_values($widget->all())[0];
+        $this->assertFalse($message->isFinal());
+        $this->assertSame([true, false], array_map(static fn ($part) => $part->isFinal(), array_values($message->all())));
+
+        $pending = new TranscriptBlock('pending', Kind::Question, 'run', 1, 'Pending', ['status' => 'pending']);
+        $widget->setBlocks([$pending, $live]);
+        $this->assertSame([false, false], array_map(static fn ($part) => $part->isFinal(), array_values($message->all())));
+    }
+
+    public function testHiddenThinkingKeepsOneLivePlaceholder(): void
+    {
+        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: false)));
+        $widget->setBlocks([new TranscriptBlock('live', Kind::AssistantThinking, 'run', 1, "First\n\nSecond", streaming: true)]);
+        $message = array_values($widget->all())[0];
+        $this->assertCount(1, $message->all());
+        $this->assertFalse(array_values($message->all())[0]->isFinal());
     }
 
     private function widget(): TranscriptMountedWidget

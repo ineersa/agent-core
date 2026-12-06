@@ -7,6 +7,7 @@ namespace Ineersa\Tui\Transcript;
 use League\CommonMark\Environment\Environment;
 use League\CommonMark\Extension\CommonMark\CommonMarkCoreExtension;
 use League\CommonMark\Extension\GithubFlavoredMarkdownExtension;
+use League\CommonMark\Node\Block\AbstractBlock;
 use League\CommonMark\Parser\MarkdownParser;
 use Symfony\Component\Tui\Widget\Markdown\DarkTerminalTheme;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
@@ -43,5 +44,14 @@ final readonly class MarkdownRenderSupport
     public function create(string $text): MarkdownWidget
     {
         return new MarkdownWidget($text, new MarkdownParser($this->environment), $this->highlighter);
+    }
+
+    /** The last top-level block is still mutable, including lists, fences and tables. */
+    public function stableEndLine(string $text): int
+    {
+        $document = (new MarkdownParser($this->environment))->parse($text);
+        $penultimate = $document->lastChild()?->previous();
+
+        return $penultimate instanceof AbstractBlock ? ($penultimate->getEndLine() ?? 0) : 0;
     }
 }
