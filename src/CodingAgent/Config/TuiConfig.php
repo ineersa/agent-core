@@ -9,7 +9,7 @@ namespace Ineersa\CodingAgent\Config;
  *
  * Immutable value object. Contains the selected theme name, theme search
  * paths ordered by priority (first wins for loading), and transcript display
- * config (thinking visibility/style, preview expansion defaults).
+ * config (thinking visibility/style, preview expansion and compact grouping defaults).
  *
  * Hydrated from the tui section of Hatfield merged config via
  * Symfony Serializer in {@see AppConfig::fromContainer()}.
@@ -19,7 +19,7 @@ final readonly class TuiConfig
     /**
      * @param string              $theme      Selected theme name from resolved Hatfield config
      * @param list<string>        $themePaths Theme search directories ordered by priority
-     * @param TuiTranscriptConfig $transcript Transcript display settings (thinking, previews)
+     * @param TuiTranscriptConfig $transcript Transcript display settings (thinking, previews, compact groups)
      */
     public function __construct(
         public string $theme,

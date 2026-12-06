@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Transcript;
 
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
@@ -26,6 +27,21 @@ use PHPUnit\Framework\TestCase;
 final class TranscriptVisualProjectorTest extends TestCase
 {
     private const string SESSION_ID = 'visual-projector-contract';
+
+    public function testSubagentProgressAndCommunicationRemainOutsideCompactActivity(): void
+    {
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $bash = new TranscriptBlock('bash', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'bash', ['tool_name' => 'bash']);
+        $progress = new TranscriptBlock('progress', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 2, 'Scout running', [
+            'tool_name' => 'subagent',
+            'subagent_progress' => new SubagentProgressSnapshotDTO('running', 'scout', 'agent_scout', 'child-run', 'Inspect output', 'test/model', 'medium', llmStepCount: 1, artifactPath: 'artifacts/agents/agent_scout'),
+        ], streaming: true);
+        $communication = new TranscriptBlock('steer', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 3, 'agent_steer', ['tool_name' => 'agent_steer']);
+        $nodes = $projector->replaceAll([$bash, $progress, $communication])->nodes;
+        self::assertSame([TranscriptVisualNode::KIND_GROUP, TranscriptVisualNode::KIND_SUBAGENT, TranscriptVisualNode::KIND_TOOL_EXCHANGE], array_column($nodes, 'kind'));
+        self::assertSame($progress, $nodes[1]->primary);
+        self::assertSame($communication, $nodes[2]->primary);
+    }
 
     public function testCompactGroupGrowsAndStableTailWaitsForVisibleBoundary(): void
     {

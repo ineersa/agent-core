@@ -85,10 +85,10 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, "REASONING_ONE\nREASONING_TWO", streaming: true);
         $harness->screen()->setTranscriptBlocks([$thinking]);
         $text = $harness->plainScreenText();
-        self::assertMatchesRegularExpression('/^◐ Thinking$/m', $text);
+        self::assertMatchesRegularExpression('/^  ◐ Thinking$/m', $text);
         self::assertStringNotContainsString('REASONING_', $text);
         $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$thinking->with(streaming: false)]));
-        self::assertMatchesRegularExpression('/^● Thinking$/m', $harness->plainScreenText());
+        self::assertMatchesRegularExpression('/^  ● Thinking$/m', $harness->plainScreenText());
         $done = $thinking->with(streaming: false, meta: [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true, 'duration_ms' => 1200]);
         $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$done]));
         self::assertStringContainsString('● Thinking · 1s', $harness->plainScreenText());
@@ -102,7 +102,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental($calls));
         $text = $harness->plainScreenText();
         self::assertStringContainsString('5 tool calls', $text);
-        self::assertSame(3, substr_count($text, '  ⎿ bash  $ echo overflow-'));
+        self::assertSame(3, substr_count($text, '    ⎿ bash  $ echo overflow-'));
         self::assertStringContainsString('+2 more', $text);
         self::assertStringNotContainsString('overflow-4', $text);
         self::assertStringNotContainsString('REASONING_', $text);

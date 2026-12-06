@@ -76,14 +76,9 @@ final readonly class TranscriptBlockWidgetFactory
             || $this->toolResultFacts->toolResultIsUnsuccessful($block);
     }
 
-    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix): string
+    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
     {
-        return $this->toolRenderer->compactToolLine($block, $theme, $prefix);
-    }
-
-    public function thinkingVisible(): bool
-    {
-        return $this->displayConfig->thinking->visible;
+        return $this->toolRenderer->compactToolLine($block, $theme, $prefix, $suffix);
     }
 
     public function displayState(): TranscriptDisplayState

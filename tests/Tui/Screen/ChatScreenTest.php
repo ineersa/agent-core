@@ -260,21 +260,21 @@ class ChatScreenTest extends TestCase
         $screen->setTranscriptBlocks([$history, ...$calls]);
         $render();
         foreach (range(1, 3) as $i) {
-            self::assertStringContainsString('  ⎿ bash  $ echo parallel-'.$i, $buffer->getScreen());
+            self::assertStringContainsString('    ⎿ bash  $ echo parallel-'.$i, $buffer->getScreen());
         }
-        self::assertStringContainsString('◐ 3 tool calls', $buffer->getScreen());
+        self::assertStringContainsString('  ◐ 3 tool calls', $buffer->getScreen());
         $openScrollback = $buffer->getScrollback();
         $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental($results));
         self::assertStringNotContainsString("\x1b[2J", $render());
         self::assertSame($openScrollback, $buffer->getScrollback());
-        self::assertStringContainsString("● 3 tool calls\n  ⎿ bash ×3", $buffer->getScreen());
+        self::assertStringContainsString("  ● 3 tool calls\n    ⎿ bash ×3", $buffer->getScreen());
 
         $boundary = new TranscriptBlock('next', TranscriptBlockKindEnum::System, 'split', 8, "BOUNDARY\n".str_repeat("next\n", 40));
         $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$boundary]));
         self::assertStringNotContainsString("\x1b[2J", $render());
         $committed = implode("\n", $buffer->getScrollback());
         self::assertSame(1, substr_count($committed, '3 tool calls'));
-        self::assertMatchesRegularExpression('/3 tool calls[^\n]*\n[^\n]*bash ×3\n\s*· BOUNDARY/', $committed);
+        self::assertMatchesRegularExpression('/3 tool calls[^\n]*\n[^\n]*bash ×3 *\n\s*· BOUNDARY/', $committed);
 
         $state->compactGroups = false;
         $screen->setTranscriptBlocks([$history, ...$calls, ...$results, $boundary]);

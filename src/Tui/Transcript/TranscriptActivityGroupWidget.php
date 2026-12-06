@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Clock\Clock;
+use Symfony\Component\Tui\Style\Padding;
+use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\ScheduledTickTrait;
 use Symfony\Component\Tui\Widget\TextWidget;
@@ -28,13 +31,14 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
     private int $frame = 0;
     private ?int $durationMs = null;
 
-    /** @var list<float> */
-    private array $startedAt = [];
+    private ?float $earliestStart = null;
+    private ?TranscriptBlock $singleTool = null;
 
     public function __construct(
         private readonly TranscriptBlockWidgetFactory $factory,
         private readonly TuiTheme $theme,
     ) {
+        $this->setStyle(new Style(padding: new Padding(0, 0, 0, 2)));
     }
 
     public function canBind(TranscriptVisualNode $node): bool
@@ -52,40 +56,64 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         $this->header = null;
         $this->running = [] !== $node->runningMembers;
         $this->durationMs = null;
-        $this->startedAt = [];
-        $tools = $kinds = [];
-        $thinking = null;
+        $this->earliestStart = null;
+        $this->singleTool = null;
+        $tools = $kinds = $active = [];
+        $thinkingDuration = null;
         foreach ($node->members as $member) {
             $block = $member->primary;
             if (null === $block) {
                 continue;
             }
-            $timing = $member->secondary ?? $block;
             if (TranscriptBlockKindEnum::AssistantThinking === $block->kind) {
-                $thinking ??= $block;
-            } else {
-                $tools[$member->key] = $block;
-                $name = (string) ($block->meta['tool_name'] ?? 'tool');
-                $kinds[$name] = ($kinds[$name] ?? 0) + 1;
+                $duration = $block->meta['duration_ms'] ?? null;
+                if (\is_int($duration)) {
+                    $thinkingDuration = ($thinkingDuration ?? 0) + max(0, $duration);
+                }
+                continue;
             }
-            if (isset($node->runningMembers[$member->key]) && \is_string($timing->meta['started_at'] ?? null) && TranscriptBlockKindEnum::AssistantThinking !== $block->kind) {
-                $this->startedAt[] = (float) new \DateTimeImmutable($timing->meta['started_at'])->format('U.u');
-            } elseif (\is_int($timing->meta['duration_ms'] ?? null)) {
-                $this->durationMs = ($this->durationMs ?? 0) + max(0, $timing->meta['duration_ms']);
+            $id = $block->meta['tool_call_id'] ?? null;
+            $key = \is_string($id) && '' !== $id ? 'call:'.$id : 'node:'.$member->key;
+            // An early standalone result can also appear as the paired result
+            // of a later call. Render one execution, using the call's arguments.
+            if (!isset($tools[$key]) || TranscriptBlockKindEnum::ToolCall === $block->kind) {
+                $tools[$key] = [$block, $member->secondary ?? $block, isset($node->runningMembers[$member->key])];
             }
         }
-        if ([] === $tools && null !== $thinking && !$this->factory->thinkingVisible()) {
-            $this->clearScheduledTick();
-            $this->add($this->factory->buildWidget($thinking, $this->theme));
-
-            return;
+        $earliest = $latest = null;
+        $hasCompleteTiming = true;
+        foreach ($tools as [$block, $timing, $running]) {
+            $name = (string) ($block->meta['tool_name'] ?? 'tool');
+            $kinds[$name] = ($kinds[$name] ?? 0) + 1;
+            if ($running) {
+                $active[] = $block;
+            }
+            $startedAt = $timing->meta['started_at'] ?? null;
+            $duration = $timing->meta['duration_ms'] ?? null;
+            if (!\is_string($startedAt) || (!$running && !\is_int($duration))) {
+                $hasCompleteTiming = false;
+                continue;
+            }
+            $start = (float) new \DateTimeImmutable($startedAt)->format('U.u');
+            $earliest = min($earliest ?? $start, $start);
+            if (\is_int($duration) && !$running) {
+                $end = $start + max(0, $duration) / 1000;
+                $latest = max($latest ?? $end, $end);
+            }
         }
-
-        $this->label = match (\count($tools)) {
-            0 => 'Thinking',
-            1 => $this->factory->compactToolLine(reset($tools), $this->theme, ''),
-            default => \count($tools).' tool calls',
-        };
+        if ([] === $tools) {
+            $this->durationMs = $thinkingDuration;
+        } elseif ($hasCompleteTiming && null !== $earliest) {
+            if ($this->running) {
+                $this->earliestStart = $earliest;
+            } elseif (null !== $latest) {
+                $this->durationMs = max(0, (int) round(($latest - $earliest) * 1000));
+            }
+        }
+        if (1 === \count($tools)) {
+            $this->singleTool = reset($tools)[0];
+        }
+        $this->label = [] === $tools ? 'Thinking' : \count($tools).' tool calls';
         $this->header = new TextWidget(truncate: true);
         $this->add($this->header);
         $this->refreshHeader();
@@ -102,17 +130,23 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
             foreach ($kinds as $name => $count) {
                 $summary[] = $name.' ×'.$count;
             }
-            $this->add(new TextWidget('  ⎿ '.implode(', ', $summary), truncate: true));
+            $this->addDetail('⎿ '.implode(', ', $summary));
 
             return;
         }
-        $active = array_intersect_key($tools, $node->runningMembers);
         foreach (\array_slice($active, 0, self::MAX_RUNNING_LINES) as $block) {
-            $this->add(new TextWidget($this->factory->compactToolLine($block, $this->theme, '  ⎿ '), truncate: true));
+            $this->addDetail($this->factory->compactToolLine($block, $this->theme, '⎿ '));
         }
         if (\count($active) > self::MAX_RUNNING_LINES) {
-            $this->add(new TextWidget('    +'.(\count($active) - self::MAX_RUNNING_LINES).' more', truncate: true));
+            $this->addDetail('+'.(\count($active) - self::MAX_RUNNING_LINES).' more');
         }
+    }
+
+    private function addDetail(string $line): void
+    {
+        $widget = new TextWidget($line, truncate: true);
+        $widget->setStyle(new Style(padding: new Padding(0, 0, 0, 2)));
+        $this->add($widget);
     }
 
     protected function resolveScheduledTickContext(): ?WidgetContext
@@ -141,11 +175,9 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
     private function refreshHeader(): void
     {
         $duration = $this->durationMs;
-        if ([] !== $this->startedAt) {
+        if (null !== $this->earliestStart) {
             $now = (float) Clock::get()->now()->format('U.u');
-            foreach ($this->startedAt as $start) {
-                $duration = ($duration ?? 0) + max(0, (int) (($now - $start) * 1000));
-            }
+            $duration = max(0, (int) round(($now - $this->earliestStart) * 1000));
         }
         $indicator = $this->running ? self::SPINNER[$this->frame] : '●';
         $suffix = '';
@@ -158,6 +190,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
             };
             $suffix = $this->theme->color(ThemeColorEnum::Dim, ' · '.$elapsed);
         }
-        $this->header?->setText($this->theme->color($this->running ? ThemeColorEnum::Working : ThemeColorEnum::Success, $indicator).' '.$this->label.$suffix);
+        $label = null === $this->singleTool ? $this->label.$suffix : $this->factory->compactToolLine($this->singleTool, $this->theme, '', $suffix);
+        $this->header?->setText($this->theme->color($this->running ? ThemeColorEnum::Working : ThemeColorEnum::Success, $indicator).' '.$label);
     }
 }
