@@ -12,6 +12,10 @@ Run the public extension agent scenario with `castor test --filter=ConfiguredMod
 
 A live recording attempt can fail if the model does not follow the tool instructions. Such a capture is evidence for diagnosis, not an approved fixture. Replays cover conversion and application behavior for recorded bytes, not model quality or live connectivity.
 
+### Reasoning before a tool call
+
+Run `castor llm:cassette:record --reasoning` with the same provider. The scenario sends one trivial `echo` tool call with `reasoning_effort: low`; the capture run only passes when the model reasons and then calls the tool without visible text. `castor test --filter=ReasoningToolCallCassetteTest` replays the promoted `reasoning-tool-call.json`: through the project converter the reasoning is stored once, and through the unmodified upstream converter it is repeated after the tool call, which the test pins as a characterization of the installed `symfony/ai-generic-platform` version.
+
 ### Live MCP discovery fixture comparison
 
 Run `castor llm:cassette:record --mcp` with an enabled local generic

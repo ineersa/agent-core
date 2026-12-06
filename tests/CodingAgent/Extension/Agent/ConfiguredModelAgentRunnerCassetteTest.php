@@ -103,9 +103,8 @@ final class ConfiguredModelAgentRunnerCassetteTest extends IsolatedKernelTestCas
         $capture = getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
         $client = ProviderCassetteHttpClientFactory::offline(self::SCENARIO);
         if (false !== $capture && '' !== $capture) {
-            $provider = self::provider();
             $client = new CassetteHttpClient(
-                new HttpCassette($capture.'/'.self::SCENARIO.'.json', [$provider['base_url'] => ExtensionAgentCassetteConnection::REPLAY_BASE_URL]),
+                new HttpCassette($capture.'/'.self::SCENARIO.'.json', [ExtensionAgentCassetteConnection::scenarioProviderForEnvironment()['base_url'] => ExtensionAgentCassetteConnection::REPLAY_BASE_URL]),
                 HttpClient::create(),
                 record: true,
             );
@@ -124,17 +123,8 @@ final class ConfiguredModelAgentRunnerCassetteTest extends IsolatedKernelTestCas
                 'default_model' => 'llama_cpp/flash',
                 'default_reasoning' => 'off',
                 'http' => ['max_retries' => 0],
-                'providers' => ['llama_cpp' => self::provider()],
+                'providers' => ['llama_cpp' => ExtensionAgentCassetteConnection::scenarioProviderForEnvironment()],
             ],
         ], 8, 2));
-    }
-
-    /** @return array<string, mixed> */
-    private static function provider(): array
-    {
-        $capture = getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
-        $connection = false !== $capture && '' !== $capture ? Yaml::parseFile($capture.'/connection.yaml') : [];
-
-        return ExtensionAgentCassetteConnection::scenarioProvider($connection);
     }
 }

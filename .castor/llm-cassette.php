@@ -14,10 +14,13 @@ require_once __DIR__.'/../vendor/autoload.php';
 require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/shared.php';
 
-#[AsTask(name: 'llm:cassette:record', description: 'Record privately with llama_cpp/flash (use --mcp for the live discovery fixture comparison)')]
-function llm_cassette_record(bool $mcp = false): void
+#[AsTask(name: 'llm:cassette:record', description: 'Record privately with llama_cpp/flash (use --mcp for the live discovery fixture comparison, --reasoning for the reasoning tool-call stream)')]
+function llm_cassette_record(bool $mcp = false, bool $reasoning = false): void
 {
     $root = project_root_dir();
+    if ($mcp && $reasoning) {
+        throw new InvalidArgumentException('Record one scenario per run: --mcp or --reasoning.');
+    }
     // Read the operator's settings before entering isolated QA HOME. Never write them.
     $connection = ExtensionAgentCassetteConnection::load($root, $root);
 
@@ -33,16 +36,22 @@ function llm_cassette_record(bool $mcp = false): void
         if (0 !== $migrate['exitCode']) {
             throw new RuntimeException('Cassette test database migration failed: '.$migrate['output']);
         }
-        $selection = $mcp
-            ? 'tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php'
-            : '--filter=ConfiguredModelAgentRunnerCassetteTest';
+        // Only the project path records; the upstream replay of the same cassette stays offline.
+        $selection = match (true) {
+            $mcp => 'tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php',
+            $reasoning => '--filter='.escapeshellarg('ReasoningToolCallCassetteTest::testReasoningBeforeAToolCallIsStoredOnce'),
+            default => '--filter=ConfiguredModelAgentRunnerCassetteTest',
+        };
         $result = run_test_command_bounded(
             'llm-cassette-record',
             $prefix.'HATFIELD_PRIVATE_CASSETTE_DIR='.escapeshellarg($output->path).' '.\PHP_BINARY.' vendor/bin/phpunit '.$selection,
             60,
             $output->path.'/recording.log',
         );
-        $cassette = $output->path.'/extension-agent-tool-drain.json';
+        $cassette = $output->path.'/'.match (true) {
+            $reasoning => 'reasoning-tool-call',
+            default => 'extension-agent-tool-drain',
+        }.'.json';
         if (is_file($cassette)) {
             chmod($cassette, 0600);
         }
