@@ -33,6 +33,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
@@ -924,6 +925,37 @@ final class TranscriptProjectorTest extends TestCase
         $this->accept('run.failed');
         $result = array_column($this->projector->blocks(), null, 'id')['tool_result_call'];
         $this->assertSame("Cancelled\nRunning… real output", $result->text);
+    }
+
+    #[TestWith(['run.failed', 'completed'])]
+    #[TestWith(['turn.cancelled', 'failed'])]
+    #[TestWith(['run.cancelled', 'completed'])]
+    public function testInterruptedSubagentProgressIsTerminalAndLateResultReplacesIt(string $boundary, string $lateStatus): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'child', 'tool_name' => 'subagent']);
+        $this->accept('tool_execution.output_delta', ['tool_call_id' => 'child', 'subagent_progress' => [
+            'status' => 'running', 'agent_name' => 'scout', 'artifact_id' => 'artifact',
+            'agent_run_id' => 'child-run', 'task_summary' => 'Inspect lifecycle',
+            'model' => 'test/model', 'reasoning' => 'low', 'active_tool' => 'read', 'tool_count' => 2,
+        ]]);
+        $this->accept($boundary);
+        $block = array_column($this->projector->blocks(), null, 'id')['tool_result_child'];
+        $this->assertSame('Cancelled', $block->text);
+        $this->assertSame('Cancelled', $block->meta['result']);
+        $this->assertTrue($block->meta['cancelled']);
+        $this->assertTrue($block->meta['is_error']);
+        $this->assertTrue($block->meta['subagent_final']);
+        $this->assertFalse($block->streaming);
+        $this->assertSame('cancelled', $block->meta['subagent_progress']->status);
+        $this->assertNull($block->meta['subagent_progress']->activeTool);
+        $this->assertSame(2, $block->meta['subagent_progress']->toolCount);
+        $this->accept('tool_execution.'.$lateStatus, ['tool_call_id' => 'child', 'result' => 'Real handoff']);
+        $results = array_values(array_filter($this->projector->blocks(), static fn (TranscriptBlock $item): bool => TranscriptBlockKindEnum::ToolResult === $item->kind));
+        $this->assertCount(1, $results);
+        $this->assertSame($block->id, $results[0]->id);
+        $this->assertSame('Real handoff', $results[0]->meta['result']);
+        $this->assertArrayNotHasKey('cancelled', $results[0]->meta);
+        $this->assertSame($lateStatus, $results[0]->meta['subagent_progress']->status);
     }
 
     public function testAttachedShellResultReplacesInterruptedReplayBlock(): void

@@ -291,6 +291,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             }
             $priorProgress = $existing->meta['subagent_progress'] ?? null;
             if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
+                if (true === ($existing->meta['cancelled'] ?? false)) {
+                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'completed', 'activeTool' => null]);
+                }
                 $meta['subagent_progress'] = $priorProgress;
                 $meta['subagent_final'] = true;
             }
@@ -338,6 +341,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             }
             $priorProgress = $existing->meta['subagent_progress'] ?? null;
             if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
+                if (true === ($existing->meta['cancelled'] ?? false)) {
+                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'failed', 'activeTool' => null]);
+                }
                 $meta['subagent_progress'] = $priorProgress;
                 $meta['subagent_final'] = true;
             }

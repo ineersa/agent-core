@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Projection;
 
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
+
 /**
  * Pure state holder for the transcript projection: owns the block
  * accumulator (map + order list), sequence counter, and shared
  * computation helpers.
  *
- * This class lives in AppRuntimeProjection (zero production dependencies
- * outside its own namespace) — no Symfony, Protocol, TUI, or AgentCore
- * imports.
+ * Structured progress is retained as a runtime DTO; no Symfony, Protocol,
+ * TUI, or AgentCore orchestration is needed here.
  *
  * The {@see TranscriptProjector} facade in ProjectionPipeline injects
  * this and feeds blocks from Symfony subscriber handlers.
@@ -379,12 +380,21 @@ final class TranscriptProjectionState
         foreach ($this->blocks as $id => $block) {
             if ($block->streaming && $block->runId === $runId) {
                 if ($retainInterruptedToolResults && TranscriptBlockKindEnum::ToolResult === $block->kind) {
+                    $meta = array_replace($block->meta, ['cancelled' => true, 'is_error' => true]);
                     // ToolExecutionStart seeds this placeholder before appending real output.
                     $output = str_starts_with($block->text, 'Running…') ? substr($block->text, \strlen('Running…')) : $block->text;
+                    $progress = $meta['subagent_progress'] ?? null;
+                    if ($progress instanceof SubagentProgressSnapshotDTO) {
+                        // The text is a formatted snapshot, not captured child output.
+                        $output = '';
+                        $meta['subagent_progress'] = new SubagentProgressSnapshotDTO(...[...get_object_vars($progress), 'status' => 'cancelled', 'activeTool' => null]);
+                        $meta['subagent_final'] = true;
+                        $meta['result'] = 'Cancelled';
+                    }
                     $this->updateBlock($id, $block->with(
                         text: 'Cancelled'.('' !== $output ? "\n".$output : ''),
                         streaming: false,
-                        meta: array_replace($block->meta, ['cancelled' => true, 'is_error' => true]),
+                        meta: $meta,
                     ));
                 } else {
                     $this->removeBlock($id);
