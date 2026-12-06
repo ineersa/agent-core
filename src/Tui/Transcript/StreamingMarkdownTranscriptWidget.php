@@ -14,8 +14,9 @@ use Symfony\Component\Tui\Widget\MarkdownWidget;
 /**
  * Semantic mounted node for streaming/final message markdown.
  *
- * Keeps a stable outer identity and mutates the inner MarkdownWidget in place
- * across ordinary token updates. Symfony owns render caching.
+ * Keeps a stable outer identity with append-only committed MarkdownWidget chunks
+ * and one mutable live tail. Completion replaces them with canonical whole-document
+ * markdown; Symfony owns render caching and lazy committed-row edits.
  */
 final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements MutableTranscriptWidget
 {
@@ -23,7 +24,8 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
 
     private ?MarkdownWidget $markdown = null;
 
-    private ?MarkdownWidget $committed = null;
+    /** @var list<MarkdownWidget> */
+    private array $committed = [];
 
     private int $stableEndLine = 0;
 
@@ -57,7 +59,7 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
             // Hidden-thinking TextWidget path, etc. — replace inner content once.
             $this->clear();
             $this->markdown = null;
-            $this->committed = null;
+            $this->committed = [];
             $this->stableEndLine = 0;
             $this->add($fresh);
             $this->node = $node;
@@ -67,34 +69,41 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
 
         $assistant = \in_array($node->primary->kind, [TranscriptBlockKindEnum::AssistantMessage, TranscriptBlockKindEnum::AssistantThinking], true);
         $complete = !$node->primary->streaming && true === ($node->primary->meta[TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY] ?? false);
+        $previousEndLine = $this->stableEndLine;
         if ($assistant && !$complete) {
-            $this->stableEndLine = max($this->stableEndLine, $this->factory->markdown()->stableEndLine($fresh->getText()));
+            // Decorations are not markdown source: the streaming indicator after
+            // a blank line must not make a growing list look like a closed block.
+            $this->stableEndLine = max($this->stableEndLine, $this->factory->markdown()->stableEndLine($node->primary->text));
         }
         if ($complete) {
             // Canonical completion is a lazy edit. The writer alone decides whether
             // shortening the committed region requires replaying native scrollback.
             $this->stableEndLine = 0;
-            $this->committed = null;
+            $this->committed = [];
             $this->clear();
             $this->markdown = null;
         }
         if ($this->stableEndLine > 0) {
             $lines = explode("\n", $fresh->getText());
-            $prefix = implode("\n", \array_slice($lines, 0, $this->stableEndLine));
             $tail = implode("\n", \array_slice($lines, $this->stableEndLine));
-            if (null === $this->committed) {
-                $this->committed = $this->factory->markdown()->create($prefix);
-                $this->markdown = $this->factory->markdown()->create($tail);
-                $this->clear();
-                $this->add($this->committed);
+            if ($this->stableEndLine > $previousEndLine) {
+                // Freeze each newly stable slice. Later reference definitions must
+                // not shrink rows that have already reached native scrollback.
+                $text = implode("\n", \array_slice($lines, $previousEndLine, $this->stableEndLine - $previousEndLine));
+                $chunk = $this->factory->markdown()->create($text);
+                $chunk->setStyle($fresh->getStyle());
+                if (null !== $this->markdown) {
+                    $this->remove($this->markdown);
+                } else {
+                    $this->markdown = $this->factory->markdown()->create($tail);
+                }
+                $this->committed[] = $chunk;
+                $this->add($chunk);
                 $this->add($this->markdown);
                 // Native MarkdownWidget separates top-level blocks with one row.
                 $this->setStyle(new Style(gap: 1));
-            } else {
-                $this->committed->setText($prefix);
-                $this->markdown?->setText($tail);
             }
-            $this->committed->setStyle($fresh->getStyle());
+            $this->markdown?->setText($tail);
             $this->markdown?->setStyle($fresh->getStyle());
             $this->node = $node;
 
@@ -118,8 +127,15 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
     /** The mounted adapter owns prefix contiguity, including this sub-node prefix. */
     public function finalizeStablePart(bool $allowed): bool
     {
-        $this->committed?->finalize($allowed);
+        foreach ($this->committed as $chunk) {
+            $chunk->finalize($allowed);
+        }
 
-        return $allowed && null !== $this->committed;
+        return $allowed && [] !== $this->committed;
+    }
+
+    public function hasFinalParts(): bool
+    {
+        return ($this->committed[0] ?? null)?->isFinal() ?? false;
     }
 }

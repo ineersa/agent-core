@@ -100,6 +100,14 @@ final class TranscriptMountedWidget extends ContainerWidget
     private function applyPatch(TranscriptVisualPatch $patch): bool
     {
         $touchesFinal = $patch->isFull();
+        $removedFinalPart = false;
+        $removedKeys = $patch->isFull() ? array_diff($this->order, $patch->order ?? []) : $patch->removals;
+        foreach ($removedKeys as $key) {
+            $widget = $this->nodes[$key] ?? null;
+            if ($widget instanceof StreamingMarkdownTranscriptWidget && $widget->hasFinalParts()) {
+                $removedFinalPart = $this->renderedFinalNodes;
+            }
+        }
         foreach ($patch->upserts as $node) {
             $touchesFinal = $touchesFinal || (($this->nodes[$node->key] ?? null)?->isFinal() ?? false);
         }
@@ -153,7 +161,10 @@ final class TranscriptMountedWidget extends ContainerWidget
             }
         }
 
-        return null !== $before && $before !== $this->renderPrefix($oldFinalCount);
+        // A replacement (e.g. Cancelled) can keep the committed row count equal
+        // or larger, defeating the writer's shortening check. Removal must replay
+        // even then; canonical completion remains a lazy edit of the same node.
+        return $removedFinalPart || (null !== $before && $before !== $this->renderPrefix($oldFinalCount));
     }
 
     /**

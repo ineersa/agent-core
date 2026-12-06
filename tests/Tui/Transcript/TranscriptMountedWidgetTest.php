@@ -152,6 +152,26 @@ final class TranscriptMountedWidgetTest extends TestCase
         $this->assertFalse(array_values($message->all())[0]->isFinal());
     }
 
+    public function testStreamingSuffixDoesNotCommitAnOpenListAndChunksStayCached(): void
+    {
+        $widget = $this->widget();
+        $live = new TranscriptBlock('live', Kind::AssistantMessage, 'run', 1, "Intro\n\n1. one\n\n", streaming: true);
+        $widget->setBlocks([$live]);
+        $message = array_values($widget->all())[0];
+        $chunk = array_values($message->all())[0];
+        $this->assertStringNotContainsString('one', $chunk->getText());
+        $revision = $chunk->getRenderRevision();
+        $live = $live->with(text: $live->text.'1. two');
+        $widget->applyChangeSet(TranscriptChangeSet::incremental([$live]));
+        $this->assertSame($chunk, array_values($message->all())[0]);
+        $this->assertSame($revision, $chunk->getRenderRevision(), 'Tail tokens must not invalidate committed markdown.');
+        $this->assertStringContainsString("1. one\n\n1. two", array_values($message->all())[1]->getText());
+        $widget->applyChangeSet(TranscriptChangeSet::incremental([$live->with(text: $live->text."\n\nNext")]));
+        $this->assertCount(3, $message->all());
+        $this->assertSame($chunk, array_values($message->all())[0]);
+        $this->assertSame($revision, $chunk->getRenderRevision());
+    }
+
     private function widget(): TranscriptMountedWidget
     {
         return new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])));

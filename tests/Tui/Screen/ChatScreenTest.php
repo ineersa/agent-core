@@ -183,6 +183,60 @@ class ChatScreenTest extends TestCase
         }
     }
 
+    #[TestWith(['cancellation'])]
+    #[TestWith(['references'])]
+    public function testProgressiveChunksSurviveLateDefinitionsButNotCancellation(string $case): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
+        $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $render = static function () use ($tui, $output, $buffer): string {
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        $label = str_repeat('K', 500);
+        $text = 'cancellation' === $case
+            ? "REMOVED_ASSISTANT\n\n```\n".str_repeat("live code\n", 40)
+            : str_repeat('[x]['.$label.'] ', 30)."\n\nLive";
+        $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 1, $text, streaming: true);
+        $screen->setTranscriptBlocks([$live]);
+        $render();
+        $before = $buffer->getScrollback();
+        $this->assertNotEmpty($before);
+        if ('cancellation' === $case) {
+            // The real projection batches removal with a final cancellation row.
+            $cancelled = new TranscriptBlock('cancel', TranscriptBlockKindEnum::Cancelled, 'split', 2, 'turn cancelled');
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$cancelled], ['live']));
+            $delta = $render();
+            $this->assertSame(1, substr_count($delta, "\x1b[2J"));
+            $this->assertSame(1, substr_count($delta, "\x1b[3J"));
+            $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
+            $this->assertStringNotContainsString('REMOVED_ASSISTANT', $all);
+            $this->assertStringNotContainsString('live code', $all);
+            $this->assertSame(1, substr_count($all, 'turn cancelled'));
+        } else {
+            $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$live->with(text: $text."\n\n[".$label."]: /\n\nNext\n\nTail")]));
+            $delta = $render();
+            $this->assertStringNotContainsString("\x1b[2J", $delta);
+            $this->assertStringNotContainsString("\x1b[3J", $delta);
+            $this->assertSame($before, \array_slice($buffer->getScrollback(), 0, \count($before)));
+        }
+    }
+
     #[TestWith([false])]
     #[TestWith([true])]
     public function testCommittedFramesAndOverlaysPreservePhysicalScrollback(bool $emptyFirst): void
