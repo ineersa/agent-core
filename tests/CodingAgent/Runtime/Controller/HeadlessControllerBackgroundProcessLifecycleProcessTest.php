@@ -90,13 +90,13 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
         // Reading is part of waiting. The controller can still write while shutting down
         // (PHP flushes its output buffers then), and a write left unread blocks once the
         // pipe is full, and with it the exit. collectEventsUntil() reads both output pipes
-        // on every pass until the controller is gone; the cap only bounds a controller
-        // that never exits.
-        $this->collectEventsUntil(null, 5.0);
+        // on every pass while it waits for the controller to exit; the cap only bounds a
+        // controller that has not exited by then.
+        $events = $this->collectEventsUntil(null, 5.0);
 
         $this->assertFalse(
             $this->isRunning(),
-            'Controller did not exit after SIGTERM. '.$this->collectDiagnostics([]),
+            'Controller did not exit after SIGTERM. '.$this->collectDiagnostics($events),
         );
     }
 
