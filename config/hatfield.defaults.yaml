@@ -39,6 +39,8 @@ tui:
     # Transcript display settings.
     # Preview expansion is TUI-session-only and not persisted.
     transcript:
+        # Whether tool activity and thinking start grouped; Ctrl+G toggles the session view.
+        compact_groups: false
         thinking:
             # Whether assistant thinking content is visible in the transcript.
             visible: true

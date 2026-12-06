@@ -98,11 +98,14 @@ Relative paths in settings resolve against the **active project CWD** (not the i
 |---|---|---|
 | `tui.theme` | Theme id | `cyberpunk` |
 | `tui.theme_paths` | Theme YAML search paths (list replace) | `%kernel.project_dir%/config/themes`, `.hatfield/themes`, `~/.hatfield/themes` |
+| `tui.transcript.compact_groups` | Group consecutive tool calls and thinking in the TUI | `false` |
 | `tui.transcript.thinking.visible` | Show thinking blocks | `true` |
 | `tui.transcript.thinking.style` | Thinking presentation | `dim_italic` |
 | `tui.transcript.previews.expanded_by_default` | Expand previews | `false` |
 | `tui.transcript.previews.tool_result_lines` | Tool result preview lines | `8` |
 | `tui.transcript.previews.diff_lines` | Diff preview lines | `20` |
+
+Use **Ctrl+G** to switch between compact activity and the ordinary transcript for the current session. Compact groups show up to three running calls and a count of any others, or a summary when done. **Ctrl+O** still controls tool output and diff previews independently.
 
 Theme colour tokens that are missing or empty render with the default terminal foreground. A colour or var that Symfony TUI cannot parse (a non-string value, malformed hex, or unknown name such as an undefined var) is dropped when the theme loads and logs a `tui.theme.invalid_color` warning naming the file and key; that token then renders unstyled.
 

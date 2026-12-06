@@ -186,9 +186,10 @@ final readonly class InteractiveMode
             // ── Initialize per-session transcript display state ──
             // Each session
             // (draft/resume/fresh) gets its own mutable display state
-            // initialized from the configured preview default.
+            // initialized from the configured display defaults.
             $state->transcriptDisplayState = new TranscriptDisplayState(
                 previewableBlocksExpanded: $displayConfig->previews->expandedByDefault,
+                compactGroups: $displayConfig->compactGroups,
             );
 
             // ── Build screen and mount widget tree ──

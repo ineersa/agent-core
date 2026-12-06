@@ -78,6 +78,36 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
 {
     private const string SESSION_ID = 'virtual-mounted-transcript';
 
+    public function testCompactActivityBoundsRunningLinesAndFoldsThinkingOnly(): void
+    {
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(compactGroups: true));
+        $harness->screen()->setWorkingVisible(false);
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, "REASONING_ONE\nREASONING_TWO", streaming: true);
+        $harness->screen()->setTranscriptBlocks([$thinking]);
+        $text = $harness->plainScreenText();
+        $this->assertMatchesRegularExpression('/^  ◐ Thinking$/m', $text);
+        $this->assertStringNotContainsString('REASONING_', $text);
+        $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$thinking->with(streaming: false)]));
+        $this->assertMatchesRegularExpression('/^  ● Thinking$/m', $harness->plainScreenText());
+        $done = $thinking->with(streaming: false, meta: [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true, 'duration_ms' => 1200]);
+        $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$done]));
+        $this->assertStringContainsString('● Thinking · 1s', $harness->plainScreenText());
+
+        $calls = [];
+        foreach (range(1, 5) as $i) {
+            $calls[] = new TranscriptBlock('call-'.$i, TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, $i + 1, 'bash', [
+                'tool_name' => 'bash', 'tool_call_id' => 'overflow-'.$i, 'arguments' => ['command' => 'echo overflow-'.$i],
+            ]);
+        }
+        $harness->screen()->applyTranscriptChangeSet(TranscriptChangeSet::incremental($calls));
+        $text = $harness->plainScreenText();
+        $this->assertStringContainsString('5 tool calls', $text);
+        $this->assertSame(3, substr_count($text, '    ⎿ bash  $ echo overflow-'));
+        $this->assertStringContainsString('+2 more', $text);
+        $this->assertStringNotContainsString('overflow-4', $text);
+        $this->assertStringNotContainsString('REASONING_', $text);
+    }
+
     public function testOrdinaryTailExchangesRenderLikeFreshMountedHistory(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, columns: 120, rows: 60);

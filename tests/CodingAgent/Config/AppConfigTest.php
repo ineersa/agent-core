@@ -255,6 +255,7 @@ class AppConfigTest extends TestCase
                 'theme' => 'cyberpunk',
                 'theme_paths' => ['/app/config/themes'],
                 'transcript' => [
+                    'compact_groups' => true,
                     'thinking' => [
                         'visible' => false,
                         'style' => 'dim',
@@ -292,6 +293,7 @@ class AppConfigTest extends TestCase
         $config = $this->buildConfig();
 
         $transcript = $config->tui->transcript;
+        $this->assertTrue($transcript->compactGroups);
         $this->assertFalse($transcript->thinking->visible);
         $this->assertSame('dim', $transcript->thinking->style);
         $this->assertTrue($transcript->previews->expandedByDefault);

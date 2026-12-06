@@ -11,14 +11,14 @@ use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Symfony\Component\Tui\Event\InputEvent;
 
 /**
- * Toggles session-local preview expansion for previewable transcript blocks (Ctrl+O).
+ * Toggles session-local transcript previews (Ctrl+O) and compact grouping (Ctrl+G).
  *
- * Only mutates {@see TranscriptDisplayState::$previewableBlocksExpanded}
+ * Only mutates {@see TranscriptDisplayState}
  * on {@see TuiSessionState}. Does not touch Hatfield settings,
  * session metadata, runtime commands, or canonical events.
  *
  * Registered at priority {@see InputPriority::PREVIEW_EXPANSION}: Ctrl+C/D handling and completion-overlay cleanup
- * keep their higher-priority slots, while Ctrl+O is consumed before lower-priority
+ * keep their higher-priority slots, while both toggles are consumed before lower-priority
  * model/completion/editor input routing can treat it as normal editor input.
  */
 final class PreviewExpansionInputListener implements TuiListenerRegistrar
@@ -32,18 +32,18 @@ final class PreviewExpansionInputListener implements TuiListenerRegistrar
         $context->tui->addListener(
             static function (InputEvent $event) use ($state, $screen, $tui): void {
                 $keys = $screen->editorWidget()->getKeybindings();
-                if (!$keys->matches($event->getData(), 'toggle_preview_expansion')) {
+                $display = $state->transcriptDisplayState;
+                if ($keys->matches($event->getData(), 'toggle_preview_expansion')) {
+                    $display->previewableBlocksExpanded = !$display->previewableBlocksExpanded;
+                } elseif ($keys->matches($event->getData(), 'toggle_compact_transcript')) {
+                    $display->compactGroups = !$display->compactGroups;
+                } else {
                     return;
                 }
-
                 $event->stopPropagation();
 
-                $state->transcriptDisplayState->previewableBlocksExpanded =
-                    !$state->transcriptDisplayState->previewableBlocksExpanded;
-
                 // Re-push the visible transcript so TranscriptMountedWidget reconciles
-                // with the updated preview expansion fingerprint and re-renders
-                // tool/diff previews. While live view owns the screen, the child
+                // with the updated presentation revision. While live view owns the screen, the child
                 // transcript must be re-pushed instead of the parent's.
                 $screen->setTranscriptBlocks(
                     $state->subagentLiveView->active

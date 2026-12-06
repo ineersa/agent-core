@@ -166,9 +166,9 @@ final class TuiSessionState
     /**
      * Live/session-only mutable display state for the transcript.
      *
-     * Initialized from TuiTranscriptConfig.previews->expandedByDefault
-     * at TUI startup. Ctrl+O ({@see PreviewExpansionInputListener}) toggles
-     * previewableBlocksExpanded at runtime for this session only.
+     * Initialized from the configured transcript display defaults at startup.
+     * {@see PreviewExpansionInputListener} handles Ctrl+O for previews and
+     * Ctrl+G for compact grouping.
      * Not persisted to settings or session metadata.
      */
     public TranscriptDisplayState $transcriptDisplayState;

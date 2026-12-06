@@ -169,9 +169,25 @@ final readonly class TranscriptToolRenderer
         return $this->buildGenericToolExchangeWidget($callBlock, $resultBlock, $theme, $arguments);
     }
 
-    private function isCommunicationTool(TranscriptBlock $block): bool
+    public function isCommunicationTool(TranscriptBlock $block): bool
     {
         return \in_array($block->meta['tool_name'] ?? null, [AgentSteerTool::NAME, NotifyParentTool::NAME], true);
+    }
+
+    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
+    {
+        $arguments = $block->meta['arguments'] ?? [];
+        $arguments = \is_array($arguments) ? $arguments : [];
+        if ($this->isSkillReadToolCall($block)) {
+            return $theme->color(ThemeColorEnum::Skill, $prefix.ltrim($this->skillReadHeaderLabel($block, $arguments))).$suffix;
+        }
+        $command = $arguments['command'] ?? null;
+        $preview = $this->isBashToolName($block->meta['tool_name'] ?? null) && \is_string($command) && '' !== $command
+            ? $this->formatBashCommandLine($command, $theme)
+            : implode(' ', $this->toolArgumentColoredFormatter->formatColoredLines($arguments, $theme));
+
+        return $theme->color(ThemeColorEnum::ToolTitle, $prefix.$this->toolCallHeaderLabel($block)).$suffix
+            .('' === $preview ? '' : '  '.str_replace(["\r", "\n"], ' ', $preview));
     }
 
     private function buildCompactLifecycleWidget(TranscriptBlock $call, ?TranscriptBlock $result, TuiTheme $theme): AbstractWidget

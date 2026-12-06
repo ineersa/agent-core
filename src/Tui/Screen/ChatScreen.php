@@ -246,6 +246,7 @@ final class ChatScreen
             // Preserve EditorWidget default Shift+Enter and add portable Ctrl+J.
             'new_line' => ['ctrl+j', 'shift+enter'],
             'toggle_preview_expansion' => ['ctrl+o'],
+            'toggle_compact_transcript' => ['ctrl+g'],
             'toggle_loaded_resources' => ['ctrl+r'],
             'toggle_subagent_live' => [Key::ctrl('\\')],
             'cycle_favorite_model' => ['ctrl+p'],

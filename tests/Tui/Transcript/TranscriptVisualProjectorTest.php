@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Transcript;
 
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
+use Ineersa\Tui\Transcript\TranscriptVisualNode;
 use Ineersa\Tui\Transcript\TranscriptVisualPatch;
 use Ineersa\Tui\Transcript\TranscriptVisualProjector;
 use PHPUnit\Framework\Attributes\Test;
@@ -23,6 +27,83 @@ use PHPUnit\Framework\TestCase;
 final class TranscriptVisualProjectorTest extends TestCase
 {
     private const string SESSION_ID = 'visual-projector-contract';
+
+    public function testSubagentProgressAndCommunicationRemainOutsideCompactActivity(): void
+    {
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $bash = new TranscriptBlock('bash', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'bash', ['tool_name' => 'bash']);
+        $progress = new TranscriptBlock('progress', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 2, 'Scout running', [
+            'tool_name' => 'subagent',
+            'subagent_progress' => new SubagentProgressSnapshotDTO('running', 'scout', 'agent_scout', 'child-run', 'Inspect output', 'test/model', 'medium', llmStepCount: 1, artifactPath: 'artifacts/agents/agent_scout'),
+        ], streaming: true);
+        $communication = new TranscriptBlock('steer', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 3, 'agent_steer', ['tool_name' => 'agent_steer']);
+        $nodes = $projector->replaceAll([$bash, $progress, $communication])->nodes;
+        $this->assertSame([TranscriptVisualNode::KIND_GROUP, TranscriptVisualNode::KIND_SUBAGENT, TranscriptVisualNode::KIND_TOOL_EXCHANGE], array_column($nodes, 'kind'));
+        $this->assertSame($progress, $nodes[1]->primary);
+        $this->assertSame($communication, $nodes[2]->primary);
+    }
+
+    public function testCompactGroupGrowsAndStableTailWaitsForVisibleBoundary(): void
+    {
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, 'private reasoning', [TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY => true]);
+        $meta = ['tool_call_id' => 'first', 'tool_name' => 'bash'];
+        $call = new TranscriptBlock('first', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 2, 'bash', $meta);
+        $open = $projector->replaceAll([$thinking, $call])->nodes;
+        $this->assertCount(1, $open);
+        $this->assertSame(TranscriptVisualNode::KIND_GROUP, $open[0]->kind);
+        $this->assertFalse($projector->isStable($open[0], followed: false));
+
+        $result = new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 3, 'done', [...$meta, 'is_error' => false]);
+        $placeholder = new TranscriptBlock('placeholder', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 4, '');
+        $done = $projector->applyChangeSet(TranscriptChangeSet::incremental([$result, $placeholder]))->upserts;
+        $this->assertCount(1, $done);
+        $this->assertSame($open[0]->key, $done[0]->key);
+        $this->assertFalse($projector->isStable($done[0], followed: false), 'Successful run end alone cannot close the live tail.');
+
+        $boundary = $placeholder->with(text: 'Visible response');
+        $closed = $projector->applyChangeSet(TranscriptChangeSet::incremental([$boundary]))->upserts;
+        $this->assertCount(2, $closed);
+        $this->assertSame($open[0]->key, $closed[0]->key);
+        $this->assertTrue($projector->isStable($closed[0], followed: true));
+    }
+
+    public function testClosedCompactGroupStabilizesNonStreamingThinkingBeforeMessageCompletion(): void
+    {
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, 'Reasoning');
+        $meta = ['tool_call_id' => 'read', 'tool_name' => 'read'];
+        $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 2, 'read', $meta);
+        $result = new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 3, 'done', [...$meta, 'is_error' => false]);
+        $boundary = new TranscriptBlock('boundary', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 4, 'Visible response');
+        foreach ([[$thinking, $boundary], [$thinking, $call, $result, $boundary]] as $blocks) {
+            $group = $projector->replaceAll($blocks)->nodes[0];
+            $this->assertTrue($group->closed);
+            $this->assertSame([], $group->runningMembers);
+            $this->assertTrue($projector->isStable($group, followed: true));
+        }
+    }
+
+    public function testCompactActivityDoesNotHideFailuresOrInteractiveAndFixedCards(): void
+    {
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $meta = ['tool_name' => 'bash'];
+        $call = static fn (string $id, int $seq): TranscriptBlock => new TranscriptBlock($id, TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, $seq, 'bash', [...$meta, 'tool_call_id' => $id]);
+        $result = static fn (string $id, int $seq, array $flags): TranscriptBlock => new TranscriptBlock($id.'-result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, $seq, 'output', [...$meta, 'tool_call_id' => $id, ...$flags]);
+        $nodes = $projector->replaceAll([
+            $call('ok', 1), $result('ok', 2, ['is_error' => false]),
+            $call('failed', 3), $result('failed', 4, ['is_error' => true]),
+            $call('cancelled', 5), $result('cancelled', 6, ['cancelled' => true, 'is_error' => true]),
+            $call('timeout', 7), $result('timeout', 8, ['timed_out' => true]),
+            $call('detached', 9), $result('detached', 10, ['backgrounded' => true]),
+            new TranscriptBlock('approval', TranscriptBlockKindEnum::Approval, self::SESSION_ID, 11, 'Approve?'),
+            new TranscriptBlock('question', TranscriptBlockKindEnum::Question, self::SESSION_ID, 12, 'Choose'),
+            $call('tail', 13),
+        ])->nodes;
+        $this->assertSame(['activity:exchange:ok', 'exchange:failed', 'exchange:cancelled', 'exchange:timeout', 'exchange:detached', 'approval', 'question', 'activity:exchange:tail'], array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes));
+        $this->assertTrue($projector->isStable($nodes[0], followed: true));
+        $this->assertFalse($projector->isStable($nodes[7], followed: false));
+    }
 
     public function testStructuralTailsRetainHistoricalNodesAndMatchFullProjection(): void
     {

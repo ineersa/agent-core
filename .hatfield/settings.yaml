@@ -1,5 +1,8 @@
 tui:
     theme: oh-p-dark
+    transcript:
+        # Start this project in compact tool activity mode; Ctrl+G toggles it for the session.
+        compact_groups: true
 tools:
     # Set bash.max_timeout_seconds to a positive integer to impose an operator cap.
     code_mode:
