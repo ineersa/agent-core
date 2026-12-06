@@ -118,11 +118,12 @@ YAML);
 
         $glm = $ai->providers['zai']->models['glm-5.3'];
         $this->assertSame(
-            ['minimal' => null, 'low' => 'low', 'medium' => null, 'high' => 'high', 'xhigh' => null, 'max' => 'max'],
+            ['low' => 'low', 'high' => 'high', 'max' => 'max'],
             $glm->thinkingLevelMap,
         );
         $this->assertTrue($glm->compatibility?->supportsReasoningEffort);
         $this->assertTrue($glm->compatibility?->zaiToolStream);
+        $this->assertTrue($glm->compatibility?->forcedThinking);
 
         $glmFlash = $ai->providers['zai']->models['glm-5.3-flash'];
         $this->assertSame(['text', 'image', 'video', 'pdf'], $glmFlash->input);
@@ -131,6 +132,7 @@ YAML);
         $this->assertSame($glm->thinkingLevelMap, $glmFlash->thinkingLevelMap);
         $this->assertTrue($glmFlash->compatibility?->supportsReasoningEffort);
         $this->assertTrue($glmFlash->compatibility?->zaiToolStream);
+        $this->assertTrue($glmFlash->compatibility?->forcedThinking);
 
         $glm54 = $ai->providers['zai']->models['glm-5.4'];
         $this->assertSame('GLM 5.4', $glm54->name);
@@ -140,6 +142,7 @@ YAML);
         $this->assertSame($glm->thinkingLevelMap, $glm54->thinkingLevelMap);
         $this->assertTrue($glm54->compatibility?->supportsReasoningEffort);
         $this->assertTrue($glm54->compatibility?->zaiToolStream);
+        $this->assertTrue($glm54->compatibility?->forcedThinking);
         $this->assertTrue($glm54->toolCalling);
         $this->assertTrue($glm54->reasoning);
         // GLM-5.4 is Coding Plan only and has no published pay-as-you-go rates.

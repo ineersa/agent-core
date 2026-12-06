@@ -521,6 +521,57 @@ final class SessionAwareModelResolverTest extends IsolatedKernelTestCase
         $this->assertContains('reasoning', $result->compatFeatures);
     }
 
+    public static function forcedThinkingZaiLevels(): iterable
+    {
+        $thinking = ['thinking' => ['type' => 'enabled', 'clear_thinking' => false]];
+        yield 'configured off runs at low' => ['off', 'low', $thinking + ['reasoning_effort' => 'low']];
+        yield 'configured minimal runs at low' => ['minimal', 'low', $thinking + ['reasoning_effort' => 'low']];
+        yield 'configured medium runs at high' => ['medium', 'high', $thinking + ['reasoning_effort' => 'high']];
+        yield 'configured xhigh runs at max' => ['xhigh', 'max', $thinking + ['reasoning_effort' => 'max']];
+    }
+
+    #[DataProvider('forcedThinkingZaiLevels')]
+    public function testForcedThinkingZaiReasoningProducesEnabledThinkingAtASupportedEffort(string $configured, string $effective, array $expectedOptions): void
+    {
+        $aiData = $this->standardAiData();
+        $aiData['providers']['zai'] = [
+            'type' => 'generic',
+            'enabled' => true,
+            'base_url' => 'https://api.z.ai/api/coding/paas/v4',
+            'compatibility' => [
+                'supports_developer_role' => false,
+                'supports_reasoning_effort' => false,
+                'thinking_format' => 'zai',
+            ],
+            'models' => [
+                'glm-5.4' => [
+                    'id' => 'glm-5.4',
+                    'name' => 'GLM 5.4',
+                    'context_window' => 1000000,
+                    'max_tokens' => 131072,
+                    'input' => ['text'],
+                    'tool_calling' => true,
+                    'reasoning' => true,
+                    'thinking_level_map' => ['low' => 'low', 'high' => 'high', 'max' => 'max'],
+                    'compatibility' => ['supports_reasoning_effort' => true, 'zai_tool_stream' => true, 'forced_thinking' => true],
+                ],
+            ],
+        ];
+        $aiData['default_model'] = 'zai/glm-5.4';
+        $aiData['default_reasoning'] = $configured;
+
+        $result = $this->createResolver($aiData)->resolve(
+            '',
+            false,
+            new ModelInvocationInput(),
+            new ModelResolutionOptions(),
+        );
+
+        $this->assertSame($effective, $result->reasoning);
+        $this->assertSame($expectedOptions, $result->reasoningOptions);
+        $this->assertContains('reasoning', $result->compatFeatures);
+    }
+
     public function testSelectedEffortChangesOnExistingHistoryAndColdResume(): void
     {
         $this->createReasoningRequestFixture();

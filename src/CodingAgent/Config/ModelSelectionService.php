@@ -372,8 +372,8 @@ final class ModelSelectionService
     /**
      * Clamp a reasoning level to the model's supported levels.
      *
-     * When the given level is not in the model's thinking_level_map,
-     * returns the highest supported level instead.
+     * An unsupported level takes the nearest supported one, the next level up
+     * first; see {@see ModelResolver::clampReasoningLevel()}.
      */
     public function clampReasoningLevel(string $level, AiModelReference $model): string
     {

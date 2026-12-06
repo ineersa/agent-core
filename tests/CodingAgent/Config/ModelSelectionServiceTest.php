@@ -632,7 +632,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
 
     public function testBundledMistralOffersOnlySupportedReasoningChoices(): void
     {
-        $service = $this->buildService($this->bundledMistralAiData());
+        $service = $this->buildService($this->bundledProviderAiData('mistral'));
         $expected = [
             'zai-glm-5-3-flash' => ['off', 'low', 'high', 'max'],
             'deepseek-v4-1-flash-1017' => ['off', 'low', 'high', 'xhigh', 'max'],
@@ -649,7 +649,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
 
     public function testBundledMistralSwitchFromMaxToLarge4ClampsSessionDisplayAndOptions(): void
     {
-        [$service, $appConfig] = $this->buildServiceWithConfig($this->bundledMistralAiData());
+        [$service, $appConfig] = $this->buildServiceWithConfig($this->bundledProviderAiData('mistral'));
         $service->changeModel(new AiModelReference('mistral', 'zai-glm-5-3-flash'), $this->sessionId);
         $service->changeReasoning('max', $this->sessionId);
         $this->assertSame('max', $service->getDisplayReasoning($this->sessionId));
@@ -666,12 +666,34 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['reasoning_effort' => 'high'], $options->resolve($large, $service->getCurrentReasoning($this->sessionId)));
     }
 
+    public function testBundledZaiForcedThinkingModelOffersSupportedLevelsOnlyAndRunsOffAtLow(): void
+    {
+        [$service, $appConfig] = $this->buildServiceWithConfig($this->bundledProviderAiData('zai'));
+        $glm = new AiModelReference('zai', 'glm-5.4');
+        $service->changeModel($glm, $this->sessionId);
+
+        $this->assertSame(['low', 'high', 'max'], $service->getSupportedReasoningLevels($this->sessionId));
+
+        // "off" can still be configured, but display, request options and cycling never use it.
+        $service->changeReasoning('off', $this->sessionId);
+        $this->assertSame('low', $service->getDisplayReasoning($this->sessionId));
+        $this->assertNotNull($appConfig->catalog);
+        $options = new ReasoningOptionsResolver($appConfig->catalog);
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            $options->resolve($glm, $service->getDisplayReasoning($this->sessionId)),
+        );
+
+        $service->changeReasoning('max', $this->sessionId);
+        $this->assertSame('low', $service->nextReasoningLevel($this->sessionId));
+    }
+
     /** @return array<string, mixed> */
-    private function bundledMistralAiData(): array
+    private function bundledProviderAiData(string $provider): array
     {
         $catalog = new AiCatalog(\dirname(__DIR__, 3).'/config/ai-catalog.yaml', $this->homeDir);
         $aiData = $catalog->loadProviders()['ai'];
-        $aiData['providers']['mistral']['enabled'] = true;
+        $aiData['providers'][$provider]['enabled'] = true;
         $aiData['default_reasoning'] = 'low';
 
         return $aiData;

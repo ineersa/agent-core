@@ -394,6 +394,113 @@ class ReasoningOptionsResolverTest extends TestCase
         $this->assertArrayNotHasKey('reasoning_effort', $result);
     }
 
+    // ── Forced thinking: "off" cannot disable thinking ────────────────────
+
+    public function testForcedThinkingZaiModelNeverDisablesThinking(): void
+    {
+        $provider = $this->provider(
+            'zai',
+            $this->model([
+                'id' => 'glm-5.4',
+                'thinkingLevelMap' => ['low' => 'low', 'high' => 'high', 'max' => 'max'],
+                'compatibility' => new AiCompatibility(
+                    supportsReasoningEffort: true,
+                    supportsReasoningEffortExplicit: true,
+                    zaiToolStream: true,
+                    forcedThinking: true,
+                ),
+            ]),
+            new AiCompatibility(
+                supportsReasoningEffort: false,
+                supportsReasoningEffortExplicit: true,
+                thinkingFormat: 'zai',
+            ),
+        );
+
+        $resolver = $this->resolverForProviders(['zai' => $provider]);
+        $ref = $this->modelRef('zai', 'glm-5.4');
+
+        // "off" runs at the lowest level instead of disabling thinking.
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            $resolver->resolve($ref, 'off'),
+        );
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'max'],
+            $resolver->resolve($ref, 'max'),
+        );
+        // The resolver still maps exactly the level it is given; unsupported levels are clamped upstream.
+        $this->assertSame([], $resolver->resolve($ref, 'medium'));
+    }
+
+    public function testForcedThinkingFlagOnTheProviderSkipsLevelsThatSendNoOption(): void
+    {
+        $provider = $this->provider(
+            'zai',
+            $this->model([
+                'id' => 'glm-5.4',
+                'thinkingLevelMap' => ['off' => null, 'minimal' => null, 'low' => 'low', 'high' => 'high'],
+                'compatibility' => new AiCompatibility(supportsReasoningEffort: true, supportsReasoningEffortExplicit: true),
+            ]),
+            new AiCompatibility(
+                supportsReasoningEffort: false,
+                supportsReasoningEffortExplicit: true,
+                thinkingFormat: 'zai',
+                forcedThinking: true,
+            ),
+        );
+
+        $resolver = $this->resolverForProviders(['zai' => $provider]);
+        $ref = $this->modelRef('zai', 'glm-5.4');
+
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            $resolver->resolve($ref, 'off'),
+        );
+        $this->assertSame([], $resolver->resolve($ref, 'minimal'));
+    }
+
+    public function testForcedThinkingModelWithoutExplicitLevelsSendsNoOptionForOff(): void
+    {
+        $provider = $this->provider(
+            'zai',
+            $this->model([
+                'id' => 'glm-5.4',
+                'thinkingLevelMap' => ['off' => null],
+                'compatibility' => new AiCompatibility(forcedThinking: true),
+            ]),
+            new AiCompatibility(
+                supportsReasoningEffort: false,
+                supportsReasoningEffortExplicit: true,
+                thinkingFormat: 'zai',
+            ),
+        );
+
+        $resolver = $this->resolverForProviders(['zai' => $provider]);
+
+        $this->assertSame([], $resolver->resolve($this->modelRef('zai', 'glm-5.4'), 'off'));
+    }
+
+    public function testBundledZaiGlmModelsAreForcedThinking(): void
+    {
+        $home = TestDirectoryIsolation::createProjectTempDir('zai-forced-thinking-catalog');
+        try {
+            $catalog = new AiCatalog(\dirname(__DIR__, 3).'/config/ai-catalog.yaml', $home);
+            $settings = $catalog->loadProviders()['ai'];
+            $settings['providers']['zai']['enabled'] = true;
+            $settings['providers']['mistral']['enabled'] = true;
+            $models = new HatfieldModelCatalog(AiConfig::fromArray($settings));
+
+            foreach (['glm-5.3', 'glm-5.3-flash', 'glm-5.4'] as $id) {
+                $this->assertTrue($models->hasForcedThinking($this->modelRef('zai', $id)), $id);
+            }
+            // GLM 5.3 hosted by Mistral is a different offering: its "off" comes from the map.
+            $this->assertFalse($models->hasForcedThinking($this->modelRef('mistral', 'zai-glm-5-3')));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($home);
+        }
+    }
+
     // ── DeepSeek: thinking.type + reasoning_effort ─────────────────────
 
     public function testDeepseekEmitsThinkingTypeWithReasoningEffort(): void
