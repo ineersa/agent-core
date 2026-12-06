@@ -167,11 +167,11 @@ A `compatibility` block, per provider or per model, accepts:
 | Flag | Meaning |
 |---|---|
 | `supports_reasoning_effort` | Sends OpenAI-style `reasoning_effort` (default `true`); an explicit model value overrides the provider value |
-| `thinking_format` | Non-OpenAI thinking wire format: `zai` (`thinking.type` plus `clear_thinking`) or `deepseek` (`thinking.type`) |
+| `thinking_format` | Non-OpenAI thinking wire format: `mistral`, `zai` (`thinking.type` plus `clear_thinking`), `deepseek` (`thinking.type`), `chatgpt` (`reasoning.effort`) or `llama_cpp` |
 | `zai_tool_stream` | Model streams z.ai tool calls |
 | `requires_reasoning_content_on_assistant_messages` | Assistant messages without thinking still carry an empty `reasoning_content` field (DeepSeek) |
 | `pin_context_window` | `providers:update` keeps the catalog `context_window` instead of the models.dev value |
-| `forced_thinking` | Model always thinks: the level picker offers no `off`, a configured `off` runs at the lowest supported level, and `thinking: disabled` is never sent |
+| `forced_thinking` | Model always thinks: the level picker offers no `off`, a configured `off` runs at the lowest supported level, and `thinking: disabled` is never sent. A model whose map declares no explicit level keeps `off` as its only level and sends no thinking option |
 
 ## Reasoning / thinking levels
 
@@ -183,8 +183,8 @@ cover is clamped to the nearest supported level, the next one up first (for exam
 map covers but maps to `null` sends no reasoning option, so the provider default
 applies. `off` is the exception for z.ai and DeepSeek thinking formats, which
 explicitly disable thinking. Models flagged `forced_thinking` never disable
-thinking: the level picker offers only their supported levels, and a configured
-`off` runs at the lowest one.
+thinking: the level picker offers only the levels that request an effort, and a
+configured `off` runs at the lowest one.
 
 `ai.default_reasoning` supplies the session default; TUI `/model` flows may persist sparse overrides.
 

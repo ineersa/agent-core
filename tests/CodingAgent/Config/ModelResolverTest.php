@@ -418,7 +418,7 @@ class ModelResolverTest extends TestCase
         $this->assertSame('off', $resolver->clampReasoningLevel('off', $model));
     }
 
-    public function testClampReasoningLevelReturnsHighestSupportedWhenNotInMap(): void
+    public function testClampReasoningLevelFallsToTheNearestLevelBelowWhenNoneIsHigher(): void
     {
         // Build a z.ai-style model that supports high but not xhigh
         $aiData = [
@@ -450,7 +450,7 @@ class ModelResolverTest extends TestCase
         $resolver = $this->createResolver($aiData);
         $model = new AiModelReference('zai', 'glm-5.1');
 
-        // xhigh not in map → clamp to highest = high
+        // xhigh is not in the map and no level sits above it: take the nearest one below.
         $this->assertSame('high', $resolver->clampReasoningLevel('xhigh', $model));
         // off is always preserved
         $this->assertSame('off', $resolver->clampReasoningLevel('off', $model));
@@ -644,6 +644,27 @@ class ModelResolverTest extends TestCase
         // "off" lands on the lowest level that sends an option; keys mapped to null cannot stand in.
         $this->assertSame('low', $resolver->clampReasoningLevel('off', $model));
         $this->assertSame(['low', 'high'], $resolver->getSupportedReasoningLevels(''));
+    }
+
+    public function testForcedThinkingLevelsAreLevelKeysInLevelOrder(): void
+    {
+        // Keys differ from their values and are declared out of level order on purpose.
+        $aiData = $this->forcedThinkingZaiAiData(
+            thinkingLevelMap: ['high' => 'high', 'medium' => 'low'],
+        );
+        $resolver = $this->createResolver($aiData);
+        $model = new AiModelReference('zai', 'glm-5.4');
+
+        $this->assertSame(['medium', 'high'], $resolver->getSupportedReasoningLevels(''));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('off', $model));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('minimal', $model));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('low', $model));
+        // The resolver's own "off" path takes the lowest level key and sends the value it maps to,
+        // not the first value declared in the map ("low" is a value here, not a level the model offers).
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            (new ReasoningOptionsResolver(new HatfieldModelCatalog(AiConfig::fromArray($aiData))))->resolve($model, 'off'),
+        );
     }
 
     public function testForcedThinkingModelWithoutExplicitLevelsKeepsOff(): void

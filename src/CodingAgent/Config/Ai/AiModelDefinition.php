@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Config\Ai;
 
+use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
+
 /**
  * A model definition from the Hatfield model catalog.
  *
@@ -61,18 +63,23 @@ final readonly class AiModelDefinition
 
     /**
      * Thinking levels that request an explicit provider option: map keys other than
-     * "off" whose mapped value is not null, in map order. A key mapped to null sends
-     * no option and leaves the effort to the provider default, so it cannot stand in
-     * for a level the user asked for.
+     * "off" whose mapped value is not null, lowest level first whatever order the map
+     * declares them in. A key mapped to null sends no option and leaves the effort to
+     * the provider default, so it cannot stand in for a level the user asked for.
      *
      * @return list<string>
      */
     public function explicitThinkingLevels(): array
     {
-        return array_values(array_filter(
+        $explicit = array_keys(array_filter(
             $this->thinkingLevelMap,
             static fn (mixed $value, int|string $level): bool => 'off' !== $level && null !== $value,
             \ARRAY_FILTER_USE_BOTH,
+        ));
+
+        return array_values(array_filter(
+            ThinkingLevelEnum::values(),
+            static fn (string $level): bool => \in_array($level, $explicit, true),
         ));
     }
 }

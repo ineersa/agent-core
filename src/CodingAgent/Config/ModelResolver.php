@@ -217,11 +217,12 @@ final class ModelResolver
      * when no model is resolved.
      *
      * When the model has a thinking_level_map, only keys present in the map
-     * are returned (e.g. z.ai models that omit xhigh cycle only through
-     * off→minimal→low→medium→high, never exposing unsupported levels).
+     * are returned (e.g. a model that omits xhigh never exposes it while
+     * cycling).
      * This prevents the UI from offering levels the model cannot honour.
      * A forced-thinking model never offers 'off' and offers only levels that
-     * request an explicit effort.
+     * request an explicit effort. If it declares none, 'off' stays so cycling
+     * remains defined; that request then sends no thinking option.
      *
      * @return list<string>
      */

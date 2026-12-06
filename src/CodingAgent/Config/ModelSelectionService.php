@@ -331,7 +331,9 @@ final class ModelSelectionService
             return null;
         }
 
-        $current = $this->getCurrentReasoning($sessionId);
+        // Cycle from the level the model runs at: a persisted level the model does not
+        // offer ("off" or an unsupported one on a model that always thinks) is not in the list.
+        $current = $this->getDisplayReasoning($sessionId);
         $levels = $this->getSupportedReasoningLevels($sessionId);
 
         $pos = array_search($current, $levels, true);

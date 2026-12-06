@@ -49,7 +49,7 @@ settings (`enabled`, `api_key`) and use `ai.favorite_models` for a lean picker.
 | Concern | Source |
 |---|---|
 | Connection (`base_url`, `api`, paths, quirks, auth command) | Bundled catalog; changes only with Hatfield releases |
-| Curated model presence + `thinking_level_map` | Bundled catalog (seed); user-added models survive rebase |
+| Curated model presence + `thinking_level_map` + `compatibility` flags (`forced_thinking`, `pin_context_window`, …) | Bundled catalog (seed); user-added models survive rebase |
 | Cost / context / max tokens / modalities / reasoning / tool_calling | models.dev via `hatfield providers:update` (existing ids only; a `pin_context_window` model keeps its catalog context_window) |
 | Enable, API keys, `models:` trim/extend, favorites, default model | Settings overlay |
 
@@ -74,7 +74,9 @@ settings (`enabled`, `api_key`) and use `ai.favorite_models` for a lean picker.
    leave the file untouched.
 
 Never taken from models.dev: `base_url`, `api`, paths, auth, compatibility,
-`thinking_level_map`, or any new model id.
+`thinking_level_map`, or any new model id. The compatibility flags, including
+`forced_thinking` for models that cannot turn thinking off, are described in
+[settings-models.md](settings-models.md).
 
 ## Version skew
 

@@ -460,6 +460,32 @@ class ReasoningOptionsResolverTest extends TestCase
         $this->assertSame([], $resolver->resolve($ref, 'minimal'));
     }
 
+    public function testForcedThinkingOffSendsTheLowestLevelKeyNotTheFirstDeclaredValue(): void
+    {
+        $provider = $this->provider(
+            'zai',
+            $this->model([
+                'id' => 'glm-5.4',
+                // Declared out of level order, with a value ("low") that is not a level the model offers.
+                'thinkingLevelMap' => ['high' => 'high', 'medium' => 'low'],
+                'compatibility' => new AiCompatibility(supportsReasoningEffort: true, supportsReasoningEffortExplicit: true, forcedThinking: true),
+            ]),
+            new AiCompatibility(
+                supportsReasoningEffort: false,
+                supportsReasoningEffortExplicit: true,
+                thinkingFormat: 'zai',
+            ),
+        );
+
+        $resolver = $this->resolverForProviders(['zai' => $provider]);
+        $ref = $this->modelRef('zai', 'glm-5.4');
+
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            $resolver->resolve($ref, 'off'),
+        );
+    }
+
     public function testForcedThinkingModelWithoutExplicitLevelsSendsNoOptionForOff(): void
     {
         $provider = $this->provider(

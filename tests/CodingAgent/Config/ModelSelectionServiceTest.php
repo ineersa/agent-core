@@ -688,6 +688,20 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertSame('low', $service->nextReasoningLevel($this->sessionId));
     }
 
+    public function testNextReasoningLevelContinuesFromTheLevelTheModelRunsAt(): void
+    {
+        [$service] = $this->buildServiceWithConfig($this->bundledProviderAiData('zai'));
+        $service->changeModel(new AiModelReference('zai', 'glm-5.4'), $this->sessionId);
+
+        // glm-5.4 offers neither "off" nor "medium": it runs them at low and high, so
+        // cycling continues from those levels instead of restarting at the first one.
+        $service->changeReasoning('off', $this->sessionId);
+        $this->assertSame('high', $service->nextReasoningLevel($this->sessionId));
+
+        $service->changeReasoning('medium', $this->sessionId);
+        $this->assertSame('max', $service->nextReasoningLevel($this->sessionId));
+    }
+
     /** @return array<string, mixed> */
     private function bundledProviderAiData(string $provider): array
     {
