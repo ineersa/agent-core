@@ -61,6 +61,8 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     {
         foreach ($this->store->sessionSnapshots($this->runId) as $record) {
             $this->manager->stopByRecordId($record->id, $this->runId);
+            // A zero-grace stop returns before the wrapper is proven exited; only that proof finishes the row.
+            $this->awaitObservedExit($record->statusPath, $this->runId, $record->pid);
             $this->assertTrue($this->manager->cleanupFinishedRecord($record->id, $this->runId));
         }
         $this->manager->cleanupSessionSidecars([$this->runId]);
@@ -378,19 +380,8 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertSame([], $this->store->sessionSnapshots($foreign));
             $sweeper = $this->newManager();
             $this->assertSame(0, $sweeper->cleanupSessionSidecars([$this->runId, $child]));
-            // Zero grace can return after signaling but before either wrapper exits.
-            // A synthetic stop marker is not a terminal native observation.
-            $deadline = hrtime(true) + 2_000_000_000;
             foreach ([[$local, $this->runId], [$nested, $child]] as [$owned, $sessionId]) {
-                do {
-                    $observation = $this->manager->observeNativeByStatusPath($owned->statusPath, $sessionId);
-                    $this->assertNotNull($observation);
-                    if (null !== $observation->finishedAt) {
-                        break;
-                    }
-                    \Amp\delay(0.01);
-                } while (hrtime(true) < $deadline);
-                $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$owned->pid);
+                $this->awaitObservedExit($owned->statusPath, $sessionId, $owned->pid);
             }
             $foreignObservation = $this->manager->observeNativeByStatusPath($other->statusPath, $foreign);
             $this->assertNotNull($foreignObservation);
@@ -532,6 +523,26 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     private function sessionListener(): BackgroundProcessControllerSessionLifecycleListener
     {
         return new BackgroundProcessControllerSessionLifecycleListener(self::getContainer()->get(BackgroundProcessCompletionPoller::class), $this->store, $this->manager, new NullLogger());
+    }
+
+    /**
+     * Zero grace can return after signaling but before either wrapper exits.
+     * A synthetic stop marker is not a terminal native observation, so keep observing
+     * until the wrapper's exit is proven before asserting anything about its row.
+     */
+    private function awaitObservedExit(string $statusPath, string $sessionId, ?int $pid): void
+    {
+        $observation = null;
+        $deadline = hrtime(true) + 2_000_000_000;
+        do {
+            $observation = $this->manager->observeNativeByStatusPath($statusPath, $sessionId);
+            $this->assertNotNull($observation);
+            if (null !== $observation->finishedAt) {
+                return;
+            }
+            \Amp\delay(0.01);
+        } while (hrtime(true) < $deadline);
+        $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$pid);
     }
 
     private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null): BackgroundProcessManager
