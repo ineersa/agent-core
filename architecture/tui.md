@@ -100,8 +100,11 @@ no runtime toggle or setting. `TranscriptVisualProjector` determines node stabil
 Assistant text and visible thinking commit all but the last top-level CommonMark
 block through append-only frozen chunk widgets and one mutable live-tail widget.
 Boundary parsing uses only the unstable raw source tail (without role glyph or
-streaming indicator), with the rendering environment. Its relative end line advances
-the existing source boundary without reparsing frozen chunks.
+streaming indicator), with the rendering environment. Only newline-complete source
+lines participate: an unfinished ordered marker like `2` must not appear to close
+a list before `. ` arrives. A block commits once its successor has at least one
+complete line. The relative end line advances the existing source boundary without
+reparsing frozen chunks.
 Existing chunks keep their source and cached rendering as new chunks are appended.
 Chunk-owned bottom padding renders block separators through the same styling path
 as canonical markdown, including dim/italic thinking and commentary blank rows.

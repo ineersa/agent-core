@@ -49,7 +49,14 @@ final readonly class MarkdownRenderSupport
     /** The last top-level block is still mutable, including lists, fences and tables. */
     public function stableEndLine(string $text): int
     {
-        $document = (new MarkdownParser($this->environment))->parse($text);
+        // An unfinished marker such as "2" may currently look like a new
+        // paragraph but become another item of the preceding list when ". "
+        // arrives. Only complete source lines can establish the next block.
+        $lastNewline = strrpos($text, "\n");
+        if (false === $lastNewline) {
+            return 0;
+        }
+        $document = (new MarkdownParser($this->environment))->parse(substr($text, 0, $lastNewline + 1));
         $penultimate = $document->lastChild()?->previous();
 
         return $penultimate instanceof AbstractBlock ? ($penultimate->getEndLine() ?? 0) : 0;

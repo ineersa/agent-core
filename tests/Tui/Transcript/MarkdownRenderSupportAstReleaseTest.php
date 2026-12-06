@@ -29,6 +29,12 @@ final class MarkdownRenderSupportAstReleaseTest extends TestCase
         $this->assertSame($line, (new MarkdownRenderSupport())->stableEndLine($text));
     }
 
+    public function testIncompleteOrderedMarkerDoesNotCloseTheList(): void
+    {
+        $support = new MarkdownRenderSupport();
+        $this->assertSame(1, $support->stableEndLine("Intro\n\n1.     alpha()\n2"));
+    }
+
     #[DataProvider('boundaries')]
     public function testTailParsingKeepsWholeDocumentBoundaries(string $text, int $line): void
     {
@@ -48,16 +54,17 @@ final class MarkdownRenderSupportAstReleaseTest extends TestCase
     {
         yield 'partial paragraph' => ['Partial', 0];
         yield 'blank line alone' => ["First\n\n", 0];
-        yield 'next paragraph' => ["First\n\nSecond", 1];
+        yield 'unfinished next paragraph' => ["First\n\nSecond", 0];
+        yield 'next paragraph' => ["First\n\nSecond\n", 1];
         yield 'open fence' => ["First\n\n```php\ncode\n\nmore", 1];
         yield 'closed last fence' => ["First\n\n```php\ncode\n```\n", 1];
-        yield 'fence followed by paragraph' => ["First\n\n```php\ncode\n```\n\nNext", 5];
+        yield 'fence followed by paragraph' => ["First\n\n```php\ncode\n```\n\nNext\n", 5];
         yield 'growing list' => ["First\n\n- one\n- two\n  - nested", 1];
-        yield 'finished list' => ["First\n\n- one\n- two\n\nNext", 4];
+        yield 'finished list' => ["First\n\n- one\n- two\n\nNext\n", 4];
         yield 'growing table' => ["First\n\n| a | b |\n|---|---|\n| x | longer cell |", 1];
-        yield 'finished table' => ["First\n\n| a | b |\n|---|---|\n| x | longer cell |\n\nNext", 5];
+        yield 'finished table' => ["First\n\n| a | b |\n|---|---|\n| x | longer cell |\n\nNext\n", 5];
         yield 'nested quote' => ["First\n\n> quoted\n>\n> - nested", 1];
-        yield 'finished quote' => ["First\n\n> quoted\n>\n> - nested\n\nNext", 5];
+        yield 'finished quote' => ["First\n\n> quoted\n>\n> - nested\n\nNext\n", 5];
     }
 
     public function testEvictedWidgetAstBecomesUnreachableWhileFactoryRetained(): void

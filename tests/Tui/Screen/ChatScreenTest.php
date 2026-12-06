@@ -211,7 +211,7 @@ class ChatScreenTest extends TestCase
         $label = str_repeat('K', 500);
         $text = 'cancellation' === $case
             ? "REMOVED_ASSISTANT\n\n```\n".str_repeat("live code\n", 40)
-            : str_repeat('[x]['.$label.'] ', 30)."\n\nLive";
+            : str_repeat('[x]['.$label.'] ', 30)."\n\nLive\n";
         $live = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'split', 1, $text, streaming: true);
         $screen->setTranscriptBlocks([$live]);
         $render();

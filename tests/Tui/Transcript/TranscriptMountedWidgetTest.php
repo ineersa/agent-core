@@ -148,7 +148,7 @@ final class TranscriptMountedWidgetTest extends TestCase
     public function testStreamingPartsRespectTheFinalPrefix(Kind $kind): void
     {
         $widget = $this->widget();
-        $live = new TranscriptBlock('live', $kind, 'run', 2, "First paragraph\n\nSecond paragraph", streaming: true);
+        $live = new TranscriptBlock('live', $kind, 'run', 2, "First paragraph\n\nSecond paragraph\n", streaming: true);
         $widget->setBlocks([$live]);
         $message = array_values($widget->all())[0];
         $this->assertFalse($message->isFinal());
@@ -182,7 +182,7 @@ final class TranscriptMountedWidgetTest extends TestCase
         $this->assertSame($chunk, array_values($message->all())[0]);
         $this->assertSame($revision, $chunk->getRenderRevision(), 'Tail tokens must not invalidate committed markdown.');
         $this->assertStringContainsString("1. one\n\n1. two", array_values($message->all())[1]->getText());
-        $widget->applyChangeSet(TranscriptChangeSet::incremental([$live->with(text: $live->text."\n\nNext")]));
+        $widget->applyChangeSet(TranscriptChangeSet::incremental([$live->with(text: $live->text."\n\nNext\n")]));
         $this->assertCount(3, $message->all());
         $this->assertSame($chunk, array_values($message->all())[0]);
         $this->assertSame($revision, $chunk->getRenderRevision());
@@ -191,7 +191,8 @@ final class TranscriptMountedWidgetTest extends TestCase
     #[TestWith([true, true])]
     #[TestWith([false, true])]
     #[TestWith([true, false])]
-    public function testRuntimeAnswerCommitsBeforeMessageCompletion(bool $thinking, bool $visible): void
+    #[TestWith([true, true, true])]
+    public function testRuntimeAnswerCommitsBeforeMessageCompletion(bool $thinking, bool $visible, bool $mixed = false): void
     {
         $output = new VirtualTerminal(columns: 120, rows: 24);
         $terminal = $this->createStub(TerminalInterface::class);
@@ -233,12 +234,15 @@ final class TranscriptMountedWidgetTest extends TestCase
             $buffer->write($delta);
         };
         $observer->onStreamStart('run', 'step');
+        $thinkingText = $mixed ? "Plan first.\n\n1.     alpha()\n2.     beta()\n3.     gamma()\n\n***\n\nHeading\n---\n\n```text\ncode\n```\n\nThen answer.\n" : "Plan first.\n\nThen answer.";
         if ($thinking) {
             // Actual model traces included this order even with reasoning set off.
             $observer->onDelta('run', 'step', new ThinkingStart());
-            $observer->onDelta('run', 'step', new ThinkingDelta("Plan first.\n\nThen answer."));
-            $render();
-            $observer->onDelta('run', 'step', new ThinkingComplete("Plan first.\n\nThen answer."));
+            foreach ($mixed ? str_split($thinkingText) : [$thinkingText] as $token) {
+                $observer->onDelta('run', 'step', new ThinkingDelta($token));
+                $render();
+            }
+            $observer->onDelta('run', 'step', new ThinkingComplete($thinkingText));
             $render();
             $this->assertFalse(array_values($widget->all())[0]->isFinal(), 'A stopped final segment still waits when nothing follows.');
         }
@@ -254,7 +258,7 @@ final class TranscriptMountedWidgetTest extends TestCase
         $projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 0, [
             'message_id' => 'step',
             'text' => $answer,
-            'details' => ['thinking' => $thinking ? "Plan first.\n\nThen answer." : ''],
+            'details' => ['thinking' => $thinking ? $thinkingText : ''],
         ]));
         $render();
         $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
