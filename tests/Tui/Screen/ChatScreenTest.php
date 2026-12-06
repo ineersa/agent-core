@@ -459,6 +459,81 @@ class ChatScreenTest extends TestCase
         }
     }
 
+    public function testCompactGroupShowsActivityWhileLiveAndCommitsFoldedNoticeOnce(): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 24);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(24);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $state = new TranscriptDisplayState(compactGroups: true);
+        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 24);
+        $render = static function () use ($tui, $output, $buffer): string {
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, str_repeat("history\n", 40));
+        $read = new TranscriptBlock('read', TranscriptBlockKindEnum::ToolCall, 'split', 2, 'read', ['tool_name' => 'read', 'tool_call_id' => 'read', 'arguments' => ['path' => 'b.txt']]);
+        $bash = new TranscriptBlock('bash', TranscriptBlockKindEnum::ToolCall, 'split', 3, 'bash', ['tool_name' => 'bash', 'tool_call_id' => 'bash', 'arguments' => ['command' => 'ls']]);
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, 'split', 4, 'private reasoning', streaming: true);
+        $screen->setTranscriptBlocks([$history, $read, $bash, $thinking]);
+        $render();
+        $this->assertStringContainsString('  ◐ 2 tool calls', $buffer->getScreen());
+        $this->assertStringContainsString('    ⎿ read  path: b.txt', $buffer->getScreen());
+        $this->assertStringContainsString('    ⎿ bash  $ ls', $buffer->getScreen());
+        $this->assertStringContainsString('    ⎿ Thinking…', $buffer->getScreen());
+        $this->assertStringContainsString('    ⎿ read ×1, bash ×1', $buffer->getScreen());
+        $this->assertStringNotContainsString('private reasoning', $buffer->getScreen());
+        $openScrollback = $buffer->getScrollback();
+
+        // One poll delivers both results and the cap notice of the first call.
+        $readResult = new TranscriptBlock('read-result', TranscriptBlockKindEnum::ToolResult, 'split', 5, 'read completed', ['tool_name' => 'read', 'tool_call_id' => 'read', 'is_error' => false, 'compact_label' => true]);
+        $bashResult = new TranscriptBlock('bash-result', TranscriptBlockKindEnum::ToolResult, 'split', 6, 'bash completed', ['tool_name' => 'bash', 'tool_call_id' => 'bash', 'is_error' => false]);
+        $notice = new TranscriptBlock('model_notification_cap-read', TranscriptBlockKindEnum::System, 'split', 7, "[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]\nSaved full output: /tmp/cap-read.txt", [
+            'source' => 'output_cap', 'kind' => 'output_capped', 'severity' => 'warning', 'notification_id' => 'cap-read', 'tool_call_id' => 'read',
+        ]);
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$readResult, $bashResult, $notice]));
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $this->assertSame($openScrollback, $buffer->getScrollback());
+        $this->assertStringContainsString("  ◐ 2 tool calls\n    ⎿ Thinking…\n    ⎿ read ×1 (1 capped), bash ×1", $buffer->getScreen());
+        $this->assertStringNotContainsString('Output capped', $buffer->getScreen());
+
+        // Thinking stops: the done form replaces the live rows without a replay.
+        $stopped = $thinking->with(streaming: false);
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$stopped]));
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $this->assertSame($openScrollback, $buffer->getScrollback());
+        $this->assertStringContainsString("  ● 2 tool calls\n    ⎿ read ×1 (1 capped), bash ×1", $buffer->getScreen());
+        $this->assertStringNotContainsString('Thinking…', $buffer->getScreen());
+
+        // A visible boundary commits the folded group once.
+        $boundary = new TranscriptBlock('next', TranscriptBlockKindEnum::System, 'split', 8, "BOUNDARY\n".str_repeat("next\n", 40));
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$boundary]));
+        $this->assertStringNotContainsString("\x1b[2J", $render());
+        $committed = implode("\n", $buffer->getScrollback());
+        $this->assertSame(1, substr_count($committed, '2 tool calls'));
+        $this->assertMatchesRegularExpression('/2 tool calls[^\n]*\n[^\n]*read ×1 \(1 capped\), bash ×1 *\n\s*· BOUNDARY/', $committed);
+        $this->assertStringNotContainsString('Output capped', $committed.$buffer->getScreen());
+
+        // Ctrl+G: the ordinary transcript replays once and prints the notice in full.
+        $state->compactGroups = false;
+        $screen->setTranscriptBlocks([$history, $read, $bash, $stopped, $readResult, $bashResult, $notice, $boundary]);
+        $tui->requestRender(force: true);
+        $this->assertSame(1, substr_count($render(), "\x1b[2J"));
+        $replayed = implode("\n", $buffer->getScrollback());
+        $this->assertStringNotContainsString('tool calls', $replayed);
+        $this->assertStringContainsString('[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]', $replayed);
+    }
+
     public function testShortSessionCompletionShrinkKeepsFooterAtLastOwnedRow(): void
     {
         $output = new VirtualTerminal(columns: 100, rows: 30);

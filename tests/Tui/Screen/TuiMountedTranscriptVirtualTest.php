@@ -29,6 +29,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ModelNotificationProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
@@ -106,6 +107,48 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $this->assertStringContainsString('+2 more', $text);
         $this->assertStringNotContainsString('overflow-4', $text);
         $this->assertStringNotContainsString('REASONING_', $text);
+    }
+
+    public function testCompactActivityFoldsCappedNoticeThatTheOrdinaryViewKeeps(): void
+    {
+        // Real projection: the notice is the System block a tool_result_replace notification emits.
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
+        $dispatcher->addSubscriber(new ModelNotificationProjectionSubscriber(AttributeSerializerValidatorTestFactory::denormalizer()));
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $seq = 0;
+        foreach (['read' => ['path' => 'b.txt'], 'bash' => ['command' => 'ls']] as $tool => $arguments) {
+            $projector->accept(new RuntimeEvent('tool_call.arguments_completed', self::SESSION_ID, ++$seq, ['tool_call_id' => $tool, 'tool_name' => $tool, 'arguments' => $arguments]));
+            $projector->accept(new RuntimeEvent('tool_execution.completed', self::SESSION_ID, ++$seq, ['tool_call_id' => $tool, 'tool_name' => $tool, 'result' => 'output of '.$tool]));
+        }
+        $projector->accept(new RuntimeEvent('model.notification', self::SESSION_ID, ++$seq, [
+            'id' => 'cap-read',
+            'source' => 'output_cap',
+            'kind' => 'output_capped',
+            'severity' => 'warning',
+            'delivery' => 'tool_result_replace',
+            'text' => "[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]\nSaved full output: /tmp/cap-read.txt\n\nNext: use a focused follow-up, e.g.\n- bash(command: \"wc -l /tmp/cap-read.txt\")",
+            'tool_call_id' => 'read',
+            'tool_name' => 'read',
+            'metadata' => ['saved_path' => '/tmp/cap-read.txt'],
+        ]));
+
+        $compact = new VirtualTuiHarness(sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(compactGroups: true));
+        $compact->screen()->setWorkingVisible(false);
+        $compact->screen()->setTranscriptBlocks($projector->blocks());
+        $text = $compact->plainScreenText();
+        $this->assertStringContainsString('● 2 tool calls', $text);
+        $this->assertStringContainsString('⎿ read ×1 (1 capped), bash ×1', $text);
+        $this->assertStringNotContainsString('Output capped', $text);
+        $this->assertStringNotContainsString('/tmp/cap-read.txt', $text);
+
+        $ordinary = new VirtualTuiHarness(sessionId: self::SESSION_ID);
+        $ordinary->screen()->setWorkingVisible(false);
+        $ordinary->screen()->setTranscriptBlocks($projector->blocks());
+        $text = $ordinary->plainScreenText();
+        $this->assertStringNotContainsString('tool calls', $text);
+        $this->assertStringContainsString('[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]', $text);
+        $this->assertStringContainsString('Saved full output: /tmp/cap-read.txt', $text);
     }
 
     public function testOrdinaryTailExchangesRenderLikeFreshMountedHistory(): void

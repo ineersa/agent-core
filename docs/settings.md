@@ -105,7 +105,7 @@ Relative paths in settings resolve against the **active project CWD** (not the i
 | `tui.transcript.previews.tool_result_lines` | Tool result preview lines | `8` |
 | `tui.transcript.previews.diff_lines` | Diff preview lines | `20` |
 
-Use **Ctrl+G** to switch between compact activity and the ordinary transcript for the current session. Compact groups show up to three running calls and a count of any others, or a summary when done. **Ctrl+O** still controls tool output and diff previews independently.
+Use **Ctrl+G** to switch between compact activity and the ordinary transcript for the current session. While it runs, a compact group shows up to three running calls and a count of any others, a `Thinking…` line while a thought streams, and its by-kind summary, which stays when the group is done. A call whose output was capped is counted in that summary (`(1 capped)`) instead of printing the notice; the ordinary transcript still shows the notice. **Ctrl+O** still controls tool output and diff previews independently.
 
 Theme colour tokens that are missing or empty render with the default terminal foreground. A colour or var that Symfony TUI cannot parse (a non-string value, malformed hex, or unknown name such as an undefined var) is dropped when the theme loads and logs a `tui.theme.invalid_color` warning naming the file and key; that token then renders unstyled.
 

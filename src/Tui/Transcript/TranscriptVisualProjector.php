@@ -725,7 +725,7 @@ final class TranscriptVisualProjector
             if (TranscriptBlockKindEnum::AssistantMessage === $item->primary?->kind && '' === $item->primary->text) {
                 continue;
             }
-            if ($this->isGroupMember($item)) {
+            if ($this->isGroupMember($item) || $this->isCappedNoticeOfMember($item, $members)) {
                 $members[] = $item;
                 continue;
             }
@@ -761,6 +761,32 @@ final class TranscriptVisualProjector
         }
 
         return true;
+    }
+
+    /**
+     * A capped-output notice belongs to the grouped call whose result text it replaced:
+     * it stays a group member, so it closes nothing and is never printed on its own.
+     * The call of a notice outside this run (failed, detached, subagent or late) is
+     * not grouped, and that notice keeps its own visible block.
+     *
+     * @param list<TranscriptVisualNode> $members
+     */
+    private function isCappedNoticeOfMember(TranscriptVisualNode $item, array $members): bool
+    {
+        $block = $item->primary;
+        if (null === $block || !$this->factory->isCappedOutputNotice($block)) {
+            return false;
+        }
+        $callId = $this->toolCallIdMeta($block);
+        foreach ($members as $member) {
+            foreach ([$member->primary, $member->secondary] as $source) {
+                if (null !== $source && $callId === $this->toolCallIdMeta($source)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @param non-empty-list<TranscriptVisualNode> $members */
