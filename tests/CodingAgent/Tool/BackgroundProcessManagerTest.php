@@ -59,9 +59,13 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
 
     protected function tearDown(): void
     {
+        // Stops go through the production grace (the config default): stopByRecordId() then returns
+        // only once the wrapper's own exit marker or death has settled the row, which the zero-grace
+        // managers this class tests do not wait for.
+        $stopper = $this->newManager(config: new BackgroundProcessConfig(storageDir: $this->directory.'/bg'));
         foreach ($this->store->sessionSnapshots($this->runId) as $record) {
-            $this->manager->stopByRecordId($record->id, $this->runId);
-            $this->assertTrue($this->manager->cleanupFinishedRecord($record->id, $this->runId));
+            $stopper->stopByRecordId($record->id, $this->runId);
+            $this->assertTrue($stopper->cleanupFinishedRecord($record->id, $this->runId));
         }
         $this->manager->cleanupSessionSidecars([$this->runId]);
         // The class shares one kernel while the database rolls back, so the next case reuses
@@ -534,9 +538,9 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         return new BackgroundProcessControllerSessionLifecycleListener(self::getContainer()->get(BackgroundProcessCompletionPoller::class), $this->store, $this->manager, new NullLogger());
     }
 
-    private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null): BackgroundProcessManager
+    private function newManager(?LoggerInterface $logger = null, ?string $storageDir = null, ?BackgroundProcessConfig $config = null): BackgroundProcessManager
     {
-        $config = new BackgroundProcessConfig(storageDir: $storageDir ?? $this->directory.'/bg', stopGraceSeconds: 0);
+        $config ??= new BackgroundProcessConfig(storageDir: $storageDir ?? $this->directory.'/bg', stopGraceSeconds: 0);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), new LockFactory(new FlockStore()), TestProcessRuntime::source());
 
         return new BackgroundProcessManager($this->store, $lifecycle, $config, $logger ?? new NullLogger());
