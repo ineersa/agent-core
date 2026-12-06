@@ -14,7 +14,7 @@ common directory are shared by worktrees, not a task store.
 
 After installing/enabling the extension, ask **“set up task workflow”** or follow
 the steps below. The bundled skill works before repository configuration; task
-tools/commands require loaded configuration. Setup must not create, migrate,
+tools/commands require a configured `repository`. Setup must not create, migrate,
 transition or merge production tasks.
 
 ### 1. Inspect the project and prerequisites
@@ -288,7 +288,7 @@ only after completion validation passes; a failure stays recoverable (see
 Scripts are invoked as `bash --noprofile --norc /absolute/script`, noninteractively
 through the existing cancellable execution interface. Inherited `BASH_ENV` is
 neutralized. No issue content, branch or path is interpolated into shell source.
-Scripts always come from the stable primary checkout. Setup (`HATFIELD_TASK_REASON=start`)
+Setup (`HATFIELD_TASK_REASON=start`)
 and pre-review validation (`HATFIELD_TASK_REASON=review`) run with the task workspace as subprocess cwd.
 Cleanup runs in the primary checkout, including missing-worktree recovery; validate
 at completion (`HATFIELD_TASK_REASON=done`) also runs there, after merge/base update,
@@ -342,8 +342,9 @@ removal targets.
 A successful merge is not rolled back when cleanup or completion validation fails. Retain active Workflow
 and machine recovery until finalization succeeds, even if GitHub auto-closed the
 issue. Cleanup invalidates setup first, so partial teardown cannot be silently
-resumed as implementation. A verified concurrent merge during cancellation
-requires explicit DONE reconciliation with cleanup evaluated for the new reason.
+resumed as implementation. Retry a pending terminal operation as the same
+finalization. A verified concurrent merge during cancellation requires explicit
+DONE reconciliation with cleanup evaluated for the new reason.
 
 Checkpoints are atomic JSON under the Git common directory's `hatfield/tasks/`,
 keyed by host/repository and issue. They track machine-local ownership and pending
@@ -355,9 +356,9 @@ distributed ownership across independent clones. One orchestrator writes a task.
 publication; stale-read detection is not an atomic compare-and-set guarantee.
 External status/closure edits never execute hooks. Conflicting already-closed
 issue reasons prevent terminal publication; do not pretend closing again changed
-GitHub's reason. If removal succeeded but GitHub publication failed, retry remote
-finalization without recreating workspaces or re-merging. Subsequent execution
-must use the returned primary checkout rather than a removed directory.
+GitHub's reason. After verified removal, retries never recreate workspaces or
+merge again. Subsequent execution must use the returned primary checkout rather
+than a removed directory.
 
 ## Claude Code plugin
 
@@ -392,8 +393,9 @@ reconnect with `/mcp` if it timed out.
 
 Auto mode's classifier reviews every tool call lacking a permission rule and can
 refuse routine issue edits, especially Decision/QA rewrites or ones a Hatfield 360
-lead requested. At install, merge this into the user's `~/.claude/settings.json`;
-omit `create_task` if the user wants to approve new issues:
+lead requested. At install, add this to the user's `~/.claude/settings.json`,
+keeping the existing entries; omit `create_task` if the user wants to approve
+new issues:
 
 ```json
 {
