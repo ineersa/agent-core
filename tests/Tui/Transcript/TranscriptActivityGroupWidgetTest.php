@@ -172,6 +172,23 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
         $this->assertSame(['  ● read (capped) · 44ms  path: b.txt'], $this->lines($this->widget($blocks)));
     }
 
+    public function testCappedKindLeadsTheSummarySoItsMarkerSurvivesTruncation(): void
+    {
+        $blocks = [
+            ...self::exchange('search', 0, 900, 'websearch_search', ['query' => 'x']),
+            ...self::exchange('open', 1, 100, 'websearch_open', ['id' => '7']),
+            ...self::exchange('big', 2, 2000, 'read', ['path' => 'b.txt']),
+            self::capNotice('big'),
+        ];
+        $widget = $this->widget($blocks);
+        $this->assertSame(['  ● 3 tool calls · 4s', '    ⎿ read ×1 (1 capped), websearch_search ×1, websearch_open ×1'], $this->lines($widget));
+
+        // A narrow terminal cuts the tail of the one summary line, never the marker.
+        $narrow = $this->lines($widget, 44);
+        $this->assertCount(2, $narrow);
+        $this->assertStringStartsWith('    ⎿ read ×1 (1 capped)', $narrow[1]);
+    }
+
     /** @param list<TranscriptBlock> $blocks */
     private function group(array $blocks, TuiTranscriptConfig $config = new TuiTranscriptConfig()): TranscriptVisualNode
     {
@@ -196,9 +213,9 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
     }
 
     /** @return list<string> */
-    private function lines(TranscriptActivityGroupWidget $widget): array
+    private function lines(TranscriptActivityGroupWidget $widget, int $width = 80): array
     {
-        return array_values(array_filter(array_map('rtrim', (new Renderer())->renderFrame($widget, 80, 24)->toArray()), static fn (string $line): bool => '' !== $line));
+        return array_values(array_filter(array_map('rtrim', (new Renderer())->renderFrame($widget, $width, 24)->toArray()), static fn (string $line): bool => '' !== $line));
     }
 
     private static function thinking(): TranscriptBlock

@@ -162,6 +162,9 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
             $this->addDetail('⎿ Thinking…');
         }
         if (\count($tools) > 1) {
+            // The summary is one truncated line, and the marker is the only sign that output
+            // was capped: capped kinds lead so that it cannot fall off the right edge.
+            $kinds = array_intersect_key($kinds, $cappedKinds) + array_diff_key($kinds, $cappedKinds);
             $summary = [];
             foreach ($kinds as $name => $count) {
                 $summary[] = $name.' ×'.$count.(isset($cappedKinds[$name]) ? ' ('.$cappedKinds[$name].' capped)' : '');

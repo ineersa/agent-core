@@ -113,11 +113,13 @@ final class TranscriptVisualProjectorTest extends TestCase
         $blocks = [
             $call(1, 'a'), $result(2, 'a', ['is_error' => false]), $notice(3, 'a', 'a'),
             $call(4, 'b'), $result(5, 'b', ['is_error' => false]), $notice(6, 'b', 'b'),
+            // A result that arrives without its call block is grouped on its own, and so is its notice.
+            $result(7, 'orphan', ['is_error' => false]), $notice(8, 'orphan', 'orphan'),
             // A failed call is not grouped, so the notice of its capped output keeps its own block.
-            $call(7, 'failed'), $result(8, 'failed', ['is_error' => true]), $notice(9, 'failed', 'failed'),
-            new TranscriptBlock('answer', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 10, 'Visible response'),
+            $call(9, 'failed'), $result(10, 'failed', ['is_error' => true]), $notice(11, 'failed', 'failed'),
+            new TranscriptBlock('answer', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 12, 'Visible response'),
             // A late notice follows no grouped call, and another notification kind is not a cap notice.
-            $notice(11, 'late', 'a'), $notice(12, 'nudge', 'a', ['source' => 'extension', 'kind' => 'nudge']),
+            $notice(13, 'late', 'a'), $notice(14, 'nudge', 'a', ['source' => 'extension', 'kind' => 'nudge']),
         ];
         $keys = static fn (array $nodes): array => array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes);
 
@@ -125,16 +127,16 @@ final class TranscriptVisualProjectorTest extends TestCase
         $nodes = $compact->replaceAll($blocks)->nodes;
         $this->assertSame(['activity:exchange:a', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($nodes));
         $this->assertSame([TranscriptVisualNode::KIND_GROUP, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($nodes, 'kind'));
-        $this->assertSame([$blocks[0], $blocks[2], $blocks[3], $blocks[5]], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->primary, $nodes[0]->members));
-        $this->assertSame([$blocks[1], null, $blocks[4], null], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->secondary, $nodes[0]->members));
+        $this->assertSame([$blocks[0], $blocks[2], $blocks[3], $blocks[5], $blocks[6], $blocks[7]], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->primary, $nodes[0]->members));
+        $this->assertSame([$blocks[1], null, $blocks[4], null, null, null], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->secondary, $nodes[0]->members));
         $this->assertTrue($nodes[0]->closed);
         $this->assertSame([], $nodes[0]->runningMembers);
         $this->assertTrue($compact->isStable($nodes[0], followed: true));
 
         // Ordinary transcript: every notice keeps its own visible node between the calls.
         $ordinary = new TranscriptVisualProjector()->replaceAll($blocks)->nodes;
-        $this->assertSame(['exchange:a', 'notice-a', 'exchange:b', 'notice-b', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($ordinary));
-        $this->assertSame([TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($ordinary, 'kind'));
+        $this->assertSame(['exchange:a', 'notice-a', 'exchange:b', 'notice-b', 'orphan-result', 'notice-orphan', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($ordinary));
+        $this->assertSame([TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($ordinary, 'kind'));
     }
 
     public function testCompactDeltasFoldAnArrivingNoticeLikeAFreshProjection(): void
