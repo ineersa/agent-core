@@ -105,6 +105,14 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
             }
             $this->markdown?->setText($tail);
             $this->markdown?->setStyle($fresh->getStyle());
+            if (!$node->primary->streaming) {
+                // Text completion can first supply the commentary phase before
+                // message completion. Adopt its style after streaming stops,
+                // without forcing replay or changing frozen chunk source.
+                foreach ($this->committed as $chunk) {
+                    $chunk->setStyle($fresh->getStyle());
+                }
+            }
             $this->node = $node;
 
             return;
