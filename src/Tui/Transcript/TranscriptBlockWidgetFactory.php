@@ -73,6 +73,11 @@ final readonly class TranscriptBlockWidgetFactory
         return $this->displayState;
     }
 
+    public function markdown(): MarkdownRenderSupport
+    {
+        return $this->markdown;
+    }
+
     public function subagentRenderer(): SubagentResultRenderer
     {
         return $this->subagentRenderer;

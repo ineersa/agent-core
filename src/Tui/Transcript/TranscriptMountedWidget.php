@@ -43,6 +43,8 @@ final class TranscriptMountedWidget extends ContainerWidget
 
     private int $finalCount = 0;
 
+    private bool $hasFinalPart = false;
+
     private bool $renderedFinalNodes = false;
 
     public function __construct(
@@ -86,7 +88,7 @@ final class TranscriptMountedWidget extends ContainerWidget
     {
         // Initial binding precedes the first frame. Pending final flags alone
         // must never turn startup resource discovery into a scrollback-clearing replay.
-        $this->renderedFinalNodes = $this->finalCount > 0;
+        $this->renderedFinalNodes = $this->finalCount > 0 || $this->hasFinalPart;
     }
 
     public function hasCommittedNodes(): bool
@@ -98,6 +100,14 @@ final class TranscriptMountedWidget extends ContainerWidget
     private function applyPatch(TranscriptVisualPatch $patch): bool
     {
         $touchesFinal = $patch->isFull();
+        $removedFinalPart = false;
+        $removedKeys = $patch->isFull() ? array_diff($this->order, $patch->order ?? []) : $patch->removals;
+        foreach ($removedKeys as $key) {
+            $widget = $this->nodes[$key] ?? null;
+            if ($widget instanceof StreamingMarkdownTranscriptWidget && $widget->hasFinalParts()) {
+                $removedFinalPart = $this->renderedFinalNodes;
+            }
+        }
         foreach ($patch->upserts as $node) {
             $touchesFinal = $touchesFinal || (($this->nodes[$node->key] ?? null)?->isFinal() ?? false);
         }
@@ -129,7 +139,7 @@ final class TranscriptMountedWidget extends ContainerWidget
         }
         while (isset($this->order[$this->finalCount])) {
             $key = $this->order[$this->finalCount];
-            if (!$this->projector->isStable($this->sources[$key])) {
+            if (!$this->projector->isStable($this->sources[$key], followed: isset($this->order[$this->finalCount + 1]))) {
                 break;
             }
             $this->nodes[$key]->finalize();
@@ -140,7 +150,21 @@ final class TranscriptMountedWidget extends ContainerWidget
             $this->nodes[$this->order[$i]]->finalize(false);
         }
 
-        return null !== $before && $before !== $this->renderPrefix($oldFinalCount);
+        // A first live message may contribute its own stable prefix. Later
+        // messages must not commit across an earlier pending exchange or tail.
+        $this->hasFinalPart = false;
+        $partsThrough = null !== $patch->order ? \count($this->order) : $this->finalCount + 1;
+        for ($i = $this->finalCount; $i < $partsThrough && isset($this->order[$i]); ++$i) {
+            $widget = $this->nodes[$this->order[$i]];
+            if ($widget instanceof StreamingMarkdownTranscriptWidget) {
+                $this->hasFinalPart = $widget->finalizeStablePart($i === $this->finalCount) || $this->hasFinalPart;
+            }
+        }
+
+        // A replacement (e.g. Cancelled) can keep the committed row count equal
+        // or larger, defeating the writer's shortening check. Removal must replay
+        // even then; canonical completion remains a lazy edit of the same node.
+        return $removedFinalPart || (null !== $before && $before !== $this->renderPrefix($oldFinalCount));
     }
 
     /**
