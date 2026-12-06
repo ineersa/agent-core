@@ -5,13 +5,53 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Application;
 
 use Ineersa\Tui\Application\SessionTui;
+use Ineersa\Tui\Command\SlashCommandCatalog;
+use Ineersa\Tui\Completion\SlashCommandCompletionProvider;
+use Ineersa\Tui\Listener\CompletionListener;
+use Ineersa\Tui\Listener\CtrlCInputInterceptor;
+use Ineersa\Tui\Runtime\TuiSessionState;
+use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Widget\TextWidget;
 
 final class SessionTuiTest extends TestCase
 {
+    use TuiRuntimeContextBuilderTrait;
+
+    #[TestWith(["\x04"])]
+    #[TestWith(["\r"])]
+    public function testStopFlushesCompletionRemovalAlreadyRequestedByInput(string $exitKey): void
+    {
+        $harness = new VirtualTuiHarness(columns: 100, rows: 30);
+        $tui = $harness->tui();
+        $screen = $harness->screen();
+        $context = $this->buildTuiContext()->withTui($tui)->withScreen($screen)->withState(new TuiSessionState('completion-stop'))->build();
+        (new CompletionListener(new SlashCommandCompletionProvider(new SlashCommandCatalog())))->register($context);
+        (new CtrlCInputInterceptor())->register($context);
+        $screen->editorWidget()->onSubmit(static fn () => $tui->stop());
+        $this->assertInstanceOf(SessionTui::class, $tui);
+        $tui->setSensitiveOverlayCleanup($screen->removeAllOverlays(...));
+        $harness->startInputLoop();
+        $screen->promptEditor()->typeText('/exi');
+        $harness->sendInput("\t");
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $buffer->write($harness->terminal()->consumeOutput());
+        $this->assertStringContainsString('Completions', $buffer->getScreen());
+
+        // Do not use harness sendInput here: its extra processRender after the
+        // input dispatch would hide a missing flush inside stop itself.
+        $tui->handleInput($exitKey);
+        $this->assertFalse($tui->isRunning());
+        $buffer->write($harness->terminal()->consumeOutput());
+        $this->assertStringNotContainsString('Completions', $buffer->getScreen());
+        $tui->stop();
+        $this->assertSame('', $harness->terminal()->consumeOutput());
+    }
+
     #[TestWith([true])]
     #[TestWith([false])]
     public function testStopOnlyFlushesRequestedCleanupBeforeRestore(bool $flush): void
@@ -23,10 +63,9 @@ final class SessionTuiTest extends TestCase
         $tui->start();
         $tui->processRender();
         $calls = 0;
-        $tui->setSensitiveOverlayCleanup(static function () use (&$calls, $text, $tui, $flush): bool {
+        $tui->setSensitiveOverlayCleanup(static function () use (&$calls, $text, $flush): bool {
             ++$calls;
             $text->setText('cleaned');
-            $tui->requestRender();
 
             return $flush;
         });

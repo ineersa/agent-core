@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 
 /**
  * Stateful presentation model: canonical blocks → typed visual nodes + patches.
@@ -67,6 +68,38 @@ final class TranscriptVisualProjector
     public function factory(): TranscriptBlockWidgetFactory
     {
         return $this->factory;
+    }
+
+    /** Local stability; the mounted adapter additionally enforces prefix contiguity. */
+    public function isStable(TranscriptVisualNode $node): bool
+    {
+        if (TranscriptVisualNode::KIND_WELCOME === $node->kind) {
+            return false;
+        }
+        foreach ([$node->primary, $node->secondary] as $block) {
+            if (null === $block) {
+                continue;
+            }
+            if ($block->streaming) {
+                return false;
+            }
+            if (\in_array($block->kind, [TranscriptBlockKindEnum::AssistantMessage, TranscriptBlockKindEnum::AssistantThinking], true)
+                && true !== ($block->meta[TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY] ?? false)) {
+                return false;
+            }
+            if (\in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
+                && 'pending' === ($block->meta['status'] ?? 'pending')) {
+                return false;
+            }
+            if (TranscriptBlockKindEnum::ToolCall === $block->kind && !$this->hasTerminalResult($block)) {
+                return false;
+            }
+            if (TranscriptBlockKindEnum::ToolResult === $block->kind && !$this->isTerminalResult($block)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function presentationRevision(): int
@@ -182,6 +215,28 @@ final class TranscriptVisualProjector
         }
 
         return $blocks;
+    }
+
+    private function hasTerminalResult(TranscriptBlock $call): bool
+    {
+        // Structured subagent results deliberately render separately from their
+        // calls. Display pairing must not decide execution terminality.
+        foreach ($this->toolResultIdsByCallId[$this->toolCallIdMeta($call) ?? ''] ?? [] as $id) {
+            if ($this->isTerminalResult($this->blocksById[$id])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isTerminalResult(TranscriptBlock $block): bool
+    {
+        return !$block->streaming && (\array_key_exists('is_error', $block->meta)
+            || true === ($block->meta['cancelled'] ?? false)
+            || true === ($block->meta['timed_out'] ?? false)
+            || true === ($block->meta['backgrounded'] ?? false)
+            || true === ($block->meta['subagent_final'] ?? false));
     }
 
     /**

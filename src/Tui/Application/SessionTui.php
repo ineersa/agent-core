@@ -22,8 +22,14 @@ final class SessionTui extends Tui
     {
         $cleanup = $this->removeSensitiveOverlay;
         $this->removeSensitiveOverlay = null;
+        $flush = null !== $cleanup || $this->isRunning();
         try {
             if (null !== $cleanup && $cleanup()) {
+                $this->requestRender();
+            }
+            // Completion preflight can unmount its overlay before the quit
+            // listener runs. Flush that pending frame even when cleanup is empty.
+            if ($flush) {
                 $this->processRender();
             }
         } finally {

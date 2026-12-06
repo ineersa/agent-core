@@ -30,6 +30,8 @@ final readonly class RunLifecycleProjectionSubscriber implements EventSubscriber
      */
     public function onRunCompleted(TranscriptProjectionEvent $event): void
     {
+        $event->state->removeOrphanedToolCallBlocks($event->runId());
+        $event->state->markAssistantMessagesCompleted($event->runId());
         $event->state->cancelPendingQuestions($event->runId());
     }
 
@@ -56,7 +58,9 @@ final readonly class RunLifecycleProjectionSubscriber implements EventSubscriber
 
         $text = implode(': ', $parts);
 
-        $state->removeActiveStreamingBlocks($runId);
+        $state->removeOrphanedToolCallBlocks($runId);
+        $state->removeActiveStreamingBlocks($runId, retainInterruptedToolResults: true);
+        $state->markAssistantMessagesCompleted($runId);
         $state->cancelPendingQuestions($runId);
 
         $state->addBlock(new TranscriptBlock(

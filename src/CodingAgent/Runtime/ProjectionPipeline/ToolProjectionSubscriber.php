@@ -43,9 +43,6 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             // the LLM emits multiple non-empty tool calls but the runtime
             // only accepts one).
             RuntimeEventTypeEnum::TurnStarted->value => 'onTurnStarted',
-            RuntimeEventTypeEnum::RunCompleted->value => 'onRunCompleted',
-            RuntimeEventTypeEnum::RunFailed->value => 'onRunFailed',
-            RuntimeEventTypeEnum::RunCancelled->value => 'onRunCancelled',
         ];
     }
 
@@ -294,6 +291,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             }
             $priorProgress = $existing->meta['subagent_progress'] ?? null;
             if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
+                if (true === ($existing->meta['cancelled'] ?? false)) {
+                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'completed', 'activeTool' => null]);
+                }
                 $meta['subagent_progress'] = $priorProgress;
                 $meta['subagent_final'] = true;
             }
@@ -341,6 +341,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             }
             $priorProgress = $existing->meta['subagent_progress'] ?? null;
             if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
+                if (true === ($existing->meta['cancelled'] ?? false)) {
+                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'failed', 'activeTool' => null]);
+                }
                 $meta['subagent_progress'] = $priorProgress;
                 $meta['subagent_final'] = true;
             }
@@ -394,21 +397,6 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
      * the next turn's content appears.
      */
     public function onTurnStarted(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunCompleted(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunFailed(TranscriptProjectionEvent $event): void
-    {
-        $event->state->removeOrphanedToolCallBlocks();
-    }
-
-    public function onRunCancelled(TranscriptProjectionEvent $event): void
     {
         $event->state->removeOrphanedToolCallBlocks();
     }

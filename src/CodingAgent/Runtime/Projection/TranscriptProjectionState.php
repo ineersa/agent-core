@@ -4,20 +4,23 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Projection;
 
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
+
 /**
  * Pure state holder for the transcript projection: owns the block
  * accumulator (map + order list), sequence counter, and shared
  * computation helpers.
  *
- * This class lives in AppRuntimeProjection (zero production dependencies
- * outside its own namespace) — no Symfony, Protocol, TUI, or AgentCore
- * imports.
+ * Structured progress is retained as a runtime DTO; no Symfony, Protocol,
+ * TUI, or AgentCore orchestration is needed here.
  *
  * The {@see TranscriptProjector} facade in ProjectionPipeline injects
  * this and feeds blocks from Symfony subscriber handlers.
  */
 final class TranscriptProjectionState
 {
+    public const string MESSAGE_COMPLETED_META_KEY = 'message_completed';
+
     /** @var array<string, TranscriptBlock> indexed by block ID */
     private array $blocks = [];
 
@@ -369,23 +372,33 @@ final class TranscriptProjectionState
     }
 
     /**
-     * Remove all still-streaming blocks for the given run.
-     *
-     * Streaming blocks represent transient in-progress UI state
-     * (thinking deltas, partial tool-call placeholders, Running\u2026
-     * tool results) that must not become permanent history.  When a turn
-     * is cancelled, a run fails, or a run is cancelled, these blocks are
-     * discarded so they don't appear in the transcript on resume/replay.
-     *
-     * Completed (non-streaming) blocks from the same run are preserved.
-     * Cancellation blocks added after this call are themselves
-     * non-streaming so they survive.
+     * Discard transient streaming blocks for the given run. On interruption,
+     * retain captured tool output; a later canonical result replaces it in place.
      */
-    public function removeActiveStreamingBlocks(string $runId): void
+    public function removeActiveStreamingBlocks(string $runId, bool $retainInterruptedToolResults = false): void
     {
         foreach ($this->blocks as $id => $block) {
             if ($block->streaming && $block->runId === $runId) {
-                $this->removeBlock($id);
+                if ($retainInterruptedToolResults && TranscriptBlockKindEnum::ToolResult === $block->kind) {
+                    $meta = array_replace($block->meta, ['cancelled' => true, 'is_error' => true]);
+                    // ToolExecutionStart seeds this placeholder before appending real output.
+                    $output = str_starts_with($block->text, 'Running…') ? substr($block->text, \strlen('Running…')) : $block->text;
+                    $progress = $meta['subagent_progress'] ?? null;
+                    if ($progress instanceof SubagentProgressSnapshotDTO) {
+                        // The text is a formatted snapshot, not captured child output.
+                        $output = '';
+                        $meta['subagent_progress'] = new SubagentProgressSnapshotDTO(...[...get_object_vars($progress), 'status' => 'cancelled', 'activeTool' => null]);
+                        $meta['subagent_final'] = true;
+                        $meta['result'] = 'Cancelled';
+                    }
+                    $this->updateBlock($id, $block->with(
+                        text: 'Cancelled'.('' !== $output ? "\n".$output : ''),
+                        streaming: false,
+                        meta: $meta,
+                    ));
+                } else {
+                    $this->removeBlock($id);
+                }
             }
         }
     }
@@ -469,13 +482,13 @@ final class TranscriptProjectionState
      * Common in parallel LLM responses where multiple non-empty tool calls
      * are emitted but only one is actually accepted for execution.
      */
-    public function removeOrphanedToolCallBlocks(): void
+    public function removeOrphanedToolCallBlocks(?string $runId = null): void
     {
         /** @var array<string, true> $executedIds */
         $executedIds = [];
 
         foreach ($this->blocks as $block) {
-            if (TranscriptBlockKindEnum::ToolResult !== $block->kind) {
+            if (TranscriptBlockKindEnum::ToolResult !== $block->kind || (null !== $runId && $block->runId !== $runId)) {
                 continue;
             }
             $callId = $block->meta['tool_call_id'] ?? '';
@@ -484,13 +497,13 @@ final class TranscriptProjectionState
             }
         }
 
-        // Nothing executed yet — keep all ToolCall blocks.
-        if ([] === $executedIds) {
+        // A scoped terminal sweep removes calls even when nothing executed.
+        if (null === $runId && [] === $executedIds) {
             return;
         }
 
         foreach ($this->blocks as $id => $block) {
-            if (TranscriptBlockKindEnum::ToolCall !== $block->kind) {
+            if (TranscriptBlockKindEnum::ToolCall !== $block->kind || (null !== $runId && $block->runId !== $runId)) {
                 continue;
             }
 
@@ -528,6 +541,25 @@ final class TranscriptProjectionState
             if (($block->meta['message_id'] ?? '') === $messageId && $block->streaming) {
                 $this->updateBlock($id, $block->finalize());
             }
+        }
+    }
+
+    /**
+     * Record message completion independently of individual content streams stopping.
+     * A null message ID marks surviving assistant content across the run.
+     */
+    public function markAssistantMessagesCompleted(string $runId, ?string $messageId = null): void
+    {
+        foreach ($this->blocks as $id => $block) {
+            if ($block->runId !== $runId || $block->streaming
+                || (TranscriptBlockKindEnum::AssistantMessage !== $block->kind && TranscriptBlockKindEnum::AssistantThinking !== $block->kind)
+                || (null !== $messageId && ($block->meta['message_id'] ?? '') !== $messageId)
+                || true === ($block->meta[self::MESSAGE_COMPLETED_META_KEY] ?? null)
+            ) {
+                continue;
+            }
+
+            $this->updateBlock($id, $block->with(meta: array_replace($block->meta, [self::MESSAGE_COMPLETED_META_KEY => true])));
         }
     }
 

@@ -91,10 +91,31 @@ implement selection rendering. `tui.theme` selects a YAML theme from
 `tui.theme_paths` (bundled `config/themes/`, project `.hatfield/themes`,
 `~/.hatfield/themes`).
 
-Hatfield uses Symfony's stock renderer and `ScreenWriter`, which wraps each frame in
-synchronized output with the cursor hidden and differential writes.
-`requestRender(true)` forces a full frame on session switches, live-view entry and
-exit, and extension requests.
+Hatfield uses Symfony's renderer and `ScreenWriter` with committed/live regions on
+physical terminals. `InteractiveMode` constructs the chat `SessionTui` with
+`committedRegions: true`, selecting split rendering from the first frame even
+without committed transcript rows. Setup keeps the default legacy mode; there is
+no runtime toggle or setting. `TranscriptVisualProjector` determines node stability and
+`TranscriptMountedWidget` flags only a contiguous stable prefix with `finalize()`.
+Assistant text and thinking wait for the projection's `message_completed` fact,
+not merely the end of a content stream. Tool calls wait for terminal results;
+pending questions and approvals hold back all subsequent nodes. Loading placeholders
+stay live. Completed nodes commit the header and loaded resources above them too.
+Long streaming text remains live and may be clipped until message completion.
+
+Normal frames repaint only the live tail; committed transcript lines reach native
+scrollback once. Changes to already-final nodes compare rendered rows and request
+an immediate forced replay only when those rows change. Removal, reorder and
+retention pruning use the same path. `requestRender(true)` also replays on resize,
+preview expansion, loaded-resource expansion, history selection, clear, session
+switch, live-view entry/exit and extension requests. Late resource summaries or
+extension warnings replay when they change already-committed chrome.
+
+Both overlay mount slots flag their outer widget `transient()`, including completion
+menus and composites that render their own children. These rows cover the transcript
+instead of pushing it into scrollback. Session stop removes every mounted overlay
+and processes one frame before restoring the terminal. Fixed-footprint widgets
+remain unchanged. Virtual terminals retain Symfony's unsplit rendering behavior.
 
 `InteractiveMode` wraps the real terminal in `CompleteWriteTerminal` until
 Symfony's terminal writer handles short writes. libuv can make stdin and stdout's

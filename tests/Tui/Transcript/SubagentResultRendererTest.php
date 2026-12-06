@@ -10,6 +10,11 @@ use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Tests\Support\ChildContextStatisticsFixture;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -21,11 +26,43 @@ use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Tui\Render\Renderer;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 
 final class SubagentResultRendererTest extends TestCase
 {
+    public function testInterruptedProgressRendersOnceAndLateSuccessReplacesCancellation(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
+        $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $projector->accept(new RuntimeEvent('tool_execution.started', 'parent', 1, ['tool_call_id' => 'child', 'tool_name' => 'subagent']));
+        $projector->accept(new RuntimeEvent('tool_execution.output_delta', 'parent', 2, ['tool_call_id' => 'child', 'subagent_progress' => [
+            'status' => 'running', 'agent_name' => 'scout', 'artifact_id' => 'artifact',
+            'agent_run_id' => 'child-run', 'task_summary' => 'Inspect lifecycle',
+            'model' => 'test/model', 'reasoning' => 'low', 'active_tool' => 'ACTIVE_TOOL', 'tool_count' => 2,
+        ]]));
+        $projector->accept(new RuntimeEvent('run.failed', 'parent', 3));
+        $block = array_column($projector->blocks(), null, 'id')['tool_result_child'];
+        $plain = implode("\n", $this->renderBlockLines($block));
+        $this->assertStringContainsString('scout [cancelled]', $plain);
+        $this->assertStringContainsString('Cancelled', $plain);
+        $this->assertSame(1, substr_count($plain, 'Inspect lifecycle'));
+        $this->assertStringNotContainsString('[running]', $plain);
+        $this->assertStringNotContainsString('ACTIVE_TOOL', $plain);
+        $this->assertStringNotContainsString('/agents-live', $plain);
+        $projector->accept(new RuntimeEvent('tool_execution.completed', 'parent', 4, ['tool_call_id' => 'child', 'result' => 'Real handoff']));
+        $block = array_column($projector->blocks(), null, 'id')['tool_result_child'];
+        $plain = implode("\n", $this->renderBlockLines($block));
+        $this->assertStringContainsString('scout [completed]', $plain);
+        $this->assertStringContainsString('Real handoff', $plain);
+        $this->assertStringNotContainsString('Cancelled', $plain);
+        $this->assertStringNotContainsString('[cancelled]', $plain);
+        $this->assertSame(1, substr_count($plain, 'Inspect lifecycle'));
+    }
+
     public function testBackgroundSubagentAndForkStayCompactWithStructuredProgressAndKeepDetails(): void
     {
         $blocks = [];

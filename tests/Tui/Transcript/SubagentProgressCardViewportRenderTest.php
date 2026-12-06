@@ -41,7 +41,7 @@ final class SubagentProgressCardViewportRenderTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
 
-        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
+        $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'compact-progress', new PromptEditor());
         $screen->mount($tui);
         $transcript = (new TranscriptBlockFactory())->system(

@@ -73,6 +73,7 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\Tui\Event\QuitEvent;
+use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
  * Proves throwing ProcessMemorySnapshotLogger::checkpoint cannot break
@@ -167,7 +168,11 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                     Assert::assertInstanceOf(SessionTui::class, $tui);
                     $cleanup = new \ReflectionProperty(SessionTui::class, 'removeSensitiveOverlay')->getValue($tui);
                     Assert::assertInstanceOf(\Closure::class, $cleanup);
-                    Assert::assertSame($context->sessionServices->mcpPicker, new \ReflectionFunction($cleanup)->getClosureThis());
+                    $context->screen->insertOverlayAfterEditor(new TextWidget('cleanup fixture'));
+                    Assert::assertTrue($context->screen->hasInputOverlay());
+                    Assert::assertTrue($cleanup());
+                    Assert::assertFalse($context->screen->hasInputOverlay());
+                    Assert::assertFalse($cleanup(), 'Repeated cleanup with no overlays must be a no-op.');
                     $ended = &$this->ended;
                     $this->initialPreviewState[] = $context->state->transcriptDisplayState->previewableBlocksExpanded;
                     $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $type) use (&$ended): void {
