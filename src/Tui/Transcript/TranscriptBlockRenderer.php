@@ -141,12 +141,12 @@ final readonly class TranscriptBlockRenderer
     }
 
     /**
-     * Inset body without duplicating the glyph prefix inside markdown (CommonMark + glyph contract).
-     * An omitted theme color leaves the native terminal foreground unchanged.
+     * Inset body. A $firstLinePrefix, such as a message glyph, is drawn in a gutter beside the
+     * Markdown instead of inside it. An omitted theme color leaves the native terminal foreground unchanged.
      */
-    private function buildInsetMarkdownWidget(string $prompt, TuiTheme $theme, ThemeColorEnum $color): MarkdownWidget
+    private function buildInsetMarkdownWidget(string $markdown, TuiTheme $theme, ThemeColorEnum $color, string $firstLinePrefix = ''): MarkdownWidget
     {
-        $mdWidget = $this->markdown->create($prompt);
+        $mdWidget = $this->markdown->create($markdown, $firstLinePrefix);
         $mdWidget->setStyle(new Style(color: $theme->getPalette()->get($color), padding: Padding::from([0, 0, 0, 2])));
 
         return $mdWidget;
@@ -322,21 +322,21 @@ final readonly class TranscriptBlockRenderer
     }
 
     /**
-     * Markdown block: glyph prepended into markdown source, streaming suffix preserved.
+     * Markdown block: the role glyph sits in a gutter beside the Markdown, never inside its source.
      *
-     * Left padding on the widget replaces the flat renderer's two leading spaces because
-     * CommonMark strips leading whitespace from paragraph text.
+     * Joined to the source, the glyph turns a leading heading, list, fence or quote into literal
+     * paragraph text. Left padding on the widget replaces the flat renderer's two leading spaces
+     * because CommonMark strips leading whitespace from paragraph text.
      */
     private function buildMarkdownWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         // Local command Markdown has no message glyph or streaming suffix.
         $system = TranscriptBlockKindEnum::System === $block->kind;
-        $prefix = $system ? '' : trim($this->prefixFor($block));
+        $glyph = $system ? '' : trim($this->prefixFor($block)).' ';
         $color = $system ? ThemeColorEnum::SystemMessage : $this->colorFor($block);
-        $displayText = $this->displayTextFor($block);
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
-        $text = $system ? $block->text : \sprintf('%s %s%s', $prefix, $displayText, $suffix);
-        $mdWidget = $this->buildInsetMarkdownWidget($text, $theme, $color);
+        $text = $system ? $block->text : $this->displayTextFor($block).$suffix;
+        $mdWidget = $this->buildInsetMarkdownWidget($text, $theme, $color, $glyph);
         $style = $mdWidget->getStyle();
 
         if ($this->isThinkingBlock($block)) {

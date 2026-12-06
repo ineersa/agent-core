@@ -9,22 +9,23 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\ContainerWidget;
-use Symfony\Component\Tui\Widget\MarkdownWidget;
 
 /**
  * Semantic mounted node for streaming/final message markdown.
  *
  * Keeps a stable outer identity with append-only committed MarkdownWidget chunks
  * and one mutable live tail. Completion replaces them with canonical whole-document
- * markdown; Symfony owns render caching and lazy committed-row edits.
+ * markdown; Symfony owns render caching and lazy committed-row edits. The role glyph
+ * is shown by the whole-message widget and, once chunks are frozen, by the first
+ * chunk only; later chunks and the live tail keep its indent.
  */
 final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements MutableTranscriptWidget
 {
     private ?TranscriptVisualNode $node = null;
 
-    private ?MarkdownWidget $markdown = null;
+    private ?GutterMarkdownWidget $markdown = null;
 
-    /** @var list<MarkdownWidget> */
+    /** @var list<GutterMarkdownWidget> */
     private array $committed = [];
 
     private int $stableEndLine = 0;
@@ -55,7 +56,7 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
         }
 
         $fresh = $this->factory->buildWidget($node->primary, $this->theme);
-        if (!$fresh instanceof MarkdownWidget) {
+        if (!$fresh instanceof GutterMarkdownWidget) {
             // Hidden-thinking TextWidget path, etc. — replace inner content once.
             $this->clear();
             $this->markdown = null;
@@ -99,12 +100,16 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
                 // Freeze each newly stable slice. Later reference definitions must
                 // not shrink rows that have already reached native scrollback.
                 $text = implode("\n", \array_slice($lines, $previousEndLine, $this->stableEndLine - $previousEndLine));
-                $chunk = $this->factory->markdown()->create($text);
+                // The glyph belongs to the message's first row, so only the chunk
+                // holding its first source line shows it.
+                $chunk = $this->factory->markdown()->create($text, 0 === $previousEndLine ? $fresh->getFirstLinePrefix() : '', $fresh->getIndent());
                 $chunk->setStyle($chunkStyle);
                 if (null !== $this->markdown) {
                     $this->remove($this->markdown);
+                    // From here on the live widget shows only the tail, which never carries the glyph.
+                    $this->markdown->setFirstLinePrefix('');
                 } else {
-                    $this->markdown = $this->factory->markdown()->create($tail);
+                    $this->markdown = $this->factory->markdown()->create($tail, '', $fresh->getIndent());
                 }
                 $this->committed[] = $chunk;
                 $this->add($chunk);

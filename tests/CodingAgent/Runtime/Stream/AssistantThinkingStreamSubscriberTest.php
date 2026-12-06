@@ -66,4 +66,30 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
         $this->assertSame(['thinking' => 'reason', 'signature' => 'signature', 'block_id' => 'run_thinking'], $events[2]->payload);
         $this->assertSame([], (new \ReflectionProperty($subscriber, 'started'))->getValue($subscriber));
     }
+
+    public function testACompletionLetsTheNextDeltaStartAnotherSegmentOfTheSameStream(): void
+    {
+        $sink = new InMemoryRuntimeEventSink();
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
+        $observer = new LlmStreamDispatchObserver($dispatcher);
+        // A model may reason again after a tool call: the second segment follows the first completion.
+        $observer->onDelta('run', 'step', new ThinkingDelta('First plan.'));
+        $observer->onDelta('run', 'step', new ThinkingComplete('First plan.'));
+        $observer->onDelta('run', 'step', new ThinkingDelta('Second look.'));
+        $observer->onDelta('run', 'step', new ThinkingComplete('First plan.Second look.'));
+
+        $events = iterator_to_array($sink->drain('run'));
+        $this->assertSame([
+            RuntimeEventTypeEnum::AssistantThinkingStarted->value,
+            RuntimeEventTypeEnum::AssistantThinkingDelta->value,
+            RuntimeEventTypeEnum::AssistantThinkingCompleted->value,
+            RuntimeEventTypeEnum::AssistantThinkingStarted->value,
+            RuntimeEventTypeEnum::AssistantThinkingDelta->value,
+            RuntimeEventTypeEnum::AssistantThinkingCompleted->value,
+        ], array_column($events, 'type'));
+        // The later segment reopens the same block instead of being dropped as deltas of a completed one.
+        $this->assertSame($events[0]->payload, $events[3]->payload);
+        $this->assertSame(['First plan.', 'Second look.'], array_column(array_column([$events[1], $events[4]], 'payload'), 'thinking'));
+    }
 }

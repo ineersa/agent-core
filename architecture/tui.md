@@ -99,8 +99,14 @@ no runtime toggle or setting. `TranscriptVisualProjector` determines node stabil
 `TranscriptMountedWidget` flags only a contiguous stable prefix with `finalize()`.
 Assistant text and visible thinking commit all but the last top-level CommonMark
 block through append-only frozen chunk widgets and one mutable live-tail widget.
-Boundary parsing uses only the unstable raw source tail (without role glyph or
-streaming indicator), with the rendering environment. Only newline-complete source
+The role glyph is presentation, never Markdown source: joined to the source it
+turns a leading heading, list, fence or quote into literal text. `GutterMarkdownWidget`
+renders the source two columns narrower and draws the glyph in that gutter on the
+first row; every other row is indented past it, so wrapped and following rows align
+under the text. The glyph belongs to the first frozen chunk; later chunks and the
+live tail keep only the indent.
+Boundary parsing uses only the unstable raw source tail (without streaming
+indicator), with the rendering environment. Only newline-complete source
 lines participate: an unfinished ordered marker like `2` must not appear to close
 a list before `. ` arrives. A block commits once its successor has at least one
 complete line. The relative end line advances the existing source boundary without

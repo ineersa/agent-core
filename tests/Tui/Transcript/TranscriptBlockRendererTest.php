@@ -51,6 +51,97 @@ final class TranscriptBlockRendererTest extends TestCase
         $this->assertSame("Failure \x1b[32mserver", $remote->text);
     }
 
+    /**
+     * @param list<string> $rows the rendered Markdown rows, before the gutter is added
+     */
+    #[DataProvider('leadingMarkdownBlocks')]
+    public function testLeadingMarkdownBlockRendersAsABlockBesideItsGlyph(TranscriptBlockKindEnum $kind, string $text, bool $streaming, array $rows): void
+    {
+        $harness = new VirtualTuiHarness(columns: 40);
+        $harness->screen()->setWorkingVisible(false);
+        $harness->screen()->setTranscriptBlocks([new TranscriptBlock('message', $kind, 'run', 1, $text, streaming: $streaming)]);
+
+        $frame = $harness->plainScreenText();
+        $glyph = trim(self::glyphFor($kind));
+        // Two columns of padding, the two-column gutter, then text on every following row.
+        $expected = ['  '.$glyph.' '.$rows[0]];
+        foreach (\array_slice($rows, 1) as $row) {
+            $expected[] = rtrim('    '.$row);
+        }
+        $lines = explode("\n", $frame);
+        $top = array_search($expected[0], $lines, true);
+        $this->assertNotFalse($top, $frame);
+        $this->assertSame($expected, \array_slice($lines, $top, \count($expected)), 'The block renders as itself beside the glyph; later rows start under the text.');
+        $this->assertSame(1, substr_count($frame, $glyph), 'The glyph is shown once per message.');
+    }
+
+    /** @return iterable<string, array{TranscriptBlockKindEnum, string, bool, list<string>}> */
+    public static function leadingMarkdownBlocks(): iterable
+    {
+        $rule = str_repeat('─', 36);
+
+        yield 'assistant heading' => [TranscriptBlockKindEnum::AssistantMessage, "## Overview\n\nShort body text.", false, ['Overview', '', 'Short body text.']];
+        yield 'assistant bullet list' => [TranscriptBlockKindEnum::AssistantMessage, "- First bullet\n- Second bullet", false, ['• First bullet', '• Second bullet']];
+        yield 'assistant fenced code' => [TranscriptBlockKindEnum::AssistantMessage, "```text\nA code line\n```", false, [$rule, '  A code line', $rule]];
+        yield 'assistant block quote' => [TranscriptBlockKindEnum::AssistantMessage, '> Quoted line', false, ['│ Quoted line']];
+        // The streaming indicator is Markdown source after the text, never part of the gutter.
+        yield 'streaming heading' => [TranscriptBlockKindEnum::AssistantMessage, "## Overview\n\nBody text", true, ['Overview', '', 'Body text'.TranscriptGlyphs::STREAMING_SUFFIX]];
+        yield 'thinking bullet list' => [TranscriptBlockKindEnum::AssistantThinking, "- First thought\n- Second thought", false, ['• First thought', '• Second thought']];
+        yield 'user heading' => [TranscriptBlockKindEnum::UserMessage, "## User heading\n\nUser body text", false, ['User heading', '', 'User body text']];
+    }
+
+    public function testWrappedRowsStartUnderTheTextBesideTheGlyph(): void
+    {
+        $harness = new VirtualTuiHarness(columns: 40);
+        $harness->screen()->setWorkingVisible(false);
+        $text = 'An introductory paragraph long enough to wrap at narrow widths but not wide ones.';
+        $harness->screen()->setTranscriptBlocks([new TranscriptBlock('answer', TranscriptBlockKindEnum::AssistantMessage, 'run', 1, $text)]);
+
+        $lines = explode("\n", $harness->plainScreenText());
+        $gutter = '  '.trim(TranscriptGlyphs::GLYPH_ASSISTANT_MESSAGE).' ';
+        $top = array_search(true, array_map(static fn (string $line): bool => str_starts_with($line, $gutter), $lines), true);
+        $this->assertNotFalse($top, implode("\n", $lines));
+        $rows = [];
+        for ($index = $top; isset($lines[$index]) && '' !== $lines[$index]; ++$index) {
+            $rows[] = $lines[$index];
+        }
+
+        $this->assertGreaterThan(1, \count($rows), 'The paragraph must wrap for this proof to mean anything.');
+        foreach ($rows as $position => $row) {
+            $this->assertStringStartsWith(0 === $position ? $gutter : '    ', $row, 'Wrapped rows start under the text, not under the glyph.');
+        }
+        $rows[0] = substr($rows[0], \strlen($gutter));
+
+        $this->assertSame($text, implode(' ', array_map('trim', $rows)));
+    }
+
+    #[DataProvider('messageStyles')]
+    public function testGlyphKeepsTheStyleOfItsMessage(TranscriptBlockKindEnum $kind, string $phase, bool $italic): void
+    {
+        $harness = new VirtualTuiHarness(
+            columns: 40,
+            palette: new ThemePalette('glyph-test', [
+                ThemeColorEnum::AssistantMessage->value => 'green',
+                ThemeColorEnum::UserMessage->value => 'green',
+                ThemeColorEnum::ThinkingText->value => 'green',
+            ]),
+        );
+        $harness->screen()->setWorkingVisible(false);
+        $harness->screen()->setTranscriptBlocks([new TranscriptBlock('message', $kind, 'run', 1, 'Text **with emphasis**.', ['phase' => $phase])]);
+
+        $this->assertRenderedTextStyle($harness, trim(self::glyphFor($kind)), $italic);
+        $this->assertRenderedTextStyle($harness, 'Text with emphasis.', $italic);
+    }
+
+    /** @return iterable<string, array{TranscriptBlockKindEnum, string, bool}> */
+    public static function messageStyles(): iterable
+    {
+        yield 'user' => [TranscriptBlockKindEnum::UserMessage, '', false];
+        yield 'answer' => [TranscriptBlockKindEnum::AssistantMessage, '', false];
+        yield 'commentary' => [TranscriptBlockKindEnum::AssistantMessage, 'commentary', true];
+        yield 'thinking' => [TranscriptBlockKindEnum::AssistantThinking, '', true];
+    }
+
     #[DataProvider('messageDeliveryModes')]
     public function testCommentaryAndAnswerRenderSeparatelyLiveAndAfterReplayWithThinkingHidden(bool $terminalOnly, bool $phaseOnComplete): void
     {
@@ -227,5 +318,14 @@ final class TranscriptBlockRendererTest extends TestCase
             return;
         }
         $this->fail('Rendered text was not found: '.$text);
+    }
+
+    private static function glyphFor(TranscriptBlockKindEnum $kind): string
+    {
+        return match ($kind) {
+            TranscriptBlockKindEnum::UserMessage => TranscriptGlyphs::GLYPH_USER_MESSAGE,
+            TranscriptBlockKindEnum::AssistantMessage => TranscriptGlyphs::GLYPH_ASSISTANT_MESSAGE,
+            TranscriptBlockKindEnum::AssistantThinking => TranscriptGlyphs::GLYPH_ASSISTANT_THINKING,
+        };
     }
 }

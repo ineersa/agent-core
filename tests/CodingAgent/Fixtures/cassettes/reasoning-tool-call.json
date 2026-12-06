@@ -1,0 +1,40 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://llama-cassette.invalid/v1/chat/completions",
+                "signature": "aecaa15b8969b724a16bd2a3a3db5d3d",
+                "signature_v2": "0861833b07d2e57e5478cdf34f11648f",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"stream\":true,\"reasoning_effort\":\"low\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"echo\",\"description\":\"Returns the given text unchanged.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text to return.\"}},\"required\":[\"text\"],\"additionalProperties\":false}}}],\"stream_options\":{\"include_usage\":true},\"tool_choice\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"Call the echo tool exactly once with text \\u0022cassette-ping\\u0022. Do not reply with plain text.\"}],\"model\":\"flash\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "server": [
+                        "BaseHTTP/0.6 Python/3.12.3"
+                    ],
+                    "content-type": [
+                        "text/event-stream"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-accel-buffering": [
+                        "no"
+                    ]
+                },
+                "body_format": "sse",
+                "body": "data: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": null}]}\n\n: keep-alive\n\n: keep-alive\n\n: keep-alive\n\n: keep-alive\n\n: keep-alive\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"Just\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \" call\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \" the\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \" tool\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \" once\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \".\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_badc376612c941f38bf3b796\", \"type\": \"function\", \"function\": {\"name\": \"echo\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"{\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"text\\\":\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"c\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"ass\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"ette\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"-p\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"ing\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"}\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}], \"usage\": null, \"timings\": {\"cache_n\": 0, \"prompt_n\": 199, \"prompt_ms\": 759.1, \"prompt_per_token_ms\": 3.815, \"prompt_per_second\": 262.2, \"predicted_n\": 36, \"predicted_ms\": 216.4, \"predicted_per_token_ms\": 6.011, \"predicted_per_second\": 166.4, \"draft_n\": 26, \"draft_n_accepted\": 23}}\n\ndata: {\"id\": \"chatcmpl-a16b5deb74904480b6b9b737\", \"object\": \"chat.completion.chunk\", \"created\": 1796589880, \"model\": \"flash\", \"choices\": [], \"usage\": {\"prompt_tokens\": 199, \"completion_tokens\": 36, \"total_tokens\": 235, \"prompt_tokens_details\": {\"cached_tokens\": 0}}}\n\ndata: [DONE]\n\n"
+            }
+        }
+    ]
+}

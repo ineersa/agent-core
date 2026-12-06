@@ -7,10 +7,14 @@ Run the public extension agent scenario with `castor test --filter=ConfiguredMod
 ## Explicit capture
 
 1. Configure an enabled generic `llama_cpp` chat provider with the wire model ID `flash` and `completions_path: /chat/completions`, and start the server. A different path (including the implicit `/v1/chat/completions`) is rejected rather than silently routing elsewhere.
-2. Run `castor llm:cassette:record`. The task reads the user AI catalog (bundled fallback) and the usual defaults, user, and project settings without bootstrapping a user catalog. It imports only the base URL and API key. Recording and replay share the fixed request definition, including the `flash` model and `reasoning_effort: none`; operator reasoning and compatibility settings do not alter the request. The server must accept that request. The scenario runs in isolated QA HOME and database paths. It prints a new private capture directory under `var/`; it never updates the checked-in fixture.
+2. Run `castor llm:cassette:record`. The task reads the user AI catalog (bundled fallback) and the usual defaults, user, and project settings without bootstrapping a user catalog. It imports only the base URL and API key. Recording and replay of this default scenario share a fixed request definition, including the `flash` model and `reasoning_effort: none`; operator reasoning and compatibility settings do not alter the request. The server must accept that request. The scenario runs in isolated QA HOME and database paths. It prints a new private capture directory under `var/`; it never updates the checked-in fixture.
 3. Inspect the private JSON for credentials, personal data, and machine-local details. Review the HTTP interactions and tool behavior before manually copying an approved cassette to `tests/CodingAgent/Fixtures/cassettes/`. Run the focused offline test after promotion.
 
 A live recording attempt can fail if the model does not follow the tool instructions. Such a capture is evidence for diagnosis, not an approved fixture. Replays cover conversion and application behavior for recorded bytes, not model quality or live connectivity.
+
+### Reasoning before a tool call
+
+Run `castor llm:cassette:record --reasoning` with the same provider. This scenario has its own fixed request: one trivial `echo` tool call with `reasoning_effort: low`. The capture run only passes when the model reasons and then calls the tool without visible text. `castor test --filter=ReasoningToolCallCassetteTest` replays the promoted `reasoning-tool-call.json`: through the project converter the reasoning is stored once, and through the unmodified upstream converter it is repeated after the tool call, which the test pins as a characterization of the installed `symfony/ai-generic-platform` version.
 
 ### Live MCP discovery fixture comparison
 

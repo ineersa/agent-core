@@ -92,6 +92,27 @@ final class AssistantStreamProjectionSubscriberTest extends TestCase
         $this->assertArrayNotHasKey('message_completed', $blocks[0]->meta);
     }
 
+    public function testALaterReasoningSegmentReopensTheThinkingBlockAndStreamsAfterTheEarlierText(): void
+    {
+        $segment = ['step_id' => 'step', 'block_id' => 'run_step_thinking'];
+        $thinking = fn (): TranscriptBlock => $this->projector->blocks()[0];
+
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingStarted->value, 'run', 0, $segment));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingDelta->value, 'run', 0, $segment + ['thinking' => 'First plan.']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingCompleted->value, 'run', 0, $segment + ['thinking' => 'First plan.']));
+        $this->assertSame('First plan.', $thinking()->text);
+        $this->assertFalse($thinking()->streaming);
+
+        // The stream observer reports each completion with the cumulative text of the stream.
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingStarted->value, 'run', 0, $segment));
+        $this->assertTrue($thinking()->streaming, 'A later segment reopens the completed block.');
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingDelta->value, 'run', 0, $segment + ['thinking' => 'Second look.']));
+        $this->assertSame('First plan.Second look.', $thinking()->text, 'The later segment streams after the earlier one.');
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingCompleted->value, 'run', 0, $segment + ['thinking' => 'First plan.Second look.']));
+        $this->assertSame('First plan.Second look.', $thinking()->text);
+        $this->assertFalse($thinking()->streaming);
+    }
+
     private function completion(): RuntimeEvent
     {
         $content = [['type' => 'thinking', 'text' => 'Summary', 'thinking_signature' => '{"type":"reasoning","encrypted_content":"opaque"}']];

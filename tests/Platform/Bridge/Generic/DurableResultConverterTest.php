@@ -18,6 +18,8 @@ use Symfony\AI\Platform\Exception\RuntimeException as PlatformRuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
 use Symfony\AI\Platform\FinishReason\FinishReason;
 use Symfony\AI\Platform\FinishReason\FinishReasonCase;
+use Symfony\AI\Platform\Message\Content\Text;
+use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Result\RawHttpResult;
 use Symfony\AI\Platform\Result\Stream\Delta\MetadataDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
@@ -29,6 +31,7 @@ use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
 use Symfony\AI\Platform\Result\Stream\HttpStreamInterface;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\TokenUsage\StreamListener;
 use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -412,6 +415,175 @@ final class DurableResultConverterTest extends TestCase
         $this->assertSame(['Hello', ' world'], $texts);
     }
 
+    // ── Reasoning before a tool call ──────────────────────────────────────────
+
+    #[Test]
+    public function reasoningBeforeToolCallCompletesBeforeToolCallDeltas(): void
+    {
+        $deltas = $this->collectStream($this->streamResult([
+            $this->chunk(['choices' => [[
+                'delta' => ['role' => 'assistant', 'content' => ''],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'Step 1 done. Now step 2.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['tool_calls' => [[
+                    'index' => 0,
+                    'id' => 'call_1',
+                    'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+                ]]],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => [],
+                'finish_reason' => 'tool_calls',
+            ]]]),
+        ]));
+
+        // A step that reasons and then calls tools carries no content chunk. The
+        // reasoning segment must complete before the tool call is announced: the
+        // stream listener closes its open thinking part on ToolCallStart, so a
+        // completion after the tool-call deltas would open a second thinking part.
+        $this->assertSame(
+            [ThinkingDelta::class, ThinkingComplete::class, ToolCallStart::class, ToolCallComplete::class, MetadataDelta::class],
+            array_map(static fn (object $delta): string => $delta::class, $deltas),
+        );
+    }
+
+    #[Test]
+    public function streamedReasoningThenToolCallIsBufferedToolCallPlusOneThinkingPart(): void
+    {
+        $toolCall = [
+            'index' => 0,
+            'id' => 'call_1',
+            'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+        ];
+
+        $result = $this->converter->convert($this->streamResult([
+            $this->chunk(['choices' => [[
+                'delta' => ['role' => 'assistant', 'content' => ''],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'Step 1 done. Now step 2.'],
+            ]]]),
+            $this->chunk(['choices' => [['delta' => ['tool_calls' => [$toolCall]]]]]),
+            $this->chunk(['choices' => [[
+                'delta' => [],
+                'finish_reason' => 'tool_calls',
+            ]]]),
+        ]), ['stream' => true]);
+        $this->assertInstanceOf(StreamResult::class, $result);
+
+        $streamed = $result->getAssistantMessage()->getContent();
+
+        $buffered = $this->converter->convert($this->streamResultWithStatus(200, (string) json_encode([
+            'choices' => [[
+                'message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [$toolCall]],
+                'finish_reason' => 'tool_calls',
+            ]],
+        ]), []));
+        $this->assertInstanceOf(ToolCallResult::class, $buffered);
+
+        // The buffered conversion carries no reasoning; the streamed turn is that
+        // message plus exactly one thinking part for the reasoning segment.
+        $this->assertCount(2, $streamed);
+        $this->assertInstanceOf(Thinking::class, $streamed[0]);
+        \assert($streamed[0] instanceof Thinking);
+        $this->assertSame('Step 1 done. Now step 2.', $streamed[0]->getContent());
+        $this->assertEquals($buffered->getContent(), \array_slice($streamed, 1));
+    }
+
+    #[Test]
+    public function chunkCarryingReasoningAndToolCallKeepsProviderOrder(): void
+    {
+        $deltas = $this->collectStream($this->streamResult([
+            // Some servers put the last reasoning piece and the tool call in one chunk.
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'Think then call.', 'tool_calls' => [[
+                    'index' => 0,
+                    'id' => 'call_1',
+                    'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+                ]]],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => [],
+                'finish_reason' => 'tool_calls',
+            ]]]),
+        ]));
+
+        $this->assertSame(
+            [ThinkingDelta::class, ThinkingComplete::class, ToolCallStart::class, ToolCallComplete::class, MetadataDelta::class],
+            array_map(static fn (object $delta): string => $delta::class, $deltas),
+        );
+    }
+
+    #[Test]
+    public function reasoningAfterToolCallKeepsItsOwnThinkingPart(): void
+    {
+        $result = $this->converter->convert($this->streamResult([
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'First plan.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['tool_calls' => [[
+                    'index' => 0,
+                    'id' => 'call_1',
+                    'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+                ]]],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'Second look.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['content' => 'Answer.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => [],
+                'finish_reason' => 'stop',
+            ]]]),
+        ]), ['stream' => true]);
+        $this->assertInstanceOf(StreamResult::class, $result);
+
+        $content = $result->getAssistantMessage()->getContent();
+
+        $this->assertCount(4, $content);
+        $this->assertInstanceOf(Thinking::class, $content[0]);
+        \assert($content[0] instanceof Thinking);
+        $this->assertSame('First plan.', $content[0]->getContent());
+        $this->assertInstanceOf(ToolCall::class, $content[1]);
+        \assert($content[1] instanceof ToolCall);
+        $this->assertSame('call_1', $content[1]->getId());
+        $this->assertInstanceOf(Thinking::class, $content[2]);
+        \assert($content[2] instanceof Thinking);
+        $this->assertSame('Second look.', $content[2]->getContent());
+        $this->assertInstanceOf(Text::class, $content[3]);
+        \assert($content[3] instanceof Text);
+        $this->assertSame('Answer.', $content[3]->getText());
+    }
+
+    #[Test]
+    public function chunkCarryingTwoReasoningFieldsYieldsTheReasoningOnce(): void
+    {
+        $deltas = $this->collectStream($this->streamResult([
+            // Some OpenAI-compatible servers repeat one reasoning delta in two fields.
+            $this->chunk(['choices' => [[
+                'delta' => ['reasoning_content' => 'Plan.', 'reasoning' => 'Plan.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => ['content' => 'Answer.'],
+            ]]]),
+            $this->chunk(['choices' => [[
+                'delta' => [],
+                'finish_reason' => 'stop',
+            ]]]),
+        ]));
+
+        $thinking = array_map(
+            static fn (ThinkingDelta $delta): string => $delta->getThinking(),
+            array_values(array_filter($deltas, static fn ($delta) => $delta instanceof ThinkingDelta)),
+        );
+        $this->assertSame(['Plan.'], $thinking);
+    }
     // ── Empty-argument ToolCallComplete suppressed ─────────────────────────────
 
     #[Test]

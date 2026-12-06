@@ -20,7 +20,8 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * ThinkingDelta → assistant.thinking_delta (with implicit start if needed).
  * ThinkingComplete → assistant.thinking_completed.
  * ThinkingSignature → silently skipped.
- * Resets per-stream state on llm_stream.start.
+ * Resets per-stream state on llm_stream.start and after each ThinkingComplete: one stream
+ * may hold several reasoning segments, as when a model reasons again after a tool call.
  *
  * Events are emitted both to the runtime event sink (in-process) and
  * the StdoutRuntimeEventSink (cross-process via LLM consumer stdout pipe
@@ -116,6 +117,10 @@ final class AssistantThinkingStreamSubscriber implements EventSubscriberInterfac
         $delta = $event->delta;
         \assert($delta instanceof ThinkingComplete);
         $event->handled = true;
+
+        // Only a new start reopens the completed block for the deltas of a later
+        // reasoning segment of the same stream; without it they would be dropped.
+        unset($this->started[$this->streamKey($event->runId, $event->stepId)]);
 
         $this->emit(
             $event->runId, $event->stepId,

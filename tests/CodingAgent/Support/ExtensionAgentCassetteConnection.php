@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Symfony\Component\Yaml\Yaml;
 
 final class ExtensionAgentCassetteConnection
 {
@@ -38,6 +39,20 @@ final class ExtensionAgentCassetteConnection
         }
 
         return ['base_url' => $baseUrl, 'api_key' => $provider->apiKey];
+    }
+
+    /**
+     * The scenario provider of this process: the replay transport, unless `castor llm:cassette:record`
+     * exported a private capture directory holding the operator's endpoint and key as `connection.yaml`.
+     *
+     * @return array<string, mixed>
+     */
+    public static function scenarioProviderForEnvironment(): array
+    {
+        $capture = getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
+        $connection = false !== $capture && '' !== $capture ? Yaml::parseFile($capture.'/connection.yaml') : [];
+
+        return self::scenarioProvider($connection);
     }
 
     /**
