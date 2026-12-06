@@ -434,7 +434,8 @@ function distribution_prepare_spc_binary(): string
         echo "Installing static-php-cli Composer dependencies...\n";
         \CastorTasks\run_checked(
             escapeshellarg($composer).' install --no-dev --no-interaction --no-progress 2>&1',
-            $spcRoot
+            $spcRoot,
+            \CastorTasks\composer_github_auth_env($composer, $spcRoot),
         );
     }
     if (!is_file($spcBin)) {

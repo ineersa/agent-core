@@ -596,7 +596,7 @@ function hatfield_phar_box_bin(): string
             escapeshellarg($composerBin),
         );
         try {
-            $output = run_checked($installCmd);
+            $output = run_checked($installCmd, null, composer_github_auth_env($composerBin, $root.'/tools/phar'));
         } catch (\Throwable $e) {
             throw new \RuntimeException('Failed to install tools/phar Box toolchain: '.$e->getMessage(), 0, $e);
         }
@@ -733,9 +733,100 @@ function relative_report_path(string $filename): string
     return 'var/reports/'.$filename;
 }
 
-function run_quiet_command(string $command): Process
+/**
+ * @param array<string, string> $environment added to the process environment, which is otherwise inherited
+ */
+function run_quiet_command(string $command, array $environment = []): Process
 {
-    return run($command, context: new Context(quiet: true, allowFailure: true));
+    return run($command, context: (new Context(quiet: true, allowFailure: true))->withEnvironment($environment));
+}
+
+/**
+ * GitHub token for a tool started by Castor that would otherwise call api.github.com
+ * anonymously, at a limit shared by every process on the machine. Resolved once per
+ * process.
+ *
+ * An already-set GITHUB_TOKEN wins and is passed on as it is. Otherwise the token
+ * `gh` is logged in with is used, but only when `gh auth status` accepts it: `gh auth
+ * token` also prints a stored token that GitHub no longer accepts — revoked, or expired
+ * and not refreshed — and with such a token the tools do worse than with none, the Symfony
+ * CLI failing with HTTP 401 and Composer switching to git. What `gh` reports about the
+ * rejected login (stderr, token masked; `gh` then names the token's source as GH_TOKEN) is
+ * passed on unchanged, so that it is not hidden.
+ * Without gh or without a login nothing is reported: null is returned and the tool runs as
+ * it does without a token.
+ *
+ * The token is a credential: hand it to the tool through its process environment only,
+ * never through a command line, output or report.
+ */
+function github_token(): ?string
+{
+    static $resolved = false;
+    static $token = null;
+
+    if ($resolved) {
+        return $token;
+    }
+    $resolved = true;
+
+    $token = getenv('GITHUB_TOKEN');
+    if (false !== $token && '' !== $token) {
+        return $token;
+    }
+
+    $gh = new Process(['gh', 'auth', 'token', '--hostname', 'github.com']);
+    $gh->run();
+    $token = trim($gh->getOutput());
+    if (!$gh->isSuccessful() || '' === $token) {
+        $token = null;
+
+        return $token;
+    }
+
+    // `gh auth status` finds the login in gh's configuration, which an isolated HOME — the gate
+    // runs its lanes under one — hides, although `gh auth token` still finds the token. Given the
+    // token through GH_TOKEN, it asks GitHub about that token instead, which is what decides here.
+    $status = new Process(['gh', 'auth', 'status', '--hostname', 'github.com'], null, ['GH_TOKEN' => $token]);
+    $status->run();
+    if (!$status->isSuccessful()) {
+        $token = null;
+        fwrite(\STDERR, $status->getErrorOutput());
+    }
+
+    return $token;
+}
+
+/**
+ * Extra environment for a Composer process started by Castor: COMPOSER_AUTH with
+ * the GitHub token, so Composer keeps using the GitHub API instead of switching to
+ * git once the anonymous limit is exhausted. That switch rewrites the lock with an
+ * SSH source URL and without the support block.
+ *
+ * Empty when COMPOSER_AUTH is set, when Composer reports anything but
+ * `github-oauth.github.com is not defined.` — it then has a token of its own,
+ * which COMPOSER_AUTH would override, or a failure the real run must show — and
+ * when no token resolves.
+ *
+ * @param string $composerBin the Composer the real run uses
+ * @param string $cwd         working directory of the real run, where Composer reads its auth.json
+ *
+ * @return array<string, string>
+ */
+function composer_github_auth_env(string $composerBin, string $cwd): array
+{
+    if (false !== getenv('COMPOSER_AUTH')) {
+        return [];
+    }
+
+    $configured = new Process([$composerBin, 'config', '--no-interaction', '--no-plugins', 'github-oauth.github.com'], $cwd);
+    $configured->run();
+    if (!str_contains($configured->getErrorOutput(), 'github-oauth.github.com is not defined.')) {
+        return [];
+    }
+
+    $token = github_token();
+
+    return null === $token ? [] : ['COMPOSER_AUTH' => json_encode(['github-oauth' => ['github.com' => $token]], \JSON_THROW_ON_ERROR)];
 }
 
 function summarize_phpstan_json(string $jsonOutput): string
@@ -1842,7 +1933,7 @@ function phar_compile_staged(string $root, string $pharPath, string $stagingDir,
         escapeshellarg($composerBin)
     );
     try {
-        $composerOutput = run_checked($composerCmd, $stagingDir);
+        $composerOutput = run_checked($composerCmd, $stagingDir, composer_github_auth_env($composerBin, $stagingDir));
         // Composer path-requires extension-api as a vendor symlink; Box cannot
         // package that link, so materialize vendor/ineersa/hatfield-extension-api.
         materialize_vendor_path_package_symlinks($stagingDir);

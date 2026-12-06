@@ -14,7 +14,9 @@ use Symfony\Component\Filesystem\Path;
 
 use function Castor\context;
 use function Castor\run;
+use function CastorTasks\composer_github_auth_env;
 use function CastorTasks\ensure_dead_code_symfony_container_xml;
+use function CastorTasks\github_token;
 use function CastorTasks\project_root_dir;
 use function CastorTasks\regenerate_dead_code_baseline;
 use function CastorTasks\regenerate_phpstan_baseline;
@@ -31,7 +33,10 @@ require_once __DIR__.'/env.php';
 #[AsTask(name: 'update-package', description: 'Update a Composer package and validate the lock file')]
 function update_package(string $package): void
 {
-    $context = context()->withWorkingDirectory(project_root_dir());
+    $root = project_root_dir();
+    $context = context()
+        ->withWorkingDirectory($root)
+        ->withEnvironment(composer_github_auth_env('composer', $root));
     run(['composer', 'update', '--no-interaction', '--no-progress', '--', $package], context: $context);
     run(['composer', 'validate', '--check-lock'], context: $context);
 }
@@ -117,7 +122,12 @@ function lsp_check(string $path = ''): void
     }
 
     $command = qa_symfony_cli_env_command().' '.implode(' ', array_map('escapeshellarg', $args));
-    $result = run_quiet_command(timeout_check_command($command, 100));
+    // The CLI sends GITHUB_TOKEN with its release lookup, which is anonymous otherwise.
+    $githubToken = github_token();
+    $result = run_quiet_command(
+        timeout_check_command($command, 100),
+        null === $githubToken ? [] : ['GITHUB_TOKEN' => $githubToken],
+    );
     $output = $result->getOutput();
     $errorOutput = $result->getErrorOutput();
     echo $output;
