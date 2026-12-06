@@ -89,12 +89,18 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
         if ($this->stableEndLine > 0) {
             $lines = explode("\n", $fresh->getText());
             $tail = implode("\n", \array_slice($lines, $this->stableEndLine));
+            $style = $fresh->getStyle() ?? new Style();
+            $padding = $style->getPadding();
+            // Native MarkdownWidget separates blocks with a styled blank row.
+            // Chunk-owned bottom padding uses the same chrome styling path;
+            // an unstyled container gap would differ at canonical completion.
+            $chunkStyle = $style->withPadding([$padding?->top ?? 0, $padding?->right ?? 0, ($padding?->bottom ?? 0) + 1, $padding?->left ?? 0]);
             if ($this->stableEndLine > $previousEndLine) {
                 // Freeze each newly stable slice. Later reference definitions must
                 // not shrink rows that have already reached native scrollback.
                 $text = implode("\n", \array_slice($lines, $previousEndLine, $this->stableEndLine - $previousEndLine));
                 $chunk = $this->factory->markdown()->create($text);
-                $chunk->setStyle($fresh->getStyle());
+                $chunk->setStyle($chunkStyle);
                 if (null !== $this->markdown) {
                     $this->remove($this->markdown);
                 } else {
@@ -103,8 +109,6 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
                 $this->committed[] = $chunk;
                 $this->add($chunk);
                 $this->add($this->markdown);
-                // Native MarkdownWidget separates top-level blocks with one row.
-                $this->setStyle(new Style(gap: 1));
             }
             $this->markdown?->setText($tail);
             $this->markdown?->setStyle($fresh->getStyle());
@@ -113,7 +117,7 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
                 // message completion. Adopt its style after streaming stops,
                 // without forcing replay or changing frozen chunk source.
                 foreach ($this->committed as $chunk) {
-                    $chunk->setStyle($fresh->getStyle());
+                    $chunk->setStyle($chunkStyle);
                 }
             }
             $this->node = $node;

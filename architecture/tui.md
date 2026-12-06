@@ -103,10 +103,14 @@ Boundary parsing uses only the unstable raw source tail (without role glyph or
 streaming indicator), with the rendering environment. Its relative end line advances
 the existing source boundary without reparsing frozen chunks.
 Existing chunks keep their source and cached rendering as new chunks are appended.
+Chunk-owned bottom padding renders block separators through the same styling path
+as canonical markdown, including dim/italic thinking and commentary blank rows.
 The last paragraph, open fence,
 growing list or table remains live until another block follows. Hidden thinking is
-unchanged. The whole message waits for the projection's `message_completed` fact,
-not merely the end of a content stream. Tool calls wait for terminal results;
+unchanged. A stopped assistant text/thinking segment becomes stable once another
+transcript node follows it, or once `message_completed` is set. A last stopped
+segment still waits because it may reopen. This releases following answer chunks
+after thinking stops, without weakening prefix contiguity. Tool calls wait for terminal results;
 pending questions and approvals hold back all subsequent nodes. Loading placeholders
 stay live. Completed nodes commit the header and loaded resources above them too.
 The current live block can still be clipped when taller than the terminal.
@@ -115,8 +119,10 @@ Each chunk parses its own source slice. Reference-style links whose definitions
 are in another chunk or the tail remain literal until canonical whole-document
 completion. Late definitions never reflow already-committed chunks during streaming.
 
-Canonical completion of a progressively committed message is a lazy edit, without
-an explicit forced render. If shortening brings the committed row count below
+Canonical completion of the still-live chunked message is a lazy edit, without
+an explicit forced render. Already-final segments retain rendered-row comparison:
+identical canonical rows do nothing; changed rows force one replay.
+If shortening brings the committed row count below
 already-scrolled rows, the writer replays automatically. Removal of a partially
 committed message explicitly reports changed committed rows to force one replay,
 even if a replacement cancellation marker keeps the row count equal or larger.

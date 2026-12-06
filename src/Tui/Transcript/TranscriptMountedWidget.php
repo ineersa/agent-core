@@ -139,7 +139,7 @@ final class TranscriptMountedWidget extends ContainerWidget
         }
         while (isset($this->order[$this->finalCount])) {
             $key = $this->order[$this->finalCount];
-            if (!$this->projector->isStable($this->sources[$key])) {
+            if (!$this->projector->isStable($this->sources[$key], followed: isset($this->order[$this->finalCount + 1]))) {
                 break;
             }
             $this->nodes[$key]->finalize();

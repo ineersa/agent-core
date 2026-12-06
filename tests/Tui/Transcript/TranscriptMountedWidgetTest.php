@@ -6,17 +6,33 @@ namespace Ineersa\Tui\Tests\Transcript;
 
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptThinkingConfig;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum as Kind;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\AssistantStreamProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Runtime\Stream\AssistantTextStreamSubscriber;
+use Ineersa\CodingAgent\Runtime\Stream\AssistantThinkingStreamSubscriber;
+use Ineersa\CodingAgent\Runtime\Stream\LlmStreamDispatchObserver;
+use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Tui\Terminal\ScreenBuffer;
+use Symfony\Component\Tui\Terminal\TerminalInterface;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
 
@@ -170,6 +186,80 @@ final class TranscriptMountedWidgetTest extends TestCase
         $this->assertCount(3, $message->all());
         $this->assertSame($chunk, array_values($message->all())[0]);
         $this->assertSame($revision, $chunk->getRenderRevision());
+    }
+
+    #[TestWith([true, true])]
+    #[TestWith([false, true])]
+    #[TestWith([true, false])]
+    public function testRuntimeAnswerCommitsBeforeMessageCompletion(bool $thinking, bool $visible): void
+    {
+        $output = new VirtualTerminal(columns: 120, rows: 24);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(120);
+        $terminal->method('getRows')->willReturn(24);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
+        $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: $visible)));
+        $tui->add($widget);
+        $buffer = new ScreenBuffer(width: 120, height: 24);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new AssistantStreamProjectionSubscriber());
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $sink = new class($projector) implements RuntimeEventSinkInterface {
+            public function __construct(private readonly TranscriptProjector $projector)
+            {
+            }
+
+            public function emit(RuntimeEvent $event): void
+            {
+                $this->projector->accept($event);
+            }
+        };
+        $streams = new EventDispatcher();
+        $streams->addSubscriber(new AssistantTextStreamSubscriber($sink));
+        $streams->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
+        $observer = new LlmStreamDispatchObserver($streams);
+        $render = function () use ($projector, $widget, $tui, $output, $buffer): void {
+            $this->assertFalse($widget->applyChangeSet($projector->drainChanges()), 'Ordinary stream and identical completion must not force replay.');
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $this->assertStringNotContainsString("\x1b[2J", $delta);
+            $this->assertStringNotContainsString("\x1b[3J", $delta);
+            $buffer->write($delta);
+        };
+        $observer->onStreamStart('run', 'step');
+        if ($thinking) {
+            // Actual model traces included this order even with reasoning set off.
+            $observer->onDelta('run', 'step', new ThinkingStart());
+            $observer->onDelta('run', 'step', new ThinkingDelta("Plan first.\n\nThen answer."));
+            $render();
+            $observer->onDelta('run', 'step', new ThinkingComplete("Plan first.\n\nThen answer."));
+            $render();
+            $this->assertFalse(array_values($widget->all())[0]->isFinal(), 'A stopped final segment still waits when nothing follows.');
+        }
+        $answer = '';
+        for ($i = 1; $i <= 50; ++$i) {
+            $delta = (1 === $i ? '' : "\n\n").\sprintf('ANSWER_%03d', $i);
+            $answer .= $delta;
+            $observer->onDelta('run', 'step', new TextDelta($delta));
+            $render();
+        }
+        $this->assertStringContainsString('ANSWER_001', implode("\n", $buffer->getScrollback()), 'The answer must reach scrollback while its message is still streaming.');
+        $observer->onStreamEnd('run', 'step');
+        $projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 0, [
+            'message_id' => 'step',
+            'text' => $answer,
+            'details' => ['thinking' => $thinking ? "Plan first.\n\nThen answer." : ''],
+        ]));
+        $render();
+        $all = implode("\n", $buffer->getScrollback())."\n".$buffer->getScreen();
+        preg_match_all('/ANSWER_\d{3}/', $all, $matches);
+        $this->assertSame(array_map(static fn (int $i): string => \sprintf('ANSWER_%03d', $i), range(1, 50)), $matches[0]);
     }
 
     private function widget(): TranscriptMountedWidget
