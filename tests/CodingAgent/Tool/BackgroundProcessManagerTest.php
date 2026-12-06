@@ -59,10 +59,14 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
 
     protected function tearDown(): void
     {
+        // A manager that launched nothing holds no launch handle, so it observes each row's current
+        // record even when a case replaced that row under one status path.
+        $observer = $this->newManager();
         foreach ($this->store->sessionSnapshots($this->runId) as $record) {
             $this->manager->stopByRecordId($record->id, $this->runId);
-            // A zero-grace stop returns before the wrapper is proven exited; only that proof finishes the row.
-            $this->awaitObservedExit($record->statusPath, $this->runId, $record->pid);
+            // A zero-grace stop can return before an accepted row is finished: its terminal native
+            // observation finishes it, and a synthetic stop marker is none.
+            $this->awaitObservedExit($observer, $record->statusPath, $this->runId, $record->pid);
             $this->assertTrue($this->manager->cleanupFinishedRecord($record->id, $this->runId));
         }
         $this->manager->cleanupSessionSidecars([$this->runId]);
@@ -381,7 +385,7 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $sweeper = $this->newManager();
             $this->assertSame(0, $sweeper->cleanupSessionSidecars([$this->runId, $child]));
             foreach ([[$local, $this->runId], [$nested, $child]] as [$owned, $sessionId]) {
-                $this->awaitObservedExit($owned->statusPath, $sessionId, $owned->pid);
+                $this->awaitObservedExit($this->manager, $owned->statusPath, $sessionId, $owned->pid);
             }
             $foreignObservation = $this->manager->observeNativeByStatusPath($other->statusPath, $foreign);
             $this->assertNotNull($foreignObservation);
@@ -526,22 +530,30 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     }
 
     /**
-     * Zero grace can return after signaling but before either wrapper exits.
+     * Zero grace can return after signaling but before the wrapper exits.
      * A synthetic stop marker is not a terminal native observation, so keep observing
      * until the wrapper's exit is proven before asserting anything about its row.
+     * The deadline is only a safety cap: the observation synchronizes, never time.
+     * $manager must know the launch: the launching manager is the only one that knows
+     * a launch without a durable row, while one that launched nothing resolves the
+     * row's current record instead of through a handle that may name a replaced record.
      */
-    private function awaitObservedExit(string $statusPath, string $sessionId, ?int $pid): void
+    private function awaitObservedExit(BackgroundProcessManager $manager, string $statusPath, string $sessionId, ?int $pid): void
     {
         $observation = null;
         $deadline = hrtime(true) + 2_000_000_000;
-        do {
-            $observation = $this->manager->observeNativeByStatusPath($statusPath, $sessionId);
+        while (true) {
+            $observation = $manager->observeNativeByStatusPath($statusPath, $sessionId);
             $this->assertNotNull($observation);
             if (null !== $observation->finishedAt) {
                 return;
             }
+            // Decide on a fresh observation: a yield made first could outlive the deadline after an exit.
+            if (hrtime(true) >= $deadline) {
+                break;
+            }
             \Amp\delay(0.01);
-        } while (hrtime(true) < $deadline);
+        }
         $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$pid);
     }
 
