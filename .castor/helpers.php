@@ -733,12 +733,50 @@ function relative_report_path(string $filename): string
     return 'var/reports/'.$filename;
 }
 
+function run_quiet_command(string $command): Process
+{
+    return run($command, context: new Context(quiet: true, allowFailure: true));
+}
+
 /**
+ * Like run_quiet_command(), with $environment added for the command — but started directly, not
+ * through Castor's run(): Castor reports the environment a command was started with, printed when
+ * the command fails and logged with -v, and a credential must stay out of that report. The exit
+ * code is kept, whatever it is; the command is not timed out here.
+ *
  * @param array<string, string> $environment added to the process environment, which is otherwise inherited
  */
-function run_quiet_command(string $command, array $environment = []): Process
+function run_quiet_command_with_environment(string $command, array $environment): Process
 {
-    return run($command, context: (new Context(quiet: true, allowFailure: true))->withEnvironment($environment));
+    $process = Process::fromShellCommandline($command, null, $environment, null, null);
+    $process->run();
+
+    return $process;
+}
+
+/**
+ * Starts $command the way run_quiet_command_with_environment() does — directly, outside Castor's
+ * report of the environment a command was started with — but writes the command's output through
+ * as it runs, stdout to stdout and stderr to stderr, and fails the task when the command fails:
+ * a RuntimeException naming the command and its exit code, thrown after the command's own report
+ * of the failure has been written. Both outputs are read while the command runs, so a command
+ * cannot block on an output nobody reads. The command is not timed out here.
+ *
+ * @param array<string, string> $environment added to the process environment, which is otherwise inherited
+ */
+function run_with_environment(string $command, array $environment, ?string $cwd = null): void
+{
+    $process = Process::fromShellCommandline($command, $cwd, $environment, null, null);
+    $process->run(static function (string $type, string $data): void {
+        if (Process::OUT === $type) {
+            echo $data;
+        } else {
+            fwrite(\STDERR, $data);
+        }
+    });
+    if (!$process->isSuccessful()) {
+        throw new \RuntimeException(\sprintf('Command failed (exit %s): %s', $process->getExitCode() ?? 'unknown', $command));
+    }
 }
 
 /**
@@ -746,54 +784,95 @@ function run_quiet_command(string $command, array $environment = []): Process
  * anonymously, at a limit shared by every process on the machine. Resolved once per
  * process.
  *
- * An already-set GITHUB_TOKEN wins and is passed on as it is. Otherwise the token
- * `gh` is logged in with is used, but only when `gh auth status` accepts it: `gh auth
- * token` also prints a stored token that GitHub no longer accepts — revoked, or expired
- * and not refreshed — and with such a token the tools do worse than with none, the Symfony
- * CLI failing with HTTP 401 and Composer switching to git. What `gh` reports about the
- * rejected login (stderr, token masked; `gh` then names the token's source as GH_TOKEN) is
- * passed on unchanged, so that it is not hidden.
- * Without gh or without a login nothing is reported: null is returned and the tool runs as
- * it does without a token.
+ * The value of GITHUB_TOKEN when it is set, empty or not, passed on as it is. Otherwise the
+ * token `gh` is logged in with, but only when `gh auth status` accepts it: `gh auth token` also
+ * prints a stored token that GitHub no longer accepts — revoked, or expired and not refreshed —
+ * and with such a token the tools do worse than with none, the Symfony CLI failing with HTTP 401
+ * and Composer switching to git. Without gh or without a login nothing is reported: null is
+ * returned and the tool runs as it does without a token.
  *
- * The token is a credential: hand it to the tool through its process environment only,
- * never through a command line, output or report.
+ * The token is a credential: hand it to a tool through its process environment only, never
+ * through a Castor context, a command line, an output or a report.
  */
 function github_token(): ?string
 {
     static $resolved = false;
     static $token = null;
 
-    if ($resolved) {
-        return $token;
+    if (!$resolved) {
+        // Published once the lookup is over: one that is aborted on the way must not leave an
+        // unconfirmed token behind.
+        $token = getenv('GITHUB_TOKEN');
+        if (false === $token) {
+            $token = github_token_from_gh();
+        }
+        $resolved = true;
     }
-    $resolved = true;
 
-    $token = getenv('GITHUB_TOKEN');
-    if (false !== $token && '' !== $token) {
-        return $token;
+    return $token;
+}
+
+/**
+ * The token `gh` is logged in with on github.com, or null when there is none that GitHub accepts.
+ *
+ * What `gh` reports about a login it cannot confirm (stderr, token masked; `gh` then names the
+ * token's source as GH_TOKEN) is passed on, so that it is not hidden — and so is any other
+ * reason `gh` has no token. Only a missing gh (exit code 127) and a missing login are silent.
+ */
+function github_token_from_gh(): ?string
+{
+    $gh = run_token_probe(['gh', 'auth', 'token', '--hostname', 'github.com'], null, [], 5);
+    if (null === $gh) {
+        return null;
     }
 
-    $gh = new Process(['gh', 'auth', 'token', '--hostname', 'github.com']);
-    $gh->run();
     $token = trim($gh->getOutput());
     if (!$gh->isSuccessful() || '' === $token) {
-        $token = null;
+        $report = str_replace($token, '[token]', $gh->getErrorOutput());
+        if (127 !== $gh->getExitCode() && '' !== trim($report) && !str_contains($report, 'no oauth token found for')) {
+            fwrite(\STDERR, $report);
+        }
 
-        return $token;
+        return null;
     }
 
     // `gh auth status` finds the login in gh's configuration, which an isolated HOME — the gate
     // runs its lanes under one — hides, although `gh auth token` still finds the token. Given the
     // token through GH_TOKEN, it asks GitHub about that token instead, which is what decides here.
-    $status = new Process(['gh', 'auth', 'status', '--hostname', 'github.com'], null, ['GH_TOKEN' => $token]);
-    $status->run();
+    $status = run_token_probe(['gh', 'auth', 'status', '--hostname', 'github.com'], null, ['GH_TOKEN' => $token], 10);
+    if (null === $status) {
+        return null;
+    }
     if (!$status->isSuccessful()) {
-        $token = null;
-        fwrite(\STDERR, $status->getErrorOutput());
+        // gh masks the token in its report; Go's HTTP/2 debugging, when enabled in the environment, logs it.
+        fwrite(\STDERR, str_replace($token, '[token]', $status->getErrorOutput()));
+
+        return null;
     }
 
     return $token;
+}
+
+/**
+ * Runs $command, a lookup made for a token, and gives up on it after $timeout seconds: the
+ * lookup serves a task that must also run without a token. When the command does not run to the
+ * end, the reason is reported and null is returned.
+ *
+ * @param list<string>          $command
+ * @param array<string, string> $environment added to the process environment, which is otherwise inherited
+ */
+function run_token_probe(array $command, ?string $cwd, array $environment, float $timeout): ?Process
+{
+    $process = new Process($command, $cwd, $environment, null, $timeout);
+    try {
+        $process->run();
+    } catch (\RuntimeException $e) {
+        fwrite(\STDERR, \sprintf("%s did not finish, running on without a GitHub token: %s\n", implode(' ', $command), $e->getMessage()));
+
+        return null;
+    }
+
+    return $process;
 }
 
 /**
@@ -805,7 +884,9 @@ function github_token(): ?string
  * Empty when COMPOSER_AUTH is set, when Composer reports anything but
  * `github-oauth.github.com is not defined.` — it then has a token of its own,
  * which COMPOSER_AUTH would override, or a failure the real run must show — and
- * when no token resolves.
+ * when no token resolves, which includes a GITHUB_TOKEN that is set but empty.
+ * A token with characters Composer does not accept is not passed either: Composer
+ * would print it.
  *
  * @param string $composerBin the Composer the real run uses
  * @param string $cwd         working directory of the real run, where Composer reads its auth.json
@@ -818,15 +899,22 @@ function composer_github_auth_env(string $composerBin, string $cwd): array
         return [];
     }
 
-    $configured = new Process([$composerBin, 'config', '--no-interaction', '--no-plugins', 'github-oauth.github.com'], $cwd);
-    $configured->run();
-    if (!str_contains($configured->getErrorOutput(), 'github-oauth.github.com is not defined.')) {
+    $configured = run_token_probe([$composerBin, 'config', '--no-interaction', '--no-plugins', 'github-oauth.github.com'], $cwd, [], 5);
+    if (null === $configured || !str_contains($configured->getErrorOutput(), 'github-oauth.github.com is not defined.')) {
         return [];
     }
 
     $token = github_token();
+    if (null === $token || '' === $token) {
+        return [];
+    }
+    if (!preg_match('{^[.A-Za-z0-9_]+$}', $token)) {
+        fwrite(\STDERR, "The GitHub token has characters Composer does not accept, so Composer runs without it.\n");
 
-    return null === $token ? [] : ['COMPOSER_AUTH' => json_encode(['github-oauth' => ['github.com' => $token]], \JSON_THROW_ON_ERROR)];
+        return [];
+    }
+
+    return ['COMPOSER_AUTH' => json_encode(['github-oauth' => ['github.com' => $token]], \JSON_THROW_ON_ERROR)];
 }
 
 function summarize_phpstan_json(string $jsonOutput): string

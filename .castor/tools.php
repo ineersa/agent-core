@@ -20,7 +20,8 @@ use function CastorTasks\github_token;
 use function CastorTasks\project_root_dir;
 use function CastorTasks\regenerate_dead_code_baseline;
 use function CastorTasks\regenerate_phpstan_baseline;
-use function CastorTasks\run_quiet_command;
+use function CastorTasks\run_quiet_command_with_environment;
+use function CastorTasks\run_with_environment;
 use function CastorTasks\summarize_deptrac_json;
 use function CastorTasks\summarize_php_cs_fixer_json;
 use function CastorTasks\summarize_phpstan_json;
@@ -34,11 +35,15 @@ require_once __DIR__.'/env.php';
 function update_package(string $package): void
 {
     $root = project_root_dir();
-    $context = context()
-        ->withWorkingDirectory($root)
-        ->withEnvironment(composer_github_auth_env('composer', $root));
-    run(['composer', 'update', '--no-interaction', '--no-progress', '--', $package], context: $context);
-    run(['composer', 'validate', '--check-lock'], context: $context);
+    // The token goes to the update — the one command that talks to GitHub — through its process
+    // environment and outside Castor's run(): Castor prints the environment of a command started
+    // through run() when that command fails.
+    run_with_environment(
+        'composer update --no-interaction --no-progress -- '.escapeshellarg($package),
+        composer_github_auth_env('composer', $root),
+        $root,
+    );
+    run(['composer', 'validate', '--check-lock'], context: context()->withWorkingDirectory($root));
 }
 
 // ─── Static analysis ──────────────────────────────────────────────
@@ -124,7 +129,7 @@ function lsp_check(string $path = ''): void
     $command = qa_symfony_cli_env_command().' '.implode(' ', array_map('escapeshellarg', $args));
     // The CLI sends GITHUB_TOKEN with its release lookup, which is anonymous otherwise.
     $githubToken = github_token();
-    $result = run_quiet_command(
+    $result = run_quiet_command_with_environment(
         timeout_check_command($command, 100),
         null === $githubToken ? [] : ['GITHUB_TOKEN' => $githubToken],
     );
