@@ -142,13 +142,6 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         }
     }
 
-    private function addDetail(string $line): void
-    {
-        $widget = new TextWidget($line, truncate: true);
-        $widget->setStyle(new Style(padding: new Padding(0, 0, 0, 2)));
-        $this->add($widget);
-    }
-
     protected function resolveScheduledTickContext(): ?WidgetContext
     {
         return $this->getContext();
@@ -170,6 +163,13 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
     {
         $this->frame = ($this->frame + 1) % \count(self::SPINNER);
         $this->refreshHeader();
+    }
+
+    private function addDetail(string $line): void
+    {
+        $widget = new TextWidget($line, truncate: true);
+        $widget->setStyle(new Style(padding: new Padding(0, 0, 0, 2)));
+        $this->add($widget);
     }
 
     private function refreshHeader(): void

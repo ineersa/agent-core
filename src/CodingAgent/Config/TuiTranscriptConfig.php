@@ -27,8 +27,8 @@ namespace Ineersa\CodingAgent\Config;
 final readonly class TuiTranscriptConfig
 {
     /**
-     * @param TuiTranscriptThinkingConfig $thinking Thinking visibility and style settings
-     * @param TuiTranscriptPreviewsConfig $previews Preview (tool output/diff) display settings
+     * @param TuiTranscriptThinkingConfig $thinking      Thinking visibility and style settings
+     * @param TuiTranscriptPreviewsConfig $previews      Preview (tool output/diff) display settings
      * @param bool                        $compactGroups Start the transcript in compact activity view
      */
     public function __construct(

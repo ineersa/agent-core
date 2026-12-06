@@ -77,22 +77,22 @@ final class PreviewExpansionInputListenerTest extends TestCase
         ];
         $harness->screen()->setTranscriptBlocks($state->transcript);
         $off = $harness->plainScreenText();
-        self::assertStringContainsString('VISIBLE_OUTPUT', $off);
+        $this->assertStringContainsString('VISIBLE_OUTPUT', $off);
 
         $harness->sendInput("\x07");
-        self::assertTrue($display->compactGroups);
-        self::assertFalse($display->previewableBlocksExpanded);
+        $this->assertTrue($display->compactGroups);
+        $this->assertFalse($display->previewableBlocksExpanded);
         $compact = $harness->plainScreenText();
-        self::assertStringContainsString('● bash  $ echo compact', $compact);
-        self::assertStringNotContainsString('VISIBLE_OUTPUT', $compact);
+        $this->assertStringContainsString('● bash  $ echo compact', $compact);
+        $this->assertStringNotContainsString('VISIBLE_OUTPUT', $compact);
 
         $harness->sendInput("\x0f");
-        self::assertTrue($display->previewableBlocksExpanded);
-        self::assertTrue($display->compactGroups);
+        $this->assertTrue($display->previewableBlocksExpanded);
+        $this->assertTrue($display->compactGroups);
         $harness->sendInput("\x0f");
         $harness->sendInput("\x1b[103;5u");
-        self::assertFalse($display->compactGroups);
-        self::assertSame($off, $harness->plainScreenText());
+        $this->assertFalse($display->compactGroups);
+        $this->assertSame($off, $harness->plainScreenText());
     }
 
     #[Test]

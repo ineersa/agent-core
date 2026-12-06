@@ -29,14 +29,14 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
             [$first, $firstResult] = self::exchange('first', 0, 4000);
             [$second, $secondResult] = self::exchange('second', 2, null);
             $widget = $this->widget([$first, $second, $firstResult, $secondResult]);
-            self::assertStringContainsString('◐ 2 tool calls · 6s', $this->render($widget));
+            $this->assertStringContainsString('◐ 2 tool calls · 6s', $this->render($widget));
             $clock->modify('+2 seconds');
             // Deliver the same scheduled callback directly, without waiting on the loop clock.
             new \ReflectionMethod($widget, 'onScheduledTick')->invoke($widget);
-            self::assertStringContainsString('◓ 2 tool calls · 8s', $this->render($widget));
+            $this->assertStringContainsString('◓ 2 tool calls · 8s', $this->render($widget));
             [, $terminal] = self::exchange('second', 2, 5000);
             $done = $this->widget([$first, $second, $firstResult, $terminal]);
-            self::assertStringContainsString('● 2 tool calls · 7s', $this->render($done));
+            $this->assertStringContainsString('● 2 tool calls · 7s', $this->render($done));
         } finally {
             Clock::set($previous);
         }
@@ -47,9 +47,9 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
         [$first, $firstResult] = self::exchange('first', 0, 2000);
         [$second, $secondResult] = self::exchange('second', 5, 3000);
         $text = $this->render($this->widget([$firstResult, $first, $second, $secondResult]));
-        self::assertStringContainsString('● 2 tool calls · 8s', $text);
-        self::assertStringContainsString('⎿ bash ×2', $text);
-        self::assertStringNotContainsString('3 tool calls', $text);
+        $this->assertStringContainsString('● 2 tool calls · 8s', $text);
+        $this->assertStringContainsString('⎿ bash ×2', $text);
+        $this->assertStringNotContainsString('3 tool calls', $text);
     }
 
     public function testSingleCallKeepsDurationBeforeLongArgumentsAndUsesPairedCall(): void
@@ -57,23 +57,23 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
         [$call, $result] = self::exchange('long', 0, 3000);
         $call = $call->with(meta: [...$call->meta, 'arguments' => ['command' => 'echo '.str_repeat('long', 60)]]);
         $widget = $this->widget([$result, $call]);
-        self::assertStringContainsString('● bash · 3s  $ echo', $this->render($widget, 28));
+        $this->assertStringContainsString('● bash · 3s  $ echo', $this->render($widget, 28));
     }
 
     public function testHiddenThinkingUsesCommonRunningAndDoneHeader(): void
     {
         $config = new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: false));
         $block = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, 'run', 1, 'hidden reasoning', streaming: true);
-        self::assertSame('◐ Thinking', trim($this->render($this->widget([$block], $config))));
+        $this->assertSame('◐ Thinking', trim($this->render($this->widget([$block], $config))));
         $done = $block->with(streaming: false, meta: ['duration_ms' => 1500]);
-        self::assertSame('● Thinking · 1s', trim($this->render($this->widget([$done], $config))));
+        $this->assertSame('● Thinking · 1s', trim($this->render($this->widget([$done], $config))));
     }
 
     public function testSingleSkillReadKeepsDiscoveredAnnotation(): void
     {
         $meta = ['tool_call_id' => 'skill', 'tool_name' => 'read', 'skill_name' => 'testing', 'arguments' => ['path' => 'SKILL.md']];
         $call = new TranscriptBlock('skill', TranscriptBlockKindEnum::ToolCall, 'run', 1, 'read', $meta);
-        self::assertStringContainsString('◐ [skill] testing', $this->render($this->widget([$call])));
+        $this->assertStringContainsString('◐ [skill] testing', $this->render($this->widget([$call])));
     }
 
     /** @param list<TranscriptBlock> $blocks */

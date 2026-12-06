@@ -20,7 +20,7 @@ final class TranscriptDisplayState
      * @param bool $previewableBlocksExpanded Whether previewable blocks (tool results, diffs)
      *                                        are currently expanded in the transcript.
      *                                        Toggled by Ctrl+O; initialized from config.
-     * @param bool $compactGroups             Whether tool activity is grouped; toggled by Ctrl+G.
+     * @param bool $compactGroups             whether tool activity is grouped; toggled by Ctrl+G
      */
     public function __construct(
         public bool $previewableBlocksExpanded = false,
