@@ -217,9 +217,12 @@ final class ModelResolver
      * when no model is resolved.
      *
      * When the model has a thinking_level_map, only keys present in the map
-     * are returned (e.g. z.ai models that omit xhigh cycle only through
-     * off→minimal→low→medium→high, never exposing unsupported levels).
+     * are returned (e.g. a model that omits xhigh never exposes it while
+     * cycling).
      * This prevents the UI from offering levels the model cannot honour.
+     * A forced-thinking model never offers 'off' and offers only levels that
+     * request an explicit effort. If it declares none, 'off' stays so cycling
+     * remains defined; that request then sends no thinking option.
      *
      * @return list<string>
      */
@@ -240,6 +243,14 @@ final class ModelResolver
             return ['off'];
         }
 
+        if ($catalog->hasForcedThinking($model)) {
+            // The model cannot stop thinking: offer only levels that request an
+            // effort. Keep "off" when it declares none so cycling stays defined.
+            $levels = $def->explicitThinkingLevels();
+
+            return [] !== $levels ? $levels : ['off'];
+        }
+
         $levels = array_keys($def->thinkingLevelMap);
         if (!\in_array('off', $levels, true)) {
             array_unshift($levels, 'off');
@@ -255,19 +266,19 @@ final class ModelResolver
     /**
      * Clamp a reasoning level to the model's supported levels.
      *
-     * When the given level is not in the model's thinking_level_map,
-     * this returns the highest supported level instead.  Example:
-     * xhigh on a z.ai high-only model → high.
+     * A level the model's thinking_level_map covers is returned unchanged. A key
+     * mapped to null counts as covered: it sends no option and leaves the effort
+     * to the provider default. Any other level takes the nearest supported one in
+     * level order, the next level up first, else the nearest one below. Example:
      *
-     * Non-"off" levels that are not supported fall to the highest
-     * key in the map.  "off" is always returned as-is.
+     * medium on a low/high/max model → high; xhigh on a minimal..high model → high.
+     *
+     * "off" is returned as-is unless the model always thinks, in which case it
+     * runs at the lowest level instead. An unknown level name takes the highest
+     * key in the map.
      */
     public function clampReasoningLevel(string $level, AiModelReference $model): string
     {
-        if ('off' === $level) {
-            return 'off';
-        }
-
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {
             return $level;
@@ -278,13 +289,38 @@ final class ModelResolver
             return $level;
         }
 
+        if ('off' === $level) {
+            if (!$catalog->hasForcedThinking($model)) {
+                return 'off';
+            }
+
+            return $def->explicitThinkingLevels()[0] ?? 'off';
+        }
+
         if (\array_key_exists($level, $def->thinkingLevelMap)) {
             return $level;
         }
 
-        // Not supported — clamp to the highest level in the map.
         $mapKeys = array_keys($def->thinkingLevelMap);
+        $requested = array_search($level, ThinkingLevelEnum::values(), true);
+        if (false === $requested) {
+            return end($mapKeys);
+        }
 
-        return end($mapKeys);
+        // Not supported — nearest supported level in level order, the next one up first.
+        $nearestUp = null;
+        $nearestDown = null;
+        foreach (ThinkingLevelEnum::cases() as $position => $case) {
+            if ('off' === $case->value || !\array_key_exists($case->value, $def->thinkingLevelMap)) {
+                continue;
+            }
+            if ($position > $requested) {
+                $nearestUp ??= $case->value;
+            } elseif ($position < $requested) {
+                $nearestDown = $case->value;
+            }
+        }
+
+        return $nearestUp ?? $nearestDown ?? end($mapKeys);
     }
 }

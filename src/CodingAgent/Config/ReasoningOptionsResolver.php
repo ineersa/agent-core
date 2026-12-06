@@ -42,7 +42,7 @@ final readonly class ReasoningOptionsResolver
             return [];
         }
 
-        if ('off' === $level) {
+        if ('off' === $level && !$this->catalog->hasForcedThinking($ref)) {
             if (!$model->reasoning) {
                 return [];
             }
@@ -70,6 +70,12 @@ final readonly class ReasoningOptionsResolver
         $map = $model->thinkingLevelMap;
         if ([] === $map) {
             return [];
+        }
+
+        if ('off' === $level) {
+            // The model cannot turn thinking off: "off" runs it at its lowest level
+            // that sends an option. Without such a level no option is sent.
+            $level = $model->explicitThinkingLevels()[0] ?? '';
         }
 
         $mappedValue = $map[$level] ?? null;

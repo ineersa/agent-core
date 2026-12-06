@@ -323,6 +323,7 @@ class AiConfigTest extends TestCase
         $this->assertFalse($compatibility->zaiToolStream);
         $this->assertFalse($compatibility->requiresReasoningContentOnAssistantMessages);
         $this->assertFalse($compatibility->hasExplicitSupportsReasoningEffort());
+        $this->assertFalse($compatibility->forcedThinking);
     }
 
     public function testCompatibilityFromNonBoolValuesFallsBackToDefault(): void
@@ -332,12 +333,14 @@ class AiConfigTest extends TestCase
             'supports_reasoning_effort' => 0,
             'thinking_format' => 'zai',
             'requires_reasoning_content_on_assistant_messages' => 'yes',
+            'forced_thinking' => 'yes',
         ]);
 
         // Non-boolean values fall back to constructor defaults (false, true)
         $this->assertTrue($compatibility->supportsReasoningEffort);
         $this->assertSame('zai', $compatibility->thinkingFormat);
         $this->assertFalse($compatibility->requiresReasoningContentOnAssistantMessages, 'non-bool falls back to false');
+        $this->assertFalse($compatibility->forcedThinking, 'non-bool falls back to false');
         $this->assertTrue($compatibility->hasExplicitSupportsReasoningEffort());
     }
 
@@ -349,12 +352,14 @@ class AiConfigTest extends TestCase
             'thinking_format' => 'deepseek',
             'zai_tool_stream' => true,
             'requires_reasoning_content_on_assistant_messages' => true,
+            'forced_thinking' => true,
         ]);
 
         $this->assertTrue($compatibility->supportsReasoningEffort);
         $this->assertSame('deepseek', $compatibility->thinkingFormat);
         $this->assertTrue($compatibility->zaiToolStream);
         $this->assertTrue($compatibility->requiresReasoningContentOnAssistantMessages);
+        $this->assertTrue($compatibility->forcedThinking);
         $this->assertTrue($compatibility->hasExplicitSupportsReasoningEffort());
     }
 

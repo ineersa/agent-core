@@ -76,6 +76,21 @@ final readonly class TranscriptBlockWidgetFactory
             || $this->toolResultFacts->toolResultIsUnsuccessful($block);
     }
 
+    /**
+     * The System block that replaces the text of a capped tool result, projected from
+     * a tool_result_replace model notification. Only its structured meta identifies it;
+     * its display text is never matched.
+     */
+    public function isCappedOutputNotice(TranscriptBlock $block): bool
+    {
+        $callId = $block->meta['tool_call_id'] ?? null;
+
+        return TranscriptBlockKindEnum::System === $block->kind
+            && 'output_cap' === ($block->meta['source'] ?? null)
+            && 'output_capped' === ($block->meta['kind'] ?? null)
+            && \is_string($callId) && '' !== $callId;
+    }
+
     public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
     {
         return $this->toolRenderer->compactToolLine($block, $theme, $prefix, $suffix);

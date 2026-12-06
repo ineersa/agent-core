@@ -397,7 +397,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $this->assertSame('call_1', $parts[2]->getId());
     }
 
-    public function testCrossModelConvertsThinkingToTextAndDropsSignature(): void
+    public function testCrossModelDropsThinkingAndSignature(): void
     {
         $original = new AgentMessage(
             role: 'assistant',
@@ -423,7 +423,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         );
 
         $this->assertSame('message', $payload['input'][0]['type']);
-        $this->assertSame("Done\nsecret plan", $payload['input'][0]['content']);
+        $this->assertSame('Done', $payload['input'][0]['content']);
         $this->assertSame('function_call', $payload['input'][1]['type']);
         $this->assertSame('call_845adac454c64712b769d15b', $payload['input'][1]['call_id']);
         $this->assertArrayNotHasKey('id', $payload['input'][1]);
@@ -493,7 +493,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $assistant = $bag->getMessages()[0];
         $this->assertInstanceOf(AssistantMessage::class, $assistant);
         $this->assertFalse($assistant->hasThinking());
-        $this->assertSame('why', $assistant->asText());
+        $this->assertNull($assistant->asText());
         $remapped = $assistant->getToolCalls()[0]->getId();
         $this->assertDoesNotMatchRegularExpression('/[|]/', $remapped);
         $this->assertLessThanOrEqual(40, \strlen($remapped));
@@ -583,6 +583,24 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $this->assertSame('call_empty', $bag->getMessages()[0]->getToolCalls()[0]->getId());
     }
 
+    public function testThinkingOnlyAssistantFromAnotherModelIsOmittedFromRequest(): void
+    {
+        $messages = [
+            new AgentMessage(
+                role: 'assistant',
+                content: [],
+                details: ['thinking' => 'interrupted before answering'],
+                metadata: ['source_model' => 'zai/glm-5.4'],
+            ),
+            new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'Continue']]),
+        ];
+
+        $this->assertSame(
+            [['role' => 'user', 'content' => 'Continue']],
+            Contract::create()->createRequestPayload(new Model('deepseek'), $this->converter->toMessageBagForTarget($messages, 'generic/deepseek'), [])['messages'],
+        );
+    }
+
     public function testOrderedEmptyTextRemainsBeforeToolCall(): void
     {
         $message = new AgentMessage(role: 'assistant', content: [
@@ -632,7 +650,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
                 [],
             );
             $this->assertSame('message', $changed['input'][0]['type']);
-            $this->assertStringContainsString('plan', $changed['input'][0]['content']);
+            $this->assertSame('Calling', $changed['input'][0]['content']);
             $this->assertArrayNotHasKey('id', $changed['input'][1]);
             $this->assertSame($changed['input'][1]['call_id'], $changed['input'][2]['call_id']);
         }
@@ -680,8 +698,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $this->assertInstanceOf(Thinking::class, $parts[2]);
         $changed = $this->converter->toMessageBagForTarget([$assistant], 'openai-codex/model-b');
         $this->assertFalse($changed->getMessages()[0]->hasThinking());
-        $this->assertStringContainsString('plan', $changed->getMessages()[0]->asText());
-        $this->assertStringContainsString('answer', $changed->getMessages()[0]->asText());
+        $this->assertSame('answer', $changed->getMessages()[0]->asText());
     }
 
     public function testUnsignedLeadingThinkingKeepsTextBeforeSignedThinking(): void
@@ -902,7 +919,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
 
         $crossModel = $this->converter->toMessageBagForTarget($messages, 'zai/glm-5.3-flash');
         $this->assertFalse($crossModel->getMessages()[1]->hasThinking());
-        $this->assertSame("answer\nsecret", $crossModel->getMessages()[1]->asText());
+        $this->assertSame('answer', $crossModel->getMessages()[1]->asText());
 
         $edited = [
             new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'prompt changed']]),
@@ -910,7 +927,7 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         ];
         $rebuilt = $this->converter->toMessageBagForTarget($edited, 'zai/glm-5.3-flash');
         $this->assertSame('prompt changed', $rebuilt->getMessages()[0]->asText());
-        $this->assertSame("answer\nsecret", $rebuilt->getMessages()[1]->asText());
+        $this->assertSame('answer', $rebuilt->getMessages()[1]->asText());
     }
 
     public function testSameTargetExactContextReturnsSameActiveBagIdentity(): void

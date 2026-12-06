@@ -10,7 +10,7 @@ provider boundary.
 | Target relationship | Conversion |
 |---|---|
 | Exact same qualified model | Keep call IDs unchanged, structured thinking and text/thinking signatures. ChatGPT streams composite `call_id\|item_id` IDs; keeping them lets the ChatGPT bridge restore the native function-call item ID |
-| Different model/provider | Preserve message order, arguments and call/result associations; remap call IDs to bounded, sanitized, collision-safe names; `details.thinking` becomes ordinary text; ordered `thinking` parts, thinking signatures and `text_signature` (native message identity) are dropped |
+| Different model/provider | Preserve message order, arguments and call/result associations; remap call IDs to bounded, sanitized, collision-safe names; drop `details.thinking` and ordered `thinking` parts (another model's reasoning is never replayed as text), plus thinking signatures and `text_signature` (native message identity); an assistant message left without text or tool calls is omitted from the request |
 | Text-only model | Before conversion, `ImageGatingConvertHook` replaces each `image_ref` part with a `[Tool result image: ...]` text placeholder |
 
 Source model identity comes from request-local `source_model` metadata populated on
@@ -18,6 +18,8 @@ replay from `llm_step_completed.model`, not a second stored assistant-payload fi
 Provider aliases do not choose conversion policy; exact `provider/model` identity
 does. Unknown source identity takes the different-model path, so signatures are
 treated as nonportable. Matching tool results inherit the assistant call's mapping.
+Thinking is dropped rather than converted to text because a target model treats
+readable reasoning in an assistant message as part of the visible reply.
 Incomplete call/result batches are rejected earlier by
 `AgentMessageToolCallSequenceValidator`, not repaired here.
 

@@ -720,18 +720,27 @@ final class TranscriptVisualProjector
      */
     private function groupActivity(array $items, int $revision): array
     {
-        $grouped = $members = [];
+        $grouped = $members = $memberCallIds = [];
         foreach ($items as $item) {
             if (TranscriptBlockKindEnum::AssistantMessage === $item->primary?->kind && '' === $item->primary->text) {
                 continue;
             }
             if ($this->isGroupMember($item)) {
                 $members[] = $item;
+                foreach ([$item->primary, $item->secondary] as $source) {
+                    if (null !== $source && null !== $callId = $this->toolCallIdMeta($source)) {
+                        $memberCallIds[$callId] = true;
+                    }
+                }
+                continue;
+            }
+            if ($this->isCappedNoticeOfMember($item, $memberCallIds)) {
+                $members[] = $item;
                 continue;
             }
             if ([] !== $members) {
                 $grouped[] = $this->activityGroup($members, $revision, closed: true);
-                $members = [];
+                $members = $memberCallIds = [];
             }
             $grouped[] = $item;
         }
@@ -761,6 +770,24 @@ final class TranscriptVisualProjector
         }
 
         return true;
+    }
+
+    /**
+     * A capped-output notice belongs to the grouped call whose result text it replaced:
+     * it stays a group member, so it closes nothing and is never printed on its own.
+     * The call of a notice outside this run (failed, detached, subagent or late) is
+     * not grouped, and that notice keeps its own visible block.
+     *
+     * @param array<string, true> $memberCallIds tool call ids of the calls grouped in this run
+     */
+    private function isCappedNoticeOfMember(TranscriptVisualNode $item, array $memberCallIds): bool
+    {
+        $block = $item->primary;
+        if (null === $block || !$this->factory->isCappedOutputNotice($block)) {
+            return false;
+        }
+
+        return isset($memberCallIds[$this->toolCallIdMeta($block) ?? '']);
     }
 
     /** @param non-empty-list<TranscriptVisualNode> $members */
