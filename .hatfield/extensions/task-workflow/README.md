@@ -403,6 +403,37 @@ reconnect with `/mcp` if it timed out.
 - Pressing Esc does not stop a running hook: the server finishes the transition
   and its usual recovery state applies.
 
+### Auto mode
+
+In auto mode, the classifier reviews every tool call that has no permission
+rule. It can refuse a routine issue edit, especially a rewrite of an issue's
+Decision or QA sections, or one requested by a Hatfield 360 lead. When
+installing the plugin, add these to the user's `~/.claude/settings.json`. Keep
+the existing entries, and leave out `create_task` if the user wants to approve
+new issues themselves:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_task-workflow_task-workflow__move_task",
+      "mcp__plugin_task-workflow_task-workflow__update_task",
+      "mcp__plugin_task-workflow_task-workflow__read_task",
+      "mcp__plugin_task-workflow_task-workflow__create_task"
+    ]
+  },
+  "autoMode": {
+    "environment": [
+      "**Task tracker (any repository using the task-workflow plugin)**: its GitHub issues are the task tracker. Reading, creating and editing issues (title, body, comments) and running workflow transitions through the task-workflow tools are routine; the issue body is rewritten on purpose to keep the specification, decisions and QA current"
+    ]
+  }
+}
+```
+
+Edit issues through `update_task`, not `gh issue edit`: an allow rule covers
+only the task tool. If a call is still refused, ask the user. Do not retry the
+same change through another tool.
+
 ## Cutover and integration
 
 Finish legacy active tasks before switching an existing project. Import outstanding
