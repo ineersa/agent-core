@@ -1,7 +1,7 @@
 ---
 name: datadog
 description: 'Investigate Datadog logs and observability evidence with read-only-first safety'
-model: openai-codex/gpt-6-luna
+model: zai/glm-5.3-flash
 thinking: high
 tools:
     - read

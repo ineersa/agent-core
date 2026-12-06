@@ -129,6 +129,12 @@ no pay-as-you-go rates are published, so the catalog entry intentionally omits
 `cost` (unknown, not free). The bundled `thinking_level_map` and `zai_tool_stream`/`supports_reasoning_effort`
 compatibility mirror GLM 5.3/Flash.
 
+GLM 5.3, 5.3 Flash and 5.4 always think: they accept only the `low`, `high` and
+`max` thinking levels and cannot turn thinking off. Every request enables thinking
+with `thinking: {type: enabled, clear_thinking: false}` and sends one of those
+`reasoning_effort` values. Any other configured level is clamped to the nearest one
+and `off` runs at `low`.
+
 Common fields:
 
 | Field | Meaning |
@@ -142,7 +148,7 @@ Common fields:
 | `embeddings_path` | Embeddings path when non-default (default `/v1/embeddings`) |
 | `supports_completions` / `supports_embeddings` | Capability flags (defaults `true` / `false`) |
 | `supports_thinking_levels` | Set `false` to disable reasoning-level cycling for the provider's models (default `true`) |
-| `compatibility` | Transport quirks (thinking format, required fields) |
+| `compatibility` | Thinking format and other request quirks; see the compatibility flags below |
 | `models` | Map of model id → model metadata |
 
 OAuth providers:
@@ -156,14 +162,29 @@ Model metadata typically includes display `name`, `context_window`, `max_tokens`
 `input` modalities, `tool_calling`, `reasoning`, optional `thinking_level_map`, `cost`,
 and optional per-model `compatibility` (for example `pin_context_window`).
 
+A `compatibility` block, per provider or per model, accepts:
+
+| Flag | Meaning |
+|---|---|
+| `supports_reasoning_effort` | Sends OpenAI-style `reasoning_effort` (default `true`); an explicit model value overrides the provider value |
+| `thinking_format` | Non-OpenAI thinking wire format: `mistral`, `zai` (`thinking.type` plus `clear_thinking`), `deepseek` (`thinking.type`), `chatgpt` (`reasoning.effort`) or `llama_cpp` |
+| `zai_tool_stream` | Model streams z.ai tool calls |
+| `requires_reasoning_content_on_assistant_messages` | Assistant messages without thinking still carry an empty `reasoning_content` field (DeepSeek) |
+| `pin_context_window` | `providers:update` keeps the catalog `context_window` instead of the models.dev value |
+| `forced_thinking` | Model always thinks: the level picker offers no `off`, a configured `off` runs at the lowest supported level, and `thinking: disabled` is never sent. A model whose map declares no explicit level keeps `off` as its only level and sends no thinking option |
+
 ## Reasoning / thinking levels
 
 When a model advertises reasoning support, Hatfield maps user-facing levels
 (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) through the model’s
 `thinking_level_map` and provider compatibility rules. A level the map does not
-cover, or maps to `null`, sends no reasoning option, so the provider default applies.
-`off` is the exception for z.ai and DeepSeek thinking formats, which explicitly
-disable thinking.
+cover is clamped to the nearest supported level, the next one up first (for example
+`medium` → `high` and `xhigh` → `max` on a `low`/`high`/`max` model). A level the
+map covers but maps to `null` sends no reasoning option, so the provider default
+applies. `off` is the exception for z.ai and DeepSeek thinking formats, which
+explicitly disable thinking. Models flagged `forced_thinking` never disable
+thinking: the level picker offers only the levels that request an effort, and a
+configured `off` runs at the lowest one.
 
 `ai.default_reasoning` supplies the session default; TUI `/model` flows may persist sparse overrides.
 

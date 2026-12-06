@@ -157,4 +157,26 @@ final readonly class HatfieldModelCatalog
 
         return null !== $model && $model->reasoning;
     }
+
+    /**
+     * Whether the model, or its provider, always thinks and cannot disable thinking.
+     *
+     * Set on the model or the provider, whichever says true wins. Such models never
+     * send a "disabled" thinking option: "off" runs them at their lowest level.
+     */
+    public function hasForcedThinking(AiModelReference|string $ref): bool
+    {
+        if (\is_string($ref)) {
+            $ref = AiModelReference::tryParse($ref);
+            if (null === $ref) {
+                return false;
+            }
+        }
+
+        if (true === $this->getModel($ref)?->compatibility?->forcedThinking) {
+            return true;
+        }
+
+        return true === $this->getProvider($ref->providerId)?->compatibility?->forcedThinking;
+    }
 }

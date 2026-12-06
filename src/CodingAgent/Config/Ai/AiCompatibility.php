@@ -40,6 +40,9 @@ final readonly class AiCompatibility
      *                                                                 from models.dev (e.g. GPT-6 models are
      *                                                                 pinned to the 272k cheap pricing tier
      *                                                                 while models.dev reports the raw window)
+     * @param bool        $forcedThinking                              The model always thinks and cannot be
+     *                                                                 asked to disable thinking (z.ai GLM 5.3+).
+     *                                                                 "off" runs it at its lowest level instead
      */
     public function __construct(
         public bool $supportsReasoningEffort = true,
@@ -48,6 +51,7 @@ final readonly class AiCompatibility
         public bool $zaiToolStream = false,
         public bool $requiresReasoningContentOnAssistantMessages = false,
         public bool $pinContextWindow = false,
+        public bool $forcedThinking = false,
     ) {
     }
 
@@ -68,6 +72,7 @@ final readonly class AiCompatibility
             zaiToolStream: self::boolOrDefault($data['zai_tool_stream'] ?? null, false),
             requiresReasoningContentOnAssistantMessages: self::boolOrDefault($data['requires_reasoning_content_on_assistant_messages'] ?? null, false),
             pinContextWindow: self::boolOrDefault($data['pin_context_window'] ?? null, false),
+            forcedThinking: self::boolOrDefault($data['forced_thinking'] ?? null, false),
         );
     }
 

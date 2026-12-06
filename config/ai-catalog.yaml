@@ -8,7 +8,7 @@
 # Refresh: hatfield providers:update
 # Interactive setup: bin/console setup
 
-version: 21
+version: 22
 
 providers:
     mistral:
@@ -158,6 +158,8 @@ providers:
             thinking_format: zai
         auth_command: null
         models:
+            # GLM 5.3+ always thinks and accepts only low/high/max reasoning_effort. With no effort sent,
+            # z.ai runs them at max, so the map names exactly those levels and "off" is not offered.
             glm-5.3:
                 name: GLM 5.3
                 context_window: 1000000
@@ -165,8 +167,8 @@ providers:
                 input: [text]
                 tool_calling: true
                 reasoning: true
-                thinking_level_map: { minimal: null, low: low, medium: null, high: high, xhigh: null, max: max }
-                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true }
+                thinking_level_map: { low: low, high: high, max: max }
+                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true, forced_thinking: true }
                 cost: { input: 1.40, output: 4.40, cache_read: 0.26, cache_write: 0 }
             glm-5.3-flash:
                 name: GLM 5.3 Flash
@@ -175,8 +177,8 @@ providers:
                 input: [text, image, video, pdf]
                 tool_calling: true
                 reasoning: true
-                thinking_level_map: { minimal: null, low: low, medium: null, high: high, xhigh: null, max: max }
-                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true }
+                thinking_level_map: { low: low, high: high, max: max }
+                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true, forced_thinking: true }
                 cost: { input: 0.075, output: 0.25, cache_read: 0.015, cache_write: 0 }
             glm-5.4:
                 name: GLM 5.4
@@ -185,8 +187,8 @@ providers:
                 input: [text, image, video, pdf]
                 tool_calling: true
                 reasoning: true
-                thinking_level_map: { minimal: null, low: low, medium: null, high: high, xhigh: null, max: max }
-                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true }
+                thinking_level_map: { low: low, high: high, max: max }
+                compatibility: { supports_reasoning_effort: true, zai_tool_stream: true, forced_thinking: true }
                 # No pay-as-you-go API rates are published yet: GLM-5.4 ships with the
                 # GLM Coding Plan only (Model API access pending security assessment),
                 # so cost is intentionally omitted (unknown, not free).

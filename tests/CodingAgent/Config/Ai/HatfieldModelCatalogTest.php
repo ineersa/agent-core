@@ -182,6 +182,44 @@ class HatfieldModelCatalogTest extends TestCase
         $this->assertCount(4, $config->providers);
     }
 
+    public function testHasForcedThinkingReadsTheModelFlagThenTheProviderFlag(): void
+    {
+        $catalog = new HatfieldModelCatalog(AiConfig::fromArray([
+            'default_model' => 'zai/glm-5.4',
+            'providers' => [
+                'zai' => [
+                    'type' => 'generic',
+                    'enabled' => true,
+                    'base_url' => 'https://api.z.ai/api/coding/paas/v4',
+                    'models' => [
+                        'glm-5.4' => ['reasoning' => true, 'thinking_level_map' => ['low' => 'low'], 'compatibility' => ['forced_thinking' => true]],
+                        'glm-4.6' => ['reasoning' => true],
+                    ],
+                ],
+                'forced-provider' => [
+                    'type' => 'generic',
+                    'enabled' => true,
+                    'base_url' => 'https://example.com',
+                    'compatibility' => ['forced_thinking' => true],
+                    'models' => ['m' => ['reasoning' => true]],
+                ],
+                'plain' => [
+                    'type' => 'generic',
+                    'enabled' => true,
+                    'base_url' => 'https://example.com',
+                    'models' => ['m' => ['reasoning' => true]],
+                ],
+            ],
+        ]));
+
+        $this->assertTrue($catalog->hasForcedThinking('zai/glm-5.4'));
+        $this->assertTrue($catalog->hasForcedThinking(new AiModelReference('forced-provider', 'm')));
+        $this->assertFalse($catalog->hasForcedThinking('zai/glm-4.6'));
+        $this->assertFalse($catalog->hasForcedThinking('plain/m'));
+        $this->assertFalse($catalog->hasForcedThinking('plain/unknown'));
+        $this->assertFalse($catalog->hasForcedThinking('not-a-valid-ref'));
+    }
+
     private function createCatalog(): HatfieldModelCatalog
     {
         $aiConfig = AiConfig::fromArray([

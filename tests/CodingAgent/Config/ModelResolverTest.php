@@ -6,18 +6,22 @@ namespace Ineersa\CodingAgent\Tests\Config;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Config\Ai\AiCatalog;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Config\ReasoningOptionsResolver;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
@@ -414,7 +418,7 @@ class ModelResolverTest extends TestCase
         $this->assertSame('off', $resolver->clampReasoningLevel('off', $model));
     }
 
-    public function testClampReasoningLevelReturnsHighestSupportedWhenNotInMap(): void
+    public function testClampReasoningLevelFallsToTheNearestLevelBelowWhenNoneIsHigher(): void
     {
         // Build a z.ai-style model that supports high but not xhigh
         $aiData = [
@@ -446,7 +450,7 @@ class ModelResolverTest extends TestCase
         $resolver = $this->createResolver($aiData);
         $model = new AiModelReference('zai', 'glm-5.1');
 
-        // xhigh not in map → clamp to highest = high
+        // xhigh is not in the map and no level sits above it: take the nearest one below.
         $this->assertSame('high', $resolver->clampReasoningLevel('xhigh', $model));
         // off is always preserved
         $this->assertSame('off', $resolver->clampReasoningLevel('off', $model));
@@ -578,9 +582,262 @@ class ModelResolverTest extends TestCase
         $this->assertSame('max', $resolver->clampReasoningLevel('bogus', $model));
     }
 
+    public function testClampReasoningLevelUsesNearestSupportedLevel(): void
+    {
+        $aiData = [
+            'providers' => [
+                'openai-codex' => [
+                    'type' => 'chatgpt',
+                    'enabled' => true,
+                    'models' => [
+                        // Declared out of level order on purpose: proximity follows the level order.
+                        'high-first' => ['id' => 'high-first', 'reasoning' => true, 'thinking_level_map' => ['high' => 'high', 'minimal' => 'minimal', 'low' => 'low']],
+                        'caps-at-medium' => ['id' => 'caps-at-medium', 'reasoning' => true, 'thinking_level_map' => ['minimal' => 'minimal', 'low' => 'low', 'medium' => 'medium']],
+                        'with-off' => ['id' => 'with-off', 'reasoning' => true, 'thinking_level_map' => ['off' => 'none', 'low' => 'low', 'high' => 'high']],
+                        'null-minimal' => ['id' => 'null-minimal', 'reasoning' => true, 'thinking_level_map' => ['minimal' => null, 'low' => 'low', 'high' => 'high']],
+                    ],
+                ],
+            ],
+        ];
+        $resolver = $this->createResolver($aiData);
+        $clamp = static fn (string $model, string $level): string => $resolver->clampReasoningLevel($level, new AiModelReference('openai-codex', $model));
+
+        // An unsupported level takes the next level up.
+        $this->assertSame('high', $clamp('high-first', 'medium'));
+        $this->assertSame('low', $clamp('with-off', 'minimal'));
+        // Without a higher level it takes the nearest one below.
+        $this->assertSame('high', $clamp('high-first', 'xhigh'));
+        $this->assertSame('high', $clamp('high-first', 'max'));
+        $this->assertSame('medium', $clamp('caps-at-medium', 'high'));
+        $this->assertSame('medium', $clamp('caps-at-medium', 'max'));
+        // Supported levels and "off" are returned unchanged.
+        $this->assertSame('minimal', $clamp('high-first', 'minimal'));
+        $this->assertSame('low', $clamp('high-first', 'low'));
+        $this->assertSame('off', $clamp('with-off', 'off'));
+        // A key mapped to null stays selected: it sends no option and leaves the effort to the provider.
+        $this->assertSame('minimal', $clamp('null-minimal', 'minimal'));
+        $this->assertSame('high', $clamp('null-minimal', 'medium'));
+    }
+
+    public function testForcedThinkingModelRunsOffAtItsLowestLevelAndOffersNoOff(): void
+    {
+        $resolver = $this->createResolver($this->forcedThinkingZaiAiData());
+        $model = new AiModelReference('zai', 'glm-5.4');
+
+        $this->assertSame('low', $resolver->clampReasoningLevel('off', $model));
+        $this->assertSame('low', $resolver->clampReasoningLevel('minimal', $model));
+        $this->assertSame('high', $resolver->clampReasoningLevel('medium', $model));
+        $this->assertSame('max', $resolver->clampReasoningLevel('xhigh', $model));
+        $this->assertSame(['low', 'high', 'max'], $resolver->getSupportedReasoningLevels(''));
+        // default_reasoning is "off": the footer shows the level that is really sent.
+        $this->assertSame('low', $resolver->getDisplayReasoning(''));
+    }
+
+    public function testForcedThinkingFlagOnTheProviderAppliesToItsModels(): void
+    {
+        $resolver = $this->createResolver($this->forcedThinkingZaiAiData(
+            flagOnProvider: true,
+            thinkingLevelMap: ['off' => null, 'minimal' => null, 'low' => 'low', 'high' => 'high'],
+        ));
+        $model = new AiModelReference('zai', 'glm-5.4');
+
+        // "off" lands on the lowest level that sends an option; keys mapped to null cannot stand in.
+        $this->assertSame('low', $resolver->clampReasoningLevel('off', $model));
+        $this->assertSame(['low', 'high'], $resolver->getSupportedReasoningLevels(''));
+    }
+
+    public function testForcedThinkingLevelsAreLevelKeysInLevelOrder(): void
+    {
+        // Keys differ from their values and are declared out of level order on purpose.
+        $aiData = $this->forcedThinkingZaiAiData(
+            thinkingLevelMap: ['high' => 'high', 'medium' => 'low'],
+        );
+        $resolver = $this->createResolver($aiData);
+        $model = new AiModelReference('zai', 'glm-5.4');
+
+        $this->assertSame(['medium', 'high'], $resolver->getSupportedReasoningLevels(''));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('off', $model));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('minimal', $model));
+        $this->assertSame('medium', $resolver->clampReasoningLevel('low', $model));
+        // The resolver's own "off" path takes the lowest level key and sends the value it maps to,
+        // not the first value declared in the map ("low" is a value here, not a level the model offers).
+        $this->assertSame(
+            ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
+            (new ReasoningOptionsResolver(new HatfieldModelCatalog(AiConfig::fromArray($aiData))))->resolve($model, 'off'),
+        );
+    }
+
+    public function testForcedThinkingModelWithoutExplicitLevelsKeepsOff(): void
+    {
+        $resolver = $this->createResolver($this->forcedThinkingZaiAiData(thinkingLevelMap: ['off' => null]));
+        $model = new AiModelReference('zai', 'glm-5.4');
+
+        $this->assertSame('off', $resolver->clampReasoningLevel('off', $model));
+        // Cycling stays defined for a forced-thinking model that declares no level.
+        $this->assertSame(['off'], $resolver->getSupportedReasoningLevels(''));
+    }
+
+    public static function bundledZaiGlmLevels(): iterable
+    {
+        $thinking = ['thinking' => ['type' => 'enabled', 'clear_thinking' => false]];
+        $expected = [
+            'off' => 'low',
+            'minimal' => 'low',
+            'low' => 'low',
+            'medium' => 'high',
+            'high' => 'high',
+            'xhigh' => 'max',
+            'max' => 'max',
+        ];
+        foreach (['glm-5.3', 'glm-5.3-flash', 'glm-5.4'] as $model) {
+            foreach ($expected as $requested => $effective) {
+                yield "$model $requested" => [$model, $requested, $effective, $thinking + ['reasoning_effort' => $effective]];
+            }
+        }
+    }
+
+    #[DataProvider('bundledZaiGlmLevels')]
+    public function testBundledZaiGlmLevelsRunWithThinkingEnabledAtASupportedEffort(string $model, string $requested, string $effective, array $expected): void
+    {
+        $aiData = $this->bundledAiData();
+        $resolver = $this->createResolver($aiData);
+        $ref = new AiModelReference('zai', $model);
+
+        $clamped = $resolver->clampReasoningLevel($requested, $ref);
+
+        $this->assertSame($effective, $clamped);
+        $this->assertSame($expected, (new ReasoningOptionsResolver(new HatfieldModelCatalog(AiConfig::fromArray($aiData))))->resolve($ref, $clamped));
+    }
+
+    /**
+     * Locks the effective level and provider options for every bundled model and level.
+     * An unsupported level takes the nearest supported one; a level mapped to null
+     * keeps sending no option, so the provider default applies.
+     */
+    public function testBundledModelsClampEveryLevelToKnownOptions(): void
+    {
+        $aiData = $this->bundledAiData();
+        $resolver = $this->createResolver($aiData);
+        $catalog = new HatfieldModelCatalog(AiConfig::fromArray($aiData));
+        $options = new ReasoningOptionsResolver($catalog);
+        $table = $this->bundledReasoningTable();
+
+        $this->assertSame(
+            array_keys($table),
+            array_map(static fn (AiModelReference $ref): string => $ref->toString(), $catalog->allModels()),
+            'Every bundled model is listed, in catalog order.',
+        );
+
+        foreach ($table as $model => [$effectiveLevels, $expectedOptions]) {
+            $ref = AiModelReference::tryParse($model);
+            $this->assertNotNull($ref);
+            foreach (ThinkingLevelEnum::values() as $index => $level) {
+                $effective = $resolver->clampReasoningLevel($level, $ref);
+                $this->assertSame(explode(' ', $effectiveLevels)[$index], $effective, "$model: $level clamps to");
+                $this->assertSame($expectedOptions[$index], $options->resolve($ref, $effective), "$model: $level options");
+            }
+        }
+    }
+
     // ──────────────────────────────────────────────
     //  Helpers
     // ──────────────────────────────────────────────
+
+    /**
+     * z.ai GLM 5.4 as shipped, optionally with the flag moved to the provider or another level map.
+     *
+     * @param array<string, string|null> $thinkingLevelMap
+     */
+    private function forcedThinkingZaiAiData(bool $flagOnProvider = false, array $thinkingLevelMap = ['low' => 'low', 'high' => 'high', 'max' => 'max']): array
+    {
+        $model = [
+            'id' => 'glm-5.4',
+            'reasoning' => true,
+            'thinking_level_map' => $thinkingLevelMap,
+            'compatibility' => ['supports_reasoning_effort' => true, 'zai_tool_stream' => true],
+        ];
+        $provider = [
+            'type' => 'generic',
+            'enabled' => true,
+            'base_url' => 'https://api.z.ai/api/coding/paas/v4',
+            'compatibility' => ['supports_reasoning_effort' => false, 'thinking_format' => 'zai'],
+            'models' => ['glm-5.4' => $model],
+        ];
+        if ($flagOnProvider) {
+            $provider['compatibility']['forced_thinking'] = true;
+        } else {
+            $provider['models']['glm-5.4']['compatibility']['forced_thinking'] = true;
+        }
+
+        return [
+            'default_model' => 'zai/glm-5.4',
+            'default_reasoning' => 'off',
+            'providers' => ['zai' => $provider],
+        ];
+    }
+
+    /**
+     * Every bundled model with every provider enabled.
+     *
+     * @return array<string, mixed>
+     */
+    private function bundledAiData(): array
+    {
+        $home = TestDirectoryIsolation::createProjectTempDir('bundled-reasoning-catalog');
+        try {
+            $settings = (new AiCatalog(\dirname(__DIR__, 3).'/config/ai-catalog.yaml', $home))->loadProviders()['ai'];
+        } finally {
+            TestDirectoryIsolation::removeDirectory($home);
+        }
+        foreach ($settings['providers'] as &$provider) {
+            $provider['enabled'] = true;
+        }
+
+        return $settings;
+    }
+
+    /**
+     * Expected result for every bundled model, one row per model, in level order
+     * (off, minimal, low, medium, high, xhigh, max): the level that is really
+     * requested, then the provider options sent for it.
+     *
+     * @return array<string, array{string, list<array<string, mixed>>}>
+     */
+    private function bundledReasoningTable(): array
+    {
+        $effort = static fn (string $value): array => ['reasoning_effort' => $value];
+        $codex = static fn (string $value): array => ['reasoning' => ['effort' => $value, 'summary' => 'auto']];
+        $zai = static fn (string $value): array => ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => $value];
+        $deepseek = static fn (string $value): array => ['thinking' => ['type' => 'enabled'], 'reasoning_effort' => $value];
+        $disabled = ['thinking' => ['type' => 'disabled']];
+
+        return [
+            'mistral/zai-glm-5-3-flash' => ['off low low high high max max', [[], $effort('low'), $effort('low'), $effort('high'), $effort('high'), $effort('max'), $effort('max')]],
+            'mistral/deepseek-v4-1-flash-1017' => ['off low low high high xhigh max', [$effort('none'), $effort('low'), $effort('low'), $effort('high'), $effort('high'), $effort('xhigh'), $effort('max')]],
+            'mistral/zai-glm-5-3' => ['off low low high high max max', [[], $effort('low'), $effort('low'), $effort('high'), $effort('high'), $effort('max'), $effort('max')]],
+            'mistral/mistral-large-4' => ['off low low medium high high high', [[], $effort('low'), $effort('low'), $effort('medium'), $effort('high'), $effort('high'), $effort('high')]],
+            'deepseek/deepseek-flash' => ['off minimal low medium high xhigh xhigh', [$disabled, $deepseek('high'), $deepseek('high'), $deepseek('high'), $deepseek('high'), $deepseek('max'), $deepseek('max')]],
+            'opencode-go/deepseek-v4.1-flash' => ['off low low high high max max', [$disabled, $deepseek('low'), $deepseek('low'), $deepseek('high'), $deepseek('high'), $deepseek('max'), $deepseek('max')]],
+            'opencode-go/muse-spark-1.3-contributor' => ['off minimal low medium high xhigh xhigh', [[], $codex('minimal'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('xhigh')]],
+            'opencode-go/space-bunny-free' => ['off low low medium high xhigh max', [[], $effort('low'), $effort('low'), $effort('medium'), $effort('high'), $effort('xhigh'), $effort('max')]],
+            'opencode-go/longcat-2.5-preview-free' => ['off minimal low medium high xhigh max', [[], [], [], [], [], [], []]],
+            'zai/glm-5.3' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
+            'zai/glm-5.3-flash' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
+            'zai/glm-5.4' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
+            'openai-codex/gpt-6.2-astra' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-6.2-sol' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-6.1-sol' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-6-astra' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-6-sol' => ['off minimal low medium high xhigh max', [[], $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-6-luna' => ['off minimal low medium high xhigh max', [[], $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-5.6-luna' => ['off minimal low medium high xhigh max', [[], $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-5.6-sol' => ['off minimal low medium high xhigh max', [[], $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-5.6-terra' => ['off minimal low medium high xhigh max', [[], $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
+            'openai-codex/gpt-5.3-codex-spark' => ['off minimal xhigh xhigh xhigh xhigh xhigh', [[], $codex('low'), $codex('xhigh'), $codex('xhigh'), $codex('xhigh'), $codex('xhigh'), $codex('xhigh')]],
+            'grok-cli/grok-composer-2.5-fast' => ['off minimal low medium high xhigh xhigh', [[], [], [], [], [], [], []]],
+            'grok-cli/grok-4.6' => ['off minimal low medium high xhigh max', [[], [], [], [], [], [], []]],
+        ];
+    }
 
     private function createResolver(
         array $aiData,

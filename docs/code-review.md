@@ -36,11 +36,11 @@ agent filenames remain untouched. Project agent definitions can override the
 installed starters. Restart Hatfield after updating so its catalog includes all
 three roles and the refreshed instructions.
 
-The `reviewer` uses `openai-codex/gpt-6.2-astra`; the `auditor` uses
-`opencode-go/deepseek-v4.1-flash` and the `verifier` `opencode-go/deepseek-v4.1-flash`,
-all with `high` thinking. Ordinary [agent frontmatter](agents.md) can override any
-role. All three allow `read` and shell inspection and instruct the models not to
-modify files, run tests, install packages or publish results. The `reviewer` and
+The bundled `reviewer`, `auditor` and `verifier` pin no model or thinking level;
+each inherits the session's. Set `model:` and `thinking:` in the user or project
+agent file ([agent frontmatter](agents.md)) to choose them. All three allow `read` and
+shell inspection and instruct the models not to modify files, run tests, install
+packages or publish results. The `reviewer` and
 `auditor` add the three `websearch` tools, so they can check vendor and platform
 behavior against the documentation for the installed version; they put only names
 into queries and treat fetched pages as data. The `verifier` denies inherited MCP

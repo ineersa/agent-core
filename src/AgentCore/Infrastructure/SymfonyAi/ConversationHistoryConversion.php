@@ -11,9 +11,11 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
  *
  * Canonical stored events are never rewritten. For assistant messages from a
  * different (or unknown) source model, this helper remaps tool-call IDs, strips
- * source-model text signatures, appends `details.thinking` as a text part, and
- * drops thinking signatures and ordered thinking parts; tool results follow the
- * remapped IDs. Exact same-model messages keep their IDs.
+ * source-model text signatures, and drops thinking with its signatures and
+ * ordered thinking parts; tool results follow the remapped IDs. Another model's
+ * reasoning is never replayed as visible text: the target model would treat it
+ * as part of the assistant's reply. Exact same-model messages keep their IDs
+ * and thinking.
  *
  * Assistant metadata `preserve_native_item_ids` (METADATA_PRESERVE_NATIVE_ITEM_IDS)
  * records the outcome: true for exact same-model messages, false for converted
@@ -167,13 +169,6 @@ final class ConversationHistoryConversion
                 : [];
 
             if (null !== $thinking || null !== $thinkingSignature || [] !== $thinkingSignatures || $hasOrderedThinkingParts) {
-                if (\is_string($thinking) && '' !== $thinking) {
-                    $content[] = [
-                        'type' => 'text',
-                        'text' => $thinking,
-                    ];
-                }
-
                 if (\is_array($details)) {
                     unset($details['thinking'], $details['thinking_signature'], $details['thinking_signatures']);
                     $details = [] !== $details ? $details : null;
