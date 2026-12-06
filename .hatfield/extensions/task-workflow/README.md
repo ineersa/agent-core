@@ -111,9 +111,10 @@ configured paths, each with a positive `timeout_seconds`:
 | `cleanup` | Remove **only resources owned by this task**. Be idempotent and handle partial setup, never-started setup and a missing task directory. |
 
 An explicit `exit 0` setup or cleanup script is acceptable when that phase has
-nothing to do. Use the stable task resource ID/data directory for ownership where
-needed. Hooks must not merge PRs, update Workflow or remove Git worktrees; Hatfield
-owns those operations.
+nothing to do. Do not remove shared databases, containers, caches or other
+checkouts just because they exist. Use the stable task resource ID/data directory
+for ownership where needed. Hooks must not merge PRs, update Workflow or remove
+Git worktrees; Hatfield owns those operations.
 
 See the [hook contract](#hook-contract) for timeouts, cwd, script source and the
 complete environment, including `HATFIELD_PROJECT_ROOT`, `HATFIELD_TASK_WORKTREE`,
@@ -269,8 +270,9 @@ cannot be "resumed" by making a new branch from base. PR relationships replace
 linked-branch relationships after PR creation; closed/merged native PR references
 are paginated explicitly. Query failure is never interpreted as no match.
 
-Hook failure or interruption blocks advancement. Commit formatter changes and
-revalidate. Successful push/PR effects are reconciled after uncertain errors.
+Review validates the submitted SHA. Hook failure or interruption, a changed HEAD
+or a dirty worktree blocks advancement. Commit formatter changes and revalidate.
+Successful push/PR effects are reconciled after uncertain errors.
 
 Both hosts retry new PR issue links for 15s. Missing links report the PR to retry;
 identity checks stay strict.
@@ -336,8 +338,8 @@ A registered missing directory still requires targeted removal. A present
 unregistered directory is preserved as a mismatch. No global prune, forced
 removal, `rm -rf` fallback, automatic stash or branch deletion is performed.
 Cleanliness is checked again after cleanup; DONE also guards the local committed
-HEAD against the confirmed merged PR head. Primary/unrelated workspaces are never
-removal targets.
+HEAD against the confirmed merged PR head. Cancellation retains branch/commits.
+Primary/unrelated workspaces are never removal targets.
 
 A successful merge is not rolled back when cleanup or completion validation fails. Retain active Workflow
 and machine recovery until finalization succeeds, even if GitHub auto-closed the
