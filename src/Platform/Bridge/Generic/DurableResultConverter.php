@@ -199,8 +199,25 @@ final class DurableResultConverter extends ResultConverter
                     }
                 }
 
+                $reasoningContent = $data['choices'][0]['delta']['reasoning_content']
+                    ?? $data['choices'][0]['delta']['reasoning'] ?? null;
+                if (null !== $reasoningContent && '' !== $reasoningContent) {
+                    $reasoning .= $reasoningContent;
+                    $delta = new ThinkingDelta($reasoningContent);
+                    $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
+                    yield $delta;
+                }
+
                 $toolCallDeltas = $data['choices'][0]['delta']['tool_calls'] ?? null;
                 if (\is_array($toolCallDeltas)) {
+                    if ([] !== $toolCallDeltas && '' !== $reasoning) {
+                        // A tool call ends the reasoning segment the way text does. The stream
+                        // listener closes its open thinking part on ToolCallStart, so a segment left
+                        // pending until the end of the stream is completed there a second time,
+                        // after the tool call, as a duplicate thinking part.
+                        yield from $this->completeThinking($reasoning, $chunkOrdinal);
+                        $reasoning = '';
+                    }
                     yield from $this->yieldDurableToolCallDeltas($blocks, $blockByIndex, $blockById, $data, $chunkOrdinal);
                     $this->accumulateDurableToolCalls($blocks, $blockByIndex, $blockById, $nextStableKey, $data);
                 }
@@ -221,19 +238,8 @@ final class DurableResultConverter extends ResultConverter
                     }
                 }
 
-                $reasoningContent = $data['choices'][0]['delta']['reasoning_content']
-                    ?? $data['choices'][0]['delta']['reasoning'] ?? null;
-                if (null !== $reasoningContent && '' !== $reasoningContent) {
-                    $reasoning .= $reasoningContent;
-                    $delta = new ThinkingDelta($reasoningContent);
-                    $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
-                    yield $delta;
-                }
-
                 if ('' !== $reasoning && isset($data['choices'][0]['delta']['content']) && '' !== $data['choices'][0]['delta']['content']) {
-                    $delta = new ThinkingComplete($reasoning);
-                    $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
-                    yield $delta;
+                    yield from $this->completeThinking($reasoning, $chunkOrdinal);
                     $reasoning = '';
                 }
 
@@ -254,9 +260,7 @@ final class DurableResultConverter extends ResultConverter
             }
 
             if ('' !== $reasoning) {
-                $delta = new ThinkingComplete($reasoning);
-                $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
-                yield $delta;
+                yield from $this->completeThinking($reasoning, $chunkOrdinal);
             }
 
             if ($sawChunk && null === $finishReason) {
@@ -282,6 +286,15 @@ final class DurableResultConverter extends ResultConverter
             }
             throw $e;
         }
+    }
+
+    /** @return \Generator<ThinkingComplete> */
+    private function completeThinking(string $reasoning, int $chunkOrdinal): \Generator
+    {
+        $delta = new ThinkingComplete($reasoning);
+        $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
+
+        yield $delta;
     }
 
     /** @return \Generator<TokenUsage> */
