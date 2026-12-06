@@ -36,7 +36,7 @@ tools:
   - bash
 # Optional fields (see table):
 # model: provider/model
-# thinking: medium
+# thinking: high
 # skills: [my-skill]
 # inheritProjectContext: true
 # systemPromptMode: replace   # or append
