@@ -105,6 +105,76 @@ final class TranscriptVisualProjectorTest extends TestCase
         $this->assertFalse($projector->isStable($nodes[7], followed: false));
     }
 
+    public function testCompactGroupsFoldCappedNoticeOnlyInsideTheRunOfItsCall(): void
+    {
+        $call = static fn (int $seq, string $id): TranscriptBlock => new TranscriptBlock($id, TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, $seq, 'read', ['tool_name' => 'read', 'tool_call_id' => $id]);
+        $result = static fn (int $seq, string $id, array $flags): TranscriptBlock => new TranscriptBlock($id.'-result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, $seq, 'read completed', ['tool_name' => 'read', 'tool_call_id' => $id, ...$flags]);
+        $notice = static fn (int $seq, string $id, string $callId, array $meta = []): TranscriptBlock => new TranscriptBlock('notice-'.$id, TranscriptBlockKindEnum::System, self::SESSION_ID, $seq, '[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]', ['source' => 'output_cap', 'kind' => 'output_capped', 'severity' => 'warning', 'tool_call_id' => $callId, ...$meta]);
+        $blocks = [
+            $call(1, 'a'), $result(2, 'a', ['is_error' => false]), $notice(3, 'a', 'a'),
+            $call(4, 'b'), $result(5, 'b', ['is_error' => false]), $notice(6, 'b', 'b'),
+            // A result that arrives without its call block is grouped on its own, and so is its notice.
+            $result(7, 'orphan', ['is_error' => false]), $notice(8, 'orphan', 'orphan'),
+            // A failed call is not grouped, so the notice of its capped output keeps its own block.
+            $call(9, 'failed'), $result(10, 'failed', ['is_error' => true]), $notice(11, 'failed', 'failed'),
+            new TranscriptBlock('answer', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 12, 'Visible response'),
+            // A late notice follows no grouped call, and another notification kind is not a cap notice.
+            $notice(13, 'late', 'a'), $notice(14, 'nudge', 'a', ['source' => 'extension', 'kind' => 'nudge']),
+        ];
+        $keys = static fn (array $nodes): array => array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes);
+
+        $compact = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $nodes = $compact->replaceAll($blocks)->nodes;
+        $this->assertSame(['activity:exchange:a', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($nodes));
+        $this->assertSame([TranscriptVisualNode::KIND_GROUP, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($nodes, 'kind'));
+        $this->assertSame([$blocks[0], $blocks[2], $blocks[3], $blocks[5], $blocks[6], $blocks[7]], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->primary, $nodes[0]->members));
+        $this->assertSame([$blocks[1], null, $blocks[4], null, null, null], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->secondary, $nodes[0]->members));
+        $this->assertTrue($nodes[0]->closed);
+        $this->assertSame([], $nodes[0]->runningMembers);
+        $this->assertTrue($compact->isStable($nodes[0], followed: true));
+
+        // Ordinary transcript: every notice keeps its own visible node between the calls.
+        $ordinary = new TranscriptVisualProjector()->replaceAll($blocks)->nodes;
+        $this->assertSame(['exchange:a', 'notice-a', 'exchange:b', 'notice-b', 'orphan-result', 'notice-orphan', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($ordinary));
+        $this->assertSame([TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($ordinary, 'kind'));
+    }
+
+    public function testCompactDeltasFoldAnArrivingNoticeLikeAFreshProjection(): void
+    {
+        $call = static fn (int $seq, string $id): TranscriptBlock => new TranscriptBlock($id, TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, $seq, 'read', ['tool_name' => 'read', 'tool_call_id' => $id]);
+        $result = static fn (int $seq, string $id, array $flags): TranscriptBlock => new TranscriptBlock($id.'-result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, $seq, 'read completed', ['tool_name' => 'read', 'tool_call_id' => $id, ...$flags]);
+        $notice = static fn (int $seq, string $id): TranscriptBlock => new TranscriptBlock('notice-'.$id, TranscriptBlockKindEnum::System, self::SESSION_ID, $seq, '[Output capped]', ['source' => 'output_cap', 'kind' => 'output_capped', 'severity' => 'warning', 'tool_call_id' => $id]);
+        $keys = static fn (array $nodes): array => array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes);
+
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $open = $projector->replaceAll([$call(1, 'a')])->nodes;
+        $this->assertSame('activity:exchange:a', $open[0]->key);
+
+        // One poll finalizes a result and appends the notice that replaced its text: the group keeps its key.
+        [$resultA, $noticeA] = [$result(2, 'a', ['is_error' => false]), $notice(3, 'a')];
+        $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental([$resultA, $noticeA]));
+        $this->assertTrue($patch->isContentOnly());
+        $this->assertSame(['activity:exchange:a'], $keys($patch->upserts));
+        $this->assertSame(['a', 'notice-a'], array_map(static fn (TranscriptVisualNode $member): string => $member->primary?->id ?? '', $patch->upserts[0]->members));
+        $this->assertSame([$resultA, null], array_map(static fn (TranscriptVisualNode $member): ?TranscriptBlock => $member->secondary, $patch->upserts[0]->members));
+
+        // The next call joins the open group, until its failed result leaves it and takes the notice with it.
+        $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental([$call(4, 'b')]));
+        $this->assertTrue($patch->isContentOnly());
+        $this->assertSame(['a', 'notice-a', 'b'], array_map(static fn (TranscriptVisualNode $member): string => $member->primary?->id ?? '', $patch->upserts[0]->members));
+
+        $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental([$result(5, 'b', ['is_error' => true]), $notice(6, 'b')]));
+        $this->assertFalse($patch->isContentOnly());
+        $this->assertSame(['activity:exchange:a', 'exchange:b', 'notice-b'], $patch->order);
+        $this->assertSame(['activity:exchange:a', 'exchange:b', 'notice-b'], $keys($patch->upserts));
+        $this->assertSame(['a', 'notice-a'], array_map(static fn (TranscriptVisualNode $member): string => $member->primary?->id ?? '', $patch->upserts[0]->members));
+
+        $fresh = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $fresh->replaceAll($projector->exportBlocks());
+        $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
+        $this->assertEquals($nodes->getValue($fresh), $nodes->getValue($projector));
+    }
+
     public function testStructuralTailsRetainHistoricalNodesAndMatchFullProjection(): void
     {
         foreach ([10, 1000] as $size) {
