@@ -14,7 +14,7 @@ common directory are shared by worktrees, not a task store.
 
 After installing/enabling the extension, ask **“set up task workflow”** or follow
 the steps below. The bundled skill works before repository configuration; task
-tools/commands require loaded configuration. Setup must not create, migrate,
+tools/commands require a configured `repository`. Setup must not create, migrate,
 transition or merge production tasks.
 
 ### 1. Inspect the project and prerequisites
@@ -52,14 +52,14 @@ Manual setup is often the least-privilege route:
   an authorized organization administrator can create the same field/options.
 
 See GitHub's [personal account UI announcement](https://github.blog/changelog/2026-11-11-issue-types-and-fields-are-available-for-personal-accounts).
-Do not replace unrelated fields/options or reset values on existing issues.
+Do not replace unrelated options or reset values on existing issues.
 
 Classic OAuth personal-owner **definition reads** require `read:user`; definition
 writes require `user`. Organization definitions need corresponding organization
 permissions. Per-issue Workflow writes, issue edits and artifacts need their
 repository/API permissions, not owner-definition write access when the complete
-field exists. Manually creating all five options avoids definition writes.
-See the [personal issue-field API permissions](https://docs.github.com/en/rest/users/issue-fields).
+field exists. See the
+[personal issue-field API permissions](https://docs.github.com/en/rest/users/issue-fields).
 Never automatically refresh credentials or broaden scopes. Explain missing
 permissions and manual setup, then obtain authorization for credential changes.
 Manual setup still requires readable definitions and normal repository permissions.
@@ -94,9 +94,8 @@ extensions:
 ```
 
 `repository` is the explicit GitHub identity; `remote` is the existing Git remote,
-`base_branch` the intended PR target, `workflow_field` the exact existing field
-name (default `Workflow`), and `merge_method` must respect project review/merge
-policy. Relative `worktree_root` and hook paths resolve from the
+`base_branch` the intended PR target, and `merge_method` must respect project
+review/merge policy. Relative `worktree_root` and hook paths resolve from the
 **primary Git checkout**, not a task worktree. There is no automatic task-root
 discovery or filesystem task-store fallback.
 
@@ -117,14 +116,10 @@ checkouts just because they exist. Use the stable task resource ID/data director
 for ownership where needed. Hooks must not merge PRs, update Workflow or remove
 Git worktrees; Hatfield owns those operations.
 
-Scripts run noninteractively through Bash; only exit zero succeeds. Setup and
-review validation use the task worktree as subprocess cwd; cleanup and completion
-validation use the stable primary checkout. This never changes the agent's cwd.
-All scripts are read from that primary checkout. Each timeout is also limited by
-the enclosing invocation budget. See the [hook contract](#hook-contract) for the
+See the [hook contract](#hook-contract) for timeouts, cwd, script source and the
 complete environment, including `HATFIELD_PROJECT_ROOT`, `HATFIELD_TASK_WORKTREE`,
-`HATFIELD_TASK_RESOURCE_ID` and persistent `HATFIELD_TASK_DATA_DIR`. Quote these as
-data; never interpolate issue text into executable shell source. Design cleanup
+`HATFIELD_TASK_RESOURCE_ID` and persistent `HATFIELD_TASK_DATA_DIR`. Quote these
+as data; never interpolate issue text into executable shell source. Design cleanup
 before provisioning resources, not after a task fails.
 
 ### 5. Prepare shared Markdown issue templates
@@ -160,7 +155,7 @@ the default branch; publish them through the usual review process. Restart
 Hatfield after extension enablement/code changes and reload changed configuration
 by starting a fresh host before initialization; `/new` in an already running host
 does not reload extension PHP classes. The setup skill is installed at extension
-registration; task tools/commands are registered only with a configured repository.
+registration.
 
 The extension package itself can be installed at project or user scope; its actual
 Composer package path is not assumed to be under this project's `.hatfield` directory.
@@ -172,15 +167,14 @@ copies, not a second source guide: edit the package assets to change bundled gui
 The version is published last; same-version local customization is preserved.
 
 The extension registers that primary skill directory through the public skill API
-before the unconfigured return, so setup is discoverable from linked worktrees too.
-New worktrees use this registered canonical directory without copying skill files.
-Auto-discovered local skills have higher precedence than registered directories;
-an existing versioned task-workflow copy in the current worktree is refreshed using
-the installer semantics so stale managed guidance cannot shadow the canonical skill.
-Unversioned/unrelated copies are left alone, and host discovery precedence is unchanged.
+before the unconfigured return, so linked worktrees discover setup without copying
+skill files. Auto-discovered local skills have higher precedence than registered
+directories; an existing versioned task-workflow copy in the current worktree is
+refreshed using the installer semantics so stale managed guidance cannot shadow
+the canonical skill. Unversioned/unrelated copies are left alone.
 
-With permission to initialize, run **`/tasks-init`**. This is deliberate: it checks
-current CLI/artifact capabilities and resolves owner-scoped Workflow identities;
+With permission to initialize, run **`/tasks-init`**. It checks current
+CLI/artifact capabilities and resolves owner-scoped Workflow identities;
 it **can create missing field definitions/options**, preserving unrelated
 configuration. If all five options were created manually, it reuses them.
 Normal listing/reading does not initialize definitions or run scripts.
@@ -197,15 +191,15 @@ integration repository, not setup of production work.
 ### Readiness checklist
 
 - Git primary checkout, repository/remote, base branch and `gh` host/auth inspected.
-- Owner-level Workflow field and all five option names readable; required
-  repository permissions available or manual authorization steps clearly listed.
-- Existing settings preserved; all three project-owned scripts and shared
-  templates prepared and committed in the stable checkout.
+- Owner-level Workflow field and all five option names readable; repository
+  permissions available or manual authorization steps clearly listed.
+- Existing settings preserved; all three scripts and shared templates prepared and
+  committed in the stable checkout.
 - Validation uses the project's real checks; cleanup ownership and idempotence
-  are understood; hook cwd/environment/timeouts reviewed.
-- Fresh host loaded configuration; `/tasks-init` outcome recorded (or its exact
-  blocker reported). State separately which checks actually ran and which remain
-  unrun. Do not claim end-to-end readiness from fixture tests or initialization.
+  understood; hook cwd/environment/timeouts reviewed.
+- Fresh host loaded configuration; `/tasks-init` outcome or exact blocker
+  recorded. State separately which checks ran and which remain unrun. Do not
+  claim end-to-end readiness from fixture tests or initialization.
 
 ## Current content, not a diary
 
@@ -276,29 +270,27 @@ cannot be "resumed" by making a new branch from base. PR relationships replace
 linked-branch relationships after PR creation; closed/merged native PR references
 are paginated explicitly. Query failure is never interpreted as no match.
 
-Review validates the submitted SHA. Hook failure/interruption, changed HEAD or a
-dirty worktree blocks advancement. Commit formatter changes and revalidate.
+Review validates the submitted SHA. Hook failure or interruption, a changed HEAD
+or a dirty worktree blocks advancement. Commit formatter changes and revalidate.
 Successful push/PR effects are reconciled after uncertain errors.
 
 Both hosts retry new PR issue links for 15s. Missing links report the PR to retry;
 identity checks stay strict.
 
 Completion uses `gh pr merge --match-head-commit` and the configured merge method,
-never `--admin`, local remerging, force push or `--delete-branch`. Repository
-protections and project review requirements still apply. An enabled auto-merge
-or queued merge is pending and retains the workspace. Squash/rebase completion
-updates from the actual merged base, not the old implementation branch.
-After cleanup and verified task-worktree removal, the existing validate hook runs
-again with `HATFIELD_TASK_REASON=done` in the primary checkout. Only then may remote
-DONE finalization proceed. A failure retains pending recovery and does not publish
-DONE; retry the same finalization without recreating the worktree or merging again.
+never `--admin`, local remerging, force push or `--delete-branch`; repository
+protections still apply. An enabled auto-merge or queued merge is pending and
+retains the workspace. Squash/rebase completion updates from the actual merged
+base, not the old implementation branch. Remote DONE finalization is published
+only after completion validation passes; a failure stays recoverable (see
+[Deletion and recovery](#deletion-and-recovery)).
 
 ## Hook contract
 
 Scripts are invoked as `bash --noprofile --norc /absolute/script`, noninteractively
 through the existing cancellable execution interface. Inherited `BASH_ENV` is
 neutralized. No issue content, branch or path is interpolated into shell source.
-Scripts always come from the stable primary checkout. Setup (`HATFIELD_TASK_REASON=start`)
+Setup (`HATFIELD_TASK_REASON=start`)
 and pre-review validation (`HATFIELD_TASK_REASON=review`) run with the task workspace as subprocess cwd.
 Cleanup runs in the primary checkout, including missing-worktree recovery; validate
 at completion (`HATFIELD_TASK_REASON=done`) also runs there, after merge/base update,
@@ -327,14 +319,12 @@ Never-started cancellation passes an empty worktree and setup-attempted `0`;
 cleanup normally does nothing. Retained hook data allows cleanup after a task
 directory disappears. It is deleted only after confirmed remote finalization.
 
-Hooks own generated files/project resources, never PR merges, Workflow updates or
-worktree deletion. Failed-hook diagnostics visible to the model in tool results
-retain stdout and stderr tails independently, up to the last 2,000 bytes each; they are not
-full streamed hook output, and noisy stdout cannot displace stderr. Diagnostics
-are not automatically appended to issues; summarize actual outcomes in QA.
+Hooks own generated files/project resources. Failed-hook diagnostics visible to
+the model in tool results retain stdout and stderr tails independently, up to the
+last 2,000 bytes each; they are not full streamed hook output, and noisy stdout
+cannot displace stderr. Diagnostics are not automatically appended to issues.
 Dependency provisioning, editor setup and validation commands belong to the
-project's scripts, not the reusable extension. Explicit exit-zero setup/cleanup
-scripts are valid for projects needing no work; validation must run real checks.
+project's scripts, not the reusable extension.
 
 ## Deletion and recovery
 
@@ -354,13 +344,13 @@ Primary/unrelated workspaces are never removal targets.
 A successful merge is not rolled back when cleanup or completion validation fails. Retain active Workflow
 and machine recovery until finalization succeeds, even if GitHub auto-closed the
 issue. Cleanup invalidates setup first, so partial teardown cannot be silently
-resumed as implementation. Pending terminal operations must resume as the same
-finalization; a verified concurrent merge during cancellation requires explicit
+resumed as implementation. Retry a pending terminal operation as the same
+finalization. A verified concurrent merge during cancellation requires explicit
 DONE reconciliation with cleanup evaluated for the new reason.
 
 Checkpoints are atomic JSON under the Git common directory's `hatfield/tasks/`,
 keyed by host/repository and issue. They track machine-local ownership and pending
-recovery, not task specifications or a second task board; GitHub remains authoritative.
+recovery, not a task store; GitHub remains authoritative.
 Every `move_task` transition callback takes a shared Git-common primary lock before
 its issue lock, serializing transitions across linked worktrees through primary
 updates and completion validation. This is cooperative local locking, not
@@ -368,9 +358,9 @@ distributed ownership across independent clones. One orchestrator writes a task.
 publication; stale-read detection is not an atomic compare-and-set guarantee.
 External status/closure edits never execute hooks. Conflicting already-closed
 issue reasons prevent terminal publication; do not pretend closing again changed
-GitHub's reason. If removal succeeded but GitHub publication failed, retry remote
-finalization without recreating workspaces or re-merging. Subsequent execution
-must use the returned primary checkout rather than a removed directory.
+GitHub's reason. After verified removal, retries never recreate workspaces or
+merge again. Subsequent execution must use the returned primary checkout rather
+than a removed directory.
 
 ## Claude Code plugin
 
@@ -383,8 +373,6 @@ Hatfield, so either agent can continue a task the other started.
 /plugin marketplace add ineersa/agent-core
 /plugin install task-workflow@hatfield
 ```
-
-Or, in one step: `/plugin install task-workflow --marketplace ineersa/agent-core`.
 
 Requirements: `php` (8.3+) and `composer` on `PATH`, plus the authenticated `gh`
 CLI. The first server start of each plugin version installs its own Composer
@@ -405,12 +393,11 @@ reconnect with `/mcp` if it timed out.
 
 ### Auto mode
 
-In auto mode, the classifier reviews every tool call that has no permission
-rule. It can refuse a routine issue edit, especially a rewrite of an issue's
-Decision or QA sections, or one requested by a Hatfield 360 lead. When
-installing the plugin, add these to the user's `~/.claude/settings.json`. Keep
-the existing entries, and leave out `create_task` if the user wants to approve
-new issues themselves:
+Auto mode's classifier reviews every tool call lacking a permission rule and can
+refuse routine issue edits, especially Decision/QA rewrites or ones a Hatfield 360
+lead requested. At install, add this to the user's `~/.claude/settings.json`,
+keeping the existing entries; omit `create_task` if the user wants to approve
+new issues:
 
 ```json
 {
