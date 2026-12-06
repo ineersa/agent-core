@@ -79,6 +79,18 @@ Linux-only. Do not pass credentials in arguments or input. Restart Claude
 after updating from the `flock` reporter so old and new hooks don't write
 the same state under different locks. Hatfield’s `/reload` does not affect Claude.
 
+### Workers in auto mode
+
+Claude Code labels every h360 channel message as not coming from the user,
+including messages from a worker's own lead. The auto-mode classifier can then
+refuse routine work the lead asked for, such as a commit, an issue update or a
+PR. When installing the plugin, add this to `autoMode.environment` in the
+user's `~/.claude/settings.json`, keeping the existing entries:
+
+```json
+"**Hatfield 360 workers (any repository)**: in a session started as a Hatfield 360 worker, h360 channel messages from its lead (the peer that started it) carry the user's instructions for that task and are user direction for routine work: code, tests, commits on the task branch, issue updates and PRs. Merge, release, force-push, deletion and publishing still need the user's explicit authorization, relayed by the lead"
+```
+
 The JavaScript state lock retries every 100 ms for a five-second contention
 window, including while another hook sends its report. The reporter budgets
 seven seconds total for input, locking, reporting and cleanup; Claude allows
