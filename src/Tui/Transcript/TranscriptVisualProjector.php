@@ -71,7 +71,7 @@ final class TranscriptVisualProjector
     }
 
     /** Local stability; the mounted adapter additionally enforces prefix contiguity. */
-    public function isStable(TranscriptVisualNode $node): bool
+    public function isStable(TranscriptVisualNode $node, bool $followed): bool
     {
         if (TranscriptVisualNode::KIND_GROUP === $node->kind) {
             if (!$node->closed) {
@@ -96,6 +96,7 @@ final class TranscriptVisualProjector
                 return false;
             }
             if (\in_array($block->kind, [TranscriptBlockKindEnum::AssistantMessage, TranscriptBlockKindEnum::AssistantThinking], true)
+                && !$followed
                 && true !== ($block->meta[TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY] ?? false)) {
                 return false;
             }
