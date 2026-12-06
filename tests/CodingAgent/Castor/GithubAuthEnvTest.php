@@ -197,6 +197,19 @@ final class GithubAuthEnvTest extends TestCase
         $this->assertSame(self::GH_ASKED, $this->calls($gh));
     }
 
+    public function testLookupThatDoesNotFinishIsReportedAndYieldsNothing(): void
+    {
+        // Never answers; with only shell builtins, so PATH needs no other entry.
+        file_put_contents($this->bin.'/hangs', "#!/bin/sh\nwhile :; do :; done\n");
+        chmod($this->bin.'/hangs', 0o755);
+
+        $process = $this->runHelper('\CastorTasks\run_token_probe(["hangs"], null, [], 0.2)');
+
+        $this->assertNull($this->returned($process));
+        $report = "hangs did not finish, running on without a GitHub token: The process \"'hangs'\" exceeded the timeout of";
+        $this->assertStringContainsString($report, $process->getErrorOutput());
+    }
+
     public function testComposerAuthAlreadyInTheEnvironmentIsLeftAlone(): void
     {
         $gh = $this->fakeGhLoggedIn();
