@@ -87,14 +87,16 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
         $this->assertGreaterThan(1, $rootPid, 'Owned controller PID is unavailable.');
         $this->assertTrue(posix_kill($rootPid, \SIGTERM), 'Unable to signal the owned controller root.');
 
-        $deadline = microtime(true) + 5.0;
-        while ($this->isRunning() && microtime(true) < $deadline) {
-            usleep(10_000);
-        }
+        // Reading is part of waiting. The controller can still write while shutting down
+        // (PHP flushes its output buffers then), and a write left unread blocks once the
+        // pipe is full, and with it the exit. collectEventsUntil() reads both output pipes
+        // on every pass while it waits for the controller to exit; the cap only bounds a
+        // controller that has not exited by then.
+        $events = $this->collectEventsUntil(null, 5.0);
 
         $this->assertFalse(
             $this->isRunning(),
-            'Controller did not exit after SIGTERM. '.$this->collectDiagnostics([]),
+            'Controller did not exit after SIGTERM. '.$this->collectDiagnostics($events),
         );
     }
 
