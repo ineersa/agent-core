@@ -42,7 +42,7 @@ priority (higher first), respecting focus:
 |---|---|
 | 105 | Completion overlay teardown on interrupt, bracketed paste, copy or forward delete |
 | 100 | Global interrupt: Ctrl+C cancel / double-press quit, Ctrl+D quit |
-| 98 | Ctrl+O preview expansion |
+| 98 | Ctrl+O preview expansion and Ctrl+G compact transcript |
 | 96 | Ctrl+V clipboard image paste and image-path bracketed paste |
 | 95 | Ctrl+P model cycling, Shift+Tab reasoning cycling |
 | 91 | Ctrl+B backgrounds the running call (`BackgroundBashInputListener`) |
@@ -102,6 +102,8 @@ not merely the end of a content stream. Tool calls wait for terminal results;
 pending questions and approvals hold back all subsequent nodes. Loading placeholders
 stay live. Completed nodes commit the header and loaded resources above them too.
 Long streaming text remains live and may be clipped until message completion.
+
+Compact transcript mode is a visual projection of the ordinary nodes. Adjacent tool exchanges and thinking share one mounted activity widget, keyed by the first member. Invisible blocks do not close it; a visible boundary closes it, and only a closed group with stable members can commit. A successful run ending in tools leaves a done but live group. Compact deltas reuse ordinary pairing and visibility before diffing the grouped visual nodes, without changing the contiguous-prefix rule. Ctrl+G switches the session between grouped and ordinary nodes and forces a replay.
 
 Normal frames repaint only the live tail; committed transcript lines reach native
 scrollback once. Changes to already-final nodes compare rendered rows and request

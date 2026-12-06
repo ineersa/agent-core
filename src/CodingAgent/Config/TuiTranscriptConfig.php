@@ -32,6 +32,7 @@ final readonly class TuiTranscriptConfig
     public function __construct(
         public TuiTranscriptThinkingConfig $thinking = new TuiTranscriptThinkingConfig(),
         public TuiTranscriptPreviewsConfig $previews = new TuiTranscriptPreviewsConfig(),
+        public bool $compactGroups = false,
     ) {
     }
 }

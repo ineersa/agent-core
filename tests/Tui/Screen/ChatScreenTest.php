@@ -33,6 +33,7 @@ use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -225,6 +226,68 @@ class ChatScreenTest extends TestCase
         $screen->setTranscriptBlocks([new TranscriptBlock('fresh', TranscriptBlockKindEnum::System, 'split', 4, 'FRESH_AFTER_CLEAR')]);
         $render();
         $this->assertStringContainsString('FRESH_AFTER_CLEAR', $buffer->getScreen());
+    }
+
+    public function testCompactGroupStaysLiveOn24RowsThenCommitsAndReplaysOnce(): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 24);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(24);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $state = new TranscriptDisplayState(compactGroups: true);
+        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 24);
+        $render = static function () use ($tui, $output, $buffer): string {
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        $history = new TranscriptBlock('history', TranscriptBlockKindEnum::System, 'split', 1, str_repeat("history\n", 40));
+        $calls = $results = [];
+        foreach (range(1, 3) as $i) {
+            $meta = ['tool_name' => 'bash', 'tool_call_id' => 'parallel-'.$i, 'arguments' => ['command' => 'echo parallel-'.$i]];
+            $calls[] = new TranscriptBlock('call-'.$i, TranscriptBlockKindEnum::ToolCall, 'split', $i + 1, 'bash', $meta);
+            $results[] = new TranscriptBlock('result-'.$i, TranscriptBlockKindEnum::ToolResult, 'split', $i + 4, 'output-'.$i, [...$meta, 'result' => 'output-'.$i, 'is_error' => false]);
+        }
+        $screen->setTranscriptBlocks([$history, ...$calls]);
+        $render();
+        foreach (range(1, 3) as $i) {
+            self::assertStringContainsString('  ⎿ bash  $ echo parallel-'.$i, $buffer->getScreen());
+        }
+        self::assertStringContainsString('◐ 3 tool calls', $buffer->getScreen());
+        $openScrollback = $buffer->getScrollback();
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental($results));
+        self::assertStringNotContainsString("\x1b[2J", $render());
+        self::assertSame($openScrollback, $buffer->getScrollback());
+        self::assertStringContainsString("● 3 tool calls\n  ⎿ bash ×3", $buffer->getScreen());
+
+        $boundary = new TranscriptBlock('next', TranscriptBlockKindEnum::System, 'split', 8, "BOUNDARY\n".str_repeat("next\n", 40));
+        $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$boundary]));
+        self::assertStringNotContainsString("\x1b[2J", $render());
+        $committed = implode("\n", $buffer->getScrollback());
+        self::assertSame(1, substr_count($committed, '3 tool calls'));
+        self::assertMatchesRegularExpression('/3 tool calls[^\n]*\n[^\n]*bash ×3\n\s*· BOUNDARY/', $committed);
+
+        $state->compactGroups = false;
+        $screen->setTranscriptBlocks([$history, ...$calls, ...$results, $boundary]);
+        $tui->requestRender(force: true);
+        self::assertSame(1, substr_count($render(), "\x1b[2J"));
+        self::assertStringNotContainsString("\x1b[2J", $render());
+        $replayed = implode("\n", $buffer->getScrollback());
+        self::assertStringNotContainsString('3 tool calls', $replayed);
+        self::assertSame(3, substr_count($replayed, '  ● bash'));
+        foreach (range(1, 3) as $i) {
+            self::assertStringContainsString('    $ echo parallel-'.$i, $replayed);
+            self::assertSame(1, substr_count($replayed, 'output-'.$i));
+        }
     }
 
     public function testShortSessionCompletionShrinkKeepsFooterAtLastOwnedRow(): void

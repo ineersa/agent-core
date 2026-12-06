@@ -60,6 +60,41 @@ final class PreviewExpansionInputListenerTest extends TestCase
         yield 'kitty' => ["\x1b[111;5u"];
     }
 
+    public function testCtrlGTogglesCompactGroupingIndependentlyOfPreviewExpansion(): void
+    {
+        $display = new TranscriptDisplayState();
+        $harness = new VirtualTuiHarness(displayState: $display);
+        $state = new TuiSessionState('virtual-startup-session');
+        $state->transcriptDisplayState = $display;
+        $context = $this->buildTuiContext()->withTui($harness->tui())->withState($state)->withScreen($harness->screen())->build();
+        (new PreviewExpansionInputListener())->register($context);
+        $harness->startInputLoop();
+        $harness->screen()->setWorkingVisible(false);
+        $meta = ['tool_call_id' => 'compact', 'tool_name' => 'bash', 'arguments' => ['command' => 'echo compact']];
+        $state->transcript = [
+            new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, 'virtual-startup-session', 1, 'bash', $meta),
+            new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, 'virtual-startup-session', 2, 'VISIBLE_OUTPUT', [...$meta, 'is_error' => false]),
+        ];
+        $harness->screen()->setTranscriptBlocks($state->transcript);
+        $off = $harness->plainScreenText();
+        self::assertStringContainsString('VISIBLE_OUTPUT', $off);
+
+        $harness->sendInput("\x07");
+        self::assertTrue($display->compactGroups);
+        self::assertFalse($display->previewableBlocksExpanded);
+        $compact = $harness->plainScreenText();
+        self::assertStringContainsString('● bash  $ echo compact', $compact);
+        self::assertStringNotContainsString('VISIBLE_OUTPUT', $compact);
+
+        $harness->sendInput("\x0f");
+        self::assertTrue($display->previewableBlocksExpanded);
+        self::assertTrue($display->compactGroups);
+        $harness->sendInput("\x0f");
+        $harness->sendInput("\x1b[103;5u");
+        self::assertFalse($display->compactGroups);
+        self::assertSame($off, $harness->plainScreenText());
+    }
+
     #[Test]
     #[DataProvider('provideCtrlOSequences')]
     public function ctrlOTogglesLongToolExchangePreviewOnRealInputPath(string $sequence): void
@@ -230,6 +265,7 @@ final class PreviewExpansionInputListenerTest extends TestCase
         ))->renderFrame($root, 100, 40)->toArray();
         $styled = implode("\n", $lines);
         $this->assertStringContainsString('Ctrl+O', $styled);
+        $this->assertStringContainsString('Ctrl+G', $styled);
         $this->assertStringContainsString('Keyboard shortcuts', $styled);
     }
 

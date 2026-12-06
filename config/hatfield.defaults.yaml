@@ -39,6 +39,7 @@ tui:
     # Transcript display settings.
     # Preview expansion is TUI-session-only and not persisted.
     transcript:
+        compact_groups: false
         thinking:
             # Whether assistant thinking content is visible in the transcript.
             visible: true

@@ -74,6 +74,15 @@ final readonly class AppHotkeyRegistrar implements TuiListenerRegistrar
             priority: 25,
         ));
 
+        $this->hotkeyRegistry->add(new HotkeyBindingDTO(
+            context: 'Global',
+            keys: ['ctrl+g'],
+            action: 'Toggle compact transcript',
+            description: 'Group tool activity and thinking or show the ordinary transcript for this session',
+            source: 'core',
+            priority: 25,
+        ));
+
         // ── Prompt history ────────────────────────────────────────
         $this->hotkeyRegistry->add(new HotkeyBindingDTO(
             context: 'Global',

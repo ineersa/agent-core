@@ -341,6 +341,7 @@ final class TranscriptMountedWidget extends ContainerWidget
             TranscriptVisualNode::KIND_WELCOME => new WelcomeTranscriptWidget($this->theme),
             TranscriptVisualNode::KIND_SEPARATOR => new TurnSeparatorWidget($this->theme),
             TranscriptVisualNode::KIND_MARKDOWN => new StreamingMarkdownTranscriptWidget($factory, $this->theme),
+            TranscriptVisualNode::KIND_GROUP => new TranscriptActivityGroupWidget($factory, $this->theme),
             TranscriptVisualNode::KIND_TOOL_EXCHANGE => new ToolExchangeTranscriptWidget($factory, $this->theme),
             TranscriptVisualNode::KIND_QUESTION => new QuestionTranscriptWidget($factory, $this->theme),
             TranscriptVisualNode::KIND_SUBAGENT => new SubagentTranscriptWidget($factory, $this->theme),

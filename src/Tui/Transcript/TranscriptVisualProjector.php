@@ -73,6 +73,18 @@ final class TranscriptVisualProjector
     /** Local stability; the mounted adapter additionally enforces prefix contiguity. */
     public function isStable(TranscriptVisualNode $node): bool
     {
+        if (TranscriptVisualNode::KIND_GROUP === $node->kind) {
+            if (!$node->closed) {
+                return false;
+            }
+            foreach ($node->members as $member) {
+                if (!$this->isStable($member)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
         if (TranscriptVisualNode::KIND_WELCOME === $node->kind) {
             return false;
         }
@@ -104,8 +116,9 @@ final class TranscriptVisualProjector
 
     public function presentationRevision(): int
     {
-        // Theme/config are immutable for the screen lifetime; only preview expansion is live.
-        return $this->factory->displayState()->previewableBlocksExpanded ? 1 : 0;
+        $state = $this->factory->displayState();
+
+        return ($state->previewableBlocksExpanded ? 1 : 0) | ($state->compactGroups ? 2 : 0);
     }
 
     /**
@@ -132,6 +145,17 @@ final class TranscriptVisualProjector
 
         if ($changes->isEmpty()) {
             return TranscriptVisualPatch::content([]);
+        }
+
+        if ($this->factory->displayState()->compactGroups) {
+            // Late results can split a group at a non-local call. Reuse the
+            // exact pairing and visibility policy, then mount only changed nodes.
+            $beforeKeys = $this->nodeOrder;
+            $beforeNodes = $this->nodesByKey;
+            $this->applyRemovalsAndUpsertsToCanonical($changes);
+            $patch = $this->diffToIncrementalPatch($beforeKeys, $beforeNodes, $this->fullReproject());
+
+            return $beforeKeys === $patch->order ? TranscriptVisualPatch::content($patch->upserts) : $patch;
         }
 
         // Removals that are not pure tail (or leave tool-index ambiguity) full-reproject.
@@ -663,6 +687,10 @@ final class TranscriptVisualProjector
             $hasRenderedVisibleBlock = true;
         }
 
+        if ($this->factory->displayState()->compactGroups) {
+            $items = $this->groupActivity($items, $revision);
+        }
+
         if ([] === $items) {
             $welcome = $this->welcomeNode($revision);
             $this->nodesByKey = [$welcome->key => $welcome];
@@ -681,6 +709,75 @@ final class TranscriptVisualProjector
         $this->visualKeyByPrimaryId = $visualKeyByPrimaryId;
 
         return TranscriptVisualPatch::full($items);
+    }
+
+    /**
+     * @param list<TranscriptVisualNode> $items
+     *
+     * @return list<TranscriptVisualNode>
+     */
+    private function groupActivity(array $items, int $revision): array
+    {
+        $grouped = $members = [];
+        foreach ($items as $item) {
+            if (TranscriptBlockKindEnum::AssistantMessage === $item->primary?->kind && '' === $item->primary->text) {
+                continue;
+            }
+            if ($this->isGroupMember($item)) {
+                $members[] = $item;
+                continue;
+            }
+            if ([] !== $members) {
+                $grouped[] = $this->activityGroup($members, $revision, closed: true);
+                $members = [];
+            }
+            $grouped[] = $item;
+        }
+        if ([] !== $members) {
+            $grouped[] = $this->activityGroup($members, $revision, closed: false);
+        }
+
+        return $grouped;
+    }
+
+    private function isGroupMember(TranscriptVisualNode $item): bool
+    {
+        $block = $item->primary;
+        if (TranscriptBlockKindEnum::AssistantThinking === $block?->kind) {
+            return true;
+        }
+        if (TranscriptBlockKindEnum::ToolCall !== $block?->kind && TranscriptBlockKindEnum::ToolResult !== $block?->kind) {
+            return false;
+        }
+        if ($this->factory->isUngroupableTool($block)) {
+            return false;
+        }
+        foreach ($this->toolResultIdsByCallId[$this->toolCallIdMeta($block) ?? ''] ?? [] as $id) {
+            if ($this->factory->isUngroupableTool($this->blocksById[$id])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @param non-empty-list<TranscriptVisualNode> $members */
+    private function activityGroup(array $members, int $revision, bool $closed): TranscriptVisualNode
+    {
+        $running = [];
+        foreach ($members as $member) {
+            // Thinking stops animating when its stream ends, even if it still
+            // needs the message-completed fact before the group can commit.
+            $block = $member->primary;
+            $isRunning = TranscriptBlockKindEnum::AssistantThinking === $block?->kind
+                ? $block->streaming
+                : !$this->isStable($member);
+            if ($isRunning) {
+                $running[$member->key] = true;
+            }
+        }
+
+        return new TranscriptVisualNode('activity:'.$members[0]->key, TranscriptVisualNode::KIND_GROUP, null, null, $revision, $members, $closed, $running);
     }
 
     /**

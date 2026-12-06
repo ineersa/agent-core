@@ -68,6 +68,24 @@ final readonly class TranscriptBlockWidgetFactory
         $this->blockRenderer = new TranscriptBlockRenderer($this->displayConfig, $this->displayState, $this->markdown);
     }
 
+    public function isUngroupableTool(TranscriptBlock $block): bool
+    {
+        return $this->toolRenderer->isCommunicationTool($block)
+            || $this->subagentRenderer->supports($block)
+            || true === ($block->meta['backgrounded'] ?? false)
+            || $this->toolResultFacts->toolResultIsUnsuccessful($block);
+    }
+
+    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix): string
+    {
+        return $this->toolRenderer->compactToolLine($block, $theme, $prefix);
+    }
+
+    public function thinkingVisible(): bool
+    {
+        return $this->displayConfig->thinking->visible;
+    }
+
     public function displayState(): TranscriptDisplayState
     {
         return $this->displayState;

@@ -23,6 +23,7 @@ final class TranscriptDisplayState
      */
     public function __construct(
         public bool $previewableBlocksExpanded = false,
+        public bool $compactGroups = false,
     ) {
     }
 }
