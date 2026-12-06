@@ -29,6 +29,21 @@ final class MarkdownRenderSupportAstReleaseTest extends TestCase
         $this->assertSame($line, (new MarkdownRenderSupport())->stableEndLine($text));
     }
 
+    #[DataProvider('boundaries')]
+    public function testTailParsingKeepsWholeDocumentBoundaries(string $text, int $line): void
+    {
+        $support = new MarkdownRenderSupport();
+        $boundary = 0;
+        for ($length = 1; $length <= \strlen($text); ++$length) {
+            $source = substr($text, 0, $length);
+            $tail = implode("\n", \array_slice(explode("\n", $source), $boundary));
+            $next = $boundary + $support->stableEndLine($tail);
+            $this->assertSame(max($boundary, $support->stableEndLine($source)), $next, $source);
+            $boundary = $next;
+        }
+        $this->assertSame($line, $boundary);
+    }
+
     public static function boundaries(): iterable
     {
         yield 'partial paragraph' => ['Partial', 0];

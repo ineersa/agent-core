@@ -73,7 +73,10 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
         if ($assistant && !$complete) {
             // Decorations are not markdown source: the streaming indicator after
             // a blank line must not make a growing list look like a closed block.
-            $this->stableEndLine = max($this->stableEndLine, $this->factory->markdown()->stableEndLine($node->primary->text));
+            // Frozen chunks contain complete blocks; parse only the remaining tail
+            // and translate its relative end line back into the message source.
+            $rawTail = implode("\n", \array_slice(explode("\n", $node->primary->text), $this->stableEndLine));
+            $this->stableEndLine += $this->factory->markdown()->stableEndLine($rawTail);
         }
         if ($complete) {
             // Canonical completion is a lazy edit. The writer alone decides whether

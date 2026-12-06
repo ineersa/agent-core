@@ -99,8 +99,9 @@ no runtime toggle or setting. `TranscriptVisualProjector` determines node stabil
 `TranscriptMountedWidget` flags only a contiguous stable prefix with `finalize()`.
 Assistant text and visible thinking commit all but the last top-level CommonMark
 block through append-only frozen chunk widgets and one mutable live-tail widget.
-Parsing uses raw message source (without role glyph or streaming indicator) and
-the rendering environment; the source boundary only advances during a stream.
+Boundary parsing uses only the unstable raw source tail (without role glyph or
+streaming indicator), with the rendering environment. Its relative end line advances
+the existing source boundary without reparsing frozen chunks.
 Existing chunks keep their source and cached rendering as new chunks are appended.
 The last paragraph, open fence,
 growing list or table remains live until another block follows. Hidden thinking is
