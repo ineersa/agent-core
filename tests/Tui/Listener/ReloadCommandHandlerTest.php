@@ -65,6 +65,44 @@ final class ReloadCommandHandlerTest extends TestCase
         $this->assertSame('', $switch->reloadedSessionId, 'A draft reload relaunches a fresh draft (no --resume)');
     }
 
+    #[Test]
+    public function testStartedTemporarySessionRejectsReload(): void
+    {
+        $switch = $this->createSwitchSpy();
+        $handler = new ReloadCommandHandler(
+            $switch,
+            new TuiSessionState('42', false, temporary: true),
+            $this->createScreen(),
+            $this->createQuestionCoordinator(actionRequired: false),
+        );
+
+        $result = $handler->handle(new SlashCommand('reload', '', '/reload'));
+
+        // Reload relaunches with --resume, which a temporary session refuses.
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertSame('error', $result->style);
+        $this->assertStringContainsString('Temporary sessions cannot be reloaded', $result->text);
+        $this->assertNull($switch->reloadedSessionId);
+    }
+
+    #[Test]
+    public function testTemporaryDraftRejectsReload(): void
+    {
+        $switch = $this->createSwitchSpy();
+        $handler = new ReloadCommandHandler(
+            $switch,
+            new TuiSessionState('', false, draft: true, temporary: true),
+            $this->createScreen(),
+            $this->createQuestionCoordinator(actionRequired: false),
+        );
+
+        $result = $handler->handle(new SlashCommand('reload', '', '/reload'));
+
+        // The relaunch would come back as a persisted session: never a silent downgrade.
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertNull($switch->reloadedSessionId, 'No relaunch is requested');
+    }
+
     /**
      * Every active activity state must reject: reloading mid-run would tear
      * the client down under an in-flight run.
@@ -284,7 +322,7 @@ final class ReloadCommandHandlerTest extends TestCase
             {
             }
 
-            public function requestNewDraft(?StartRunRequest $request = null): void
+            public function requestNewDraft(?StartRunRequest $request = null, bool $temporary = false): void
             {
             }
 

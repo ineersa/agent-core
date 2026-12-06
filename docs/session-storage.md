@@ -14,13 +14,32 @@ Unpromoted drafts are hidden from session lists and cannot be resumed. Closing
 Hatfield normally or with SIGINT/SIGTERM removes the current unpromoted draft,
 as does leaving it with `/new` or `/resume`. `/reload` discards an unpromoted draft
 and opens a fresh one. SIGKILL or a crash can leave hidden drafts behind; there is
-no automatic cleanup of those leftovers. Promoted sessions are retained.
+no automatic cleanup of those leftovers. Promoted sessions are retained, unless
+the session is temporary (see below).
+
+## Temporary sessions
+
+`hatfield --temporary` or `/temporary` starts a temporary session. The footer
+shows `temporary` instead of a session ID, because the ID will not be usable
+later: the session, its child agents and the whole session directory are
+deleted when you leave it with a final quit or a session switch. An unsubmitted
+temporary draft is discarded like any draft.
+
+Temporary sessions never appear in `/resume`, `session:list` or completion and
+cannot be resumed: `--temporary` is refused together with `--resume`, and
+`/reload` is refused inside a temporary session because the relaunch cannot
+carry the status. Use `/new` first to reload into a normal session.
+
+A temporary session left behind by a crash or SIGKILL is removed by a scheduled
+cleanup after a day without accepted input. The rule is age only, so a
+temporary session left open and idle for a day is removed as well.
 
 ## Daily commands
 
 | Command | Action |
 |---|---|
 | `/new` | Start a new conversation |
+| `/temporary` | Start a conversation that is deleted when you leave it |
 | `/resume` | Pick a saved session and continue it |
 | `/rename` | Change its display name, not its identity |
 | `/history` | Select a conversation position; does not revert files |

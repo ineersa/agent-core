@@ -12,6 +12,7 @@ use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\SessionCommandRegistrar;
+use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
@@ -113,8 +114,33 @@ final class SessionCommandRegistrarTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('/new', $result->text);
+        $this->assertStringContainsString('/temporary', $result->text);
         $this->assertStringContainsString('/resume', $result->text);
         $this->assertStringContainsString('/rename', $result->text);
+    }
+
+    #[Test]
+    public function testRegistersTemporaryCommandLikeNew(): void
+    {
+        [$catalog, $picker] = $this->buildContextAndPicker(new TuiSessionState('test-session'));
+        $switch = $this->createMock(TuiSessionSwitchServiceInterface::class);
+        $switch->expects($this->once())->method('requestNewDraft')->with($this->isNull(), $this->isTrue());
+        $context = $this->buildContext(new TuiSessionState('test-session'), $picker, $catalog, switch: $switch);
+
+        $registrar = new SessionCommandRegistrar(new ExtensionSessionEventPublisher(new EventDispatcher(), new NullLogger()));
+        $registrar->register($context);
+
+        $this->assertTrue($catalog->has('temporary'));
+        $meta = $catalog->getMetadata('temporary');
+        $this->assertInstanceOf(CommandMetadata::class, $meta);
+        $this->assertSame('temporary', $meta->name);
+        $this->assertFalse($meta->acceptsArguments);
+        $this->assertSame('/temporary', $meta->usage);
+        $this->assertNotEmpty($meta->description);
+
+        $result = $context->sessionServices->commandRegistry->execute(new SlashCommand('temporary', '', '/temporary'));
+
+        $this->assertInstanceOf(NoOp::class, $result);
     }
 
     #[Test]
@@ -160,19 +186,22 @@ final class SessionCommandRegistrarTest extends TestCase
         return [new SlashCommandCatalog(), $this->createSessionServices(state: $state)->sessionPicker];
     }
 
-    private function buildContext(TuiSessionState $state, $picker, SlashCommandCatalog $catalog): TuiRuntimeContext
+    private function buildContext(TuiSessionState $state, $picker, SlashCommandCatalog $catalog, ?TuiSessionSwitchServiceInterface $switch = null): TuiRuntimeContext
     {
         $tui = new Tui();
         $theme = new DefaultTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
-
-        return $this->buildTuiContext()
+        $builder = $this->buildTuiContext()
             ->withTui($tui)
             ->withState($state)
             ->withScreen($screen)
-            ->withSessionServices($this->createSessionServices(catalog: $catalog))
-            ->build();
+            ->withSessionServices($this->createSessionServices(catalog: $catalog));
+        if (null !== $switch) {
+            $builder->switchService = $switch;
+        }
+
+        return $builder->build();
     }
 
     private function removeDir(string $dir): void

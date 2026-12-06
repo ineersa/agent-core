@@ -28,6 +28,7 @@ use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -205,6 +206,105 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertContains($promote, array_column($this->store->listCompletionSessions($promote, 10), 'sessionId'));
     }
 
+    public function testTemporarySessionsAreMarkedHiddenAndNeverResumable(): void
+    {
+        $temporary = $this->store->createSession('secret', temporary: true);
+        $kept = $this->store->createSession('kept');
+
+        $this->assertTrue($this->store->findSession($temporary)->temporary);
+        $this->assertFalse($this->store->findSession($kept)->temporary);
+        $this->assertTrue($this->store->exists($temporary), 'A live temporary session still owns its row');
+        $this->assertFalse($this->store->isResumable($temporary));
+        $this->assertTrue($this->store->isResumable($kept));
+        $this->assertSame([$kept], array_column($this->store->listSessions(), 'sessionId'));
+        $this->assertSame([$kept], array_column($this->store->listCompletionSessions('', 10), 'sessionId'));
+    }
+
+    public function testTemporaryDraftStaysTemporaryAfterPromotion(): void
+    {
+        $temporary = $this->store->createSession(draft: true, temporary: true);
+
+        $this->store->promoteDraft($temporary, 'First prompt', null);
+
+        $session = $this->store->findSession($temporary);
+        $this->assertFalse($session->draft);
+        $this->assertTrue($session->temporary);
+        $this->assertFalse($this->store->isResumable($temporary));
+        $this->assertNotContains($temporary, array_column($this->store->listSessions(), 'sessionId'));
+    }
+
+    public function testChildInheritsTheTemporaryStatusOfItsParent(): void
+    {
+        $parent = $this->store->createSession('temporary parent', temporary: true);
+        $child = $this->store->createSession('child');
+        $keptParent = $this->store->createSession('kept parent');
+        $keptChild = $this->store->createSession('kept child');
+
+        $this->store->updateMetadata($child, ['parent_id' => $parent]);
+        $this->store->updateMetadata($keptChild, ['parent_id' => $keptParent]);
+        $this->store->updateMetadata($keptChild, ['name' => 'renamed']);
+
+        $this->assertTrue($this->store->findSession($child)->temporary);
+        $this->assertFalse($this->store->findSession($keptChild)->temporary);
+    }
+
+    public function testDeletingATemporarySessionTakesTheOrdinaryDeletionPath(): void
+    {
+        $temporary = $this->store->createSession('secret', temporary: true);
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        $seen = [];
+        $listener = static function (SessionDeletedEvent $event) use (&$seen): void { $seen[] = $event->runId; };
+        $dispatcher->addListener(SessionDeletedEvent::class, $listener);
+        try {
+            $this->store->deleteSession($temporary);
+
+            $this->assertSame([$temporary], $seen, 'Other extensions hold per-session data and must be told');
+        } finally {
+            $dispatcher->removeListener(SessionDeletedEvent::class, $listener);
+        }
+        $this->assertNull($this->store->findSession($temporary));
+        $this->assertDirectoryDoesNotExist($this->store->resolveSessionsBasePath().'/'.$temporary);
+    }
+
+    public function testTemporarySessionFilesGoBeforeItsRowSoAFailedRemovalKeepsTheRow(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $id = $this->store->createSession('Temporary', temporary: true);
+        $directory = $this->store->resolveSessionsBasePath().'/'.$id;
+        // Same permission contract as the kept-session case above.
+        file_put_contents($directory.'/blocked', 'fixture');
+        chmod($directory, 0o500);
+        $base = \dirname($directory);
+        $baseMode = fileperms($base) & 0o777;
+        chmod($base, 0o500);
+        try {
+            try {
+                $this->store->deleteSession($id);
+                $this->fail('Filesystem deletion must fail.');
+            } catch (IOException) {
+                // The row is the only record that this session is temporary.
+                $this->assertTrue($this->store->exists($id), 'A failed removal keeps the row for the retention to retry');
+            }
+        } finally {
+            chmod($base, $baseMode);
+            chmod($directory, 0o700);
+        }
+    }
+
+    public function testDiscardingAPromotedTemporaryDraftKeepsItsRowAndFiles(): void
+    {
+        $id = $this->store->createSession(draft: true, temporary: true);
+        $this->store->promoteDraft($id, 'First prompt', null);
+        $directory = $this->store->resolveSessionsBasePath().'/'.$id;
+
+        $this->store->deleteDraft($id);
+
+        $this->assertFileExists($directory.'/events.jsonl', 'A stale draft discard must not touch a promoted session');
+        $this->assertTrue($this->store->findSession($id)->temporary);
+    }
+
     public function testCreateSessionCreatesDirectoryAndMetadata(): void
     {
         $sessionId = $this->store->createSession('Hello');
@@ -271,9 +371,13 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertFalse($this->store->exists('nonexistent-session-id'));
     }
 
-    public function testDeleteSessionRemovesDbRowAndDirectory(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testDeleteSessionRemovesDbRowAndDirectory(bool $temporary): void
     {
-        $sessionId = $this->store->createSession('delete-me');
+        // A temporary root's files go before its row, so the permanent-deletion
+        // dispatch must still find the child registry inside those files.
+        $sessionId = $this->store->createSession('delete-me', temporary: $temporary);
         $sessionPath = $this->store->resolveSessionsBasePath().'/'.$sessionId;
         $this->assertTrue($this->store->exists($sessionId));
         $this->assertDirectoryExists($sessionPath);

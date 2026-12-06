@@ -57,7 +57,7 @@ completions return to `run_control` like ordinary tool results.
 ```mermaid
 flowchart TD
     Submit["Submit editor text"] --> Ready{"Session ready?"}
-    Ready -->|"No, and not /reload /new /exit /quit /resume"| Hold["Keep text; show restoring status"]
+    Ready -->|"No, and not /reload /new /temporary /exit /quit /resume"| Hold["Keep text; show restoring status"]
     Ready -->|Yes| Question{"Active question?"}
     Question -->|Yes| Answer["Answer question (allowed live-view navigation slash commands excepted)"]
     Question -->|No| Live{"Child live view active?"}

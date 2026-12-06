@@ -78,6 +78,39 @@ final class SessionInitializerTest extends IsolatedKernelTestCase
         $this->assertNull($state->request?->reasoning);
     }
 
+    public function testTemporaryIsFlaggedOnTheDraftStateAndItsRow(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+
+        $state = $this->sessionInit->initializeDraft(temporary: true);
+
+        $this->assertTrue($state->temporary);
+        $this->assertTrue($state->draft);
+        $this->assertTrue($store->findSession($state->sessionId)->temporary);
+        $this->assertFalse($this->sessionInit->initializeDraft()->temporary, 'An ordinary draft stays ordinary');
+    }
+
+    public function testTemporaryPromptStartCreatesTheSessionWithTheFlag(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+
+        $state = $this->sessionInit->initialize('', new StartRunRequest(prompt: 'do it'), temporary: true);
+
+        $this->assertTrue($state->temporary);
+        $this->assertSame($state->sessionId, $state->request?->runId);
+        $this->assertTrue($store->findSession($state->sessionId)->temporary);
+    }
+
+    public function testTemporaryFlagIsIgnoredWhenResuming(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $id = $store->createSession('kept');
+
+        $state = $this->sessionInit->initialize($id, temporary: true);
+
+        $this->assertFalse($state->temporary, 'The flag belongs to the session, never to the caller');
+    }
+
     public function testBuildInitialTranscriptForDraftReturnsWelcome(): void
     {
         // Draft sessions never enter the replay path, so projector is unused.

@@ -35,8 +35,9 @@ final readonly class ObserveBoundaryTerminalHook implements AfterTurnCommitHookI
         if (null === $terminal) {
             return;
         }
-        // OM is main-only even when explicitly selected in a child's allowlist.
-        if (!$this->projectAllowed || $this->api->isChildRun($context->runId)) {
+        // OM is main-only even when explicitly selected in a child's allowlist,
+        // and never observes temporary sessions: nothing of them is kept.
+        if (!$this->projectAllowed || $this->api->isChildRun($context->runId) || $this->api->isTemporarySession($context->runId)) {
             return;
         }
 

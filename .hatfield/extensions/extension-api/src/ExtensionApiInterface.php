@@ -205,6 +205,20 @@ interface ExtensionApiInterface
     public function isChildRun(string $runId): bool;
 
     /**
+     * Whether the session a run belongs to is temporary: deleted when it ends and
+     * never listed or resumable. Nothing should be persisted for such a session.
+     *
+     * A run answers with its ROOT session's flag, through persisted or native-child
+     * operational parent links, without reading session transcripts. Usable in any
+     * process, including worker processes where no session is selected. Like
+     * {@see isChildRun()}, unknown identity or unavailable storage throws; never
+     * interpret a failed lookup as a kept session.
+     *
+     * @throws \RuntimeException when the root session cannot be established
+     */
+    public function isTemporarySession(string $runId): bool;
+
+    /**
      * Canonical session event reader for recovery/compaction catch-up only.
      *
      * Do not call this on every turn or boundary. Hot paths must use the

@@ -215,6 +215,11 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
         return false;
     }
 
+    public function isTemporarySession(string $runId): bool
+    {
+        return false;
+    }
+
     public function agent(): AgentRunnerInterface
     {
         return new class implements AgentRunnerInterface {

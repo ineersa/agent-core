@@ -81,19 +81,21 @@ final class HatfieldSessionStore
      * If file creation fails after DB insert, the session row is
      * removed from the DB to avoid silently inconsistent state.
      *
-     * @param string $prompt Optional initial prompt for metadata
+     * @param string $prompt    Optional initial prompt for metadata
+     * @param bool   $temporary Not kept: hidden from listings, never resumable, deleted when it ends
      *
      * @return string The session/run ID (numeric string)
      *
      * @throws \RuntimeException if session creation cannot complete
      */
-    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null): string
+    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null, bool $temporary = false): string
     {
         $session = new HatfieldSession();
         $session->cwd = $this->appConfig->cwd;
         $session->prompt = '' !== $prompt ? $prompt : null;
         $session->goal = $goal;
         $session->draft = $draft;
+        $session->temporary = $temporary;
         $session->model = $model?->toString();
         $session->modelProvider = $model?->providerId;
         $session->modelName = $model?->modelName;
@@ -202,6 +204,11 @@ final class HatfieldSessionStore
         }
         if (\array_key_exists('parent_id', $meta)) {
             $entity->parentId = \is_string($meta['parent_id']) ? $meta['parent_id'] : null;
+            // A child shares its parent's lifetime: it is kept only if the parent is kept.
+            $parent = null === $entity->parentId ? null : $this->fetchEntityOrNull($entity->parentId);
+            if (null !== $parent) {
+                $entity->temporary = $parent->temporary;
+            }
             $dirty = true;
         }
         if (\array_key_exists('root_id', $meta)) {
@@ -237,7 +244,7 @@ final class HatfieldSessionStore
         $id = $this->parsePositiveSessionId($sessionId);
 
         return null !== $id && false !== $this->entityManager->getConnection()->fetchOne(
-            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0',
+            'SELECT id FROM hatfield_session WHERE id = ? AND draft = 0 AND is_temporary = 0',
             [$id],
         );
     }
@@ -262,13 +269,18 @@ final class HatfieldSessionStore
      * Delete a session's DB row and remove its filesystem directory tree.
      *
      * Only pure-digit session IDs are accepted (same rule as {@see exists()}).
-     * Missing sessions throw so callers do not silently ignore stale picker rows.
+     * Missing sessions throw so callers do not silently ignore stale picker rows,
+     * unless the caller only needs the session gone and passes $allowMissing.
      *
      * @throws \RuntimeException when the session id is invalid or not found
      */
-    public function deleteSession(string $sessionId): void
+    public function deleteSession(string $sessionId, bool $allowMissing = false): void
     {
-        $this->withStorage($sessionId, fn () => $this->deleteStoredSession($sessionId));
+        $this->withStorageLock(
+            $sessionId,
+            fn () => $this->deleteStoredSession($sessionId, allowMissing: $allowMissing),
+            allowMissing: $allowMissing,
+        );
     }
 
     public function promoteDraft(string $sessionId, string $prompt, ?string $goal): void
@@ -455,11 +467,12 @@ final class HatfieldSessionStore
         }
     }
 
-    private function deleteStoredSession(string $sessionId, bool $draftOnly = false): void
+    private function deleteStoredSession(string $sessionId, bool $draftOnly = false, bool $allowMissing = false): void
     {
+        $notFoundTolerated = $draftOnly || $allowMissing;
         $id = $this->parsePositiveSessionId($sessionId);
         if (null === $id || !$this->getRepository()->existsById($id)) {
-            if ($draftOnly) {
+            if ($notFoundTolerated) {
                 return;
             }
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
@@ -467,7 +480,7 @@ final class HatfieldSessionStore
 
         $entity = $this->entityManager->find(HatfieldSession::class, $id);
         if (null === $entity) {
-            if ($draftOnly) {
+            if ($notFoundTolerated) {
                 return;
             }
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $sessionId));
@@ -479,7 +492,7 @@ final class HatfieldSessionStore
         $shutdown = new ControllerSessionShutdownEvent($sessionId, permanentDeletion: true);
 
         $connection = $this->entityManager->getConnection();
-        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId, $draftOnly): ?SessionDeletedEvent {
+        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId, $sessionDir, $draftOnly): ?SessionDeletedEvent {
             // Another process may have updated the identity-map copy's row.
             // Capture committed identity inside deletion's transaction while it
             // still exists; post-delete consumers cannot reread this metadata.
@@ -492,6 +505,15 @@ final class HatfieldSessionStore
             // Permanent-deletion listeners remove pending SQL work before other
             // shutdown listeners dispose child ownership evidence. Ordinary shutdown retains it.
             $this->dispatcher->dispatch($shutdown);
+            // A temporary session must not outlive its deletion, so its files go
+            // before the row: a failed removal then keeps the row, and with it
+            // the retention candidate, instead of an orphan directory that startup
+            // recovery would rebuild as a kept session. The dispatch above still
+            // needs the directory: it owns the child registry that tells the
+            // permanent-deletion listeners which runs to clean up.
+            if ($entity->temporary) {
+                (new Filesystem())->remove($sessionDir);
+            }
             $this->entityManager->remove($entity);
             $this->entityManager->flush();
 

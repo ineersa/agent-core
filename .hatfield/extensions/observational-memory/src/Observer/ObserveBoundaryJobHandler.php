@@ -51,8 +51,9 @@ final readonly class ObserveBoundaryJobHandler implements ExtensionAgentJobHandl
             return;
         }
         $runId = $payload['run_id'];
-        // Recheck at execution: explicitly queued children and worktrees must also be inert.
-        if ($api->isChildRun($runId) || !(new LibrarianProjectPolicy($api->exec(), $this->logger))->allows($api->getCwd())) {
+        // Recheck at execution: explicitly queued children, worktrees and temporary
+        // sessions must also be inert.
+        if ($api->isChildRun($runId) || $api->isTemporarySession($runId) || !(new LibrarianProjectPolicy($api->exec(), $this->logger))->allows($api->getCwd())) {
             return;
         }
         $settings = OmSettings::fromApi($api);

@@ -35,7 +35,7 @@ final readonly class SessionInitializer
     ) {
     }
 
-    public function initializeDraft(?StartRunRequest $request = null): TuiSessionState
+    public function initializeDraft(?StartRunRequest $request = null, bool $temporary = false): TuiSessionState
     {
         $model = $this->modelSelection->validateExplicitSelection($request?->model, $request?->reasoning)
             ?? $this->modelSelection->resolveInitialModel();
@@ -44,7 +44,11 @@ final readonly class SessionInitializer
             $model,
         );
 
-        $state = new TuiSessionState($this->sessionStore->createSession(draft: true, model: $model, reasoning: $reasoning), draft: true);
+        $state = new TuiSessionState(
+            $this->sessionStore->createSession(draft: true, model: $model, reasoning: $reasoning, temporary: $temporary),
+            draft: true,
+            temporary: $temporary,
+        );
         if (null !== $request && ('' !== $request->cwd || [] !== $request->options)) {
             $state->request = new StartRunRequest('', cwd: $request->cwd, options: $request->options);
         }
@@ -57,10 +61,12 @@ final readonly class SessionInitializer
      *
      * @param string               $sessionId Existing session ID to resume; empty = new session
      * @param StartRunRequest|null $request   Optional pre-configured start request
+     * @param bool                 $temporary Start the new session as temporary; ignored when resuming
      */
     public function initialize(
         string $sessionId = '',
         ?StartRunRequest $request = null,
+        bool $temporary = false,
     ): TuiSessionState {
         $resuming = '' !== $sessionId;
         if ($resuming && !$this->sessionStore->isResumable($sessionId)) {
@@ -69,10 +75,13 @@ final readonly class SessionInitializer
 
         if (!$resuming) {
             $promptText = null !== $request ? $request->prompt : '';
-            $sessionId = $this->sessionStore->createSession($promptText);
+            $sessionId = $this->sessionStore->createSession($promptText, temporary: $temporary);
+        } else {
+            // The flag belongs to the session and is set only at its start.
+            $temporary = false;
         }
 
-        $state = new TuiSessionState(sessionId: $sessionId, resuming: $resuming);
+        $state = new TuiSessionState(sessionId: $sessionId, resuming: $resuming, temporary: $temporary);
 
         // Attachments survive reload and history truncation; the retained transcript
         // cannot tell us which image numbers are still occupied on disk.

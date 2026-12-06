@@ -28,6 +28,7 @@ final class NewSessionCommandHandlerTest extends TestCase
 
             public function requestNewDraft(
                 ?StartRunRequest $request = null,
+                bool $temporary = false,
             ): void {
                 $this->draftRequested = true;
             }

@@ -229,6 +229,11 @@ final class ChildExtensionSelectionServiceTest extends TestCase
                     return false;
                 }
 
+                public function isTemporarySession(string $runId): bool
+                {
+                    return false;
+                }
+
                 public function agent(): AgentRunnerInterface
                 {
                     throw new \LogicException('unused');

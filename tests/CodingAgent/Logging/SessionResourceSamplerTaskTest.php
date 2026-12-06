@@ -11,6 +11,7 @@ use Ineersa\CodingAgent\Logging\SessionResourceSampleMessage;
 use Ineersa\CodingAgent\Logging\SessionResourceSamplerSchedule;
 use Ineersa\CodingAgent\Logging\SessionResourceSamplerTask;
 use Ineersa\CodingAgent\Logging\TelemetrySessionKeyProvider;
+use Ineersa\CodingAgent\Session\TemporarySessionCleanupTask;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\BackgroundProcessCleanupTask;
 use Ineersa\CodingAgent\Tool\BackgroundProcessRecoveryTask;
@@ -259,7 +260,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                 $container = $kernel->getContainer()->get('test.service_container');
                 $provider = $container->get('scheduler.provider.default');
                 $jobs = $provider->getSchedule()->getRecurringMessages();
-                $this->assertCount(5, $jobs);
+                $this->assertCount(6, $jobs);
 
                 $payloadTypes = [];
                 $maintenance = [];
@@ -275,16 +276,21 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     if ($messages[0] instanceof SessionResourceSampleMessage) {
                         $this->assertSame('every 60 seconds', (string) $job->getTrigger());
                     } elseif ($messages[0] instanceof ServiceCallMessage) {
-                        $maintenance[] = $messages[0]->getServiceId();
-                        $this->assertSame('every 300 seconds', (string) $job->getTrigger());
+                        $maintenance[$messages[0]->getServiceId()] = (string) $job->getTrigger();
                     }
                 }
                 sort($payloadTypes);
-                sort($maintenance);
-                $this->assertSame([BackgroundProcessCleanupTask::class, BackgroundProcessRecoveryTask::class, NativeSidecarLockPruneTask::class], $maintenance);
+                ksort($maintenance);
+                $this->assertSame([
+                    TemporarySessionCleanupTask::class => 'every 1800 seconds',
+                    BackgroundProcessCleanupTask::class => 'every 300 seconds',
+                    BackgroundProcessRecoveryTask::class => 'every 300 seconds',
+                    NativeSidecarLockPruneTask::class => 'every 300 seconds',
+                ], $maintenance);
                 $this->assertSame([
                     SessionResourceSampleMessage::class,
                     RunCommandMessage::class,
+                    ServiceCallMessage::class,
                     ServiceCallMessage::class,
                     ServiceCallMessage::class,
                     ServiceCallMessage::class,
@@ -329,7 +335,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     ->get('scheduler.provider.default')
                     ->getSchedule()
                     ->getRecurringMessages();
-                $this->assertCount(4, $disabledJobs);
+                $this->assertCount(5, $disabledJobs);
                 foreach ($disabledJobs as $job) {
                     $messages = iterator_to_array($job->getMessages(new MessageContext(
                         'default',

@@ -86,6 +86,19 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $this->assertSame(0, $connection->fetchOne('SELECT draft FROM hatfield_session WHERE id = 42'));
     }
 
+    public function testTemporaryMigrationKeepsExistingRowsKept(): void
+    {
+        $connection = $this->createSqliteConnection($this->isolatedDir.'/before-temporary.sqlite');
+        $executor = new ApplicationMigrationExecutor($connection, new NullLogger());
+        $executor();
+        // Recreate the exact pre-migration column shape on the executor-built schema.
+        $connection->executeStatement('ALTER TABLE hatfield_session DROP COLUMN is_temporary');
+        $connection->delete('doctrine_migration_versions', ['version' => 'Version20261205032113']);
+        $connection->insert('hatfield_session', ['id' => 42, 'cwd' => '/example', 'name' => 'existing', 'created_at' => '2026-12-05', 'updated_at' => '2026-12-05']);
+        (new ApplicationMigrationExecutor($connection, new NullLogger()))();
+        $this->assertSame(0, $connection->fetchOne('SELECT is_temporary FROM hatfield_session WHERE id = 42'));
+    }
+
     public function testEmptySqliteDatabaseGetsAppSchemaAfterStartupExecutor(): void
     {
         $connection = $this->createSqliteConnection($this->isolatedDir.'/empty.sqlite');
@@ -95,6 +108,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
 
         $this->assertArrayHasKey('draft', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $this->assertArrayHasKey('goal_paused', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
+        $this->assertArrayHasKey('is_temporary', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $processColumns = $connection->createSchemaManager()->listTableColumns('background_process');
         $this->assertArrayHasKey('tool_call_id', $processColumns);
         $this->assertArrayHasKey('background_requested', $processColumns);

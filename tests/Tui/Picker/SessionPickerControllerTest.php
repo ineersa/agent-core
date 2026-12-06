@@ -67,6 +67,7 @@ final class SessionPickerControllerTest extends IsolatedKernelTestCase
 
             public function requestNewDraft(
                 ?StartRunRequest $request = null,
+                bool $temporary = false,
             ): void {
             }
 

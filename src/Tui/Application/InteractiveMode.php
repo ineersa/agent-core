@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadIntentDTO;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\Tui\Application\DTO\TuiRunResultDTO;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Extension\TuiSessionContextDecorator;
@@ -94,14 +95,16 @@ final readonly class InteractiveMode
      * @param AgentSessionClient   $client    The runtime session client
      * @param StartRunRequest|null $request   Optional pre-configured start request (from AgentCommand)
      * @param string               $sessionId Existing session ID to resume; empty = new session
+     * @param bool                 $temporary Start the first session as temporary (from --temporary)
      *
-     * @return int Console exit code
+     * @return TuiRunResultDTO Console exit code, and the temporary session a final quit ends with
      */
     public function run(
         AgentSessionClient $client,
         ?StartRunRequest $request = null,
         string $sessionId = '',
-    ): int {
+        bool $temporary = false,
+    ): TuiRunResultDTO {
         $shutdownSignal = null;
         // Only record intent here: a signal can interrupt a Doctrine flush or
         // storage lock acquisition, before the interactive state owns the row.
@@ -132,6 +135,7 @@ final readonly class InteractiveMode
         $targetSessionId = $sessionId;
         $targetRequest = $request;
         $isDraft = '' === $sessionId && '' === ($request->prompt ?? '');
+        $isTemporary = $temporary;
 
         // Set true once per session switch and intentionally never reset
         // to false — every later switch iteration also needs a fresh
@@ -139,6 +143,13 @@ final readonly class InteractiveMode
         // without consuming a switch target, so the flag never fires on
         // shutdown.
         $needsTerminalClear = false;
+
+        // The started temporary session a final quit (or a shutdown signal)
+        // ends with. Read from the session state, because stopping the client
+        // clears the extension publisher's selection. A temporary draft is
+        // discarded by this loop instead, and a session switched away from is
+        // deleted at the switch.
+        $endedTemporarySessionId = null;
 
         // Share the immutable settings across sessions; each session gets
         // fresh mutable display state below.
@@ -158,17 +169,17 @@ final readonly class InteractiveMode
         while (null === $readShutdownSignal()) {
             // ── Initialize session state ──
             if ($isDraft) {
-                $state = $this->sessionInit->initializeDraft($targetRequest);
+                $state = $this->sessionInit->initializeDraft($targetRequest, temporary: $isTemporary);
             } elseif ('' !== $targetSessionId) {
                 $state = $this->sessionInit->initialize($targetSessionId, $targetRequest);
             } else {
                 // Fresh session — pass through any initial request so
                 // `bin/console agent --prompt ...` starts a run immediately.
-                $state = $this->sessionInit->initialize('', $targetRequest);
+                $state = $this->sessionInit->initialize('', $targetRequest, temporary: $isTemporary);
             }
 
             if (null !== $readShutdownSignal()) {
-                $this->deleteDraft($state);
+                $endedTemporarySessionId = $this->endedTemporarySessionId($state, $this->deleteDraft($state));
                 break;
             }
 
@@ -188,6 +199,7 @@ final readonly class InteractiveMode
                 $this->promptEditor,
                 $displayConfig,
                 $state->transcriptDisplayState,
+                temporary: $state->temporary,
             );
             $screen->mount($tui);
 
@@ -294,9 +306,10 @@ final readonly class InteractiveMode
                 $reloadIntent = $services->switch->consumePendingReload();
                 $switchTarget = $services->switch->consumePendingSwitch();
                 $this->finalizeSessionExit($lifecycle, $state, $reloadIntent, $switchTarget);
-                $this->deleteDraft($state);
+                $endedAsDraft = $this->deleteDraft($state);
                 $state->draft = false;
                 if (null !== $readShutdownSignal()) {
+                    $endedTemporarySessionId = $this->endedTemporarySessionId($state, $endedAsDraft);
                     break;
                 }
 
@@ -316,7 +329,7 @@ final readonly class InteractiveMode
                     ProcessReloadState::set($reloadIntent);
                     $client->shutdown();
 
-                    return ProcessReloadState::EXIT_CODE;
+                    return new TuiRunResultDTO(ProcessReloadState::EXIT_CODE);
                 }
 
                 // ── After event loop exits: check for pending switch ──
@@ -339,15 +352,25 @@ final readonly class InteractiveMode
                     // attach() starts a fresh session-scoped controller.
                     $client->shutdown();
 
+                    // A temporary session ends here. Its controller wrote into the
+                    // session directory, so it is deleted only after that controller
+                    // stopped. A temporary draft was already discarded above, and
+                    // retention may already have removed a session left idle for a day.
+                    if ($state->temporary && !$endedAsDraft) {
+                        $this->sessionStore->deleteSession($state->sessionId, allowMissing: true);
+                    }
+
                     $needsTerminalClear = true;
                     if ($switchTarget->isDraft) {
                         $isDraft = true;
                         $targetSessionId = '';
                         $targetRequest = $switchTarget->request;
+                        $isTemporary = $switchTarget->temporary;
                     } else {
                         $isDraft = false;
                         $targetSessionId = $switchTarget->sessionId;
                         $targetRequest = null;
+                        $isTemporary = false;
                     }
                 } else {
                     // ── Normal exit (Ctrl+D) — cursor cleanup ──
@@ -360,6 +383,7 @@ final readonly class InteractiveMode
                     // position.  This eliminates the "cursor jumps to bottom"
                     // symptom the user reported.
                     $tui->getTerminal()->write("\r\n");
+                    $endedTemporarySessionId = $this->endedTemporarySessionId($state, $endedAsDraft);
                     break; // Normal exit — no pending switch
                 }
             } finally {
@@ -376,14 +400,27 @@ final readonly class InteractiveMode
             $client->shutdown();
         }
 
-        return Command::SUCCESS;
+        return new TuiRunResultDTO(Command::SUCCESS, $endedTemporarySessionId);
     }
 
-    private function deleteDraft(?TuiSessionState $state): void
+    /**
+     * The started temporary session the loop ends with; a draft returns null
+     * because discarding it already removed it.
+     */
+    private function endedTemporarySessionId(TuiSessionState $state, bool $endedAsDraft): ?string
     {
-        if (null !== $state && $state->draft) {
-            $this->sessionStore->deleteDraft($state->sessionId);
+        return $state->temporary && !$endedAsDraft ? $state->sessionId : null;
+    }
+
+    private function deleteDraft(?TuiSessionState $state): bool
+    {
+        if (null === $state || !$state->draft) {
+            return false;
         }
+
+        $this->sessionStore->deleteDraft($state->sessionId);
+
+        return true;
     }
 
     /**

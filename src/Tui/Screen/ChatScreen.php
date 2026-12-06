@@ -110,6 +110,7 @@ final class ChatScreen
         private readonly PromptEditor $promptEditor,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
         TranscriptDisplayState $displayState = new TranscriptDisplayState(),
+        private readonly bool $temporary = false,
     ) {
         // ── Instantiate directly mounted native chrome widgets ──
         $this->headerWidget = new HeaderWidget($theme);
@@ -714,10 +715,13 @@ final class ChatScreen
     private function createDefaultFooterProvider(): FooterSegmentProvider
     {
         $sessionId = $this->sessionId;
+        $temporary = $this->temporary;
 
-        return new readonly class($sessionId) implements FooterSegmentProvider {
+        // A temporary session shows no ID: it can never be resumed by it.
+        return new readonly class($sessionId, $temporary) implements FooterSegmentProvider {
             public function __construct(
                 private string $sessionId,
+                private bool $temporary,
             ) {
             }
 
@@ -726,6 +730,15 @@ final class ChatScreen
             {
                 if ('' === $this->sessionId) {
                     return [];
+                }
+
+                if ($this->temporary) {
+                    return [
+                        new FooterSegment(
+                            text: 'temporary',
+                            priority: 110,
+                        ),
+                    ];
                 }
 
                 return [

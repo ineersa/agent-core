@@ -80,6 +80,7 @@ to use `bg_status` for background Bash jobs. See
 | `/help [command]` | `/h`, `/?` | Display available commands, or details for one command. |
 | `/hotkeys` | `/hk` | Display keyboard shortcuts. |
 | `/new` | | Start a new session. |
+| `/temporary` | | Start a temporary session: deleted when you leave it, never listed or resumable. |
 | `/resume [session id]` | `/r` | Select a saved session and continue it. |
 | `/rename [session id] [new name]` | | Change a session's display name. |
 | `/reload` | | Reload settings and restart the session. Extension PHP code is not reloaded. |

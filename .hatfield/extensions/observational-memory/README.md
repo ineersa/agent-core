@@ -45,6 +45,11 @@ Uncertain Git identity fails closed. Children and forks cannot observe, retrieve
 or project memory even if explicitly allowlisted. A snapshot prepared for a fork
 still uses the parent's identity and may project that parent's memory.
 
+Temporary sessions (started with `hatfield --temporary` or `/temporary`) are not
+observed: Hatfield deletes them when they end, so their turns never dispatch an
+observation job. They keep full read access: search and recall work as in any
+other session.
+
 ## Boundaries and compaction
 
 Completed/cancelled `agent_end` and final non-retryable/exhausted

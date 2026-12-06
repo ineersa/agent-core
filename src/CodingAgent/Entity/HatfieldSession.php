@@ -52,6 +52,13 @@ class HatfieldSession
     #[ORM\Column(type: 'boolean', options: ['default' => false])]
     public bool $draft = false;
 
+    /**
+     * Not kept: hidden from every session listing, never resumable, deleted when it ends.
+     * The column avoids its property name: TEMPORARY is a reserved keyword on SQLite.
+     */
+    #[ORM\Column(name: 'is_temporary', type: 'boolean', options: ['default' => false])]
+    public bool $temporary = false;
+
     /** Current main-session objective; null after completion or cancellation. */
     #[ORM\Column(type: 'text', nullable: true)]
     public ?string $goal = null;

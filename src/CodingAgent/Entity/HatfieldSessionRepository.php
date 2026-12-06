@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -33,7 +34,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
      * Authoritative persisted-session parentage, independent of disposable run
      * projections and of potentially stale ORM-managed entities.
      *
-     * @return array{parent_run_id: ?string}|null
+     * @return array{parent_run_id: ?string, temporary: bool}|null
      */
     public function findRelationship(string $runId): ?array
     {
@@ -45,11 +46,18 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
         // Bind the original string, not an int cast: oversized unknown IDs
         // must not saturate to an unrelated primary key.
         $row = $this->getEntityManager()->getConnection()->fetchAssociative(
-            'SELECT parent_id FROM hatfield_session WHERE id = ?',
+            'SELECT parent_id, is_temporary AS temporary FROM hatfield_session WHERE id = ?',
             [$runId],
         );
 
-        return false === $row ? null : ['parent_run_id' => null === $row['parent_id'] ? null : (string) $row['parent_id']];
+        if (false === $row) {
+            return null;
+        }
+
+        return [
+            'parent_run_id' => null === $row['parent_id'] ? null : (string) $row['parent_id'],
+            'temporary' => (bool) $row['temporary'],
+        ];
     }
 
     /**
@@ -63,6 +71,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
             ->select('id', 'name', 'cwd', 'prompt', 'model', 'model_provider', 'model_name', 'reasoning', 'created_at', 'updated_at')
             ->from('hatfield_session')
             ->where('draft = 0')
+            ->andWhere('is_temporary = 0')
             ->orderBy('updated_at', 'DESC')
             ->addOrderBy('id', 'DESC')
             ->setMaxResults($limit)
@@ -181,11 +190,49 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
             ->from('hatfield_session')
             ->where('CAST(id AS TEXT) LIKE :prefix')
             ->andWhere('draft = 0')
+            ->andWhere('is_temporary = 0')
             ->setParameter('prefix', $prefix.'%')
             ->orderBy('updated_at', 'DESC')
             ->addOrderBy('id', 'DESC')
             ->setMaxResults($limit)
             ->executeQuery()->fetchAllAssociative();
+    }
+
+    /**
+     * Oldest temporary sessions, drafts included, last updated before the bound.
+     * Bounded so one cleanup run never holds an unbounded deletion batch.
+     *
+     * @return list<array{id: int}>
+     */
+    public function findTemporaryUpdatedBefore(\DateTimeImmutable $before, int $limit): array
+    {
+        return $this->temporaryUpdatedBeforeQuery($before)
+            ->orderBy('updated_at', 'ASC')
+            ->addOrderBy('id', 'ASC')
+            ->setMaxResults($limit)
+            ->fetchAllAssociative();
+    }
+
+    /**
+     * Whether one session still is an expired temporary session, for a deletion
+     * reached after the candidate read.
+     */
+    public function isTemporaryUpdatedBefore(int $sessionId, \DateTimeImmutable $before): bool
+    {
+        return false !== $this->temporaryUpdatedBeforeQuery($before)
+            ->andWhere('id = :id')
+            ->setParameter('id', $sessionId)
+            ->fetchOne();
+    }
+
+    private function temporaryUpdatedBeforeQuery(\DateTimeImmutable $before): QueryBuilder
+    {
+        return $this->getEntityManager()->getConnection()->createQueryBuilder()
+            ->select('id')
+            ->from('hatfield_session')
+            ->where('is_temporary = 1')
+            ->andWhere('updated_at < :before')
+            ->setParameter('before', $this->formatCatalogBound($before, new \DateTimeZone(date_default_timezone_get())));
     }
 
     private function formatCatalogBound(\DateTimeImmutable $bound, \DateTimeZone $timezone): string

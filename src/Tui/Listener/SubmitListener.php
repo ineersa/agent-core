@@ -53,7 +53,7 @@ final class SubmitListener implements TuiListenerRegistrar
      *
      * @var list<string>
      */
-    private const RESTORE_ALLOWED_COMMANDS = ['reload', 'new', 'exit', 'resume'];
+    private const RESTORE_ALLOWED_COMMANDS = ['reload', 'new', 'temporary', 'exit', 'resume'];
 
     public function __construct(
         private readonly ExtensionSessionEventPublisher $extensionEvents,

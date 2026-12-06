@@ -39,9 +39,12 @@ abstract class OmTestCase extends TestCase
         return new OmQueryService($api->exec(), $api->getCwd(), $api->isChildRun(...), $this->settings(), librarianHttpClient: $http);
     }
 
-    protected function api(bool $child = false, bool $worktree = false): ExtensionApiInterface
+    protected function api(bool $child = false, bool $worktree = false, bool $temporary = false): ExtensionApiInterface
     {
         $api = $this->createMock(ExtensionApiInterface::class);
+        if ($temporary) {
+            $api->method('isTemporarySession')->willReturn(true);
+        }
         $api->method('getCwd')->willReturn($this->directory.'/.');
         $api->method('getSettings')->willReturn(['librarian' => ['url' => 'http://librarian.test:8093/prefix/_mcp']]);
         $api->method('isChildRun')->willReturn($child);

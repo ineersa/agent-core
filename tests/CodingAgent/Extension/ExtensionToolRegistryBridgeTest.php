@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -22,12 +24,15 @@ use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHandlerAdapter;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Markdown\MarkdownFrontmatterExtractor;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
 use Ineersa\CodingAgent\Tests\Extension\Support\RecordingExtensionToolHandler;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
@@ -53,7 +58,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
-use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -64,9 +68,10 @@ use Symfony\Component\Messenger\MessageBusInterface;
 /**
  * Tests for ExtensionToolRegistryBridge — the adapter that maps public
  * ExtensionApi ToolRegistrationDTOs into the CodingAgent ToolRegistry
- * permanent tool registrations.
+ * permanent tool registrations. Kernel-backed for the run identity lookups
+ * that read session and relationship rows.
  */
-final class ExtensionToolRegistryBridgeTest extends TestCase
+final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 {
     use ExtensionHostCapabilitiesFixtureTrait;
 
@@ -92,6 +97,57 @@ final class ExtensionToolRegistryBridgeTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $bridge->isChildRun('unknown');
+    }
+
+    public function testTemporaryIdentityNeverReadsAnUnresolvableRootAsKept(): void
+    {
+        $relationships = $this->createStub(RunRelationshipReaderInterface::class);
+        $relationships->method('readParentRunId')->willReturnMap([
+            ['native-child', 'native-parent'], ['native-parent', 'native-child'], ['orphan', 'nowhere'],
+        ]);
+        $bridge = $this->bridgeFor(new ToolRegistry(), runRelationships: $relationships);
+
+        // No session row anywhere: an unknown root is never reported as kept.
+        foreach (['nowhere', 'native-child', 'orphan'] as $runId) {
+            try {
+                $bridge->isTemporarySession($runId);
+                $this->fail(\sprintf('Run "%s" has no root session and must not look kept.', $runId));
+            } catch (\RuntimeException $exception) {
+                $this->assertStringContainsString('cannot be established', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testTemporaryStatusIsTheOneOfTheRootSessionOfAnyRun(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
+        $bridge = self::getContainer()->get(ExtensionToolRegistryBridge::class);
+
+        $temporary = $store->createSession('temporary', temporary: true);
+        $kept = $store->createSession('kept');
+        // A persisted child row carries its parent session row.
+        $child = $store->createSession('child');
+        $store->updateMetadata($child, ['parent_id' => $temporary]);
+        // Native children have no row: only the operational parent link leads to the root.
+        $projection->replace(new RunState('native-child', RunStatus::Running, parentRunId: $temporary));
+        $projection->replace(new RunState('native-grandchild', RunStatus::Running, parentRunId: 'native-child'));
+        $projection->replace(new RunState('kept-native-child', RunStatus::Running, parentRunId: $kept));
+
+        $this->assertTrue($bridge->isTemporarySession($temporary));
+        $this->assertTrue($bridge->isTemporarySession($child), 'A persisted child inherits its parent session status');
+        $this->assertTrue($bridge->isTemporarySession('native-child'), 'A native child inherits its root session status');
+        $this->assertTrue($bridge->isTemporarySession('native-grandchild'));
+        $this->assertFalse($bridge->isTemporarySession($kept));
+        $this->assertFalse($bridge->isTemporarySession('kept-native-child'));
+    }
+
+    public function testRunWithoutAnyRootSessionIsNotReportedAsKept(): void
+    {
+        $bridge = self::getContainer()->get(ExtensionToolRegistryBridge::class);
+
+        $this->expectException(\RuntimeException::class);
+        $bridge->isTemporarySession('missing');
     }
 
     // ── Basic registration flow ──

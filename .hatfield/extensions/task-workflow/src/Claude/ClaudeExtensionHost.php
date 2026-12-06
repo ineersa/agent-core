@@ -167,6 +167,11 @@ final class ClaudeExtensionHost implements ExtensionApiInterface
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }
 
+    public function isTemporarySession(string $runId): bool
+    {
+        throw UnsupportedHostCapabilityException::for(__FUNCTION__);
+    }
+
     public function sessionEvents(): SessionEventReaderInterface
     {
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);

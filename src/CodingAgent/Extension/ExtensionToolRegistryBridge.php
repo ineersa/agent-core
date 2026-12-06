@@ -246,6 +246,33 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         return $this->runRelationships->isAgentChild($runId);
     }
 
+    public function isTemporarySession(string $runId): bool
+    {
+        // A run is kept only if its root session is kept. Native children carry no
+        // session row, so both parent links are followed until the root row. A cycle
+        // or a top-level run without a row is unknown identity and must not look kept.
+        $seen = [];
+        while (!isset($seen[$runId])) {
+            $seen[$runId] = true;
+            $session = $this->sessions->findRelationship($runId);
+            if (null !== $session) {
+                if (null === $session['parent_run_id']) {
+                    return $session['temporary'];
+                }
+                $runId = $session['parent_run_id'];
+                continue;
+            }
+
+            $parentRunId = $this->runRelationships->readParentRunId($runId);
+            if (null === $parentRunId) {
+                break;
+            }
+            $runId = $parentRunId;
+        }
+
+        throw new \RuntimeException(\sprintf('Root session for run "%s" cannot be established.', $runId));
+    }
+
     public function registerExtensionAgentJobHandler(string $handlerId, ExtensionAgentJobHandlerInterface $handler): void
     {
         $this->extensionAgentJobRegistry->register($handlerId, $handler);

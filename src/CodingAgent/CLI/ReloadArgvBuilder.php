@@ -16,6 +16,9 @@ namespace Ineersa\CodingAgent\CLI;
  *    or /model changes, and replaying the original launch overrides would
  *    undo that choice,
  *  - a stale --resume is replaced with the current session id,
+ *  - --temporary is dropped: it applies only to the session a launch
+ *    starts. A reload reopens a session the user chose since (/new, a
+ *    resumed one), and --temporary is refused together with --resume,
  *  - everything else (transport, tools, skills, cwd) is preserved
  *    deliberately.
  *
@@ -51,6 +54,11 @@ final class ReloadArgvBuilder
                 continue;
             }
             if (str_starts_with($arg, '--prompt=')) {
+                continue;
+            }
+
+            // Drop --temporary in every Symfony boolean form.
+            if ('--temporary' === $arg || '--no-temporary' === $arg || str_starts_with($arg, '--temporary=')) {
                 continue;
             }
 

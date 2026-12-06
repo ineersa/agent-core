@@ -24,8 +24,10 @@ use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
+use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -196,7 +198,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                 client: $client,
             );
 
-            $this->assertSame(0, $exit);
+            $this->assertSame(0, $exit->exitCode);
             $this->assertSame(['ended'], $ended);
             $this->assertSame([false], $initialPreviewState);
             $this->assertGreaterThanOrEqual(2, $calls, 'Mount and shutdown checkpoints must still be attempted');
@@ -254,7 +256,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                 client: $client,
             );
 
-            $this->assertSame(0, $exit);
+            $this->assertSame(0, $exit->exitCode);
             $this->assertGreaterThanOrEqual(2, $iterations);
             $this->assertSame([true, true], $initialPreviewStates);
             $this->assertCount(2, array_unique($draftIds));
@@ -263,6 +265,156 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         } finally {
             $this->restoreErrorLog($errorLog);
         }
+    }
+
+    public function testSwitchingAwayDiscardsAnUnsubmittedTemporaryDraft(): void
+    {
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [
+            self::sessionRecorder($sessions),
+            new QuitListener(),
+        ]);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->once())->method('shutdown');
+
+        try {
+            $exit = $mode->run(client: $client, temporary: true);
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $exit->exitCode);
+        $this->assertSame([true, false], array_column($sessions, 'temporary'));
+        $this->assertSame([true, true], array_column($sessions, 'draft'));
+        $store = $sessions[0]['store'];
+        $this->assertNotSame($sessions[0]['id'], $sessions[1]['id']);
+        $this->assertNull($store->findSession($sessions[0]['id']), 'The temporary draft the user left is gone');
+        $this->assertNull($store->findSession($sessions[1]['id']), 'The ordinary draft of the final quit is discarded as before');
+    }
+
+    public function testSwitchingAwayDeletesAStartedTemporarySessionAfterItsControllerStopped(): void
+    {
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [
+            self::sessionRecorder($sessions),
+            new QuitListener(),
+        ]);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('start')->willReturn(new RunHandle('started-run'));
+        $client->method('events')->willReturn([]);
+        $client->expects($this->once())->method('shutdown')->willReturnCallback(static function () use (&$sessions): void {
+            // The controller wrote into the session directory: the deletion waits for it.
+            Assert::assertNotNull($sessions[0]['store']->findSession($sessions[0]['id']));
+        });
+
+        try {
+            $exit = $mode->run(client: $client, request: new StartRunRequest(prompt: 'hello'), temporary: true);
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $exit->exitCode);
+        $this->assertSame([true, false], array_column($sessions, 'temporary'));
+        $this->assertSame([false, true], array_column($sessions, 'draft'));
+        $store = $sessions[0]['store'];
+        $this->assertNull($store->findSession($sessions[0]['id']), 'The started temporary session is deleted with its row');
+        $this->assertDirectoryDoesNotExist($store->resolveSessionsBasePath().'/'.$sessions[0]['id']);
+        $this->assertNull($store->findSession($sessions[1]['id']));
+    }
+
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    public function testFinalQuitHandsBackOnlyAStartedTemporarySession(bool $temporary, bool $withPrompt): void
+    {
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [self::quittingSessionRecorder($sessions)]);
+        $client = $this->createStub(AgentSessionClient::class);
+        $client->method('start')->willReturn(new RunHandle('started-run'));
+        $client->method('events')->willReturn([]);
+
+        try {
+            $result = $mode->run(
+                client: $client,
+                request: $withPrompt ? new StartRunRequest(prompt: 'hello') : null,
+                temporary: $temporary,
+            );
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $result->exitCode);
+        $this->assertSame($withPrompt, !$sessions[0]['draft'], 'Only a submitted session was started');
+        if ($temporary && $withPrompt) {
+            // Deleting it is the caller's step, after it published SessionClosing.
+            $this->assertSame($sessions[0]['id'], $result->endedTemporarySessionId);
+            $this->assertNotNull($sessions[0]['store']->findSession($sessions[0]['id']));
+        } else {
+            $this->assertNull($result->endedTemporarySessionId);
+        }
+    }
+
+    public function testShutdownSignalHandsBackTheStartedTemporarySessionAfterStoppingItsClient(): void
+    {
+        if (!\function_exists('posix_kill') || !\function_exists('pcntl_async_signals')) {
+            $this->markTestSkipped('Requires pcntl and posix.');
+        }
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [self::signalExitRecorder($sessions)]);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('start')->willReturn(new RunHandle('started-run'));
+        $client->method('events')->willReturn([]);
+        $client->expects($this->once())->method('shutdown');
+
+        try {
+            $result = $mode->run(client: $client, request: new StartRunRequest(prompt: 'hello'), temporary: true);
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $result->exitCode);
+        // Stopping the client cleared the extension selection; the session state still knows the session.
+        $this->assertSame($sessions[0]['id'], $result->endedTemporarySessionId);
+        $this->assertNotNull($sessions[0]['store']->findSession($sessions[0]['id']));
+    }
+
+    public function testSwitchingAwayContinuesWhenRetentionAlreadyRemovedTheTemporarySession(): void
+    {
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [
+            self::sessionRecorder($sessions, removeFirstRow: true),
+            new QuitListener(),
+        ]);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('start')->willReturn(new RunHandle('started-run'));
+        $client->method('events')->willReturn([]);
+        $client->expects($this->once())->method('shutdown');
+
+        try {
+            $result = $mode->run(client: $client, request: new StartRunRequest(prompt: 'hello'), temporary: true);
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $result->exitCode);
+        $this->assertCount(2, $sessions, 'The requested session still starts');
+        $this->assertNull($result->endedTemporarySessionId);
     }
 
     public function testThrowingCheckpointAllowsReloadExitBranch(): void
@@ -298,7 +450,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             $exit = $mode->run(
                 client: $client,
             );
-            $this->assertSame(ProcessReloadState::EXIT_CODE, $exit);
+            $this->assertSame(ProcessReloadState::EXIT_CODE, $exit->exitCode);
             $this->assertSame('', ProcessReloadState::consume()?->sessionId);
             $this->assertNull(self::getContainer()->get(HatfieldSessionStore::class)->findSession($draftId));
             $this->assertGreaterThanOrEqual(2, $calls);
@@ -308,6 +460,95 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             }
             ProcessReloadState::consume();
         }
+    }
+
+    /**
+     * Records every composed session, switches away after the first and quits on the second.
+     *
+     * @param list<array{id: string, temporary: bool, draft: bool, store: HatfieldSessionStore}> $sessions
+     */
+    private static function sessionRecorder(array &$sessions, bool $removeFirstRow = false): TuiListenerRegistrar
+    {
+        return new class($sessions, $removeFirstRow) implements TuiListenerRegistrar {
+            public function __construct(private array &$sessions, private bool $removeFirstRow)
+            {
+            }
+
+            public function register(TuiRuntimeContext $context): void
+            {
+                $tui = $context->tui;
+                $switch = $context->sessionServices->switch;
+                $this->sessions[] = [
+                    'id' => $context->state->sessionId,
+                    'temporary' => $context->state->temporary,
+                    'draft' => $context->state->draft,
+                    'store' => $context->sessionStore,
+                ];
+                $context->ticks->add(function () use ($tui, $switch, $context): ?bool {
+                    if (2 > \count($this->sessions)) {
+                        if ($this->removeFirstRow) {
+                            // Retention removed the idle session while its TUI stayed open.
+                            $context->sessionStore->deleteSession($context->state->sessionId);
+                        }
+                        $switch->requestNewDraft();
+
+                        return null;
+                    }
+                    $tui->stop();
+
+                    return null;
+                });
+            }
+        };
+    }
+
+    /**
+     * Records the composed session and quits on its first tick.
+     *
+     * @param list<array{id: string, draft: bool, store: HatfieldSessionStore}> $sessions
+     */
+    private static function quittingSessionRecorder(array &$sessions): TuiListenerRegistrar
+    {
+        return new class($sessions) implements TuiListenerRegistrar {
+            public function __construct(private array &$sessions)
+            {
+            }
+
+            public function register(TuiRuntimeContext $context): void
+            {
+                $this->sessions[] = ['id' => $context->state->sessionId, 'draft' => $context->state->draft, 'store' => $context->sessionStore];
+                $context->ticks->add(static function () use ($context): ?bool {
+                    $context->tui->stop();
+
+                    return null;
+                });
+            }
+        };
+    }
+
+    /**
+     * Records the composed session and raises the process's shutdown signal on its first tick.
+     * InteractiveMode only records the signal; its own tick handler then stops the TUI.
+     *
+     * @param list<array{id: string, store: HatfieldSessionStore}> $sessions
+     */
+    private static function signalExitRecorder(array &$sessions): TuiListenerRegistrar
+    {
+        return new class($sessions) implements TuiListenerRegistrar {
+            public function __construct(private array &$sessions)
+            {
+            }
+
+            public function register(TuiRuntimeContext $context): void
+            {
+                $this->sessions[] = ['id' => $context->state->sessionId, 'store' => $context->sessionStore];
+                $context->ticks->add(static function (): ?bool {
+                    posix_kill(getmypid(), \SIGINT);
+
+                    return null;
+                });
+            }
+        };
     }
 
     /**

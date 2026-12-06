@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\CLI\AgentCommand;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
+use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
@@ -155,6 +156,57 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         $id = $this->sessionStore->createSession(draft: true);
         $this->expectExceptionMessage('Session not found: "'.$id.'"');
         $this->invokePublicAgentCommand(['command' => 'agent', '--resume' => $id]);
+    }
+
+    #[Test]
+    public function temporaryRefusesResumeBeforeAnythingStarts(): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+        $id = $this->sessionStore->createSession('kept');
+
+        $this->expectExceptionMessage('--temporary cannot be combined with --resume');
+        $this->invokePublicAgentCommand(['command' => 'agent', '--temporary' => true, '--resume' => $id]);
+    }
+
+    #[Test]
+    public function temporaryRefusesResumeLatest(): void
+    {
+        $this->armInteractiveModeAbortBeforeSessionLoop();
+        $this->sessionStore->createSession('kept');
+
+        $this->expectExceptionMessage('--temporary cannot be combined with --resume');
+        $this->invokePublicAgentCommand(['command' => 'agent', '--temporary' => true, '--resume' => 'latest']);
+    }
+
+    #[Test]
+    public function finalQuitDeletesTheEndedTemporarySessionAfterItsControllerStopped(): void
+    {
+        $temporary = $this->sessionStore->createSession('secret', temporary: true);
+        $kept = $this->sessionStore->createSession('kept');
+        $agentCommand = $this->resolveContainerAgentCommand();
+
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->once())->method('shutdown')->willReturnCallback(function () use ($temporary): void {
+            // The controller wrote into the session directory: it must be stopped before the deletion.
+            $this->assertTrue($this->sessionStore->exists($temporary));
+        });
+        $deleteEndedTemporarySession = new \ReflectionMethod(AgentCommand::class, 'deleteEndedTemporarySession');
+        $deleteEndedTemporarySession->invoke($agentCommand, $client, $temporary);
+        $this->assertNull($this->sessionStore->findSession($temporary));
+        $this->assertDirectoryDoesNotExist($this->sessionStore->resolveSessionsBasePath().'/'.$temporary);
+
+        // Removed by retention while its TUI stayed open: the controller may still write into
+        // the directory, so it is stopped, and the missing row is not an error.
+        $alreadyRemoved = $this->createMock(AgentSessionClient::class);
+        $alreadyRemoved->expects($this->once())->method('shutdown');
+        $deleteEndedTemporarySession->invoke($agentCommand, $alreadyRemoved, $temporary);
+
+        // The final quit of an ordinary session leaves its client to process exit as before.
+        $ordinary = $this->createMock(AgentSessionClient::class);
+        $ordinary->expects($this->never())->method('shutdown');
+        $deleteEndedTemporarySession->invoke($agentCommand, $ordinary, null);
+
+        $this->assertNotNull($this->sessionStore->findSession($kept));
     }
 
     #[Test]
