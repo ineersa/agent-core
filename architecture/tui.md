@@ -132,7 +132,7 @@ even if a replacement cancellation marker keeps the row count equal or larger.
 Scrollback then matches the remaining transcript. Active streaming assistant blocks are removed
 on cancellation; stopped segments are retained and marked completed.
 
-Compact transcript mode is a visual projection of the ordinary nodes. Adjacent tool exchanges and thinking share one mounted activity widget, keyed by the first member. Invisible blocks do not close it; a visible boundary closes it, and only a closed group with stable members can commit. A successful run ending in tools leaves a done but live group. Compact deltas reuse ordinary pairing and visibility before diffing the grouped visual nodes, without changing the contiguous-prefix rule. Ctrl+G switches the session between grouped and ordinary nodes and forces a replay.
+Compact transcript mode is a visual projection of the ordinary nodes. Adjacent tool exchanges and thinking share one mounted activity widget, keyed by the first member. Invisible blocks do not close it; a visible boundary closes it, and only a closed group with stable members can commit. Its visible boundary counts as following each member for stability. Thinking inside a group does not commit in parts; a following assistant text node still commits finished Markdown blocks progressively. A successful run ending in tools leaves a done but live group. Compact deltas reuse ordinary pairing and visibility before diffing the grouped visual nodes, without changing the contiguous-prefix rule. Ctrl+G switches the session between grouped and ordinary nodes and forces a replay.
 
 Normal frames repaint only the live tail; committed transcript lines reach native
 scrollback once. Changes to already-final nodes compare rendered rows and request

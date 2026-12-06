@@ -115,6 +115,52 @@ class ChatScreenTest extends TestCase
             promptEditor: new PromptEditor());
     }
 
+    public function testClosedToolGroupPrecedesProgressivelyCommittedAssistantText(): void
+    {
+        $output = new VirtualTerminal(columns: 100, rows: 30);
+        $terminal = $this->createStub(TerminalInterface::class);
+        $terminal->method('getColumns')->willReturn(100);
+        $terminal->method('getRows')->willReturn(30);
+        $terminal->method('isVirtual')->willReturn(false);
+        $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
+        $terminal->method('write')->willReturnCallback($output->write(...));
+        $tui = new SessionTui(terminal: $terminal, committedRegions: true);
+        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: new TranscriptDisplayState(compactGroups: true));
+        $screen->mount($tui);
+        $buffer = new ScreenBuffer(width: 100, height: 30);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new AssistantStreamProjectionSubscriber());
+        $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $apply = static function (string $type, array $payload) use ($projector, $screen, $tui, $output, $buffer): string {
+            $projector->accept(new RuntimeEvent($type, 'split', 0, $payload));
+            $screen->applyTranscriptChangeSet($projector->drainChanges());
+            $tui->requestRender();
+            $tui->processRender();
+            $delta = $output->consumeOutput();
+            $buffer->write($delta);
+
+            return $delta;
+        };
+        $meta = ['tool_call_id' => 'call', 'tool_name' => 'bash'];
+        $apply('tool_call.arguments_completed', [...$meta, 'arguments' => ['command' => 'echo COMPACT_TOOL']]);
+        $apply('tool_execution.started', $meta);
+        $apply('tool_execution.completed', [...$meta, 'result' => 'output']);
+        $this->assertStringContainsString('● bash  $ echo COMPACT_TOOL', $buffer->getScreen());
+        $this->assertStringNotContainsString('COMPACT_TOOL', implode("\n", $buffer->getScrollback()));
+
+        $apply('assistant.text_started', ['block_id' => 'answer']);
+        $delta = $apply('assistant.text_delta', ['block_id' => 'answer', 'text' => "FIRST_CHUNK\n\n".str_repeat("Middle paragraph\n\n", 35).'LIVE_TAIL']);
+        $this->assertStringNotContainsString("\x1b[2J", $delta);
+        $scrollback = implode("\n", $buffer->getScrollback());
+        $this->assertMatchesRegularExpression('/COMPACT_TOOL.*FIRST_CHUNK/s', $scrollback);
+        $this->assertSame(1, substr_count($scrollback, 'COMPACT_TOOL'));
+        $this->assertSame(1, substr_count($scrollback, 'FIRST_CHUNK'));
+        $this->assertStringNotContainsString('LIVE_TAIL', $scrollback);
+        $this->assertStringContainsString('LIVE_TAIL', $buffer->getScreen());
+        $this->assertTrue(array_column($projector->blocks(), null, 'id')['answer']->streaming);
+    }
+
     #[TestWith(['identical'])]
     #[TestWith(['changed'])]
     #[TestWith(['shortened'])]

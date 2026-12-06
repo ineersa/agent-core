@@ -52,23 +52,23 @@ final class TranscriptVisualProjectorTest extends TestCase
         $open = $projector->replaceAll([$thinking, $call])->nodes;
         $this->assertCount(1, $open);
         $this->assertSame(TranscriptVisualNode::KIND_GROUP, $open[0]->kind);
-        $this->assertFalse($projector->isStable($open[0]));
+        $this->assertFalse($projector->isStable($open[0], followed: false));
 
         $result = new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 3, 'done', [...$meta, 'is_error' => false]);
         $placeholder = new TranscriptBlock('placeholder', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 4, '');
         $done = $projector->applyChangeSet(TranscriptChangeSet::incremental([$result, $placeholder]))->upserts;
         $this->assertCount(1, $done);
         $this->assertSame($open[0]->key, $done[0]->key);
-        $this->assertFalse($projector->isStable($done[0]), 'Successful run end alone cannot close the live tail.');
+        $this->assertFalse($projector->isStable($done[0], followed: false), 'Successful run end alone cannot close the live tail.');
 
         $boundary = $placeholder->with(text: 'Visible response');
         $closed = $projector->applyChangeSet(TranscriptChangeSet::incremental([$boundary]))->upserts;
         $this->assertCount(2, $closed);
         $this->assertSame($open[0]->key, $closed[0]->key);
-        $this->assertTrue($projector->isStable($closed[0]));
+        $this->assertTrue($projector->isStable($closed[0], followed: true));
     }
 
-    public function testClosedCompactGroupCanBeDoneBeforeThinkingIsStable(): void
+    public function testClosedCompactGroupStabilizesNonStreamingThinkingBeforeMessageCompletion(): void
     {
         $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
         $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, 'Reasoning');
@@ -80,7 +80,7 @@ final class TranscriptVisualProjectorTest extends TestCase
             $group = $projector->replaceAll($blocks)->nodes[0];
             $this->assertTrue($group->closed);
             $this->assertSame([], $group->runningMembers);
-            $this->assertFalse($projector->isStable($group));
+            $this->assertTrue($projector->isStable($group, followed: true));
         }
     }
 
@@ -101,8 +101,8 @@ final class TranscriptVisualProjectorTest extends TestCase
             $call('tail', 13),
         ])->nodes;
         $this->assertSame(['activity:exchange:ok', 'exchange:failed', 'exchange:cancelled', 'exchange:timeout', 'exchange:detached', 'approval', 'question', 'activity:exchange:tail'], array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes));
-        $this->assertTrue($projector->isStable($nodes[0]));
-        $this->assertFalse($projector->isStable($nodes[7]));
+        $this->assertTrue($projector->isStable($nodes[0], followed: true));
+        $this->assertFalse($projector->isStable($nodes[7], followed: false));
     }
 
     public function testStructuralTailsRetainHistoricalNodesAndMatchFullProjection(): void

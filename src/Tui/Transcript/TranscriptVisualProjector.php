@@ -78,7 +78,8 @@ final class TranscriptVisualProjector
                 return false;
             }
             foreach ($node->members as $member) {
-                if (!$this->isStable($member)) {
+                // Every member of a closed group precedes its visible boundary.
+                if (!$this->isStable($member, followed: true)) {
                     return false;
                 }
             }
@@ -767,12 +768,12 @@ final class TranscriptVisualProjector
     {
         $running = [];
         foreach ($members as $member) {
-            // Thinking stops animating when its stream ends, even if it still
-            // needs the message-completed fact before the group can commit.
+            // Thinking animates only during streaming. Tool stability does not
+            // depend on any following node, only on execution state.
             $block = $member->primary;
             $isRunning = TranscriptBlockKindEnum::AssistantThinking === $block?->kind
                 ? $block->streaming
-                : !$this->isStable($member);
+                : !$this->isStable($member, followed: false);
             if ($isRunning) {
                 $running[$member->key] = true;
             }
