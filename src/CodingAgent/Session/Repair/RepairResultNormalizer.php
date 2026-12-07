@@ -18,7 +18,8 @@ final class RepairResultNormalizer
      *     stale_cancellation_repaired: bool,
      *     message: string,
      *     refusal_reason: ?string,
-     *     active_operations_redriven: int
+     *     active_operations_redriven: int,
+     *     tail_repair: ?string
      * }
      */
     public static function toArray(RepairResult $result): array
@@ -29,6 +30,7 @@ final class RepairResultNormalizer
             'message' => $result->message,
             'refusal_reason' => $result->refusalReason?->value,
             'active_operations_redriven' => $result->activeOperationsRedriven,
+            'tail_repair' => $result->tailRepair,
         ];
     }
 
@@ -43,7 +45,9 @@ final class RepairResultNormalizer
             || !\is_int($payload['active_operations_redriven'] ?? null)
             || $payload['active_operations_redriven'] < 0
             || !\array_key_exists('refusal_reason', $payload)
-            || (null !== $payload['refusal_reason'] && !\is_string($payload['refusal_reason']))) {
+            || (null !== $payload['refusal_reason'] && !\is_string($payload['refusal_reason']))
+            || !\array_key_exists('tail_repair', $payload)
+            || (null !== $payload['tail_repair'] && !\is_string($payload['tail_repair']))) {
             throw new \InvalidArgumentException('Invalid repair result payload.');
         }
 
@@ -62,6 +66,7 @@ final class RepairResultNormalizer
             message: $payload['message'],
             refusalReason: $refusalReason,
             activeOperationsRedriven: $payload['active_operations_redriven'],
+            tailRepair: $payload['tail_repair'],
         );
     }
 }

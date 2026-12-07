@@ -73,6 +73,11 @@ final readonly class SessionMaintenanceHandler
                 // A slow controller must never hold the owner transition lock while
                 // receiving the token. The body remains in the private bounded spool.
                 $this->locks->afterRelease($command->runId, fn () => $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::BootstrapAvailable->value, runId: $command->runId, seq: 0, payload: $descriptor->toArray() + ['request_id' => $command->commandId])));
+            } catch (\Throwable $exception) {
+                // The attach reply is this failure. Redelivery would repeat the same
+                // refusal, so the waiting client receives the original cause once.
+                $this->logger->warning('session.attach.failed', ['run_id' => $command->runId, 'session_id' => $command->runId, 'component' => 'session.maintenance', 'event_type' => 'session.attach.failed', 'exception_class' => $exception::class]);
+                $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::ProtocolError->value, runId: $command->runId, seq: 0, payload: ['error' => $exception->getMessage(), 'exception_class' => $exception::class, 'command_id' => $command->commandId]));
             } finally {
                 $this->bootstrap->release();
             }
@@ -102,7 +107,12 @@ final readonly class SessionMaintenanceHandler
             // Reconcile a previous stage before integrity checks, without
             // admitting empty or corrupt history into the owner registry.
             $this->recovery->recover($command->runId);
-            $result = $this->repair->integrityRefusal($command->runId);
+            // An unclean shutdown can leave a torn last record that blocks every
+            // read. Only explicit repair sets it aside, before any integrity check.
+            $tailRepair = $this->repair->cutIncompleteTail($command->runId, $command->apply);
+            $result = null !== $tailRepair && !$command->apply
+                ? new RepairResult(false, false, $tailRepair, tailRepair: $tailRepair)
+                : $this->repair->integrityRefusal($command->runId);
             if (null === $result) {
                 $this->initialization->initializeForOwner($command->runId, $command);
                 $plan = $this->prepareDeferredChildMaintenance($command);
@@ -119,8 +129,11 @@ final readonly class SessionMaintenanceHandler
                     }
                 }
             }
+            if (null !== $tailRepair) {
+                $result = new RepairResult($result->repairableStaleCancellationDetected, $result->staleCancellationRepaired, $result->message, $result->refusalReason, $result->activeOperationsRedriven, $tailRepair);
+            }
         } catch (\Throwable $exception) {
-            $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'failed', 'exception_class' => $exception::class]));
+            $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'failed', 'exception_class' => $exception::class, 'error' => $exception->getMessage()]));
             throw $exception;
         }
         $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: RepairResultNormalizer::toArray($result) + ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'completed']));

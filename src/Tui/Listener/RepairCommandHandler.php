@@ -59,13 +59,26 @@ final class RepairCommandHandler implements SlashCommandHandler
                 'event_type' => 'session_repair.command_failed',
                 'exception_class' => $exception::class,
                 'exception_code' => $exception->getCode(),
+                'exception_message' => $exception->getMessage(),
             ]);
 
             return new TranscriptMessage(
-                'Session repair failed due to an internal error.',
+                'Session repair failed: '.$exception->getMessage(),
                 'system',
                 'error',
             );
+        }
+
+        if (null !== $result->tailRepair) {
+            $message = $result->tailRepair;
+            if (null !== $result->refusalReason || $result->repairableStaleCancellationDetected || $result->activeOperationsRedriven > 0) {
+                $message .= ' '.$this->formatUserMessage($result);
+            }
+            if (!$this->state->sessionReady) {
+                $message .= ' Run /reload to attach the session.';
+            }
+
+            return new TranscriptMessage($message, 'system', null !== $result->refusalReason ? 'error' : 'system');
         }
 
         return new TranscriptMessage(

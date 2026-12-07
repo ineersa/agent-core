@@ -962,7 +962,8 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             if (null !== $repairResultEvent) {
                 if (RuntimeEventTypeEnum::CommandRejected->value === $repairResultEvent->type
                     || 'completed' !== ($repairResultEvent->payload['status'] ?? null)) {
-                    throw new RuntimeTransportException('Controller repair failed for run "'.$runId.'".');
+                    $cause = $repairResultEvent->payload['error'] ?? $repairResultEvent->payload['reason'] ?? null;
+                    throw new RuntimeTransportException('Controller repair failed for run "'.$runId.'"'.(\is_string($cause) && '' !== $cause ? ': '.$cause : '.'));
                 }
 
                 return RepairResultNormalizer::fromArray($repairResultEvent->payload);

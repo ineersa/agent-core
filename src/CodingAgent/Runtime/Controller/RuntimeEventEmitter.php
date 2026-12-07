@@ -142,6 +142,7 @@ final class RuntimeEventEmitter
             RuntimeEventTypeEnum::CommandAck->value,
             RuntimeEventTypeEnum::CommandRejected->value,
             RuntimeEventTypeEnum::ProtocolError->value,
+            RuntimeEventTypeEnum::SessionRepairCompleted->value,
         ], true);
         if ([] === $this->pending && null !== $this->writeWatcher) {
             EventLoop::cancel($this->writeWatcher);

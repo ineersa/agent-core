@@ -841,7 +841,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertGreaterThan($cleanup[array_key_last($cleanup)]->seq, $after[array_key_last($after)]->seq);
     }
 
-    public function testColdRecoveryFailureStillEmitsSanitizedCorrelatedRepairReply(): void
+    public function testColdRecoveryFailureStillEmitsCorrelatedRepairReplyWithItsError(): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('invalid recovery');
@@ -859,16 +859,111 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->fail('Invalid canonical recovery must fail.');
         } catch (HandlerFailedException $exception) {
             $this->assertNotEmpty($exception->getWrappedExceptions());
+            $cause = $exception->getWrappedExceptions()[array_key_first($exception->getWrappedExceptions())];
         }
         $reply = $this->repairReply($run);
         $this->assertSame('recovery-request', $reply->payload['commandId']);
         $this->assertSame('failed', $reply->payload['status']);
         $this->assertSame(\InvalidArgumentException::class, $reply->payload['exception_class']);
-        $this->assertArrayNotHasKey('error', $reply->payload);
+        $this->assertSame($cause->getMessage(), $reply->payload['error']);
         $this->assertArrayNotHasKey('message', $reply->payload);
         $this->assertStringNotContainsString('private recovery content', json_encode($reply->payload, \JSON_THROW_ON_ERROR));
         $this->assertSame($before, file_get_contents($this->archivePath($run)));
         $this->assertNotAdmitted($run);
+    }
+
+    #[DataProvider('incompleteTailCases')]
+    public function testRepairSavesAndCutsIncompleteTailSoUnloadedSessionAttachesAndAppendsAgain(string $tail, ?int $cursorAhead, int $expectedNext): void
+    {
+        $container = self::getContainer();
+        $run = $this->seedInterruptedTurn();
+        $archive = $this->archivePath($run);
+        $complete = file_get_contents($archive);
+        $lastKept = $container->get(PreparedTransitionEventStoreInterface::class)->latestSequenceFor($run);
+        file_put_contents($archive, $tail, \FILE_APPEND);
+        // After the reported reboot the cursor was ahead: sequences were reserved for
+        // appends that never reached disk. A torn cursor is zero-filled or behind.
+        $cursor = \dirname($archive).'/sequence.cursor';
+        file_put_contents($cursor, null === $cursorAhead ? str_repeat("\0", 6) : ($lastKept + $cursorAhead)."\n");
+        $bus = $container->get('agent.command.bus');
+        $sink = $container->get(InMemoryRuntimeEventSink::class);
+
+        $bus->dispatch(new Envelope(new AttachRun($run, [], 'attach-torn'), [new ReceivedStamp('run_control')]));
+        $refused = array_values(array_filter(iterator_to_array($sink->drain($run)), static fn (RuntimeEvent $event): bool => RuntimeEventTypeEnum::ProtocolError->value === $event->type));
+        $this->assertCount(1, $refused, 'A failed attach must answer the waiting client once with its cause.');
+        $this->assertSame('attach-torn', $refused[0]->payload['command_id']);
+        $this->assertStringContainsString('incomplete record', $refused[0]->payload['error']);
+        $this->assertStringContainsString('Run /repair', $refused[0]->payload['error']);
+        $this->assertNotAdmitted($run);
+
+        $handled = $bus->dispatch(new Envelope(new RepairSession($run, true, 'repair-torn'), [new ReceivedStamp('run_control')]));
+        $result = $handled->last(HandledStamp::class)->getResult();
+        $saved = $archive.'.incomplete-tail-'.\strlen($complete);
+        $this->assertSame(\sprintf('Cut an incomplete tail of %d bytes left by an unclean shutdown and saved it to %s. History now ends at sequence %d; the next event is sequence %d.', \strlen($tail), $saved, $lastKept, $lastKept + $expectedNext), $result->tailRepair);
+        // The interrupted turn continues: its lost model step is requested again.
+        $this->assertSame(1, $result->activeOperationsRedriven);
+        $this->assertSame([ExecuteLlmStep::class], array_map(static fn (Envelope $envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()));
+        $this->assertNull($result->refusalReason);
+        $this->assertSame($tail, file_get_contents($saved));
+        $this->assertStringStartsWith($complete, file_get_contents($archive), 'Every complete record must survive the cut.');
+        $reply = $this->repairReply($run);
+        $this->assertSame('completed', $reply->payload['status']);
+        $this->assertSame($result->tailRepair, $reply->payload['tail_repair']);
+
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        $appended = PreparedEventStoreSeeder::append($store, RunEvent::forAppend($run, 2, 'agent_command_applied', ['kind' => 'cancel']));
+        $this->assertGreaterThanOrEqual($lastKept + $expectedNext, $appended->seq, 'Reserved sequences that never reached the log must not be reused.');
+        $sequences = array_map(static fn (RunEvent $event): int => $event->seq, $store->allFor($run));
+        $sorted = $sequences;
+        sort($sorted);
+        $this->assertSame(array_values(array_unique($sorted)), $sequences, 'Sequences after repair must be unique and increasing.');
+        $this->assertSame([], array_values(array_filter($sequences, static fn (int $seq): bool => $seq > $lastKept && $seq < $lastKept + $expectedNext)));
+
+        $container->get(ActiveRunContextInterface::class)->release($run);
+        $bus->dispatch(new Envelope(new AttachRun($run, [], 'attach-repaired'), [new ReceivedStamp('run_control')]));
+        $types = array_map(static fn (RuntimeEvent $event): string => $event->type, iterator_to_array($sink->drain($run)));
+        $this->assertContains(RuntimeEventTypeEnum::BootstrapAvailable->value, $types);
+        $this->assertNotContains(RuntimeEventTypeEnum::ProtocolError->value, $types);
+    }
+
+    public static function incompleteTailCases(): iterable
+    {
+        yield 'zero-filled block, cursor ahead' => [str_repeat("\0", 2927), 6, 7];
+        yield 'partial record, cursor ahead' => ['{"v":1,"run_id":"x","seq":', 6, 7];
+        yield 'partial record then zeros, cursor behind' => ['{"v":1,"run_id":"x"'.str_repeat("\0", 64), -2, 1];
+        yield 'zero-filled block, zero-filled cursor' => [str_repeat("\0", 4096), null, 1];
+    }
+
+    #[DataProvider('invalidBeforeTailCases')]
+    public function testRepairRefusesToCutWhenCompleteHistoryIsInvalid(string $corruption, string $expected): void
+    {
+        $container = self::getContainer();
+        $run = $this->seedInterruptedTurn();
+        $archive = $this->archivePath($run);
+        $lines = explode("\n", rtrim((string) file_get_contents($archive), "\n"));
+        array_splice($lines, 'last' === $corruption ? \count($lines) : 1, 0, ['{"not a record']);
+        file_put_contents($archive, implode("\n", $lines)."\n".str_repeat("\0", 512));
+        $before = file_get_contents($archive);
+
+        try {
+            $container->get('agent.command.bus')->dispatch(new Envelope(new RepairSession($run, true, 'repair-invalid'), [new ReceivedStamp('run_control')]));
+            $this->fail('An invalid complete record must fail repair loudly.');
+        } catch (HandlerFailedException $exception) {
+            $this->assertStringContainsString($expected, $exception->getWrappedExceptions()[array_key_first($exception->getWrappedExceptions())]->getMessage());
+        }
+        $this->assertSame('failed', $this->repairReply($run)->payload['status']);
+        $this->assertStringContainsString('{"not a record', (string) file_get_contents($archive), 'An invalid record must never be cut.');
+        if ('last' === $corruption) {
+            $this->assertSame($before, file_get_contents($archive));
+            $this->assertSame([], glob($archive.'.incomplete-tail-*'));
+        }
+        $this->assertNotAdmitted($run);
+    }
+
+    public static function invalidBeforeTailCases(): iterable
+    {
+        yield 'last complete record' => ['last', 'The last complete canonical record is invalid'];
+        yield 'record in the middle' => ['middle', 'not parseable as JSON'];
     }
 
     public function testRepairPublishesRetainedSelectionAndNextInvocationExcludesDiscardedHistory(): void
@@ -1245,6 +1340,21 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             RunEvent::forAppend($run, 1, 'history_position_set', ['position_turn_no' => 1]),
         ]);
         self::getContainer()->get(ActiveRunContextInterface::class)->loadRecovered(new RunState($run, RunStatus::Running, turnNo: 1, lastSeq: $store->latestSequenceFor($run), model: 'test-model'));
+
+        return $run;
+    }
+
+    /** Cold history ending where the reported session stopped: a turn advanced after tools, its model step in flight. */
+    private function seedInterruptedTurn(): string
+    {
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('torn tail');
+        PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model'], 'messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'First prompt']]]]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'step-1']),
+            RunEvent::forAppend($run, 1, 'llm_step_completed', ['step_id' => 'step-1', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Useful work']]]]),
+            RunEvent::forAppend($run, 2, 'turn_advanced', ['turn_no' => 2, 'step_id' => 'step-2']),
+            RunEvent::forAppend($run, 2, 'history_position_set', ['position_turn_no' => 2]),
+        ]);
 
         return $run;
     }

@@ -13,6 +13,8 @@ final readonly class RepairResult
         public ?SessionRepairRefusalReasonEnum $refusalReason = null,
         /** Number of redispatch requests made by repair, not broker acceptances or completed executions. */
         public int $activeOperationsRedriven = 0,
+        /** What repair cut from an incomplete log tail, reported before any other outcome. */
+        public ?string $tailRepair = null,
     ) {
     }
 }

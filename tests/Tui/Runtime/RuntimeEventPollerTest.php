@@ -384,6 +384,21 @@ final class RuntimeEventPollerTest extends TestCase
         $this->assertCount($count, $this->state->transcript, 'Sticky failure must not append the same error every tick.');
     }
 
+    public function testFailedAttachShowsItsCauseInsteadOfAGenericRefusal(): void
+    {
+        $this->state->handle = new RunHandle('test-run', 'bootstrapping', 'attach-command');
+        $this->state->sessionReady = false;
+        $cause = 'Session history ends with an incomplete record, likely from an unclean shutdown. Run /repair to save and cut that tail.';
+        $this->client->method('events')->willReturn([new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, 'test-run', 0,
+            ['error' => $cause, 'command_id' => 'attach-command'])]);
+
+        $result = $this->poller->poll($this->state, $this->client);
+
+        $this->assertInstanceOf(TranscriptChangeSet::class, $result);
+        $this->assertSame('Session attachment failed: '.$cause, $this->state->lastRuntimePollError);
+        $this->assertStringContainsString($cause, $result->upserts[0]->text);
+    }
+
     public function testPlainRuntimeExceptionWithTransportKeywordsStaysRetryable(): void
     {
         // Regression: the old message-substring fatal classification would

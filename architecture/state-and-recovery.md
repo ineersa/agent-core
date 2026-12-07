@@ -188,6 +188,31 @@ promise exactly-once effects, erase claimed queue rows or roll back external wor
 Check external effects before retrying. Human-input waits are not redispatched;
 compaction requires its matching durable prepared request.
 
+### Incomplete log tail
+
+Appends flush but do not fsync, so an unclean machine shutdown can leave
+`events.jsonl` ending in bytes after the last newline: a zero-filled block or a
+partial record. Every history read refuses such a log. Ordinary attach never
+truncates it; it fails, and the attach reply carries the original error, which
+names the incomplete record and `/repair`. That reply disarms the controller's
+pending bootstrap transfer, so no later timeout replaces the cause. Repair
+replies pass the bootstrap output filter. The TUI accepts `/repair` while it is
+not attached. A failed repair reply carries the original error message to the
+client, the TUI and its log.
+
+`/repair` handles the tail first, under the run lock and only when no prepared
+append journal exists. It copies the bytes after the last newline to
+`events.jsonl.incomplete-tail-<offset>`, then cuts the log at that offset. Only
+such a tail is cut. If the last complete record is invalid, repair fails and
+changes nothing; an invalid record earlier in the log still fails the later
+integrity check. A `sequence.cursor` ahead of the log is kept: its unused
+sequences are holes, which replay allows. A zero-filled cursor is left for the
+allocator to bootstrap from the log, and a cursor behind the log is reset to the
+last kept sequence, so the next append never repeats one. Ordinary repair then
+continues on the shortened log and redrives the interrupted operation, normally
+the lost model step. The reply reports the bytes cut, where they were saved, the
+last kept sequence and the next sequence.
+
 Deferred-child repair is captured in the verified repair transition as interrupt,
 settle or cancel obligations. It cancels unfinished children and settles the
 existing parent call; it does not launch replacements. Completed children and

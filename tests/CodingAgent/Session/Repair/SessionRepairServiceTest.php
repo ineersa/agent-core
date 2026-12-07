@@ -60,11 +60,13 @@ use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\HistoryProjector;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairService;
+use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -1147,6 +1149,16 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             deferred: self::getContainer()->get(DeferredToolCompletionRepository::class),
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
             receipts: self::getContainer()->get(BackgroundCompletionReceiptRepository::class),
+            sources: new class($eventStore) implements RunHistorySourceProviderInterface {
+                public function __construct(private SessionRunEventStore $store)
+                {
+                }
+
+                public function historySource(string $runId): RunHistorySourceDTO
+                {
+                    return $this->store->historySource($runId);
+                }
+            },
         );
     }
 

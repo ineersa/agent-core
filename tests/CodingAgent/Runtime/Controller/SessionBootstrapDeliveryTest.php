@@ -87,6 +87,29 @@ final class SessionBootstrapDeliveryTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testFailedAttachReplyDisarmsTheTransferAndRepairRepliesStillReachTheClient(): void
+    {
+        $delivery = new SessionBootstrapDelivery(static::getContainer()->get(SessionBootstrapSpoolStore::class),
+            static::getContainer()->get(SessionBootstrapTransfer::class), new RuntimeEventEmitter(new TestLogger()), new TestLogger());
+        $delivery->begin('torn-run', 'resume-command');
+        $delivery->expect('attach-request');
+        $reflection = new \ReflectionClass($delivery);
+        $timeout = $reflection->getProperty('timeout')->getValue($delivery);
+        $repaired = new RuntimeEvent(RuntimeEventTypeEnum::SessionRepairCompleted->value, 'torn-run', 0, ['commandId' => 'repair-command', 'status' => 'completed']);
+        $this->assertFalse($delivery->observe($repaired), 'A pending attach must not swallow a correlated repair reply.');
+
+        $unrelated = new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, 'torn-run', 0, ['error' => 'other', 'command_id' => 'other-request']);
+        $this->assertFalse($delivery->observe($unrelated));
+        $this->assertContains($timeout, EventLoop::getIdentifiers(), 'Only the attach reply disarms the transfer.');
+
+        $this->assertFalse($delivery->observe(new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, 'torn-run', 0,
+            ['error' => 'Session history ends with an incomplete record.', 'command_id' => 'attach-request'])));
+        $this->assertNotContains($timeout, EventLoop::getIdentifiers(), 'A failed attach must not later report a bootstrap timeout.');
+        $this->assertNull($reflection->getProperty('runId')->getValue($delivery));
+        $delivery->cancelForRun('torn-run');
+        $this->assertFalse($delivery->observe($repaired));
+    }
+
     /** @return array{SessionBootstrapDelivery, SessionBootstrapDescriptorDTO} */
     private function prepareTransfer(): array
     {

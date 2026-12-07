@@ -636,7 +636,7 @@ final readonly class RunHistoryIndex
                 $end = $start;
                 foreach ($log->locatedLines($path, $start, $observation) as $location) {
                     if (!str_ends_with($location['line'], "\n")) {
-                        throw new \RuntimeException('Canonical index rebuild found an incomplete record.');
+                        throw new \RuntimeException('Session history ends with an incomplete record, likely from an unclean shutdown. Run /repair to save and cut that tail.');
                     }
                     $record = $log->decodeLine($location['line']);
                     if (\is_array($record) && \is_int($record['seq'] ?? null) && $record['seq'] <= $lastSeq

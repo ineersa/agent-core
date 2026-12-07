@@ -56,7 +56,14 @@ final class SessionBootstrapDelivery
     /** @return bool true means consumed, not forwarded */
     public function observe(RuntimeEvent $event): bool
     {
-        if (\in_array($event->type, [RuntimeEventTypeEnum::CommandAck->value, RuntimeEventTypeEnum::CommandRejected->value, RuntimeEventTypeEnum::ProtocolError->value], true)) {
+        if (\in_array($event->type, [RuntimeEventTypeEnum::CommandAck->value, RuntimeEventTypeEnum::CommandRejected->value, RuntimeEventTypeEnum::ProtocolError->value, RuntimeEventTypeEnum::SessionRepairCompleted->value], true)) {
+            // A failed attach answers with its own error and nothing follows it.
+            // Disarm now so its timeout cannot report a second, misleading cause.
+            if (RuntimeEventTypeEnum::ProtocolError->value === $event->type && null !== $this->requestId
+                && ($event->payload['command_id'] ?? null) === $this->requestId) {
+                $this->cancel();
+            }
+
             return false;
         }
         if (null === $this->runId || $event->runId !== $this->runId) {
@@ -131,6 +138,10 @@ final class SessionBootstrapDelivery
 
     public function cancelForRun(string $runId): void
     {
+        // A failed attach already disarmed its transfer before the client cancels it.
+        if (null === $this->runId) {
+            return;
+        }
         if ($this->runId !== $runId) {
             throw new \InvalidArgumentException('Bootstrap cancellation run does not match the active transfer.');
         }

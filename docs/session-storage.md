@@ -150,6 +150,13 @@ current work, so first check whether a command or remote tool already performed
 its external action. Repair does not roll back effects or promise exactly-once
 execution. Restarting a worker alone is not repair of a stranded effect.
 
+After an unclean shutdown such as a power loss, a session can fail to open with
+"Session history ends with an incomplete record". Run `/repair` in that session.
+It saves the incomplete last bytes as `events.jsonl.incomplete-tail-<offset>`,
+cuts them from the log and reports how many bytes it cut. It also reports the
+last kept sequence, and requests the interrupted work again where repair can
+reconstruct it. Then run `/reload` to attach. Damage anywhere other than the end of the log is still refused.
+
 It can also finish a cancellation that never settled, recording unfinished tool
 calls as cancelled, and add missing tool results to a malformed finished session.
 If nothing needs repair it reports so and changes nothing.

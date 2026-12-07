@@ -189,7 +189,8 @@ final class RuntimeEventPoller
                 if (!$state->sessionReady && (RuntimeEventTypeEnum::ProtocolError->value === $runtimeEvent->type
                     || (RuntimeEventTypeEnum::CommandRejected->value === $runtimeEvent->type
                         && ($runtimeEvent->payload['command_id'] ?? null) === $state->handle->bootstrapRequestId))) {
-                    throw new RuntimeTransportException('Session attachment was refused. Reload to attach again.');
+                    $cause = $runtimeEvent->payload['error'] ?? null;
+                    throw new RuntimeTransportException(\is_string($cause) && '' !== $cause ? 'Session attachment failed: '.$cause : 'Session attachment was refused. Reload to attach again.');
                 }
 
                 try {
