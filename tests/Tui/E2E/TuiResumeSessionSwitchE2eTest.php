@@ -160,21 +160,6 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         }
     }
 
-    /** Real stty restoration requires a tty; virtual terminal state cannot prove it. */
-    public function testHardOutputFailureRestoresTheOwnedTerminal(): void
-    {
-        $pane = $this->tmux->startDetached(
-            command: 'HOME='.escapeshellarg($this->testProjectDir.'/home').' '.escapeshellarg(\PHP_BINARY).' '.escapeshellarg(__DIR__.'/../Support/TerminalFailureLifecycleProbe.php').' '.escapeshellarg(ProjectDir::get().'/vendor/autoload.php'),
-            prefix: 'terminal-failure-restore', width: 100, height: 24, cwd: $this->testProjectDir,
-        );
-        try {
-            $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, 'LIFECYCLE_RESULT'), timeout: 5, message: 'Owned terminal must report restoration after output failure', history: 0);
-            $this->assertStringContainsString('LIFECYCLE_RESULT raw=yes restored=yes primary=yes', $capture);
-        } finally {
-            $this->tmux->sendKey($pane, 'C-d');
-        }
-    }
-
     private function assertResumedTranscriptFrame(string $capture): void
     {
         preg_match_all('/TRANSCRIPT ROW ([0-9]+) of the resumed long answer\./', $capture, $matches);

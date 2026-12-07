@@ -120,7 +120,6 @@ services:
 
   Ineersa\Tui\:
     resource: '%kernel.project_dir%/src/Tui/**/*.php'
-    exclude: '%kernel.project_dir%/src/Tui/Terminal/CompleteWriteTerminal.php'
 
 
   Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface:

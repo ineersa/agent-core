@@ -154,26 +154,20 @@ instead of pushing it into scrollback. Session stop removes every mounted overla
 and processes one frame before restoring the terminal. Fixed-footprint widgets
 remain unchanged. Virtual terminals retain Symfony's unsplit rendering behavior.
 
-`InteractiveMode` wraps the real terminal in `CompleteWriteTerminal` until
-Symfony's terminal writer handles short writes. libuv can make stdin and stdout's
-shared tty description nonblocking. The wrapper completes every frame write and
-flush before returning, waiting synchronously for writable output under
-backpressure and propagating original I/O errors. Synchronous waiting prevents a
-second render from entering before `ScreenWriter` commits its current frame.
-The UI therefore waits while its terminal reader is stalled, just as with blocking
-terminal output. Rendering and redraw policy remain Symfony's responsibility.
-Retry slices are bounded so large replay frames do not repeatedly copy their
-entire remaining suffix. On a hard output failure, the wrapper restores the inner
-terminal before rethrowing the first exception; later writes rethrow that same
-exception. Secondary cleanup output warnings are logged as intentional local
-degradation so they cannot prevent watcher cancellation and stty restoration.
-Cursor, clear, title, bell and program-status escapes also use the complete-write
-path. Native `start()`/`stop()` emit their own escapes, so the wrapper requests
-blocking output before these synchronous lifecycle calls and leaves it blocking
-after stop. A failed mode change is logged as local degradation, without skipping
-the native lifecycle call. Registering stdin during native start may make the
-shared description nonblocking again; only bytes routed through the wrapper's
-`write()` receive its completeness guarantee after that point.
+`InteractiveMode` passes Symfony's terminal to the session unmodified. The
+library writer completes every frame write before returning: it writes what a
+nonblocking stdout left unwritten once the output is writable again, which
+covers libuv making stdin and stdout's shared tty description nonblocking. A
+stalled terminal reader therefore holds the UI, just as with blocking terminal
+output, and rendering and redraw policy remain Symfony's responsibility.
+`tests/Tui/Terminal/UpstreamTerminalWriteTest.php` proves the short-write
+completion against the vendored library version. Nothing detects a dead
+terminal any more: when Hatfield outlives its terminal (`nohup`, `setsid`,
+ignored signals) and the terminal dies, the session keeps running headless
+instead of being logged and stopped, and it uses a full core while its stdin
+stays unreadable. This loss is accepted because Hatfield handles only SIGTERM
+and SIGINT, so the default SIGHUP or SIGPIPE ends the process first; the stdin
+spin is fixed by symfony/symfony#68868, which the fork does not contain yet.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
