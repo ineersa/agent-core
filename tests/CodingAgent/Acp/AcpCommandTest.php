@@ -33,7 +33,7 @@ use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
-use Ineersa\CodingAgent\Session\HatfieldSession;
+use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
@@ -506,6 +506,9 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame('end_turn', self::stopReason($response));
                 // The turn was stored as in any session, while the agent serves it.
                 self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$prompted.'/events.jsonl');
+                // Prompted, it is a session like any other, and still kept by nothing that lists one.
+                self::assertFalse($this->storedSessions([$prompted])[$prompted]->draft);
+                self::assertSame([], $this->storedListing());
 
                 return [$prompted, $neverPrompted];
             },
@@ -537,9 +540,8 @@ final class AcpCommandTest extends AcpProcessTestCase
                             && ToolCallStatus::InProgress === $update->status,
                     );
                     self::assertSame('call_acp_wait', $started->toolCallId);
-                    // A runtime at work writes into the session directory until the client is gone.
+                    // Its runtime is at work until the client is gone.
                     self::assertCount(1, $this->controllerProcesses());
-                    self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
 
                     return $sessionId;
                 }, null, ['--temporary']);

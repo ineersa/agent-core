@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp\Support;
 
+use Amp\CancelledException;
 use Amp\TimeoutCancellation;
 use Amp\TimeoutException;
 use Ineersa\AcpSdk\Client\ClientConnection;
@@ -179,9 +180,10 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
     }
 
     /**
-     * Starts an agent with the given options for a client that has nothing to say: its input ends at once, as it
-     * does for a client that connects and disconnects. Returns once the agent exited: its exit code and what it
-     * wrote to its output, which is the protocol stream and nothing else.
+     * Starts an agent with the given options for a client that stays connected and says nothing. An agent that
+     * refuses its options exits by itself: returns once it exited, with its exit code and what it wrote to its
+     * output, which is the protocol stream and nothing else. One that serves the client instead waits for what it
+     * says, and the safety cap of a scenario ends the wait.
      *
      * @param list<string> $arguments Options of the agent besides --cwd
      *
@@ -192,20 +194,30 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         $logger = new TestLogger();
         $transport = $this->startTransport($arguments, $logger);
 
+        $failure = null;
         try {
-            $transport->close();
-            $exitCode = await([$transport->exitCode()])[0];
-            // What the agent left in its output is still delivered after its exit, then the reads end.
+            // The exit is what this waits for. The agent is asked to exit only once its output was read: closing
+            // the transport ends what it delivers of that output, which is empty afterwards whatever was written.
+            $exitCode = await([$transport->exitCode()], new TimeoutCancellation(self::SCENARIO_TIMEOUT))[0];
+            // Once the process exited, what it left in its output is still delivered, then the reads end.
             $output = '';
             while (null !== ($line = $transport->receive())) {
                 $output .= $line."\n";
             }
+        } catch (CancelledException $e) {
+            // A start that did not end is the one failure the agent cannot report: its log says where it stood.
+            $failure = $e;
         } finally {
+            // Asked to exit whatever became of the start; closing twice changes nothing.
+            $transport->close();
             $this->endWhatTheAgentLeft();
             $this->agentStderr = [...$this->agentStderr, ...array_map(
                 static fn (array $record): string => (string) ($record['context']['line'] ?? $record['message']),
                 $logger->records,
             )];
+        }
+        if (null !== $failure) {
+            throw new TimeoutException("hatfield acp did not exit although an option value is invalid.\nhatfield acp stderr:\n".implode("\n", $this->agentStderr), $failure);
         }
 
         return ['exitCode' => $exitCode, 'output' => $output];
