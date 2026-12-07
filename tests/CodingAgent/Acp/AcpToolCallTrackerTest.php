@@ -41,6 +41,21 @@ final class AcpToolCallTrackerTest extends TestCase
         $this->assertNull($tracker->arguments('', 'read', ['path' => 'notes.txt']));
     }
 
+    public function testArgumentsGoOutAsAnObjectOnTheWire(): void
+    {
+        $tracker = new AcpToolCallTracker();
+
+        // A tool called without arguments decodes to an empty array; encoded as it is, it would be an empty list.
+        $this->assertSame(
+            '{"sessionUpdate":"tool_call_update","toolCallId":"call-1","title":"list_files","rawInput":{}}',
+            json_encode($tracker->arguments('call-1', 'list_files', [])),
+        );
+        $this->assertSame(
+            '{"sessionUpdate":"tool_call_update","toolCallId":"call-2","title":"read: notes.txt","rawInput":{"path":"notes.txt"}}',
+            json_encode($tracker->arguments('call-2', 'read', ['path' => 'notes.txt'])),
+        );
+    }
+
     public function testStreamedOutputAccumulatesPerToolCall(): void
     {
         $tracker = new AcpToolCallTracker();

@@ -73,8 +73,21 @@ final class AcpToolCallTracker
         return new ToolCallUpdate(
             toolCallId: $toolCallId,
             title: self::title($toolName, $arguments),
-            rawInput: $arguments,
+            rawInput: self::rawInput($arguments),
         );
+    }
+
+    /**
+     * Decoded tool arguments as the wire carries them: an object. Arguments that are empty decode to an empty
+     * array, which would be encoded as an empty list.
+     *
+     * @param array<string, mixed> $arguments
+     *
+     * @return array<string, mixed>|\stdClass
+     */
+    public static function rawInput(array $arguments): array|\stdClass
+    {
+        return [] === $arguments ? new \stdClass() : $arguments;
     }
 
     /** Records streamed output and returns everything streamed for the tool call so far. */

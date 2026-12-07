@@ -60,6 +60,22 @@ final class AcpHistoryReplayerTest extends TestCase
         ], $updates);
     }
 
+    public function testAToolCallWithoutArgumentsIsReplayedWithAnEmptyObjectAsItsInput(): void
+    {
+        $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('b3', TranscriptBlockKindEnum::ToolCall, 'run-1', 8, '', [
+                'tool_name' => 'list_files',
+                'arguments' => [],
+                'tool_call_id' => 'call-1',
+            ]),
+        ]));
+
+        $this->assertSame(
+            '{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"list_files","kind":"other","status":"completed","rawInput":{}}',
+            json_encode($updates[0]),
+        );
+    }
+
     public function testABlockThatNamesNoToolCallIsTheToolCallOfItsOwnBlock(): void
     {
         $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([

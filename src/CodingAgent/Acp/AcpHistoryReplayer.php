@@ -70,7 +70,7 @@ final class AcpHistoryReplayer
                 title: \is_array($arguments) ? AcpToolCallTracker::title($name, $arguments) : $name,
                 kind: AcpToolCallTracker::kind($name),
                 status: ToolCallStatus::Completed,
-                rawInput: \is_array($arguments) ? $arguments : null,
+                rawInput: \is_array($arguments) ? AcpToolCallTracker::rawInput($arguments) : null,
             ),
         ];
     }
