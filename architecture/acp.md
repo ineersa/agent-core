@@ -39,8 +39,11 @@ maps what arrived (`AcpSession::drain()`); it is cancelled when the session
 fails or shuts down.
 
 Session state changes only from loop fibers: the repeater, the prompt and load
-handlers, and the question fibers. They never run at the same time. A
-controller boots inside the blocking calls of the handlers. The client restarts
+handlers, and the question fibers. Reporting an update waits for the client to
+take it, so other fibers run between two events of one read; a client that
+reads slowly holds its session's read for that long. Reads never overlap, and
+a prompt reads only once the read in progress ended. A controller boots
+inside the blocking calls of the handlers. The client restarts
 a controller that crashed inside `events()`, so that restart happens in the
 read of the repeater and stalls the loop for the time it takes. The runtime
 then offers its history view again (`session.restoring`, then `bootstrap.*`),
@@ -58,6 +61,11 @@ prompt reads the runtime once before its follow-up goes out, so the client
 replaces the controller and the session acknowledges the view it offers while
 the session is still idle, and the turn runs on the successor.
 
+The prompt takes the session before that read, synchronously and until its
+turn runs or its start failed: another prompt that comes meanwhile is refused
+as it is for a running turn, and a `session/cancel` that comes meanwhile
+reaches the turn once it runs.
+
 The runtime of a session that failed stops right after the error of its turn
 was answered, deferred out of the read that found the failure: that stop
 blocks the loop for as long as the controller takes to exit.
@@ -66,8 +74,8 @@ blocks the loop for as long as the controller takes to exit.
 
 `session/prompt` sends the first prompt of a session through `start()` and a
 later one as a follow-up message, the next message of an idle run as the TUI
-sends it, after one read of the runtime. The call awaits a future that the
-terminal runtime event completes:
+sends it, after one read of the runtime, which waits for a read in progress to
+end. The call awaits a future that the terminal runtime event completes:
 
 | Runtime event | ACP result |
 |---|---|
@@ -93,7 +101,8 @@ no end of the turn can come:
 A `command.rejected` for any other command strands nothing, a turn goes on
 after a refused cancel, and is logged with the controller's reason.
 
-`session/cancel` is the cancel of the session client, for a running turn only.
+`session/cancel` is the cancel of the session client, for a running turn; one
+that comes while a prompt is still starting reaches the turn once it runs.
 
 ## Runtime events to session updates
 

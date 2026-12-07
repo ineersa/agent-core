@@ -93,6 +93,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
     protected function tearDown(): void
     {
+        $this->transport->releaseWrites();
         foreach ($this->sessions as $session) {
             $session->shutdown();
         }
@@ -557,6 +558,130 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
         // After the turn: no turn to cancel, and the runtime is not asked again.
         $session->cancel();
+    }
+
+    public function testAPromptThatComesWhileAnotherIsStillStartingIsRefusedAsOnARunningSession(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->client->expects($this->once())->method('send')->with(
+            $sessionId,
+            new UserCommand(UserCommandTypeEnum::FollowUp, text: 'First'),
+        );
+        // The start of a prompt reports what the runtime still holds and waits for the client to take it. This
+        // client takes nothing until the test lets it, so the start stays in that write for as long as needed.
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->transport->holdWrites();
+
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        $refused = async(static function () use ($session): JsonRpcException {
+            try {
+                $session->prompt('Second', new NullCancellation());
+            } catch (JsonRpcException $e) {
+                return $e;
+            }
+
+            return self::fail('A session whose prompt is still starting took another prompt.');
+        });
+        $error = $refused->await()->error;
+
+        // The first prompt was still in the write of its read when the second one was refused.
+        $this->assertSame([
+            ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => 'Working']]],
+        ], $this->transport->sessionUpdates());
+        $this->assertSame(ErrorCode::InvalidParams, $error->code);
+        $this->assertSame(\sprintf('Session "%s" is running and cannot take a prompt now.', $sessionId), $error->message);
+
+        // The session was not failed: the turn of the first prompt runs and is reported to its end.
+        $this->transport->releaseWrites();
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+    }
+
+    public function testACancelThatComesWhileAPromptIsStillStartingReachesTheTurnOnceItRuns(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $commands = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$commands): void {
+            $commands[] = $command->type->value;
+        });
+        $this->client->method('cancel')->willReturnCallback(static function () use (&$commands): void {
+            $commands[] = 'cancel';
+        });
+        // The start of the prompt waits for the client to take what the runtime still holds.
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        $this->transport->holdWrites();
+
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        // The prompt is in the write of its read, its follow-up not sent yet, when the client cancels.
+        $this->observed->awaitState(
+            fn (): bool => 1 === \count($this->transport->sessionUpdates()),
+            'The start of the prompt reported nothing that could hold it.',
+        );
+        $this->assertSame([], $commands);
+        $session->cancel();
+        $this->assertSame([], $commands);
+
+        $this->transport->releaseWrites();
+        // The cancel was not dropped: it reaches the runtime once the turn runs, after the follow-up that started it.
+        $this->observed->awaitState(
+            static function () use (&$commands): bool {
+                return ['follow_up', 'cancel'] === $commands;
+            },
+            'The cancel that came while the prompt was starting did not reach the turn.',
+        );
+        $this->assertSame(StopReason::Cancelled, $turn->await());
+    }
+
+    public function testAPromptReadsTheRuntimeOnlyOnceTheReadInProgressEnded(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $calls = [];
+        $this->client->method('acknowledgeBootstrap')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'acknowledged';
+        });
+        $this->client->method('send')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'sent';
+        });
+        // The read of the idle session reports a late text, which the client is slow to take, and then finds the
+        // controller replaced. A prompt that comes meanwhile must not turn that into a restart of its own turn.
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Late']);
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+        $this->endRead();
+        // Nothing is left for the read of the prompt itself once the one above ended: the end of its turn comes later.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->transport->holdWrites();
+
+        $reading = async($session->drain(...));
+        $this->observed->awaitState(
+            fn (): bool => 1 === \count($this->transport->sessionUpdates()),
+            'The read of the idle session reported nothing that could hold it.',
+        );
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        // The read is still in its write: nothing was acknowledged or sent for the prompt.
+        $this->assertSame([], $calls);
+
+        $this->transport->releaseWrites();
+        // The read ended while the session was idle: the view is acknowledged, then the follow-up goes out.
+        $this->observed->awaitState(
+            static function () use (&$calls): bool {
+                return ['acknowledged', 'sent'] === $calls;
+            },
+            'The prompt did not wait for the read in progress to end before its follow-up.',
+        );
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        await([$reading]);
+        $this->assertFalse($session->isFailed());
     }
 
     public function testACancelledPromptRequestCancelsTheTurnItStarted(): void

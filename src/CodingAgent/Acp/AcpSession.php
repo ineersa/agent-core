@@ -46,7 +46,9 @@ use function Amp\async;
  * answers in the order of its questions, so one question is with the client at a time.
  *
  * The state changes only from event-loop fibers: the repeater, the prompt and load handlers and the
- * question fibers, which never run at the same time. The blocking calls of the client run on the
+ * question fibers. Reporting an update waits for the client to take it, so other fibers run between two
+ * events of one read: a prompt marks the session taken before its first such wait, and reads the runtime
+ * only once the read in progress ended. The blocking calls of the client run on the
  * loop: a controller boots inside the prompt and load handlers, and one that crashed is restarted
  * by the client inside the read of the repeater, which stalls the loop for the time of that restart.
  * A controller that restarts during a turn ends that turn with an error: the one that ran it is
@@ -76,7 +78,23 @@ final class AcpSession
 
     private ?SessionBootstrapDescriptorDTO $bootstrapDescriptor = null;
     private ?string $pollWatcher = null;
-    private bool $draining = false;
+
+    /**
+     * The read of the runtime in progress, completed once it ended: reads never overlap, and a prompt reads
+     * only once the one in progress ended.
+     *
+     * @var DeferredFuture<null>
+     */
+    private ?DeferredFuture $reading = null;
+
+    /**
+     * A prompt took the session and its turn is not running yet. Set before anything in the start can wait
+     * and released on every exit, so no other request finds the session free in between.
+     */
+    private bool $starting = false;
+
+    /** A cancel that came while a prompt was starting: it reaches the turn once it runs. */
+    private bool $cancelWhenRunning = false;
     private readonly AcpToolCallTracker $toolCalls;
     private readonly AcpStreamTracker $stream;
 
@@ -122,21 +140,39 @@ final class AcpSession
     public function prompt(string $text, Cancellation $cancellation): StopReason
     {
         $this->assertCanPrompt();
+        // Taken from here on: the start reports what the runtime still holds, which waits for the client to take
+        // it, and another prompt or a cancel that comes meanwhile finds the session taken.
+        $this->starting = true;
+        $cancelled = false;
 
         try {
             if (AcpSessionStateEnum::Draft === $this->state) {
                 $this->start($text);
             } else {
+                // A read in progress holds events from before the turn and may wait for the client to take what
+                // it reports: it ends first, so none of them is handled as an event of the turn.
+                while (null !== ($reading = $this->reading)) {
+                    $reading->getFuture()->await($cancellation);
+                }
                 // A controller that crashed since the last turn is replaced by this read, while the session is
                 // idle, so the turn runs on the one that took over. Replaced in the send instead, it would
                 // report the session again once the turn runs, which fails the turn.
                 $this->drain();
-                $this->assertCanPrompt();
+                if (AcpSessionStateEnum::Failed === $this->state) {
+                    // The read failed the session: its error is the prompt's. Nothing else changed the state meanwhile,
+                    // this prompt being the only reader, and its own marker must not refuse it.
+                    throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
+                }
                 $this->client->send($this->sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: $text));
             }
         } catch (\RuntimeException $e) {
             // No turn exists for the runtime to report: the session keeps the original error itself.
             throw new JsonRpcException($this->recordFailure($this->internalError($e->getMessage())));
+        } finally {
+            // Released on every exit: a start that failed or was cancelled leaves nothing taken and nothing to cancel.
+            $this->starting = false;
+            $cancelled = $this->cancelWhenRunning;
+            $this->cancelWhenRunning = false;
         }
 
         $this->state = AcpSessionStateEnum::Running;
@@ -144,6 +180,11 @@ final class AcpSession
         $this->stream->reset();
         $this->turn = new DeferredFuture();
         $this->beginPolling();
+
+        // The turn runs: a cancel that came while it started reaches it now.
+        if ($cancelled) {
+            $this->cancel();
+        }
 
         try {
             return $this->turn->getFuture()->await($cancellation);
@@ -191,9 +232,19 @@ final class AcpSession
         }
     }
 
-    /** Cancels the turn the session is running, if any. A notification carries no failure, so one is logged. */
+    /**
+     * Cancels the turn the session is running, if any. One that comes while a prompt is still starting reaches
+     * the turn once it runs. A notification carries no failure, so one is logged.
+     */
     public function cancel(): void
     {
+        if ($this->starting) {
+            // The turn is not running yet: the cancel reaches it once it does.
+            $this->cancelWhenRunning = true;
+
+            return;
+        }
+
         if (AcpSessionStateEnum::Running !== $this->state) {
             return;
         }
@@ -208,10 +259,11 @@ final class AcpSession
     /** Polls the client once and reports its events to the ACP client. */
     public function drain(): void
     {
-        if ($this->draining) {
+        if (null !== $this->reading) {
             return;
         }
-        $this->draining = true;
+        $reading = new DeferredFuture();
+        $this->reading = $reading;
 
         try {
             foreach ($this->client->events($this->sessionId) as $event) {
@@ -226,7 +278,8 @@ final class AcpSession
             $this->logger->error('acp.session.poll_failed', $this->logContext('acp.session.poll_failed', ['exception' => $e]));
             $this->recordFailure($this->internalError($e->getMessage()));
         } finally {
-            $this->draining = false;
+            $this->reading = null;
+            $reading->complete();
         }
     }
 
@@ -504,8 +557,10 @@ final class AcpSession
         if (AcpSessionStateEnum::Failed === $this->state) {
             throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
         }
-        if (AcpSessionStateEnum::Running === $this->state || AcpSessionStateEnum::Loading === $this->state) {
-            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is %s and cannot take a prompt now.', $this->sessionId, $this->state->value)));
+        // A prompt that is starting its turn has the session as one that runs it.
+        $state = $this->starting ? AcpSessionStateEnum::Running : $this->state;
+        if (AcpSessionStateEnum::Running === $state || AcpSessionStateEnum::Loading === $state) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is %s and cannot take a prompt now.', $this->sessionId, $state->value)));
         }
     }
 

@@ -54,7 +54,9 @@ does not resolve it.
 - Every session runs in the project directory of the agent process. A `session/new` or
   `session/load` for another directory is refused with both directories named.
 - `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
-  `session/cancel`. A prompt carries text blocks and resource links; other block types are refused.
+  `session/cancel`. A session takes one prompt at a time: a prompt for a session whose turn is running
+  or still starting is refused with `invalid params`. A prompt carries text blocks and resource links;
+  other block types are refused.
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
   runtime of the session stops, and the session refuses further prompts until the client loads the
   session again, on the same connection. A prompt is answered with an error the same way when the

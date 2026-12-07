@@ -29,6 +29,9 @@ final class RecordingAcpTransport implements Transport
 
     private bool $closed = false;
 
+    /** @var DeferredFuture<null>|null While set, every write waits for it, as a write waits for a client that reads slowly */
+    private ?DeferredFuture $held = null;
+
     public function receive(): ?string
     {
         while (true) {
@@ -53,10 +56,25 @@ final class RecordingAcpTransport implements Transport
         if (\array_key_exists('id', $decoded) && \array_key_exists('method', $decoded) && null !== $this->answer) {
             $this->deliver($decoded['id'], $this->answer);
         }
+        $this->held?->getFuture()->await();
+    }
+
+    /** Holds every write from now on until {@see releaseWrites()}: what the agent sent stays unconfirmed to it meanwhile. */
+    public function holdWrites(): void
+    {
+        $this->held = new DeferredFuture();
+    }
+
+    /** Lets the writes it held through: the agent is told they were written. */
+    public function releaseWrites(): void
+    {
+        $this->held?->complete();
+        $this->held = null;
     }
 
     public function close(): void
     {
+        $this->releaseWrites();
         $this->closed = true;
         $this->incoming = [];
         $this->wakeReaders();
