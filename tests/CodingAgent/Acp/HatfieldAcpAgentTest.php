@@ -12,9 +12,11 @@ use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
+use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\Implementation;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Transport\Transport;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
@@ -22,7 +24,10 @@ use Ineersa\CodingAgent\Acp\AcpPromptRequestMapper;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\AcpSessionFactory;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
+use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -132,6 +137,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 new AcpHistoryReplayer(),
                 $transcripts,
                 new NullLogger(),
+                self::getContainer()->get(ModelSelectionService::class),
             ),
             $store,
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
@@ -165,6 +171,58 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $transport->sessionUpdates(),
         );
         $loaded->shutdown();
+    }
+
+    public function testSessionLoadIsRefusedWhileTheProcessServesTemporarySessions(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $registry = self::getContainer()->get(AcpSessionRegistry::class);
+        $this->agent()->bind($this->connection(), '9.9.9', new AcpProcessOptions(temporary: true));
+
+        try {
+            await([async(fn () => $this->agent()->loadSession(
+                new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId),
+                new NullCancellation(),
+            ))], new TimeoutCancellation(5));
+            $this->fail('A session was loaded by an agent that serves temporary sessions.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame(ErrorCode::InvalidParams, $e->error->code);
+            $this->assertSame('session/load cannot be used with --temporary: a temporary session is deleted when it ends and cannot be resumed.', $e->error->message);
+        }
+
+        // Nothing was attached or started: the stored session is as it was, and the agent holds no session.
+        $this->assertSame([], $registry->all());
+        $this->assertTrue($store->isResumable($sessionId));
+    }
+
+    public function testANewSessionIsATemporaryDraftWithWhatTheProcessStartsItsSessionsWith(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $registry = self::getContainer()->get(AcpSessionRegistry::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9', new AcpProcessOptions(
+            temporary: true,
+            model: new AiModelReference('acp_provider', 'acp_model'),
+            reasoning: 'low',
+        ));
+
+        $sessionId = $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: []), new NullCancellation())->sessionId;
+
+        // The draft carries the selection of the process; no model of this container supports thinking levels.
+        $row = $store->findSession($sessionId);
+        $this->assertTrue($row->draft);
+        $this->assertTrue($row->temporary);
+        $this->assertSame('acp_provider/acp_model', $row->model);
+        $this->assertSame('off', $row->reasoning);
+        $this->assertFalse($store->isResumable($sessionId));
+        $this->assertDirectoryExists($store->resolveSessionsBasePath().'/'.$sessionId);
+
+        // The connection ends: the temporary draft goes with it.
+        $registry->find($sessionId)->shutdown();
+
+        $this->assertNull($store->findSession($sessionId));
+        $this->assertDirectoryDoesNotExist($store->resolveSessionsBasePath().'/'.$sessionId);
     }
 
     private function agent(): HatfieldAcpAgent

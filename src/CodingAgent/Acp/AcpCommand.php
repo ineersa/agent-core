@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Acp;
 
 use Ineersa\AcpSdk\Transport\StreamTransport;
+use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\CLI\AgentStartup;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Application;
@@ -23,9 +25,12 @@ use Symfony\Component\Console\Attribute\Option;
 Speaks the Agent Client Protocol on stdin and stdout for editors and other ACP clients.
 Every session runs in the current directory (or --cwd); session/load resumes a stored session
 and replays its conversation. Standard output carries the protocol alone: logs go to the logger.
+--model and --reasoning are what a new session starts with; --temporary makes every session a
+temporary one, deleted when this process ends and never listed or resumable.
 
   hatfield acp
   hatfield acp --cwd=/path/to/project
+  hatfield acp --model=provider/model --reasoning=high --temporary
 HELP
 )]
 final class AcpCommand
@@ -34,6 +39,7 @@ final class AcpCommand
         private readonly AgentStartup $agentStartup,
         private readonly StartupDatabaseMigrator $startupDatabaseMigrator,
         private readonly AcpAgentProcess $agentProcess,
+        private readonly ModelSelectionService $modelSelectionService,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -49,6 +55,15 @@ final class AcpCommand
 
         #[Option(description: 'Comma-separated denylist of tool names to hide from the model')]
         string $toolsExcluded = '',
+
+        #[Option(description: 'Model identifier (e.g. deepseek/deepseek-v4-pro)')]
+        string $model = '',
+
+        #[Option(description: 'Reasoning/thinking level: off, minimal, low, medium, high, xhigh, max')]
+        string $reasoning = '',
+
+        #[Option(description: 'Serve temporary sessions: deleted when the client disconnects, never listed or resumable. session/load is refused')]
+        bool $temporary = false,
     ): int {
         try {
             ($this->agentStartup)($cwd, false, [], [], false, [], $tools, $toolsExcluded);
@@ -56,7 +71,18 @@ final class AcpCommand
             // Run pending database migrations before any session client accesses the DB.
             ($this->startupDatabaseMigrator)();
 
-            $this->agentProcess->run($application->getVersion(), StreamTransport::stdio());
+            // Checked before the agent speaks the protocol, as `hatfield` checks them before it starts: an invalid
+            // value fails the command on its error output.
+            $options = new AcpProcessOptions(
+                temporary: $temporary,
+                model: $this->modelSelectionService->validateExplicitSelection(
+                    '' !== $model ? $model : null,
+                    '' !== $reasoning ? $reasoning : null,
+                ),
+                reasoning: '' !== $reasoning ? $reasoning : null,
+            );
+
+            $this->agentProcess->run($application->getVersion(), StreamTransport::stdio(), $options);
 
             return 0;
         } catch (\Throwable $e) {

@@ -721,6 +721,24 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $this->sessions = [];
     }
 
+    public function testShutdownDeletesATemporarySessionOnceItsRuntimeStopped(): void
+    {
+        $sessionId = $this->store->createSession('First', temporary: true);
+        $sessionDir = $this->store->resolveSessionsBasePath().'/'.$sessionId;
+        $session = $this->session($sessionId, temporary: true);
+        // Its controller wrote into the session directory: it is stopped while the directory is still there.
+        $this->client->expects($this->once())->method('shutdown')->willReturnCallback(function () use ($sessionDir): void {
+            $this->assertDirectoryExists($sessionDir);
+        });
+
+        $session->shutdown();
+
+        $this->assertNull($this->store->findSession($sessionId));
+        $this->assertDirectoryDoesNotExist($sessionDir);
+        // Stopped by the test itself.
+        $this->sessions = [];
+    }
+
     public function testLoadAttachesReplaysTheHandshakeAndThenTheHistory(): void
     {
         $sessionId = $this->store->createSession('Read notes.txt');
@@ -1089,11 +1107,12 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     }
 
     /** @param AcpClientCapabilities|null $capabilities What the client can show; by default forms, but no notices */
-    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null): AcpSession
+    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null, bool $temporary = false): AcpSession
     {
         return $this->sessions[] = new AcpSession(
             sessionId: $sessionId,
             draft: $draft,
+            temporary: $temporary,
             capabilities: $capabilities ?? new AcpClientCapabilities(formElicitation: true),
             client: $this->client,
             connection: $this->connection,

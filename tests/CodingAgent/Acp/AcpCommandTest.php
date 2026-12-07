@@ -33,9 +33,14 @@ use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
+use Ineersa\CodingAgent\Session\HatfieldSession;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
+use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFixtureKernel;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 
 use function Amp\Future\await;
 
@@ -477,6 +482,182 @@ final class AcpCommandTest extends AcpProcessTestCase
                 'Session not found: "acp-no-such-session".',
             );
         });
+    }
+
+    public function testTemporarySessionsAreNeverKeptAndAreGoneOnceTheClientDisconnected(): void
+    {
+        [$prompted, $neverPrompted] = $this->withCompletions('acp-read-then-answer.json', fn (): array => $this->startAgent(
+            function ($connection) use (&$prompted, &$neverPrompted): array {
+                $prompted = $this->newSession($connection);
+                $neverPrompted = $this->newSession($connection);
+
+                // Temporary from their creation on: kept by nothing that lists or resumes a session.
+                $rows = $this->storedSessions([$prompted, $neverPrompted]);
+                self::assertNotNull($rows[$prompted]);
+                self::assertTrue($rows[$prompted]->temporary);
+                self::assertNotNull($rows[$neverPrompted]);
+                self::assertTrue($rows[$neverPrompted]->temporary);
+                self::assertSame([], $this->storedListing());
+                self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$prompted);
+
+                $response = $connection->prompt(new PromptRequest($prompted, [new Text(self::READ_PROMPT)]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                // The turn was stored as in any session, while the agent serves it.
+                self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$prompted.'/events.jsonl');
+
+                return [$prompted, $neverPrompted];
+            },
+            null,
+            ['--temporary'],
+        ));
+
+        // The client disconnected: the session it ran a turn in and the draft it never prompted are both gone.
+        $this->assertSame([null, null], array_values($this->storedSessions([$prompted, $neverPrompted])));
+        $this->assertDirectoryDoesNotExist($this->tempDir.'/.hatfield/sessions/'.$prompted);
+        $this->assertDirectoryDoesNotExist($this->tempDir.'/.hatfield/sessions/'.$neverPrompted);
+        $this->assertSame([], $this->controllerProcesses());
+    }
+
+    public function testSessionLoadIsRefusedWhileTheAgentServesTemporarySessions(): void
+    {
+        $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
+            function ($connection): string {
+                $sessionId = $this->newSession($connection);
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                return $sessionId;
+            },
+        ));
+        $directories = $this->sessionDirectories();
+
+        $this->startAgent(function ($connection) use ($sessionId): void {
+            self::assertRpcError(
+                fn () => $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await(),
+                ErrorCode::InvalidParams,
+                'session/load cannot be used with --temporary: a temporary session is deleted when it ends and cannot be resumed.',
+            );
+            // Nothing was attached: no runtime was started, and no session was created.
+            self::assertSame([], $this->controllerProcesses());
+        }, null, ['--temporary']);
+
+        $this->assertSame($directories, $this->sessionDirectories());
+        // The stored session is as it was: kept, and what the next agent can load.
+        $this->assertTrue(false === $this->storedSessions([$sessionId])[$sessionId]->draft);
+        $this->assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
+    }
+
+    #[TestWith([['--model=nope'], 'Invalid --model value "nope".'])]
+    #[TestWith([['--model=llama_cpp_test/missing'], 'Model "llama_cpp_test/missing" is not available.'])]
+    #[TestWith([['--reasoning=sideways'], 'Invalid reasoning level "sideways".'])]
+    public function testAnInvalidModelOrReasoningValueFailsTheAgentBeforeItSpeaksTheProtocol(array $arguments, string $message): void
+    {
+        $refused = $this->startAgentWithoutAClient($arguments);
+
+        $this->assertNotSame(0, $refused['exitCode'], 'The agent served a client although an option value is invalid.');
+        $this->assertSame('', $refused['output'], 'The agent wrote to the protocol stream although an option value is invalid.');
+        $this->assertStringContainsString($message, implode("\n", $this->agentStderr));
+    }
+
+    public function testTheModelAndReasoningOptionsAreWhatTheFirstTurnRunsOn(): void
+    {
+        // A second model of the provider, one with thinking levels low and high.
+        $this->extraSettings = ['ai' => ['providers' => ['llama_cpp_test' => [
+            'supports_thinking_levels' => true,
+            'models' => ['thinking' => [
+                'name' => 'thinking',
+                'context_window' => 32768,
+                'max_tokens' => 256,
+                'input' => ['text'],
+                'tool_calling' => true,
+                'reasoning' => true,
+                'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
+                'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
+            ]],
+        ]]]];
+        // One agent started with the given options, whose first session runs one turn.
+        $firstTurn = function (array $arguments): void {
+            $this->startAgent(
+                function ($connection) use ($arguments): void {
+                    $sessionId = $this->newSession($connection);
+
+                    $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                    self::assertSame('end_turn', self::stopReason($response), 'Options: '.implode(' ', $arguments));
+                },
+                null,
+                $arguments,
+            );
+        };
+
+        $this->withCompletions('acp-read-then-answer.json', static function () use ($firstTurn): void {
+            // Without the options: the default model, and no reasoning option.
+            $firstTurn([]);
+            // With them: that model, and that level.
+            $firstTurn(['--model=llama_cpp_test/thinking', '--reasoning=low']);
+            // A level the model does not have takes the nearest one it has, as on `hatfield`.
+            $firstTurn(['--model=llama_cpp_test/thinking', '--reasoning=xhigh']);
+        });
+
+        $requests = $this->completionRequests();
+        $this->assertSame(
+            ['test', 'test', 'thinking', 'thinking', 'thinking', 'thinking'],
+            array_column($requests, 'model'),
+        );
+        $this->assertSame(
+            [null, null, 'low', 'low', 'high', 'high'],
+            array_column($requests, 'reasoning_effort'),
+        );
+    }
+
+    /**
+     * The stored rows of the sessions, read by a kernel of this test against the database of the agent.
+     *
+     * @param list<string> $sessionIds
+     *
+     * @return array<string, HatfieldSession|null> By session id
+     */
+    private function storedSessions(array $sessionIds): array
+    {
+        return $this->withAgentDatabase(static function (ContainerInterface $container) use ($sessionIds): array {
+            $store = $container->get(HatfieldSessionStore::class);
+            $rows = [];
+            foreach ($sessionIds as $sessionId) {
+                $rows[$sessionId] = $store->findSession($sessionId);
+            }
+
+            return $rows;
+        });
+    }
+
+    /** @return list<string> The ids of the sessions a listing keeps */
+    private function storedListing(): array
+    {
+        return $this->withAgentDatabase(static fn (ContainerInterface $container): array => array_column(
+            $container->get(HatfieldSessionStore::class)->listSessions(),
+            'sessionId',
+        ));
+    }
+
+    /** @return list<string> The session directories of the project, by path */
+    private function sessionDirectories(): array
+    {
+        $directories = glob($this->tempDir.'/.hatfield/sessions/*', \GLOB_ONLYDIR) ?: [];
+        sort($directories);
+
+        return $directories;
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(ContainerInterface): T $callback
+     *
+     * @return T
+     */
+    private function withAgentDatabase(callable $callback): mixed
+    {
+        return ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-acp-'.$this->sessionId.'.sqlite', $callback);
     }
 
     private function newSession(ClientConnection $connection): string

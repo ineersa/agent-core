@@ -123,49 +123,13 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
      * The agent is asked to exit afterwards and its exit code asserted.
      *
      * @param callable(ClientConnection, AcpTestClient): mixed $scenario
+     * @param list<string>                                     $arguments Options of the agent besides --cwd
      */
-    protected function startAgent(callable $scenario, ?ClientCapabilities $capabilities = null): mixed
+    protected function startAgent(callable $scenario, ?ClientCapabilities $capabilities = null, array $arguments = []): mixed
     {
-        $projectDir = ProjectDir::get();
-        $script = $projectDir.'/bin/console';
-        Assert::assertFileExists($script, 'Console not found at '.$script);
-
-        // Controllers started by the agent relaunch their consumers through this path, as in the controller harness.
-        $messengerConsole = ControllerReplaySourceMessengerConsole::install($this->tempDir, $script);
         $logger = new TestLogger();
 
-        $environment = [
-            'APP_ENV' => 'test',
-            'APP_DEBUG' => '1',
-            // Hermetic home: the agent's user settings are not the developer's.
-            'HOME' => $this->tempDir,
-            'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-acp-'.$this->sessionId.'.sqlite',
-            'HATFIELD_BINARY_PATH' => $messengerConsole,
-            // Lets the test container of the controllers reach the scripted provider instead of the offline cassette.
-            'HATFIELD_TEST_LLM_CASSETTE' => $this->tempDir.'/llm-cassette.json',
-            // The agent process owns no session queue: each session client publishes its own to its controller.
-            ...$this->controllerSubprocessEnv(),
-        ];
-
-        // The agent must be signalable by this test when it tears its tree down, and a process tagged with the id
-        // of the Hatfield session this test runs in never is. The transport merges the environment of this process
-        // into the agent's, so the tag is taken out of it for the start only.
-        $tag = getenv('HATFIELD_SESSION_ID');
-        putenv('HATFIELD_SESSION_ID');
-        try {
-            $this->transport = ProcessTransport::start(
-                [\PHP_BINARY, $script, 'acp', '--cwd='.$this->tempDir],
-                $this->tempDir,
-                $environment,
-                $logger,
-                self::EXIT_GRACE,
-            );
-        } finally {
-            if (false !== $tag) {
-                putenv('HATFIELD_SESSION_ID='.$tag);
-            }
-        }
-        $this->ownedAgentTree = $this->ownedTree();
+        $this->transport = $this->startTransport($arguments, $logger);
 
         $connection = new ClientConnection(
             function (): AcpTestClient {
@@ -215,6 +179,39 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
     }
 
     /**
+     * Starts an agent with the given options for a client that has nothing to say: its input ends at once, as it
+     * does for a client that connects and disconnects. Returns once the agent exited: its exit code and what it
+     * wrote to its output, which is the protocol stream and nothing else.
+     *
+     * @param list<string> $arguments Options of the agent besides --cwd
+     *
+     * @return array{exitCode: int, output: string}
+     */
+    protected function startAgentWithoutAClient(array $arguments): array
+    {
+        $logger = new TestLogger();
+        $transport = $this->startTransport($arguments, $logger);
+
+        try {
+            $transport->close();
+            $exitCode = await([$transport->exitCode()])[0];
+            // What the agent left in its output is still delivered after its exit, then the reads end.
+            $output = '';
+            while (null !== ($line = $transport->receive())) {
+                $output .= $line."\n";
+            }
+        } finally {
+            $this->endWhatTheAgentLeft();
+            $this->agentStderr = [...$this->agentStderr, ...array_map(
+                static fn (array $record): string => (string) ($record['context']['line'] ?? $record['message']),
+                $logger->records,
+            )];
+        }
+
+        return ['exitCode' => $exitCode, 'output' => $output];
+    }
+
+    /**
      * Lets a tool call blocked on the named pipe of the project finish: opening the pipe for reading and writing
      * never blocks, whatever waits on the other end.
      */
@@ -251,7 +248,7 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         return $pids;
     }
 
-    /** @return list<array{role: string, content: string, tools: list<string>}> Every completion request the cassette server received */
+    /** @return list<array{role: string, content: string, tools: list<string>, model: string|null, reasoning_effort: string|null}> Every completion request the cassette server received */
     protected function completionRequests(): array
     {
         $path = $this->tempDir.'/llm-requests.jsonl';
@@ -291,6 +288,50 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         }
 
         return $exitCode;
+    }
+
+    private function startTransport(array $arguments, TestLogger $logger): ProcessTransport
+    {
+        $projectDir = ProjectDir::get();
+        $script = $projectDir.'/bin/console';
+        Assert::assertFileExists($script, 'Console not found at '.$script);
+
+        // Controllers started by the agent relaunch their consumers through this path, as in the controller harness.
+        $messengerConsole = ControllerReplaySourceMessengerConsole::install($this->tempDir, $script);
+        $environment = [
+            'APP_ENV' => 'test',
+            'APP_DEBUG' => '1',
+            // Hermetic home: the agent's user settings are not the developer's.
+            'HOME' => $this->tempDir,
+            'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-acp-'.$this->sessionId.'.sqlite',
+            'HATFIELD_BINARY_PATH' => $messengerConsole,
+            // Lets the test container of the controllers reach the scripted provider instead of the offline cassette.
+            'HATFIELD_TEST_LLM_CASSETTE' => $this->tempDir.'/llm-cassette.json',
+            // The agent process owns no session queue: each session client publishes its own to its controller.
+            ...$this->controllerSubprocessEnv(),
+        ];
+
+        // The agent must be signalable by this test when it tears its tree down, and a process tagged with the id
+        // of the Hatfield session this test runs in never is. The transport merges the environment of this process
+        // into the agent's, so the tag is taken out of it for the start only.
+        $tag = getenv('HATFIELD_SESSION_ID');
+        putenv('HATFIELD_SESSION_ID');
+        try {
+            $transport = ProcessTransport::start(
+                [\PHP_BINARY, $script, 'acp', '--cwd='.$this->tempDir, ...$arguments],
+                $this->tempDir,
+                $environment,
+                $logger,
+                self::EXIT_GRACE,
+            );
+        } finally {
+            if (false !== $tag) {
+                putenv('HATFIELD_SESSION_ID='.$tag);
+            }
+        }
+        $this->ownedAgentTree = $this->ownedTree();
+
+        return $transport;
     }
 
     /**

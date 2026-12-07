@@ -29,6 +29,14 @@ flowchart TB
 - `session/new` stores a draft and starts no process. The first prompt promotes
   the draft and calls `start()`; `session/load` calls `attach()`. Both block in
   their handler's fiber while the controller boots, as they do for the TUI.
+- The options of the process are one `AcpProcessOptions` value. `AcpCommand`
+  validates `--model` and `--reasoning` with `ModelSelectionService` before the
+  agent speaks, and `AcpAgentProcess::run()` hands the value to
+  `HatfieldAcpAgent::bind()`. The draft of `session/new` stores what it says
+  through the calls the draft of the TUI goes by (`SessionInitializer::initializeDraft`):
+  the model given or the user's default, and the reasoning level as far as that
+  model supports it. The controller reads the row when the first prompt starts
+  the run, as it does for any session; a loaded session keeps its own values.
 
 ## One loop
 
@@ -198,10 +206,19 @@ never prompted has its draft deleted, the others stop their controller through
 the session client, which waits for its exit. Sessions, controllers and
 consumers are children of the ACP process, so nothing outlives it.
 
+With `--temporary` every draft is created temporary, and `session/load` is
+refused with `invalid params` before anything is attached or created. A
+temporary session is deleted once its controller stopped
+(`HatfieldSessionStore::deleteSession`), the end path `AgentCommand` takes for a
+temporary session, since its controller wrote into its directory.
+`SessionClosingEvent` is not published on the way: no ACP session can reach the
+event publisher of its session client, which the client owns.
+
 Sources: [AcpAgentProcess](../src/CodingAgent/Acp/AcpAgentProcess.php),
 [HatfieldAcpAgent](../src/CodingAgent/Acp/HatfieldAcpAgent.php),
 [AcpSession](../src/CodingAgent/Acp/AcpSession.php),
 [AcpEventUpdateMapper](../src/CodingAgent/Acp/AcpEventUpdateMapper.php),
 [AcpQuestionMapper](../src/CodingAgent/Acp/AcpQuestionMapper.php),
 [AcpStreamTracker](../src/CodingAgent/Acp/AcpStreamTracker.php),
-[AcpClientCapabilities](../src/CodingAgent/Acp/DTO/AcpClientCapabilities.php).
+[AcpClientCapabilities](../src/CodingAgent/Acp/DTO/AcpClientCapabilities.php),
+[AcpProcessOptions](../src/CodingAgent/Acp/DTO/AcpProcessOptions.php).

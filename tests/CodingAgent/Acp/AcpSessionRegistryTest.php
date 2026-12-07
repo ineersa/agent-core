@@ -71,6 +71,7 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
         return new AcpSession(
             sessionId: $sessionId,
             draft: true,
+            temporary: false,
             capabilities: new AcpClientCapabilities(formElicitation: true),
             client: $this->createStub(AgentSessionClient::class),
             connection: new AgentConnection(

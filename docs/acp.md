@@ -21,6 +21,15 @@ hatfield acp
 | `--cwd=DIR` | Project directory for sessions and storage (default: the current directory) |
 | `--tools=a,b` | Only these tools are visible to the model |
 | `--tools-excluded=a,b` | These tools are hidden from the model |
+| `--model=PROVIDER/MODEL` | Model every new session starts with (default: your default model) |
+| `--reasoning=LEVEL` | Reasoning level every new session starts with (default: your default level) |
+| `--temporary` | Every session is temporary: deleted when the client disconnects, never listed |
+
+`--model` and `--reasoning` take the values `hatfield` takes: the model as
+`provider/model`, the level as `off`, `minimal`, `low`, `medium`, `high`, `xhigh`
+or `max`, kept as far as the model supports it. An invalid value fails the
+command on its error output before it speaks the protocol. A loaded session keeps
+the model and reasoning it was started with.
 
 ## Configure an editor
 
@@ -66,8 +75,21 @@ does not resolve it.
   error, is a `notice` for clients that advertise `session.notices`. Other clients get the same
   text as an agent message.
 
-Sessions created over ACP are ordinary stored sessions: the terminal can resume them later. A
-session that was never prompted is removed when the connection closes.
+Without `--temporary`, sessions created over ACP are ordinary stored sessions: the terminal can
+resume them later. A session that was never prompted is removed when the connection closes.
+
+## Temporary sessions
+
+`hatfield acp --temporary` makes every session the agent creates a [temporary
+session](session-storage.md#temporary-sessions): it never appears in a session
+listing and cannot be resumed. When the client disconnects, the agent stops the
+runtime of each of its sessions and deletes the session with its directory,
+whether or not it was prompted. A session a crash or a kill left behind is
+removed by the scheduled cleanup after a day.
+
+While the agent runs with `--temporary`, `session/load` is answered with
+`invalid params`: a temporary session is deleted when it ends, as
+`--temporary` cannot be combined with `--resume` on `hatfield`.
 
 ## Questions and approvals
 
@@ -93,3 +115,5 @@ session that was never prompted is removed when the connection closes.
   nothing else until the controller is up or down.
 - A question asked from inside a subagent is not shown over ACP. The turn then waits until the
   client cancels it.
+- No ACP session publishes the `SessionClosingEvent` extension event when the connection
+  closes. A temporary session is deleted without it.

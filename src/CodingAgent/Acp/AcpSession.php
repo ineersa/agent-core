@@ -101,6 +101,7 @@ final class AcpSession
     public function __construct(
         private readonly string $sessionId,
         bool $draft,
+        private readonly bool $temporary,
         private readonly AcpClientCapabilities $capabilities,
         private readonly AgentSessionClient $client,
         private readonly AgentConnection $connection,
@@ -283,7 +284,10 @@ final class AcpSession
         }
     }
 
-    /** Stops the session's runtime. A session that was never prompted is removed rather than left as an empty draft. */
+    /**
+     * Stops the session's runtime. A session that was never prompted is removed rather than left as an empty draft.
+     * A temporary session is deleted once its runtime stopped: it ended with the connection of its client.
+     */
     public function shutdown(): void
     {
         $this->stopPolling();
@@ -296,6 +300,12 @@ final class AcpSession
         }
 
         $this->client->shutdown();
+
+        // Its controller wrote into the session directory, so it is stopped before the deletion, as `hatfield` ends a
+        // temporary session; retention may already have removed one left idle for a day.
+        if ($this->temporary) {
+            $this->sessionStore->deleteSession($this->sessionId, allowMissing: true);
+        }
     }
 
     private function start(string $text): void

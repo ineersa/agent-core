@@ -24,6 +24,7 @@ use Ineersa\AcpSdk\Schema\NewSessionResponse;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
+use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -36,7 +37,8 @@ use Psr\Log\LoggerInterface;
  * Every session runs in the project directory of this process; a session/new or session/load for
  * another directory is refused with both directories named. Session-scoped MCP servers sent by the
  * client are not part of this agent yet and are ignored with a warning. What the client said it can
- * show when it initialized is what every session of the connection goes by.
+ * show when it initialized is what every session of the connection goes by, and what the options of
+ * the process said is what every session it creates starts with.
  */
 final class HatfieldAcpAgent extends Agent
 {
@@ -44,6 +46,7 @@ final class HatfieldAcpAgent extends Agent
 
     private ?AgentConnection $connection = null;
     private string $agentVersion = '';
+    private ?AcpProcessOptions $options = null;
 
     public function __construct(
         private readonly AcpSessionRegistry $sessions,
@@ -57,11 +60,12 @@ final class HatfieldAcpAgent extends Agent
     ) {
     }
 
-    /** Binds the agent to the connection it serves. One process serves one connection. */
-    public function bind(AgentConnection $connection, string $agentVersion): void
+    /** Binds the agent to the connection it serves and to the options of its process. One process serves one connection. */
+    public function bind(AgentConnection $connection, string $agentVersion, ?AcpProcessOptions $options = null): void
     {
         $this->connection = $connection;
         $this->agentVersion = $agentVersion;
+        $this->options = $options;
     }
 
     public function initialize(InitializeRequest $request): InitializeResponse
@@ -89,7 +93,7 @@ final class HatfieldAcpAgent extends Agent
         $this->assertProjectDirectory($request->cwd, 'session/new');
         $this->warnAboutClientServers($request->mcpServers);
 
-        $session = $this->factory->draft($this->connection(), $this->clientCapabilities);
+        $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options);
         $this->sessions->add($session);
 
         return new NewSessionResponse(sessionId: $session->sessionId());
@@ -97,6 +101,11 @@ final class HatfieldAcpAgent extends Agent
 
     public function loadSession(LoadSessionRequest $request, Cancellation $cancellation): LoadSessionResponse
     {
+        if ($this->options?->temporary) {
+            // Refused before anything is attached or created: as --temporary with --resume is on `hatfield`.
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/load cannot be used with --temporary: a temporary session is deleted when it ends and cannot be resumed.'));
+        }
+
         $this->assertProjectDirectory($request->cwd, 'session/load');
         $this->warnAboutClientServers($request->mcpServers);
 
