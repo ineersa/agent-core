@@ -251,7 +251,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $this->assertStringContainsString('Grok Build usage balance exhausted', $logger->records[0]['context']['reason']);
 
         $tui = new Tui(terminal: new VirtualTerminal(columns: 160, rows: 20));
-        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('errors', [])));
+        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('errors', [])), displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
@@ -273,7 +273,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         Clock::set($clock);
         $terminal = new VirtualTerminal(columns: 100, rows: 40);
         $tui = new Tui(terminal: $terminal);
-        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('timers', [])));
+        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('timers', [])), displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(
@@ -380,7 +380,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $tui = new Tui(terminal: $terminal);
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($palette));
 
-        $transcript = new TranscriptMountedWidget(theme: $theme);
+        $transcript = new TranscriptMountedWidget(theme: $theme, displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
         // System markdown path has no role glyph prefix, so ATX headings remain at column 0
         // and CommonMark can parse them. This isolates WidgetContext stylesheet resolution.
@@ -741,7 +741,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $this->assertStringNotContainsString('first error text', $errorWidget->getText());
 
         // Production projector contract for pure generic content update is content-only.
-        $projector = new TranscriptVisualProjector();
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: false));
         $projector->replaceAll([$user, $error, $assistant]);
         $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental([$updatedError]));
         $this->assertTrue($patch->isContentOnly());
@@ -935,7 +935,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
         $terminal = new VirtualTerminal(columns: 100, rows: 40);
         $tui = new Tui(terminal: $terminal);
-        $transcript = new TranscriptMountedWidget(theme: $theme);
+        $transcript = new TranscriptMountedWidget(theme: $theme, displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
 
         return [$transcript, $tui, $terminal];

@@ -62,7 +62,8 @@ final class PreviewExpansionInputListenerTest extends TestCase
 
     public function testCtrlGTogglesCompactGroupingIndependentlyOfPreviewExpansion(): void
     {
-        $display = new TranscriptDisplayState();
+        // The test starts in the ordinary view and toggles compact grouping on.
+        $display = new TranscriptDisplayState(compactGroups: false);
         $harness = new VirtualTuiHarness(displayState: $display);
         $state = new TuiSessionState('virtual-startup-session');
         $state->transcriptDisplayState = $display;
@@ -102,7 +103,7 @@ final class PreviewExpansionInputListenerTest extends TestCase
         $displayConfig = new TuiTranscriptConfig(
             previews: new TuiTranscriptPreviewsConfig(toolResultLines: 2, diffLines: 2),
         );
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'preview-toggle-session',
             displayConfig: $displayConfig,
@@ -183,7 +184,7 @@ final class PreviewExpansionInputListenerTest extends TestCase
     #[DataProvider('provideCtrlOSequences')]
     public function ctrlODoesNotChangeUserAssistantBlockText(string $sequence): void
     {
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'preview-stable-session',
             displayState: $displayState,
@@ -273,7 +274,7 @@ final class PreviewExpansionInputListenerTest extends TestCase
     public function ctrlOExpandsSubagentHandoffMarkdownOnRealInputPath(): void
     {
         $displayConfig = new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 2));
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'subagent-handoff-preview',
             displayConfig: $displayConfig,
@@ -347,7 +348,7 @@ line9';
     public function ctrlOExpandsNativeChildHandoffOnRealInputPath(string $tool, bool $omitted): void
     {
         $displayConfig = new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 2));
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'subagent-handoff-preview',
             displayConfig: $displayConfig,
@@ -428,7 +429,7 @@ line9';
     public function ctrlOTogglesLiveViewChildTranscriptWithoutSwappingToMain(): void
     {
         $displayConfig = new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 2));
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'live-preview-toggle-session',
             displayConfig: $displayConfig,

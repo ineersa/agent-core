@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Runtime\Stream\LlmStreamDispatchObserver;
 use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -161,7 +162,7 @@ final class TranscriptMountedWidgetTest extends TestCase
 
     public function testHiddenThinkingKeepsOneLivePlaceholder(): void
     {
-        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: false)));
+        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: false)), new TranscriptDisplayState(compactGroups: false));
         $widget->setBlocks([new TranscriptBlock('live', Kind::AssistantThinking, 'run', 1, "First\n\nSecond", streaming: true)]);
         $message = array_values($widget->all())[0];
         $this->assertCount(1, $message->all());
@@ -204,7 +205,7 @@ final class TranscriptMountedWidgetTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: $visible)));
+        $widget = new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), new TuiTranscriptConfig(thinking: new TuiTranscriptThinkingConfig(visible: $visible)), new TranscriptDisplayState(compactGroups: false));
         $tui->add($widget);
         $buffer = new ScreenBuffer(width: 120, height: 24);
         $dispatcher = new EventDispatcher();
@@ -268,6 +269,6 @@ final class TranscriptMountedWidgetTest extends TestCase
 
     private function widget(): TranscriptMountedWidget
     {
-        return new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])));
+        return new TranscriptMountedWidget(new DefaultTheme(new ThemePalette('test', [])), displayState: new TranscriptDisplayState(compactGroups: false));
     }
 }

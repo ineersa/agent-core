@@ -50,7 +50,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
             range(0, 9),
         ));
         $state = new TuiSessionState(self::SESSION_ID);
-        $state->transcriptDisplayState->previewableBlocksExpanded = false;
+        $state->transcriptDisplayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $meta = ['tool_call_id' => 'failed-call', 'tool_name' => $toolName];
         if ($skill) {
             $meta['skill_name'] = 'test-skill';
@@ -118,7 +118,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
             '2|secret-line-b',
             '3|secret-line-c',
         ]);
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $blocks = $this->readExchangeBlocks($body);
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
@@ -161,7 +161,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
             ThemeColorEnum::Muted->value => '#718096',
             ThemeColorEnum::Text->value => '',
         ]);
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $blocks = [
             new TranscriptBlock(
                 id: 'tc-bash',
@@ -243,7 +243,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 8)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -311,7 +311,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
             columns: 50,
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 8)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -369,7 +369,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             palette: $palette,
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -459,7 +459,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 1)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -523,7 +523,7 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 8)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(

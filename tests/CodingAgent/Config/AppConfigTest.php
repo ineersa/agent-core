@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -301,6 +302,28 @@ class AppConfigTest extends TestCase
         $this->assertSame(30, $transcript->previews->diffLines);
     }
 
+    public function testTranscriptStartsCompactWithTheShippedDefaults(): void
+    {
+        // Neither the user nor the project layer sets the key: the built-in default decides.
+        copy(self::shippedDefaultsPath(), $this->defaultsDir.'/hatfield.defaults.yaml');
+
+        $config = $this->buildConfig();
+
+        $this->assertTrue($config->tui->transcript->compactGroups);
+        // A transcript config built without settings carries the same default.
+        $this->assertTrue((new TuiTranscriptConfig())->compactGroups);
+    }
+
+    public function testTranscriptSettingRestoresTheOrdinaryView(): void
+    {
+        copy(self::shippedDefaultsPath(), $this->defaultsDir.'/hatfield.defaults.yaml');
+        file_put_contents($this->homeDir.'/.hatfield/settings.yaml', "tui:\n    transcript:\n        compact_groups: false\n");
+
+        $config = $this->buildConfig();
+
+        $this->assertFalse($config->tui->transcript->compactGroups);
+    }
+
     // ──────────────────────────────────────────────
     //  Target sections (prompts / agents / forks)
     // ──────────────────────────────────────────────
@@ -462,6 +485,11 @@ class AppConfigTest extends TestCase
                 ],
             ],
         ];
+    }
+
+    private static function shippedDefaultsPath(): string
+    {
+        return \dirname(__DIR__, 3).'/config/hatfield.defaults.yaml';
     }
 
     private function buildConfig(): AppConfig
