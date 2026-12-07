@@ -51,8 +51,7 @@ final class RecordingAcpTransport implements Transport
         $this->sent[] = $decoded;
 
         if (\array_key_exists('id', $decoded) && \array_key_exists('method', $decoded) && null !== $this->answer) {
-            $this->incoming[] = json_encode(['jsonrpc' => '2.0', 'id' => $decoded['id'], 'result' => $this->answer], \JSON_THROW_ON_ERROR);
-            $this->wakeReaders();
+            $this->deliver($decoded['id'], $this->answer);
         }
     }
 
@@ -63,6 +62,24 @@ final class RecordingAcpTransport implements Transport
         $this->wakeReaders();
     }
 
+    /** @return list<int> The ids of the requests the agent sent, in order */
+    public function requests(): array
+    {
+        return array_column($this->requestsSent(), 'id');
+    }
+
+    /**
+     * Answers the request the agent sent at the given index of {@see requests()}, as a client would.
+     *
+     * @param array<string, mixed> $result
+     */
+    public function answerRequest(int $index, array $result): void
+    {
+        $requests = $this->requestsSent();
+
+        $this->deliver($requests[$index]['id'], $result);
+    }
+
     /** @return list<array<string, mixed>> The params of the session/update notifications the agent sent */
     public function sessionUpdates(): array
     {
@@ -70,6 +87,22 @@ final class RecordingAcpTransport implements Transport
             static fn (array $message): array => $message['params'],
             array_filter($this->sent, static fn (array $message): bool => 'session/update' === ($message['method'] ?? null)),
         ));
+    }
+
+    /** @return list<array<string, mixed>> The requests the agent sent, in order */
+    private function requestsSent(): array
+    {
+        return array_values(array_filter(
+            $this->sent,
+            static fn (array $message): bool => \array_key_exists('id', $message) && \array_key_exists('method', $message),
+        ));
+    }
+
+    /** @param array<string, mixed> $result */
+    private function deliver(int|string $id, array $result): void
+    {
+        $this->incoming[] = json_encode(['jsonrpc' => '2.0', 'id' => $id, 'result' => $result], \JSON_THROW_ON_ERROR);
+        $this->wakeReaders();
     }
 
     private function wakeReaders(): void

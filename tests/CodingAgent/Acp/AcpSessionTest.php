@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 use Amp\CancelledException;
 use Amp\DeferredCancellation;
 use Amp\NullCancellation;
+use Amp\TimeoutCancellation;
 use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
@@ -17,6 +18,7 @@ use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\AcpSession;
+use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -50,6 +52,7 @@ use function Amp\Future\await;
 final class AcpSessionTest extends IsolatedKernelTestCase
 {
     private const string PROVIDER_ERROR = 'LLM request failed: HTTP 410 returned for "http://model.invalid/v1/chat/completions".';
+    private const string RUNTIME_RESTARTED = 'The runtime of this session restarted during the turn, so the turn is not reported to its end. Load the session again to continue.';
 
     private HatfieldSessionStore $store;
     private AgentSessionClient&MockObject $client;
@@ -133,6 +136,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $sessionId,
             new UserCommand(UserCommandTypeEnum::FollowUp, text: 'And now?'),
         );
+        $this->nothingReportedBeforeTheTurn();
         $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
 
         $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'And now?'));
@@ -176,6 +180,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $sessionId,
             new UserCommand(UserCommandTypeEnum::FollowUp, text: 'First'),
         );
+        $this->nothingReportedBeforeTheTurn();
         $this->report($sessionId, RuntimeEventTypeEnum::RunFailed, ['error' => self::PROVIDER_ERROR, 'reason' => 'failed']);
 
         self::assertError($this->promptError($session, 'First'), self::PROVIDER_ERROR);
@@ -276,20 +281,84 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $sessionId,
             new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Remove it'),
         );
+        $this->nothingReportedBeforeTheTurn();
         $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
-
-        $session->drain();
+        $this->endRead();
         $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
-        $this->assertSame(StopReason::Cancelled, $this->prompt($session, 'Remove it'));
+        $turn = async(static fn () => $session->prompt('Remove it', new NullCancellation()));
 
+        // Asked while its turn ran, and taken back when the turn ended.
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the runtime was not asked to the client.',
+        );
+        $this->assertSame(StopReason::Cancelled, $turn->await());
         $this->assertSame('session/request_permission', $this->transport->sent[0]['method']);
         $this->observed->awaitLogged('acp.session.question_abandoned');
+    }
+
+    public function testQuestionsAreAskedOneAtATimeSoThatTheRuntimeGetsEveryAnswerInItsOrder(): void
+    {
+        $sessionId = $this->store->createSession('Remove both');
+        $session = $this->session($sessionId);
+        $answers = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$answers): void {
+            $answers[] = $command->payload;
+        });
+        $reader = async($this->connection->run(...));
+        // Two calls of one batch need an approval each: the runtime raises both questions, and refuses the
+        // answer of the second until the first was applied.
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, [
+            ...HumanInputPayloads::approval(),
+            'question_id' => 'q-2',
+            'tool_call_id' => 'call-2',
+        ]);
+
+        $session->drain();
+
+        // One question is with the client at a time.
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The first question was not asked to the client, alone.',
+        );
+
+        // The next one goes out once the runtime applied the answer of the one before it.
+        $this->transport->answerRequest(0, ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']]);
+        $this->observed->awaitState(
+            static function () use (&$answers): bool {
+                return [['question_id' => 'q-1', 'answer' => '✅ Allow']] === $answers;
+            },
+            'The answer of the client did not reach the runtime.',
+        );
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-1', 'answer' => '✅ Allow']);
+        $this->endRead();
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1, 2] === $this->transport->requests(),
+            'The second question was not asked once the runtime applied the first answer.',
+        );
+
+        $this->transport->answerRequest(1, ['outcome' => ['outcome' => 'selected', 'optionId' => '❌ Deny']]);
+        $this->observed->awaitState(
+            static function () use (&$answers): bool {
+                return 2 === \count($answers);
+            },
+            'The second answer of the client did not reach the runtime.',
+        );
+        $this->transport->close();
+        await([$reader]);
+
+        $this->assertSame([
+            ['question_id' => 'q-1', 'answer' => '✅ Allow'],
+            ['question_id' => 'q-2', 'answer' => '❌ Deny'],
+        ], $answers);
     }
 
     public function testAClientWithoutFormElicitationIsAnsweredWithTheCancellationLiteral(): void
     {
         $sessionId = $this->store->createSession('Ask me');
-        $session = $this->session($sessionId, formElicitation: false);
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities());
         $this->client->expects($this->once())->method('send')->with(
             $sessionId,
             new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-2', 'answer' => 'Cancelled by user']),
@@ -335,8 +404,14 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
         $session->drain();
 
-        // Nothing was asked of the client: the runtime got the cancellation for both, so that no run waits forever.
+        // Nothing was asked of the client: the runtime got the cancellation of the first question. The second
+        // goes out only once the runtime applied it, like every answer.
         $this->assertSame([], $this->transport->sent);
+        $this->assertSame([['question_id' => 'q-3', 'answer' => 'Cancelled by user']], $answers);
+
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-3', 'answer' => 'Cancelled by user']);
+        $session->drain();
+
         $this->assertSame([
             ['question_id' => 'q-3', 'answer' => 'Cancelled by user'],
             ['question_id' => 'q-4', 'answer' => 'Cancelled by user'],
@@ -345,6 +420,52 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $this->logger->records,
             static fn (array $record): bool => 'acp.session.question_unsupported' === ($record['context']['event_type'] ?? null),
         )));
+    }
+
+    public function testAClientThatCannotShowNoticesGetsWhatOneSaysAsTheTextOfTheAgent(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->report(
+            $sessionId,
+            RuntimeEventTypeEnum::LlmRequestRetrying,
+            ['reason' => 'HTTP 503 returned for "http://model.invalid/v1/chat/completions".'],
+        );
+
+        $session->drain();
+
+        $this->assertSame(
+            [[
+                'sessionId' => $sessionId,
+                'update' => [
+                    'sessionUpdate' => 'agent_message_chunk',
+                    'content' => ['type' => 'text', 'text' => "Retrying LLM request\nHTTP 503 returned for \"http://model.invalid/v1/chat/completions\"."],
+                ],
+            ]],
+            $this->transport->sessionUpdates(),
+        );
+    }
+
+    public function testAClientThatShowsNoticesGetsThemAsTheyAre(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities(formElicitation: true, notices: true));
+        $this->report($sessionId, RuntimeEventTypeEnum::LlmRequestRetrying, ['reason' => 'HTTP 503.']);
+
+        $session->drain();
+
+        $this->assertSame(
+            [[
+                'sessionId' => $sessionId,
+                'update' => [
+                    'sessionUpdate' => 'notice',
+                    'severity' => 'warning',
+                    'title' => 'Retrying LLM request',
+                    'description' => 'HTTP 503.',
+                ],
+            ]],
+            $this->transport->sessionUpdates(),
+        );
     }
 
     public function testCancelReachesTheRuntimeWhileATurnRunsOnly(): void
@@ -447,42 +568,224 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
     }
 
-    public function testAViewTheRuntimeOffersAgainWhileATurnRunsIsAcknowledgedAndTheTurnEnds(): void
+    public function testARestartOfTheRuntimeDuringATurnEndsThePromptWithAnErrorEvenWhenNoEndEventFollows(): void
+    {
+        $sessionId = $this->store->createSession('Remove it');
+        $session = $this->session($sessionId);
+        $stopped = false;
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            $stopped = true;
+        });
+        // The view a restarted controller offers is acknowledged whatever became of the session.
+        $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($this->descriptor($sessionId)->toArray());
+        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Remove it', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the runtime was not asked to the client.',
+        );
+
+        // The client restarted a controller that crashed mid-turn and offers its view again. Nothing reports
+        // how the turn ended: the controller that ran it is gone, and the one that took over waits for a command.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The prompt of the turn the runtime lost was not answered.');
+        self::assertError($turn->await(), self::RUNTIME_RESTARTED);
+
+        // The question the client still had is taken back, the runtime is stopped, and the session keeps its error.
+        $this->observed->awaitState(
+            fn (): bool => [1] === array_values(array_map(
+                static fn (array $message): mixed => $message['params']['requestId'],
+                array_filter($this->transport->sent, static fn (array $message): bool => '$/cancel_request' === ($message['method'] ?? null)),
+            )),
+            'The question the client still had was not taken back.',
+        );
+        $this->observed->awaitState(static function () use (&$stopped): bool {
+            return $stopped;
+        }, 'The runtime of the failed session kept running.');
+        self::assertError($this->promptError($session, 'Remove it again'), self::RUNTIME_RESTARTED);
+    }
+
+    public function testAFollowUpTheControllerRefusesToEndsThePromptWithTheReasonOfTheController(): void
     {
         $sessionId = $this->store->createSession('First');
         $session = $this->session($sessionId);
-        $descriptor = new SessionBootstrapDescriptorDTO(
-            runId: $sessionId,
-            bootstrapId: str_repeat('a', 32),
-            viewEpoch: 2,
-            canonicalSeq: 12,
-            endOffset: 340,
-            selectedAnchor: 0,
-            records: 3,
-            bytes: 300,
-            checksum: str_repeat('b', 64),
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Then read it again', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
         );
-        $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($descriptor->toArray());
-        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
 
-        // The client restarted a controller that crashed mid-turn: it offers its view again, and reports nothing
-        // else until the view is acknowledged, whatever state the session is in.
-        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
-        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $descriptor->toArray());
-        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $descriptor->toArray());
+        // The controller refused to dispatch the follow-up the turn was started with. It says so at its own
+        // protocol level, and nothing of the turn follows: no start, and no end.
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd_2',
+            'commandType' => UserCommandTypeEnum::FollowUp->value,
+            'status' => 'rejected',
+            'reason' => 'Run "1" is attached to another client.',
+        ]);
+
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The prompt of the turn the controller refused was not answered.');
+        self::assertError($turn->await(), 'Run "1" is attached to another client.');
+        // The session keeps the reason: a prompt is answered with it, not sent to the controller again.
+        self::assertError($this->promptError($session, 'Read it again'), 'Run "1" is attached to another client.');
+    }
+
+    public function testAnAnswerTheControllerRefusesToEndsThePromptWithTheReasonOfTheController(): void
+    {
+        $sessionId = $this->store->createSession('Remove both');
+        $session = $this->session($sessionId);
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Remove both', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the runtime was not asked to the client.',
+        );
+        $this->transport->answerRequest(0, ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']]);
+
+        // The client answered, but the controller refused to dispatch the answer: the turn would wait for it
+        // for good.
         $this->endRead();
-        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
-        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
-        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Where it stood.']);
+        $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd_3',
+            'commandType' => UserCommandTypeEnum::AnswerHuman->value,
+            'status' => 'rejected',
+            'reason' => 'The tool transport is unavailable.',
+        ]);
+        $session->drain();
+
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The prompt of the turn whose answer the controller refused was not answered.');
+        self::assertError($turn->await(), 'The tool transport is unavailable.');
+    }
+
+    public function testAnAnswerThatCannotBeDeliveredEndsThePromptWithTheErrorOfIt(): void
+    {
+        $sessionId = $this->store->createSession('Remove it');
+        $session = $this->session($sessionId);
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                throw new \RuntimeException('Controller stdin is closed.');
+            }
+        });
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $reader = async($this->connection->run(...));
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Remove it', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the runtime was not asked to the client.',
+        );
+        $this->transport->answerRequest(0, ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']]);
+
+        // The client answered, but the answer could not be handed to the runtime: the run would wait for it for
+        // good, so the turn ends with the error of the answer.
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The prompt of the turn whose answer could not be delivered was not answered.');
+        self::assertError($turn->await(), 'Controller stdin is closed.');
+        $this->observed->assertLogged('acp.session.question_failed');
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testACancelTheControllerRefusesLeavesTheTurnRunning(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        // A turn goes on after a refused cancel: it ends as the runtime reports it, and nothing is told the client.
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd_2',
+            'commandType' => UserCommandTypeEnum::Cancel->value,
+            'status' => 'rejected',
+            'reason' => 'The run is not active.',
+        ]);
         $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
 
-        $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Then read it again'));
+        $this->assertSame([], $this->transport->sessionUpdates());
+        $this->assertFalse($session->isFailed());
+        // Said in the log, as the controller said it.
+        $this->assertSame([['command_type' => 'cancel', 'reason' => 'The run is not active.']], $this->reasonsOf('acp.session.command_rejected'));
+    }
 
-        // No history is replayed for a turn: the client was told everything the session reported before.
-        $this->assertSame(
-            [['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => 'Where it stood.']]]],
-            $this->transport->sessionUpdates(),
-        );
+    public function testAControllerThatCrashedBetweenTurnsIsReplacedBeforeTheNextTurnRunsOnItsSuccessor(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $calls = [];
+        $this->client->method('acknowledgeBootstrap')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'acknowledged';
+        });
+        $this->client->method('send')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'sent';
+        });
+        // The controller crashed after the last turn. The client replaces it before the follow-up goes out, and
+        // the one that took over offers the view of the session again.
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        // The turn runs on the successor, once the view it offered was acknowledged, and is reported to its end.
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Then read it again'));
+        $this->assertSame(['acknowledged', 'sent'], $calls);
+        $this->assertFalse($session->isFailed());
+    }
+
+    public function testAViewTheRuntimeOffersAgainWhileTheSessionIsIdleIsAcknowledgedAndNothingIsReplayed(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($this->descriptor($sessionId)->toArray());
+        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
+
+        // Between two turns nothing is lost: the view is acknowledged as the handshake demands, and no history
+        // is replayed to a client that was already told everything the session reported.
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+
+        $session->drain();
+
+        $this->assertSame([], $this->transport->sent);
+        $this->assertFalse($session->isFailed());
     }
 
     public function testAHistoryThatCannotBeReadFailsTheLoadWithTheOriginalError(): void
@@ -503,6 +806,78 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         self::assertError($this->promptError($session, 'Read it again'), 'History unreadable.');
     }
 
+    public function testAnErrorTheRuntimeReportsAboutTheSessionWhileItAttachesFailsTheLoadWithItsOriginalText(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $this->client->method('attach')->willReturn(new RunHandle($sessionId));
+        $failed = null;
+        // The view the load waits for never comes: the runtime said why, about this session, and went on
+        // waiting for a command.
+        $this->report($sessionId, RuntimeEventTypeEnum::ProtocolError, ['error' => 'Session bootstrap timed out before attachment completed.']);
+
+        $load = async(static fn () => $session->load(new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The load was not failed by the error the runtime reported.');
+        self::assertError($load->await(), 'Session bootstrap timed out before attachment completed.');
+        // The session keeps the error, and is failed: loading the stored session again replaces it.
+        self::assertError($this->promptError($session, 'Read it again'), 'Session bootstrap timed out before attachment completed.');
+        $this->assertTrue($session->isFailed());
+    }
+
+    public function testAnAttachTheRuntimeRefusesFailsTheLoadWithTheReasonOfTheRuntime(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $this->client->method('attach')->willReturn(new RunHandle($sessionId));
+        $failed = null;
+        $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd_1',
+            'commandType' => 'resume',
+            'status' => 'rejected',
+            'reason' => 'The session is attached to another client.',
+        ]);
+
+        $load = async(static fn () => $session->load(new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        $this->observed->awaitState(static function () use (&$failed): bool {
+            return null !== $failed;
+        }, 'The load was not failed by the refused attach.');
+        self::assertError($load->await(), 'The session is attached to another client.');
+    }
+
+    public function testAnErrorTheRuntimeReportsAboutAnotherRunWhileTheSessionAttachesIsNotItsFailure(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $this->client->method('attach')->willReturn(new RunHandle($sessionId));
+        $this->transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+        $this->report($sessionId, RuntimeEventTypeEnum::ProtocolError, ['error' => 'JSONL decode error.'], runId: '');
+
+        $load = async(static fn () => $session->load(new NullCancellation()));
+        $this->observed->awaitState(
+            fn (): bool => [] !== $this->transport->sessionUpdates(),
+            'The error the runtime reported about another run was not reported to the client.',
+        );
+
+        // It is the error of another run: reported and nothing more. The view the runtime offers ends the load.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+
+        $load->await();
+        $this->assertFalse($session->isFailed());
+    }
+
     public function testARuntimeThatCannotAttachFailsTheLoadWithTheOriginalError(): void
     {
         $sessionId = $this->store->createSession('Read notes.txt');
@@ -518,12 +893,13 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         self::assertError($this->promptError($session, 'Start it'), 'Controller startup timed out.');
     }
 
-    private function session(string $sessionId, bool $draft = false, bool $formElicitation = true): AcpSession
+    /** @param AcpClientCapabilities|null $capabilities What the client can show; by default forms, but no notices */
+    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null): AcpSession
     {
         return $this->sessions[] = new AcpSession(
             sessionId: $sessionId,
             draft: $draft,
-            formElicitation: $formElicitation,
+            capabilities: $capabilities ?? new AcpClientCapabilities(formElicitation: true),
             client: $this->client,
             connection: $this->connection,
             mapper: new AcpEventUpdateMapper(),
@@ -535,10 +911,17 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
     }
 
-    /** Sends the prompt and runs the loop until the turn ends. */
+    /**
+     * Sends the prompt and runs the loop until the turn ends. The bound is a safety cap: a turn nothing ends
+     * fails the test instead of waiting for the lane's.
+     */
     private function prompt(AcpSession $session, string $text): StopReason
     {
-        return $session->prompt($text, new NullCancellation());
+        try {
+            return $session->prompt($text, new TimeoutCancellation(5));
+        } catch (CancelledException $e) {
+            throw new \RuntimeException('The turn did not end within the safety bound.', 0, $e);
+        }
     }
 
     private function promptError(AcpSession $session, string $text): JsonRpcException
@@ -552,22 +935,65 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         return $this->fail('The prompt was answered where an error was expected.');
     }
 
+    /** The view a restarted controller offers: a cut the client acknowledges before it reports the session again. */
+    private function descriptor(string $sessionId): SessionBootstrapDescriptorDTO
+    {
+        return new SessionBootstrapDescriptorDTO(
+            runId: $sessionId,
+            bootstrapId: str_repeat('a', 32),
+            viewEpoch: 2,
+            canonicalSeq: 12,
+            endOffset: 340,
+            selectedAnchor: 0,
+            records: 3,
+            bytes: 300,
+            checksum: str_repeat('b', 64),
+        );
+    }
+
+    /**
+     * What the session logged about an event, without the correlation fields every message carries.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function reasonsOf(string $eventType): array
+    {
+        $correlation = ['component' => true, 'event_type' => true, 'session_id' => true];
+
+        return array_values(array_map(
+            static fn (array $record): array => array_diff_key($record['context'], $correlation),
+            array_filter($this->logger->records, static fn (array $record): bool => $eventType === ($record['context']['event_type'] ?? null)),
+        ));
+    }
+
     private static function assertError(JsonRpcException $e, string $message): void
     {
         self::assertSame(ErrorCode::InternalError, $e->error->code);
         self::assertSame($message, $e->error->message);
     }
 
-    /** @param array<string, mixed> $payload */
-    private function report(string $sessionId, RuntimeEventTypeEnum $type, array $payload = []): void
+    /**
+     * @param array<string, mixed> $payload
+     * @param string|null          $runId   The run the event is about when it is not the session, null for the session
+     */
+    private function report(string $sessionId, RuntimeEventTypeEnum $type, array $payload = [], ?string $runId = null): void
     {
-        $this->reads[\count($this->reads) - 1][] = new RuntimeEvent($type->value, $sessionId, $this->nextSeq++, $payload);
+        $this->reads[\count($this->reads) - 1][] = new RuntimeEvent($type->value, $runId ?? $sessionId, $this->nextSeq++, $payload);
     }
 
     /** Ends the current read of the runtime: what is reported next comes in a later one. */
     private function endRead(): void
     {
         $this->reads[] = [];
+    }
+
+    /**
+     * A later prompt reads the runtime once before its follow-up goes out, to replace a controller that
+     * crashed: what the tests report for the turn it starts comes in a read after that one.
+     */
+    private function nothingReportedBeforeTheTurn(): void
+    {
+        $this->endRead();
     }
 
     /** @return array<string, mixed> */

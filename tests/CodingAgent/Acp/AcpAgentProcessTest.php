@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
+use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -80,7 +81,7 @@ final class AcpAgentProcessTest extends IsolatedKernelTestCase
         return new AcpSession(
             sessionId: $sessionId,
             draft: false,
-            formElicitation: true,
+            capabilities: new AcpClientCapabilities(formElicitation: true),
             client: $client,
             connection: new AgentConnection(
                 static fn (): Agent => new UncalledAcpAgent(),

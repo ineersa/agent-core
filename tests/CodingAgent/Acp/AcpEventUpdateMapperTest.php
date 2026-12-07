@@ -18,8 +18,11 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
+use Ineersa\CodingAgent\Acp\AcpStreamTracker;
 use Ineersa\CodingAgent\Acp\AcpToolCallTracker;
 use Ineersa\CodingAgent\Acp\DTO\AcpEventMappingResult;
+use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeEventPerRunCompactBuffer;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -30,11 +33,13 @@ final class AcpEventUpdateMapperTest extends TestCase
 {
     private AcpEventUpdateMapper $mapper;
     private AcpToolCallTracker $toolCalls;
+    private AcpStreamTracker $stream;
 
     protected function setUp(): void
     {
         $this->mapper = new AcpEventUpdateMapper();
         $this->toolCalls = new AcpToolCallTracker();
+        $this->stream = new AcpStreamTracker();
     }
 
     public function testAssistantTextBecomesMessageChunksWhereverTheProviderPutItsFirstPiece(): void
@@ -57,6 +62,109 @@ final class AcpEventUpdateMapperTest extends TestCase
         $result = $this->map(RuntimeEventTypeEnum::AssistantThinkingDelta, ['thinking' => 'Hmm']);
 
         $this->assertEquals([new AgentThoughtChunk(new Text('Hmm'))], $result->updates);
+    }
+
+    public function testATextTheRuntimeBufferedUntilItsCompletionIsDeliveredByThatCompletion(): void
+    {
+        // The client of the runtime keeps what it reads per run, and drops the pieces of a stream that a
+        // completion supersedes: a block that started and ended between two reads of its session reaches the
+        // session as a completion only.
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $block = ['block_id' => 'run-1_step-1_text_0', 'output_index' => 0];
+        $text = 'The note says: hello.';
+        foreach ([
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run-1', 0, $block + ['text' => 'The ']),
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run-1', 0, $block + ['text' => 'note says: ']),
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run-1', 0, $block + ['text' => 'hello.']),
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextCompleted->value, 'run-1', 0, $block + ['text' => $text]),
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run-1', 41, [
+                'message_id' => 'step-1',
+                'text' => '',
+                'content' => [['type' => 'text', 'text' => $text] + $block],
+                'details' => ['thinking' => 'The note, again.'],
+            ]),
+        ] as $event) {
+            $buffer->ingest($event, true);
+        }
+
+        $events = iterator_to_array($buffer->drain('run-1'), false);
+        $updates = $this->mapAll($events);
+
+        // The premise of this test is what the runtime's client delivers; the completion of the message carries
+        // the whole text and the thinking that reached nobody.
+        $this->assertSame(['assistant.message_completed'], array_map(static fn (RuntimeEvent $event): string => $event->type, $events));
+        $this->assertEquals([new AgentThoughtChunk(new Text('The note, again.')), new AgentMessageChunk(new Text($text))], $updates);
+    }
+
+    public function testTheEndOfATextThatWasNotStreamedIsDeliveredWhenItsMessageCompletes(): void
+    {
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $block = ['block_id' => 'run-1_step-1_text_0', 'output_index' => 0];
+        $text = 'The note says: hello.';
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run-1', 0, $block + ['text' => 'The ']), true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run-1', 0, $block + ['text' => 'note says: ']), true);
+        $updates = $this->mapAll($buffer->drain('run-1'));
+
+        // The client read the rest only once the message was complete.
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run-1', 0, $block + ['text' => 'hello.']), true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextCompleted->value, 'run-1', 0, $block + ['text' => $text]), true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run-1', 41, [
+            'message_id' => 'step-1',
+            'text' => '',
+            'content' => [['type' => 'text', 'text' => $text] + $block],
+        ]), true);
+        $updates = [...$updates, ...$this->mapAll($buffer->drain('run-1'))];
+
+        $this->assertEquals(
+            [new AgentMessageChunk(new Text('The ')), new AgentMessageChunk(new Text('note says: ')), new AgentMessageChunk(new Text('hello.'))],
+            $updates,
+        );
+    }
+
+    public function testTheCompletionsOfFullyStreamedTextAddNothing(): void
+    {
+        // A stream event names its block and the step that streams it; the step is the id of its message.
+        $block = ['block_id' => 'run-1_step-1_text_0', 'output_index' => 0, 'step_id' => 'step-1'];
+        $thinking = ['block_id' => 'run-1_step-1_thinking', 'step_id' => 'step-1'];
+        $this->map(RuntimeEventTypeEnum::AssistantTextStarted, $block + ['text' => 'Hel']);
+        $this->map(RuntimeEventTypeEnum::AssistantTextDelta, $block + ['text' => 'lo']);
+        $this->map(RuntimeEventTypeEnum::AssistantThinkingDelta, $thinking + ['thinking' => 'Hmm']);
+
+        $blockCompleted = $this->map(RuntimeEventTypeEnum::AssistantTextCompleted, $block + ['text' => 'Hello']);
+        $thinkingCompleted = $this->map(RuntimeEventTypeEnum::AssistantThinkingCompleted, $thinking + ['thinking' => 'Hmm']);
+        $message = $this->map(RuntimeEventTypeEnum::AssistantMessageCompleted, [
+            'message_id' => 'step-1',
+            'text' => '',
+            'content' => [['type' => 'text', 'text' => 'Hello'] + $block],
+            'details' => ['thinking' => 'Hmm'],
+        ]);
+
+        // The client was told every piece as it came: a completion repeats nothing.
+        $this->assertSame([], $blockCompleted->updates);
+        $this->assertSame([], $thinkingCompleted->updates);
+        $this->assertSame([], $message->updates);
+    }
+
+    public function testATextThatArrivesWholeAtItsStartIsNotRepeatedByItsCompletion(): void
+    {
+        // A signed completion replaces what a provider streamed, so a block may start with its whole text.
+        $block = ['block_id' => 'run-1_step-1_text_0', 'output_index' => 0];
+        $started = $this->map(RuntimeEventTypeEnum::AssistantTextStarted, $block + ['text' => 'Hello.']);
+        $completed = $this->map(RuntimeEventTypeEnum::AssistantTextCompleted, $block + ['text' => 'Hello.']);
+
+        $this->assertEquals([new AgentMessageChunk(new Text('Hello.'))], $started->updates);
+        $this->assertSame([], $completed->updates);
+    }
+
+    public function testAMessageOfAProviderThatStreamsNothingIsDeliveredByItsCompletion(): void
+    {
+        $message = $this->map(RuntimeEventTypeEnum::AssistantMessageCompleted, [
+            'message_id' => 'step-1',
+            'text' => 'Hello.',
+            'details' => ['thinking' => 'A greeting.'],
+        ]);
+
+        $this->assertEquals([new AgentThoughtChunk(new Text('A greeting.')), new AgentMessageChunk(new Text('Hello.'))], $message->updates);
     }
 
     public function testAToolCallIsAnnouncedOnceAndThenOnlyUpdated(): void
@@ -190,8 +298,92 @@ final class AcpEventUpdateMapperTest extends TestCase
         $this->assertSame('Run is already cancelled.', $rejected->failure?->message);
     }
 
+    public function testOnlyARestartOfTheRuntimeInterruptsTheTurn(): void
+    {
+        $restart = $this->mapper->interruptedTurn(new RuntimeEvent(RuntimeEventTypeEnum::SessionRestoring->value, 'run-1', 0, []));
+        $other = $this->mapper->interruptedTurn(new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, 'run-1', 0, []));
+
+        $this->assertSame(ErrorCode::InternalError, $restart?->code);
+        $this->assertSame('The runtime of this session restarted during the turn, so the turn is not reported to its end. Load the session again to continue.', $restart?->message);
+        $this->assertNull($other);
+    }
+
+    public function testAnErrorAboutTheSessionOrARefusedCommandFailsTheAttachOfIt(): void
+    {
+        $error = $this->mapper->attachFailure(
+            new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, 'run-1', 0, ['error' => 'Session bootstrap timed out before attachment completed.']),
+        );
+        $refused = $this->mapper->attachFailure(
+            new RuntimeEvent(RuntimeEventTypeEnum::CommandRejected->value, 'run-1', 0, ['reason' => 'The session is attached to another client.']),
+        );
+        // An error about another run is not that of the attach, and a fatal one fails the session like any other.
+        $anotherRun = $this->mapper->attachFailure(new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['error' => 'x']));
+        $fatal = $this->mapper->attachFailure(
+            new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, 'run-1', 0, ['error' => 'x', 'fatal' => true]),
+        );
+        $other = $this->mapper->attachFailure(new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, 'run-1', 0, []));
+
+        $this->assertSame('Session bootstrap timed out before attachment completed.', $error?->message);
+        $this->assertSame('The session is attached to another client.', $refused?->message);
+        $this->assertNull($anotherRun);
+        $this->assertNull($fatal);
+        $this->assertNull($other);
+    }
+
+    public function testACommandOfTheTurnTheControllerRefusesFailsTheTurnWithItsReason(): void
+    {
+        // The controller reports a command it did not dispatch at its own protocol level, apart from the run.
+        $refused = static fn (string $type): RuntimeEvent => new RuntimeEvent(
+            RuntimeEventTypeEnum::CommandRejected->value,
+            'run-1',
+            0,
+            ['commandId' => 'cmd_2', 'commandType' => $type, 'status' => 'rejected', 'reason' => 'The dispatch failed.'],
+        );
+
+        $this->assertSame('The dispatch failed.', $this->mapper->refusedTurnCommand($refused(UserCommandTypeEnum::FollowUp->value))?->message);
+        $this->assertSame('The dispatch failed.', $this->mapper->refusedTurnCommand($refused(UserCommandTypeEnum::AnswerHuman->value))?->message);
+        // Without a reason the turn still ends, with that of the refusal.
+        $this->assertSame(
+            'The controller refused a command of the turn.',
+            $this->mapper->refusedTurnCommand(new RuntimeEvent(RuntimeEventTypeEnum::CommandRejected->value, 'run-1', 0, [
+                'commandType' => UserCommandTypeEnum::FollowUp->value,
+            ]))?->message,
+        );
+        // Any other command decides nothing: a turn goes on after a refused cancel, as the run does.
+        $this->assertNull($this->mapper->refusedTurnCommand($refused(UserCommandTypeEnum::Cancel->value)));
+        $this->assertNull($this->mapper->refusedTurnCommand(new RuntimeEvent(RuntimeEventTypeEnum::CommandRejected->value, 'run-1', 0, [])));
+        $this->assertNull($this->mapper->refusedTurnCommand(new RuntimeEvent(RuntimeEventTypeEnum::StatusUpdated->value, 'run-1', 0, [])));
+    }
+
+    public function testANoticeIsTheTextOfTheAgentForAClientThatCannotShowIt(): void
+    {
+        $withDetail = AcpEventUpdateMapper::noticeAsAgentText(new Notice(NoticeSeverity::Warning, 'Retrying LLM request', 'HTTP 503.'));
+        $titleOnly = AcpEventUpdateMapper::noticeAsAgentText(new Notice(NoticeSeverity::Error, 'Protocol error'));
+
+        // What the notice says, and all of it: nothing else of it can be shown.
+        $this->assertEquals(new AgentMessageChunk(new Text("Retrying LLM request\nHTTP 503.")), $withDetail);
+        $this->assertEquals(new AgentMessageChunk(new Text('Protocol error')), $titleOnly);
+    }
+
+    public function testARejectedAnswerFailsTheTurnWithTheReasonOfTheRuntime(): void
+    {
+        // The runtime refuses an answer that is not the one it waits for, and keeps waiting for that one:
+        // nothing else would end the turn.
+        $rejected = $this->map(RuntimeEventTypeEnum::StatusUpdated, [
+            'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+            'debug.raw_payload' => [
+                'kind' => 'human_response',
+                'reason' => 'human_response rejected: question_id does not match the active pending request (expected "q-1").',
+            ],
+        ]);
+
+        $this->assertSame(
+            'human_response rejected: question_id does not match the active pending request (expected "q-1").',
+            $rejected->failure?->message,
+        );
+    }
+
     #[TestWith(['compact'])]
-    #[TestWith(['human_response'])]
     #[TestWith(['append_message'])]
     public function testTheRejectionOfAnotherCommandDoesNotDecideTheTurn(string $kind): void
     {
@@ -221,9 +413,7 @@ final class AcpEventUpdateMapperTest extends TestCase
             RuntimeEventTypeEnum::TurnCancelled,
             RuntimeEventTypeEnum::RunStarted,
             RuntimeEventTypeEnum::AssistantMessageStarted,
-            RuntimeEventTypeEnum::AssistantMessageCompleted,
             RuntimeEventTypeEnum::AssistantThinkingStarted,
-            RuntimeEventTypeEnum::AssistantThinkingCompleted,
             RuntimeEventTypeEnum::ToolCallArgumentsDelta,
             RuntimeEventTypeEnum::CancellationRequested,
             RuntimeEventTypeEnum::OperationCancelled,
@@ -255,6 +445,17 @@ final class AcpEventUpdateMapperTest extends TestCase
 
     private function map(RuntimeEventTypeEnum $type, array $payload = []): AcpEventMappingResult
     {
-        return $this->mapper->map(new RuntimeEvent($type->value, 'run-1', 7, $payload), $this->toolCalls);
+        return $this->mapper->map(new RuntimeEvent($type->value, 'run-1', 7, $payload), $this->toolCalls, $this->stream);
+    }
+
+    /** @param iterable<RuntimeEvent> $events */
+    private function mapAll(iterable $events): array
+    {
+        $updates = [];
+        foreach ($events as $event) {
+            $updates = [...$updates, ...$this->mapper->map($event, $this->toolCalls, $this->stream)->updates];
+        }
+
+        return $updates;
     }
 }

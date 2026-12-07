@@ -42,10 +42,21 @@ Session state changes only from loop fibers: the repeater, the prompt and load
 handlers, and the question fibers. They never run at the same time. A
 controller boots inside the blocking calls of the handlers. The client restarts
 a controller that crashed inside `events()`, so that restart happens in the
-read of the repeater and stalls the loop for the time it takes; the session
-then acknowledges the history view the runtime offers again (`bootstrap.*`),
-as it does while loading, and the turn continues from where the run was
-resumed.
+read of the repeater and stalls the loop for the time it takes. The runtime
+then offers its history view again (`session.restoring`, then `bootstrap.*`),
+which the session acknowledges in every state, as while loading.
+
+A restart during a turn ends that turn with an error instead. The controller
+that ran the turn is gone, and the one that took over cancels its outstanding
+questions inside the view it sealed before offering it, so no live event
+reports how the turn ended. The session does not reconstruct that outcome from
+the spool: it fails the pending prompt, takes the question the client still
+has back, and stops its runtime, as after a failed run.
+
+A controller that crashed between two turns is not mistaken for that: a
+prompt reads the runtime once before its follow-up goes out, so the client
+replaces the controller and the session acknowledges the view it offers while
+the session is still idle, and the turn runs on the successor.
 
 The runtime of a session that failed stops right after the error of its turn
 was answered, deferred out of the read that found the failure: that stop
@@ -55,7 +66,8 @@ blocks the loop for as long as the controller takes to exit.
 
 `session/prompt` sends the first prompt of a session through `start()` and a
 later one as a follow-up message, the next message of an idle run as the TUI
-sends it. The call awaits a future that the terminal runtime event completes:
+sends it, after one read of the runtime. The call awaits a future that the
+terminal runtime event completes:
 
 | Runtime event | ACP result |
 |---|---|
@@ -67,17 +79,39 @@ sends it. The call awaits a future that the terminal runtime event completes:
 `turn.cancelled` only reports the aborted LLM step before `run.cancelled`, so
 none of them ends a turn.
 
+The prompt is answered with an error the same way by every event after which
+no end of the turn can come:
+
+| Runtime event | Why the turn cannot end |
+|---|---|
+| `session.restoring` while a turn runs | The controller that ran the turn is gone and nothing reports its outcome |
+| `command.rejected` for the follow-up or for an answer | The controller refused to dispatch it at its protocol level; the run was never told |
+| `status.updated` with a rejected follow-up | The runtime refused the command the turn was started with |
+| `status.updated` with a rejected answer | The runtime refused the answer and keeps waiting for the one it asked |
+| A fatal `protocol.error` | The controller stops |
+
+A `command.rejected` for any other command strands nothing, a turn goes on
+after a refused cancel, and is logged with the controller's reason.
+
 `session/cancel` is the cancel of the session client, for a running turn only.
 
 ## Runtime events to session updates
 
 `AcpEventUpdateMapper` maps one event at a time; `AcpToolCallTracker` announces
-each tool call of the turn once and accumulates its arguments and output.
+each tool call of the turn once and accumulates its arguments and output, and
+`AcpStreamTracker` counts what was streamed of each text and thinking block,
+per block and per message.
+
+The client reads the controller through `RuntimeEventPerRunCompactBuffer`,
+which drops the deltas of a block once its completion was buffered before the
+read. A completion therefore delivers what was not streamed: nothing when the
+streamed text is the beginning of the completed one, the whole text otherwise.
 
 | Runtime event | Session update |
 |---|---|
 | `assistant.text_started`, `assistant.text_delta` | `agent_message_chunk` |
 | `assistant.thinking_delta` | `agent_thought_chunk` |
+| `assistant.text_completed`, `assistant.thinking_completed`, `assistant.message_completed` | The part of the text or thinking that was not streamed, as the same chunks |
 | `assistant.message_failed` | `notice` (error) with the original text |
 | `tool_call.started` | `tool_call`, titled with the tool name or the command or path it acts on |
 | `tool_call.arguments_completed` | `tool_call_update`: the raw input and the final title |
@@ -87,13 +121,22 @@ each tool call of the turn once and accumulates its arguments and output.
 | `human_input.answered` | `tool_call_update`: the answer completes the call that asked |
 | `llm.request_retrying` | `notice` (warning) with the provider's reason |
 | `protocol.error` | A `notice`, or the failure of the turn when the error is fatal |
-| `status.updated` carrying a rejected follow-up | The failure of the prompt turn with the rejection reason |
+| `status.updated` carrying a rejected follow-up or answer | The failure of the prompt turn with the rejection reason |
+| `session.restoring`, `command.rejected` | The failure of the turn, or nothing; see above |
 | Compaction, model notifications, child runs, background work, other status traffic | Nothing |
+
+A `notice` goes to the client as one only when it advertised
+`clientCapabilities.session.notices` (`AcpClientCapabilities`, read at
+`initialize`). A client that did not gets what the notice says as an
+`agent_message_chunk`.
 
 ## Questions and approvals
 
 A `human_input.requested` event is answered through the client from its own
-fiber, so the other events of the run keep flowing (`AcpQuestionMapper`):
+fiber, so the other events of the run keep flowing (`AcpQuestionMapper`). The
+runtime takes answers in the order of its questions and refuses any other, so
+one question is with the client at a time: the next one is asked once
+`human_input.answered` reported that the answer of the one before was applied.
 
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|
@@ -104,6 +147,10 @@ The runtime must not wait for an answer that is never asked for: a question no
 ACP request can carry, an approval without options or an answer schema of
 another type than boolean and string, is answered `Cancelled by user` without
 asking the client.
+
+An answer the runtime cannot be given ends the turn with the error: when the
+client's answer could not be written to the controller, or the controller
+refused to dispatch it.
 
 `initialize` reads whether the client advertises form elicitation. When it does
 not, `ask_human` is added to `ToolFilterRuntimeConfig` before the first session
@@ -119,6 +166,13 @@ user and assistant messages, thinking and tool calls to updates. Questions,
 approvals and notices belong to the moment and are not replayed; a tool call
 that ended by asking the user is replayed without a result.
 
+While the session attaches, an error the runtime reports about it fails the
+load with the original message: the controller emits a non-fatal
+`protocol.error` when the attachment times out or fails, after which no
+`session.ready` comes, and a `command.rejected` when it refuses the resume.
+The session is then failed, so `HatfieldAcpAgent::loadSession` does not keep it:
+a second `session/load` attaches a new session to the stored one.
+
 ## Shutdown
 
 `run()` ends when the client disconnects, after the SDK answered the handlers
@@ -131,4 +185,6 @@ Sources: [AcpAgentProcess](../src/CodingAgent/Acp/AcpAgentProcess.php),
 [HatfieldAcpAgent](../src/CodingAgent/Acp/HatfieldAcpAgent.php),
 [AcpSession](../src/CodingAgent/Acp/AcpSession.php),
 [AcpEventUpdateMapper](../src/CodingAgent/Acp/AcpEventUpdateMapper.php),
-[AcpQuestionMapper](../src/CodingAgent/Acp/AcpQuestionMapper.php).
+[AcpQuestionMapper](../src/CodingAgent/Acp/AcpQuestionMapper.php),
+[AcpStreamTracker](../src/CodingAgent/Acp/AcpStreamTracker.php),
+[AcpClientCapabilities](../src/CodingAgent/Acp/DTO/AcpClientCapabilities.php).

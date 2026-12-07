@@ -48,14 +48,21 @@ does not resolve it.
 
 - `session/new` creates a stored session of the project.
 - `session/load` resumes a stored session and replays its conversation before it answers: user and
-  assistant messages, thinking, and tool calls with their results.
+  assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
+  the session, the request is answered with a JSON-RPC error that carries the original message, and
+  the session can be loaded again.
 - Every session runs in the project directory of the agent process. A `session/new` or
   `session/load` for another directory is refused with both directories named.
 - `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
   `session/cancel`. A prompt carries text blocks and resource links; other block types are refused.
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
   runtime of the session stops, and the session refuses further prompts until the client loads the
-  session again, on the same connection.
+  session again, on the same connection. A prompt is answered with an error the same way when the
+  session's controller restarts during the turn or refuses a command the turn waits for: nothing
+  would report how such a turn ends.
+- What the runtime reports beside the conversation, such as a retried model request or a protocol
+  error, is a `notice` for clients that advertise `session.notices`. Other clients get the same
+  text as an agent message.
 
 Sessions created over ACP are ordinary stored sessions: the terminal can resume them later. A
 session that was never prompted is removed when the connection closes.
@@ -69,6 +76,9 @@ session that was never prompted is removed when the connection closes.
   takes a confirmation (boolean), a choice (string with an enum) or free text (string). Declining or
   cancelling the form cancels the question. When the client does not advertise form elicitation,
   `ask_human` is hidden from the model for the whole process. See [human input](human-input.md).
+- The questions of a turn reach the client one at a time, in the order in which the runtime raised
+  them, and each answer is sent before the next one is asked: the runtime takes answers in that
+  order only.
 
 ## Limits
 

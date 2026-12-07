@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Acp;
 
 use Ineersa\AcpSdk\Agent\AgentConnection;
+use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -31,25 +32,25 @@ final class AcpSessionFactory
     }
 
     /** A new, empty session: a stored draft that the first prompt turns into a run. */
-    public function draft(AgentConnection $connection, bool $formElicitation): AcpSession
+    public function draft(AgentConnection $connection, AcpClientCapabilities $client): AcpSession
     {
-        return $this->create($connection, $this->sessionStore->createSession(draft: true), true, $formElicitation);
+        return $this->create($connection, $this->sessionStore->createSession(draft: true), true, $client);
     }
 
     /** A stored session the caller checked to be resumable. */
-    public function loaded(AgentConnection $connection, string $sessionId, bool $formElicitation): AcpSession
+    public function loaded(AgentConnection $connection, string $sessionId, AcpClientCapabilities $client): AcpSession
     {
-        return $this->create($connection, $sessionId, false, $formElicitation);
+        return $this->create($connection, $sessionId, false, $client);
     }
 
-    private function create(AgentConnection $connection, string $sessionId, bool $draft, bool $formElicitation): AcpSession
+    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities): AcpSession
     {
         $client = $this->clients->get(JsonlProcessAgentSessionClient::class);
 
         return new AcpSession(
             sessionId: $sessionId,
             draft: $draft,
-            formElicitation: $formElicitation,
+            capabilities: $capabilities,
             client: $client,
             connection: $connection,
             mapper: $this->mapper,

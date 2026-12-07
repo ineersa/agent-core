@@ -23,6 +23,7 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\NewSessionResponse;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -34,7 +35,8 @@ use Psr\Log\LoggerInterface;
  *
  * Every session runs in the project directory of this process; a session/new or session/load for
  * another directory is refused with both directories named. Session-scoped MCP servers sent by the
- * client are not part of this agent yet and are ignored with a warning.
+ * client are not part of this agent yet and are ignored with a warning. What the client said it can
+ * show when it initialized is what every session of the connection goes by.
  */
 final class HatfieldAcpAgent extends Agent
 {
@@ -42,7 +44,6 @@ final class HatfieldAcpAgent extends Agent
 
     private ?AgentConnection $connection = null;
     private string $agentVersion = '';
-    private bool $formElicitation = false;
 
     public function __construct(
         private readonly AcpSessionRegistry $sessions,
@@ -52,6 +53,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly AcpPromptRequestMapper $promptRequestMapper,
         private readonly LoggerInterface $logger,
+        private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
     }
 
@@ -64,8 +66,8 @@ final class HatfieldAcpAgent extends Agent
 
     public function initialize(InitializeRequest $request): InitializeResponse
     {
-        $this->formElicitation = null !== $request->clientCapabilities?->elicitation?->form;
-        if (!$this->formElicitation && null !== $this->toolRegistry->toolDefinition(AskHumanTool::NAME)) {
+        $this->clientCapabilities = AcpClientCapabilities::fromClientCapabilities($request->clientCapabilities);
+        if (!$this->clientCapabilities->formElicitation && null !== $this->toolRegistry->toolDefinition(AskHumanTool::NAME)) {
             // ask_human needs a client that can show a question; its runs get argv and environment
             // of the tool filter, so it must be hidden before the first session client spawns.
             $this->toolFilterConfig->applyFromCli(
@@ -87,7 +89,7 @@ final class HatfieldAcpAgent extends Agent
         $this->assertProjectDirectory($request->cwd, 'session/new');
         $this->warnAboutClientServers($request->mcpServers);
 
-        $session = $this->factory->draft($this->connection(), $this->formElicitation);
+        $session = $this->factory->draft($this->connection(), $this->clientCapabilities);
         $this->sessions->add($session);
 
         return new NewSessionResponse(sessionId: $session->sessionId());
@@ -112,7 +114,7 @@ final class HatfieldAcpAgent extends Agent
             $failed->shutdown();
         }
 
-        $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->formElicitation);
+        $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->clientCapabilities);
         $this->sessions->add($session);
 
         try {

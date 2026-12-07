@@ -18,13 +18,13 @@ use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
-use Ineersa\AcpSdk\Schema\NoticeSeverity;
 use Ineersa\AcpSdk\Schema\PermissionOption;
 use Ineersa\AcpSdk\Schema\PermissionOptionKind;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
+use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
@@ -394,14 +394,23 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
                 $client->forgetUpdates();
                 $turn = $connection->prompt($prompt());
+                // The client advertised no notices: what would be one is the text of the agent in this turn.
                 $retry = $client->awaitUpdate(
                     $sessionId,
-                    static fn (SessionUpdate $update): bool => $update instanceof Notice && 'Retrying LLM request' === $update->title,
+                    static fn (SessionUpdate $update): bool => 'Retrying LLM request' === match (true) {
+                        $update instanceof Notice => $update->title,
+                        $update instanceof AgentMessageChunk, $update instanceof AgentThoughtChunk => $update->content instanceof Text
+                            ? strtok($update->content->text, "\n")
+                            : null,
+                        default => null,
+                    },
                 );
-                self::assertSame(NoticeSeverity::Warning, $retry->severity);
                 $connection->cancel(new CancelNotification($sessionId));
+                $stopReason = self::stopReason($turn->await());
 
-                self::assertSame('cancelled', self::stopReason($turn->await()));
+                self::assertInstanceOf(AgentMessageChunk::class, $retry);
+                self::assertStringStartsWith("Retrying LLM request\n", self::agentMessages([$retry])[0]);
+                self::assertSame('cancelled', $stopReason);
             });
         });
 

@@ -4,28 +4,55 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp;
 
+use Amp\NullCancellation;
+use Amp\TimeoutCancellation;
 use Ineersa\AcpSdk\Agent\AgentConnection;
+use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
 use Ineersa\AcpSdk\Schema\Implementation;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
+use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Transport\Transport;
+use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
+use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
+use Ineersa\CodingAgent\Acp\AcpPromptRequestMapper;
+use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
+use Ineersa\CodingAgent\Acp\AcpSessionFactory;
+use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
+use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
+use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
+use Ineersa\CodingAgent\Tests\Acp\Support\SessionClientLocator;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use Psr\Log\NullLogger;
 
+use function Amp\async;
+use function Amp\Future\await;
+
 /**
- * What the agent decides when the client initializes: the capabilities it answers, and what a client
- * that cannot show a form implies for the tools of every run of the connection.
+ * What the agent decides for a connection: the capabilities it answers, what a client that cannot show
+ * a form implies for the tools of every run, and that a session the runtime did not attach is not kept
+ * as loaded.
  *
  * One kernel per test: the tool filter it configures is the state of the container.
  */
+#[AllowMockObjectsWithoutExpectations]
 final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 {
     public function testInitializeAnswersTheProtocolAndAdvertisesOnlyWhatTheAgentHas(): void
@@ -60,16 +87,96 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(implode(',', $this->excludedTools()), $this->toolFilter()->processEnv()['HATFIELD_TOOLS_EXCLUDED']);
     }
 
+    public function testALoadTheRuntimeFailsIsAnsweredWithItsErrorAndTheSessionIsLoadedAgainAfterIt(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        // The runtime of the first load reports that the session did not attach, as the controller does when its
+        // attachment times out, and goes on waiting for a command. No view of the session follows.
+        $failedReads = [[new RuntimeEvent(
+            RuntimeEventTypeEnum::ProtocolError->value,
+            $sessionId,
+            0,
+            ['error' => 'Session bootstrap timed out before attachment completed.'],
+        )]];
+        $failing = $this->createMock(AgentSessionClient::class);
+        $failing->method('attach')->willReturn(new RunHandle($sessionId));
+        $failing->method('events')->willReturnCallback(static function () use (&$failedReads): array {
+            return array_shift($failedReads) ?? [];
+        });
+        // The runtime of the next load attaches.
+        $attachedReads = [[new RuntimeEvent(
+            RuntimeEventTypeEnum::SessionReady->value,
+            $sessionId,
+            0,
+            ['canonical_seq' => 12, 'end_offset' => 340],
+        )]];
+        $attaching = $this->createMock(AgentSessionClient::class);
+        $attaching->method('attach')->willReturn(new RunHandle($sessionId));
+        $attaching->method('events')->willReturnCallback(static function () use (&$attachedReads): array {
+            return array_shift($attachedReads) ?? [];
+        });
+        $transcripts = $this->createMock(SessionTranscriptProviderInterface::class);
+        $transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('u1', TranscriptBlockKindEnum::UserMessage, $sessionId, 1, 'Read notes.txt'),
+        ]));
+        $registry = new AcpSessionRegistry();
+        $transport = new RecordingAcpTransport();
+        $agent = new HatfieldAcpAgent(
+            $registry,
+            new AcpSessionFactory(
+                new SessionClientLocator([$failing, $attaching]),
+                $store,
+                new AcpEventUpdateMapper(),
+                new AcpQuestionMapper(),
+                new AcpHistoryReplayer(),
+                $transcripts,
+                new NullLogger(),
+            ),
+            $store,
+            self::getContainer()->get(ToolFilterRuntimeConfig::class),
+            self::getContainer()->get(ToolRegistryInterface::class),
+            new AcpPromptRequestMapper(),
+            new NullLogger(),
+        );
+        $agent->bind($this->connection($transport), '9.9.9');
+        $request = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
+
+        try {
+            await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5));
+            $this->fail('A load the runtime failed was answered.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame('Session bootstrap timed out before attachment completed.', $e->error->message);
+        }
+        $this->assertNull($registry->find($sessionId));
+
+        // The session is not kept as loaded: loading it again attaches a runtime to it, and replays the history.
+        await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5));
+
+        $loaded = $registry->find($sessionId);
+        $this->assertSame($sessionId, $loaded?->sessionId());
+        $this->assertFalse($loaded?->isFailed() ?? true);
+        // The failed load was reported to the client, a client without notices, as the text of the agent.
+        $this->assertSame(
+            [
+                ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => "Protocol error\nSession bootstrap timed out before attachment completed."]]],
+                ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'user_message_chunk', 'content' => ['type' => 'text', 'text' => 'Read notes.txt']]],
+            ],
+            $transport->sessionUpdates(),
+        );
+        $loaded->shutdown();
+    }
+
     private function agent(): HatfieldAcpAgent
     {
         return self::getContainer()->get(HatfieldAcpAgent::class);
     }
 
-    private function connection(): AgentConnection
+    private function connection(?Transport $transport = null): AgentConnection
     {
         return new AgentConnection(
             static fn () => new UncalledAcpAgent(),
-            new RecordingAcpTransport(),
+            $transport ?? new RecordingAcpTransport(),
             new NullLogger(),
         );
     }
