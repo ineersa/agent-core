@@ -89,7 +89,8 @@ removed by the scheduled cleanup after a day.
 
 While the agent runs with `--temporary`, `session/load` is answered with
 `invalid params`: a temporary session is deleted when it ends, as
-`--temporary` cannot be combined with `--resume` on `hatfield`.
+`--temporary` cannot be combined with `--resume` on `hatfield`. The `initialize`
+response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 ## Questions and approvals
 

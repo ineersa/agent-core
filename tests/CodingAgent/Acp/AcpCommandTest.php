@@ -570,6 +570,9 @@ final class AcpCommandTest extends AcpProcessTestCase
         $directories = $this->sessionDirectories();
 
         $this->startAgent(function ($connection) use ($sessionId): void {
+            // A client that goes by the capabilities offers no session to load: the agent says it cannot load one.
+            self::assertFalse($connection->initialize(new InitializeRequest(1))->await()->agentCapabilities->loadSession);
+
             self::assertRpcError(
                 fn () => $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await(),
                 ErrorCode::InvalidParams,

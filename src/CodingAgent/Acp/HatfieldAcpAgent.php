@@ -83,7 +83,8 @@ final class HatfieldAcpAgent extends Agent
 
         return new InitializeResponse(
             protocolVersion: ProtocolVersion::negotiate($request->protocolVersion),
-            agentCapabilities: new AgentCapabilities(loadSession: true),
+            // A temporary session cannot be loaded: the agent that serves only those offers none to load.
+            agentCapabilities: new AgentCapabilities(loadSession: !$this->options?->temporary),
             agentInfo: new Implementation(name: self::AGENT_NAME, version: $this->agentVersion),
         );
     }
