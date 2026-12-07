@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Acp;
 
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
+use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -28,13 +30,33 @@ final class AcpSessionFactory
         private readonly AcpHistoryReplayer $replayer,
         private readonly SessionTranscriptProviderInterface $transcripts,
         private readonly LoggerInterface $logger,
+        private readonly ModelSelectionService $modelSelection,
     ) {
     }
 
-    /** A new, empty session: a stored draft that the first prompt turns into a run. */
-    public function draft(AgentConnection $connection, AcpClientCapabilities $client): AcpSession
+    /**
+     * A new, empty session: a stored draft that the first prompt turns into a run.
+     *
+     * The draft stores the selection the process starts its sessions with, as the draft of the TUI does: the model
+     * given or the user's default, and the reasoning level given as far as that model supports it. The controller
+     * reads the row when the first prompt starts the run.
+     */
+    public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null): AcpSession
     {
-        return $this->create($connection, $this->sessionStore->createSession(draft: true), true, $client);
+        $options ??= new AcpProcessOptions();
+        $model = $options->model ?? $this->modelSelection->resolveInitialModel();
+        $reasoning = $this->modelSelection->effectiveDisplayReasoning(
+            $this->modelSelection->resolveInitialReasoning($options->reasoning),
+            $model,
+        );
+
+        return $this->create(
+            $connection,
+            $this->sessionStore->createSession(draft: true, model: $model, reasoning: $reasoning, temporary: $options->temporary),
+            true,
+            $client,
+            $options->temporary,
+        );
     }
 
     /** A stored session the caller checked to be resumable. */
@@ -43,13 +65,14 @@ final class AcpSessionFactory
         return $this->create($connection, $sessionId, false, $client);
     }
 
-    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities): AcpSession
+    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities, bool $temporary = false): AcpSession
     {
         $client = $this->clients->get(JsonlProcessAgentSessionClient::class);
 
         return new AcpSession(
             sessionId: $sessionId,
             draft: $draft,
+            temporary: $temporary,
             capabilities: $capabilities,
             client: $client,
             connection: $connection,

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Acp;
 
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\Transport\Transport;
+use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Psr\Log\LoggerInterface;
 
 use function Amp\async;
@@ -28,12 +29,15 @@ final class AcpAgentProcess
     ) {
     }
 
-    /** Serves the client over the transport until the connection ends, then stops every session it opened. */
-    public function run(string $agentVersion, Transport $transport): void
+    /**
+     * Serves the client over the transport until the connection ends, then stops every session it opened.
+     * The options are those of the process: what every session it opens starts with.
+     */
+    public function run(string $agentVersion, Transport $transport, ?AcpProcessOptions $options = null): void
     {
         $connection = new AgentConnection(
-            function (AgentConnection $connection) use ($agentVersion): HatfieldAcpAgent {
-                $this->agent->bind($connection, $agentVersion);
+            function (AgentConnection $connection) use ($agentVersion, $options): HatfieldAcpAgent {
+                $this->agent->bind($connection, $agentVersion, $options);
 
                 return $this->agent;
             },

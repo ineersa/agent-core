@@ -81,6 +81,7 @@ final class AcpAgentProcessTest extends IsolatedKernelTestCase
         return new AcpSession(
             sessionId: $sessionId,
             draft: false,
+            temporary: false,
             capabilities: new AcpClientCapabilities(formElicitation: true),
             client: $client,
             connection: new AgentConnection(
