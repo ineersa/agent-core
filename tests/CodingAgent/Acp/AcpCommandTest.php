@@ -267,7 +267,6 @@ final class AcpCommandTest extends AcpProcessTestCase
                 );
                 self::assertSame(
                     [PermissionOptionKind::AllowOnce, PermissionOptionKind::RejectOnce],
-                self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
                     array_map(static fn (PermissionOption $option): PermissionOptionKind => $option->kind, $request->options),
                 );
 
@@ -277,6 +276,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame(ToolKind::Execute, $call->kind);
                 // The refusal is the tool call's result, and the command did not run.
                 self::assertStringContainsString('was denied by SafeGuard: the human denied the operation.', self::toolContent(self::lastToolUpdate($updates)));
+                self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
                 self::assertDirectoryExists($this->tempDir.'/scratch');
                 self::assertSame(['Understood, ', 'the directory stays.'], self::agentMessages($updates));
             });
