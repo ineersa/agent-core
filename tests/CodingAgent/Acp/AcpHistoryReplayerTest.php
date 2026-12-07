@@ -60,6 +60,20 @@ final class AcpHistoryReplayerTest extends TestCase
         ], $updates);
     }
 
+    /** The refusal a hook answers a call with is no error to the runtime; live, the call is reported as failed all the same. */
+    public function testARefusedToolResultIsReplayedAsFailedWithTheRefusalAsItWasWritten(): void
+    {
+        $refusal = "denied: true\nreason: safeguard_cancelled\nmessage: \"Tool \"bash\" was cancelled by the user.\"";
+
+        $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('b4', TranscriptBlockKindEnum::ToolResult, 'run-1', 9, '', ['tool_call_id' => 'call-1', 'result' => $refusal]),
+        ]));
+
+        $this->assertEquals([
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Failed, content: [new Content(new Text($refusal))], rawOutput: $refusal),
+        ], $updates);
+    }
+
     public function testAToolCallWithoutArgumentsIsReplayedWithAnEmptyObjectAsItsInput(): void
     {
         $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([

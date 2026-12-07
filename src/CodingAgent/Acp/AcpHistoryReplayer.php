@@ -89,11 +89,13 @@ final class AcpHistoryReplayer
         if (\is_array($question) && 'interrupt' === ($question['kind'] ?? null)) {
             return [];
         }
+        // A call that was refused reads as it did while it ran: failed, with the refusal as its content.
+        $failed = true === ($meta['is_error'] ?? false) || AcpRefusedResultDetector::isRefused($text);
 
         return [
             new ToolCallUpdate(
                 toolCallId: self::toolCallId($blockId, $meta),
-                status: true === ($meta['is_error'] ?? false) ? ToolCallStatus::Failed : ToolCallStatus::Completed,
+                status: $failed ? ToolCallStatus::Failed : ToolCallStatus::Completed,
                 content: '' === $text ? null : [new Content(content: new Text($text))],
                 rawOutput: '' === $text ? null : $text,
             ),

@@ -31,6 +31,12 @@ use PHPUnit\Framework\TestCase;
 
 final class AcpEventUpdateMapperTest extends TestCase
 {
+    /** What a client that denied a bash call was shown, as the agent wrote it: the hook encodes a refusal as TOON. */
+    private const string REFUSAL_AS_TOON = "denied: true\nreason: safeguard_denied\nmessage: \"Tool \"bash\" was denied by SafeGuard: the human denied the operation.\"";
+
+    /** What a hook that set the refusal as an array leaves: it reaches the client as JSON. */
+    private const string REFUSAL_AS_JSON = '{"denied":true,"reason":"approval_denied_noninteractive","message":"Tool \\"bash\\" was denied: human approval is not available for this noninteractive execution."}';
+
     private AcpEventUpdateMapper $mapper;
     private AcpToolCallTracker $toolCalls;
     private AcpStreamTracker $stream;
@@ -309,6 +315,31 @@ final class AcpEventUpdateMapperTest extends TestCase
         $this->assertEquals([
             new ToolCall('call-1', 'bash', kind: ToolKind::Execute, status: ToolCallStatus::Pending),
             new ToolCallUpdate('call-1', status: $status, content: [new Content(new Text('out'))], rawOutput: 'out'),
+        ], $result->updates);
+    }
+
+    /** The runtime completes a call a hook or the client refused; the refusal says so in one field of its result. */
+    #[TestWith([self::REFUSAL_AS_TOON])]
+    #[TestWith([self::REFUSAL_AS_JSON])]
+    public function testACallThatWasRefusedEndsAsFailedWithTheRefusalAsItWasWritten(string $refusal): void
+    {
+        $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $refusal]);
+
+        $this->assertEquals([
+            new ToolCall('call-1', 'bash', kind: ToolKind::Execute, status: ToolCallStatus::Pending),
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Failed, content: [new Content(new Text($refusal))], rawOutput: $refusal),
+        ], $result->updates);
+    }
+
+    public function testAResultThatOnlySpeaksOfADenialEndsItsCallAsCompleted(): void
+    {
+        $output = "ls: cannot open '/etc/shadow': Permission denied";
+
+        $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $output]);
+
+        $this->assertEquals([
+            new ToolCall('call-1', 'bash', kind: ToolKind::Execute, status: ToolCallStatus::Pending),
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Completed, content: [new Content(new Text($output))], rawOutput: $output),
         ], $result->updates);
     }
 

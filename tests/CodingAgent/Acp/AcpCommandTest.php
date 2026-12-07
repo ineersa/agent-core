@@ -267,6 +267,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 );
                 self::assertSame(
                     [PermissionOptionKind::AllowOnce, PermissionOptionKind::RejectOnce],
+                self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
                     array_map(static fn (PermissionOption $option): PermissionOptionKind => $option->kind, $request->options),
                 );
 

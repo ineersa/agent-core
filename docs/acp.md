@@ -96,7 +96,9 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 - A tool approval is asked with `session/request_permission`. Each option is the approval's own
   wording, for example `✅ Allow` or `❌ Deny`, and the chosen one is returned to the agent unchanged.
-  Cancelling the request refuses the tool call. See [approvals](approvals.md).
+  Denying or cancelling the request refuses the tool call: it ends with the status `failed` and its
+  content is the refusal, with its reason and message. A call that a hook blocks, as SafeGuard does
+  for `sudo`, ends the same way. See [approvals](approvals.md).
 - An `ask_human` question is asked with an `elicitation/create` form whose single `answer` property
   takes a confirmation (boolean), a choice (string with an enum) or free text (string, at least one
   character). Declining, cancelling or accepting the form with an empty text cancels the question. When

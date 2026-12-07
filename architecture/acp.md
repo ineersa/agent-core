@@ -138,6 +138,7 @@ streamed text is the beginning of the completed one, the whole text otherwise.
 | `tool_execution.started` | `tool_call_update`: `in_progress` |
 | `tool_execution.output_delta` | `tool_call_update`: the output accumulated so far |
 | `tool_execution.completed`, `failed`, `cancelled`, `tool_call.acknowledged` | `tool_call_update`: the result and the final status |
+| `tool_execution.completed` whose result refuses the call | The same update with the status `failed`: a hook that refuses a call does not fail it, it answers it with a result that says so in its `denied` field, and `AcpRefusedResultDetector` reads that field; the content is the refusal as written, and `session/load` replays it the same way |
 | `human_input.answered` | `tool_call_update`: the answer completes the call that asked |
 | `llm.request_retrying` | `notice` (warning) with the provider's reason |
 | `protocol.error` | A `notice`, or the failure of the turn when the error is fatal |
