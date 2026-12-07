@@ -166,8 +166,12 @@ terminal any more: when Hatfield outlives its terminal (`nohup`, `setsid`,
 ignored signals) and the terminal dies, the session keeps running headless
 instead of being logged and stopped, and it uses a full core while its stdin
 stays unreadable. This loss is accepted because Hatfield handles only SIGTERM
-and SIGINT, so the default SIGHUP or SIGPIPE ends the process first; the stdin
-spin is fixed by symfony/symfony#68868, which the fork does not contain yet.
+and SIGINT, so closing the terminal's pty ends the process with SIGHUP unless
+the signal is ignored. PHP CLI ignores SIGPIPE, so a stdout pipe whose reader
+exits (`hatfield | tee log`) is not covered: the library drops the failed
+write and the session keeps running headless, without the spin because stdin
+stays readable. The stdin spin is fixed by symfony/symfony#68868, which the
+fork does not contain yet.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
