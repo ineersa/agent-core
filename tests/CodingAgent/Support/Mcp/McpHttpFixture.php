@@ -9,21 +9,26 @@ use PHPUnit\Framework\Assert;
 
 final class McpHttpFixture
 {
-    /** @param callable(string, int, resource): void $test */
-    public static function run(callable $test): void
+    /**
+     * @param callable(string, int, resource): void $test        Receives the host, the port and the server's stderr pipe
+     * @param string|null                           $script      Router script the server runs; the MCP echo server when null
+     * @param array<string, string>                 $environment Added to the environment the server inherits
+     */
+    public static function run(callable $test, ?string $script = null, array $environment = []): void
     {
         // Find an available port for the HTTP fixture server
         $port = self::availablePort();
         Assert::assertNotNull($port, 'No available port found for HTTP fixture');
 
         // Start PHP built-in server with the HTTP fixture script
-        $fixtureScript = __DIR__.'/../../Mcp/Fixtures/http-echo-server.php';
+        $fixtureScript = $script ?? __DIR__.'/../../Mcp/Fixtures/http-echo-server.php';
         $host = '127.0.0.1';
         if (0 === posix_geteuid()) {
             Assert::markTestSkipped('HTTP fixture teardown requires an unprivileged user.');
         }
         $env = getenv();
         unset($env['HATFIELD_SESSION_ID'], $env['PHP_CLI_SERVER_WORKERS']);
+        $env = array_merge($env, $environment);
         $process = proc_open(
             [\PHP_BINARY, '-S', $host.':'.$port, $fixtureScript],
             [

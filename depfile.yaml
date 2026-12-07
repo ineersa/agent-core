@@ -68,10 +68,13 @@ parameters:
     - name: McpSdk
       collectors:
         - { type: classNameRegex, value: '#^Mcp\\#' }
+    - name: AcpSdk
+      collectors:
+        - { type: classNameRegex, value: '#^Ineersa\\AcpSdk\\#' }
 
   ruleset:
     AgentCore: [AiPlatform]
-    CodingAgent: [AgentCore, ProviderBridge, ExtensionApi, Console, Process, HttpKernel, AiPlatform, McpSdk]
+    CodingAgent: [AgentCore, ProviderBridge, ExtensionApi, Console, Process, HttpKernel, AiPlatform, McpSdk, AcpSdk]
     TuiBootstrap: [CodingAgent, Tui, ExtensionApi, Console, SymfonyTui]
     Tui: [CodingAgent, AgentCore, ExtensionApi, Console, Process, SymfonyTui, AiPlatform]
     ProviderBridge: [AiPlatform]

@@ -21,6 +21,11 @@
         },
         {
             "type": "vcs",
+            "url": "https://github.com/ineersa/acp-sdk",
+            "only": ["ineersa/acp-sdk"]
+        },
+        {
+            "type": "vcs",
             "url": "https://github.com/ineersa/amp-sqlite3"
         },
         {
@@ -100,7 +105,8 @@
         "amphp/http-tunnel": "^2.0",
         "amphp/process": "^2.1",
         "amphp/socket": "^2.4",
-        "symfony/ai-mistral-platform": "^1.0@beta"
+        "symfony/ai-mistral-platform": "^1.0@beta",
+        "ineersa/acp-sdk": "^0.1.1"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.94",

@@ -21,22 +21,7 @@ final class SessionTranscriptProviderTest extends IsolatedKernelTestCase
 
     public function testTranscriptBlocksAtPositionExcludesDiscardedContent(): void
     {
-        $events = [
-            $this->runEvent('run_started', 1, 0, ['payload' => ['messages' => []]]),
-            $this->turnAdvanced(2, 1),
-            $this->historyPositionSetEvent(3, 1, null, 'continue'),
-            $this->runEvent('llm_step_completed', 4, 1, $this->assistantPayload('Answer A')),
-            $this->turnAdvanced(5, 2),
-            $this->historyPositionSetEvent(6, 2, 1, 'continue'),
-            $this->runEvent('llm_step_completed', 7, 2, $this->assistantPayload('Answer B discarded')),
-            $this->historyPositionSetEvent(8, 1, 2, 'history_select'),
-            $this->runEvent(RunEventTypeEnum::HistoryTailDiscarded->value, 9, 1, ['after_turn_no' => 1]),
-            $this->turnAdvanced(10, 3),
-            $this->historyPositionSetEvent(11, 3, 1, 'continue'),
-            $this->runEvent('llm_step_completed', 12, 3, $this->assistantPayload('Answer C active')),
-        ];
-
-        $provider = $this->createProvider($events);
+        $provider = $this->createProvider($this->discardedTailHistory());
         $snapshot = $provider->transcriptAtPosition($this->runId, 3);
         $blocks = $snapshot->transcriptBlocks;
 
@@ -51,6 +36,20 @@ final class SessionTranscriptProviderTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('Answer B discarded', $joined);
     }
 
+    public function testNoPositionReadsTheCurrentHistory(): void
+    {
+        $provider = $this->createProvider($this->discardedTailHistory());
+
+        // The history of the latest position, where a position is the view of the session at one of its turns
+        // and the position 0 the empty history before the first one.
+        $this->assertEquals(
+            $provider->transcriptAtPosition($this->runId, 3)->transcriptBlocks,
+            $provider->transcriptAtPosition($this->runId, null)->transcriptBlocks,
+        );
+        $this->assertNotSame([], $provider->transcriptAtPosition($this->runId, null)->transcriptBlocks);
+        $this->assertSame([], $provider->transcriptAtPosition($this->runId, 0)->transcriptBlocks);
+    }
+
     public function testDisplayDoesNotReplayExecutionOnlyHumanResponseValidation(): void
     {
         $provider = $this->createProvider([
@@ -60,6 +59,25 @@ final class SessionTranscriptProviderTest extends IsolatedKernelTestCase
             $this->runEvent('agent_command_applied', 4, 1, ['kind' => 'human_response', 'question_id' => '', 'answer' => 'old']),
         ]);
         $this->assertStringContainsString('Historical display', json_encode($provider->transcriptAtPosition($this->runId, 1)->transcriptBlocks, \JSON_THROW_ON_ERROR));
+    }
+
+    /** @return list<RunEvent> */
+    private function discardedTailHistory(): array
+    {
+        return [
+            $this->runEvent('run_started', 1, 0, ['payload' => ['messages' => []]]),
+            $this->turnAdvanced(2, 1),
+            $this->historyPositionSetEvent(3, 1, null, 'continue'),
+            $this->runEvent('llm_step_completed', 4, 1, $this->assistantPayload('Answer A')),
+            $this->turnAdvanced(5, 2),
+            $this->historyPositionSetEvent(6, 2, 1, 'continue'),
+            $this->runEvent('llm_step_completed', 7, 2, $this->assistantPayload('Answer B discarded')),
+            $this->historyPositionSetEvent(8, 1, 2, 'history_select'),
+            $this->runEvent(RunEventTypeEnum::HistoryTailDiscarded->value, 9, 1, ['after_turn_no' => 1]),
+            $this->turnAdvanced(10, 3),
+            $this->historyPositionSetEvent(11, 3, 1, 'continue'),
+            $this->runEvent('llm_step_completed', 12, 3, $this->assistantPayload('Answer C active')),
+        ];
     }
 
     /** @return array<string, mixed> */

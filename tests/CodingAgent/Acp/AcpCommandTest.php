@@ -1,0 +1,538 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\CodingAgent\Tests\Acp;
+
+use Ineersa\AcpSdk\Client\ClientConnection;
+use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
+use Ineersa\AcpSdk\Schema\CancelNotification;
+use Ineersa\AcpSdk\Schema\ClientCapabilities;
+use Ineersa\AcpSdk\Schema\ContentBlock\Image;
+use Ineersa\AcpSdk\Schema\ContentBlock\ResourceLink;
+use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\CreateElicitationRequest\Form;
+use Ineersa\AcpSdk\Schema\CreateElicitationResponse;
+use Ineersa\AcpSdk\Schema\ElicitationPropertySchema\Boolean;
+use Ineersa\AcpSdk\Schema\ErrorCode;
+use Ineersa\AcpSdk\Schema\InitializeRequest;
+use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Schema\NewSessionRequest;
+use Ineersa\AcpSdk\Schema\PermissionOption;
+use Ineersa\AcpSdk\Schema\PermissionOptionKind;
+use Ineersa\AcpSdk\Schema\PromptRequest;
+use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\AcpSdk\Schema\SessionUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
+use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
+use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
+use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
+use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
+use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
+use Ineersa\AcpSdk\Schema\ToolCallStatus;
+use Ineersa\AcpSdk\Schema\ToolKind;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
+use PHPUnit\Framework\Attributes\Group;
+
+use function Amp\Future\await;
+
+/**
+ * `hatfield acp` driven the way an ACP client drives it: the command, the process and its sessions,
+ * over the real pipes, with a controller tree per session and a cassette as the provider.
+ *
+ * No lower layer can prove the process, its protocol stream and the runtime it starts; the provider
+ * is an HTTP fixture answering from a cassette. Timeouts are safety caps only.
+ */
+#[Group('controller-replay')]
+final class AcpCommandTest extends AcpProcessTestCase
+{
+    private const string READ_PROMPT = 'Read notes.txt and tell me what it says.';
+    private const string READ_PROMPT_AGAIN = 'Read notes.txt once more and tell me what it says.';
+    private const string HELD_PROMPT = 'Take your time.';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        file_put_contents($this->tempDir.'/notes.txt', 'hello from notes');
+        mkdir($this->tempDir.'/scratch');
+    }
+
+    public function testInitializeAnswersTheNegotiatedProtocolAndTheAgentCapabilities(): void
+    {
+        $this->startAgent(static function ($connection, AcpTestClient $client): void {
+            // initialize() ran before the scenario; its answer is what a second negotiation must repeat.
+            $answer = $connection->initialize(new InitializeRequest(1))->await();
+
+            self::assertSame(1, $answer->protocolVersion);
+            self::assertNotNull($answer->agentCapabilities);
+            self::assertTrue($answer->agentCapabilities->loadSession);
+            self::assertNull($answer->agentCapabilities->promptCapabilities);
+            self::assertNull($answer->authMethods);
+            self::assertNotNull($answer->agentInfo);
+            self::assertSame('hatfield', $answer->agentInfo->name);
+            self::assertNotSame('', $answer->agentInfo->version);
+            self::assertSame(0, $client->notificationCount());
+        });
+    }
+
+    public function testSessionNewRefusesAWorkingDirectoryThatIsNotTheProject(): void
+    {
+        $other = $this->tempDir.'/elsewhere';
+        mkdir($other);
+
+        $this->startAgent(function ($connection) use ($other): void {
+            self::assertRpcError(
+                static fn () => $connection->newSession(new NewSessionRequest(cwd: $other, mcpServers: []))->await(),
+                ErrorCode::InvalidParams,
+                'session/new cwd "'.$other.'" is not the project directory of this agent "'.$this->tempDir.'"; every session runs there.',
+            );
+        });
+    }
+
+    public function testPromptStreamsTheTurnAndEndsItWithEndTurn(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $sessionId = $this->newSession($connection);
+
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                $updates = $client->updatesFor($sessionId);
+
+                $call = $updates[0];
+                self::assertInstanceOf(ToolCall::class, $call);
+                self::assertSame('call_acp_read', $call->toolCallId);
+                self::assertSame('read', $call->title);
+                self::assertSame(ToolKind::Read, $call->kind);
+                self::assertSame(ToolCallStatus::Pending, $call->status);
+
+                $toolUpdates = self::toolUpdates($updates);
+                self::assertCount(3, $toolUpdates);
+                self::assertSame(['path' => 'notes.txt'], $toolUpdates[0]->rawInput);
+                self::assertSame('read: notes.txt', $toolUpdates[0]->title);
+                self::assertSame(ToolCallStatus::InProgress, $toolUpdates[1]->status);
+                self::assertSame(ToolCallStatus::Completed, $toolUpdates[2]->status);
+                self::assertStringContainsString('hello from notes', self::toolContent($toolUpdates[2]));
+                self::assertSame(self::toolContent($toolUpdates[2]), $toolUpdates[2]->rawOutput);
+
+                self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+                // The first prompt turned the draft into a stored session.
+                self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
+            });
+        });
+
+        $requests = $this->completionRequests();
+        $this->assertSame(['user', 'tool'], array_column($requests, 'role'));
+        $this->assertSame(self::READ_PROMPT, $requests[0]['content']);
+        $this->assertContains('ask_human', $requests[0]['tools']);
+    }
+
+    public function testALaterPromptContinuesTheSameSession(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $sessionId = $this->newSession($connection);
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+                $client->forgetUpdates();
+
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                // The cassette repeats the tool call id: every turn announces its calls anew.
+                $updates = $client->updatesFor($sessionId);
+                self::assertInstanceOf(ToolCall::class, $updates[0]);
+                self::assertSame(
+                    [null, ToolCallStatus::InProgress, ToolCallStatus::Completed],
+                    array_map(static fn (ToolCallUpdate $update): ?ToolCallStatus => $update->status, self::toolUpdates($updates)),
+                );
+                self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+            });
+        });
+
+        $this->assertSame(['user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testLoadSessionReplaysTheStoredConversationAndContinuesIt(): void
+    {
+        $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
+            function ($connection): string {
+                $sessionId = $this->newSession($connection);
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                return $sessionId;
+            },
+        ));
+        // A second process attaches to the stored session the first one left.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $this->startAgent(function ($connection, AcpTestClient $client) use ($sessionId): void {
+                $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+                $replayed = $client->updatesFor($sessionId);
+
+                self::assertInstanceOf(UserMessageChunk::class, $replayed[0]);
+                self::assertSame(self::READ_PROMPT, $replayed[0]->content->text);
+                $call = $replayed[1];
+                self::assertInstanceOf(ToolCall::class, $call);
+                self::assertSame('call_acp_read', $call->toolCallId);
+                self::assertSame(ToolCallStatus::Completed, $call->status);
+                self::assertSame(['path' => 'notes.txt'], $call->rawInput);
+                $result = $replayed[2];
+                self::assertInstanceOf(ToolCallUpdate::class, $result);
+                self::assertSame(ToolCallStatus::Completed, $result->status);
+                self::assertStringContainsString('hello from notes', self::toolContent($result));
+                // A stored assistant message is one block: replayed as a single chunk.
+                self::assertSame(['The note says: hello from notes.'], self::agentMessages($replayed));
+
+                // The turn that continues the session is the model's own: another tool call, another answer.
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT_AGAIN)]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                $live = \array_slice($client->updatesFor($sessionId), \count($replayed));
+                $call = $live[0];
+                self::assertInstanceOf(ToolCall::class, $call);
+                self::assertSame('call_acp_read_again', $call->toolCallId);
+                self::assertSame(ToolCallStatus::Pending, $call->status);
+                $toolUpdates = self::toolUpdates($live);
+                self::assertCount(3, $toolUpdates);
+                self::assertSame(ToolCallStatus::Completed, $toolUpdates[2]->status);
+                self::assertSame(['Once more, the note says: ', 'hello from notes.'], self::agentMessages($live));
+            });
+        });
+
+        $this->assertSame(['user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testAResourceLinkInThePromptReachesTheRuntimeAsAProjectPath(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection): void {
+                $sessionId = $this->newSession($connection);
+
+                $connection->prompt(new PromptRequest($sessionId, [
+                    new ResourceLink(name: 'notes.txt', uri: 'file://'.$this->tempDir.'/notes.txt'),
+                    new Text(self::READ_PROMPT),
+                ]))->await();
+            });
+        });
+
+        $this->assertSame('notes.txt'."\n".self::READ_PROMPT, $this->completionRequests()[0]['content']);
+    }
+
+    public function testAPromptBlockTheAgentDoesNotAdvertiseIsRefused(): void
+    {
+        $this->startAgent(function ($connection): void {
+            $sessionId = $this->newSession($connection);
+
+            self::assertRpcError(
+                static fn () => $connection->prompt(new PromptRequest($sessionId, [
+                    new Image(data: base64_encode('not an image'), mimeType: 'image/png'),
+                ]))->await(),
+                ErrorCode::InvalidParams,
+                'Unsupported prompt block type "image" at position 0.',
+            );
+        });
+
+        $this->assertSame([], $this->completionRequests());
+    }
+
+    public function testAToolApprovalIsAskedAsAPermissionRequestAndTheChosenOptionIsTheAnswer(): void
+    {
+        $this->extraSettings['extensions']['settings']['safe_guard']['dangerous_command_patterns'] = ['rm -rf'];
+
+        $this->withCompletions('acp-bash-approval.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $client->permissionAnswers[] = '❌ Deny';
+                $sessionId = $this->newSession($connection);
+
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text('Remove the scratch directory.')]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                self::assertCount(1, $client->permissionRequests);
+                $request = $client->permissionRequests[0];
+                self::assertSame($sessionId, $request->sessionId);
+                self::assertSame('call_acp_bash', $request->toolCall->toolCallId);
+                self::assertSame(
+                    ['✅ Allow', '❌ Deny'],
+                    array_map(static fn (PermissionOption $option): string => $option->optionId, $request->options),
+                );
+                self::assertSame(
+                    [PermissionOptionKind::AllowOnce, PermissionOptionKind::RejectOnce],
+                    array_map(static fn (PermissionOption $option): PermissionOptionKind => $option->kind, $request->options),
+                );
+
+                $updates = $client->updatesFor($sessionId);
+                $call = $updates[0];
+                self::assertInstanceOf(ToolCall::class, $call);
+                self::assertSame(ToolKind::Execute, $call->kind);
+                // The refusal is the tool call's result, and the command did not run.
+                self::assertStringContainsString('was denied by SafeGuard: the human denied the operation.', self::toolContent(self::lastToolUpdate($updates)));
+                self::assertDirectoryExists($this->tempDir.'/scratch');
+                self::assertSame(['Understood, ', 'the directory stays.'], self::agentMessages($updates));
+            });
+        });
+
+        $this->assertSame(['user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testAskHumanIsAskedAsAFormAndItsBooleanAnswerReachesTheModel(): void
+    {
+        $this->withCompletions('acp-ask-human.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $client->elicitationAnswers[] = new CreateElicitationResponse\Accept(content: ['answer' => true]);
+                $sessionId = $this->newSession($connection);
+
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text('Ask me whether to continue.')]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+                self::assertCount(1, $client->elicitationRequests);
+                $request = $client->elicitationRequests[0];
+                self::assertInstanceOf(Form::class, $request);
+                self::assertSame($sessionId, $request->sessionId);
+                self::assertSame('call_acp_ask', $request->toolCallId);
+                self::assertSame('Continue?', $request->message);
+                self::assertSame(['answer'], $request->requestedSchema->required);
+                $property = $request->requestedSchema->properties['answer'];
+                self::assertInstanceOf(Boolean::class, $property);
+                self::assertSame('Continue?', $property->title);
+                self::assertSame([], $client->permissionRequests);
+
+                $updates = $client->updatesFor($sessionId);
+                self::assertSame('true', self::toolContent(self::lastToolUpdate($updates)));
+                self::assertSame(['Continuing ', 'as told.'], self::agentMessages($updates));
+            });
+        });
+
+        // The answer reaches the model as the user's message, not as a tool result.
+        $this->assertSame(['user', 'user'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testAClientWithoutFormElicitationIsNotShownAskHuman(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection): void {
+                $connection->prompt(new PromptRequest($this->newSession($connection), [new Text(self::READ_PROMPT)]))->await();
+            }, new ClientCapabilities());
+        });
+
+        $tools = array_values(array_unique(array_merge(...array_column($this->completionRequests(), 'tools'))));
+        $this->assertNotContains('ask_human', $tools);
+        $this->assertContains('read', $tools);
+    }
+
+    public function testCancelEndsTheRunningTurnAndABusySessionRefusesAnotherPrompt(): void
+    {
+        $this->withCompletions('acp-blocked-tool.json', function (): void {
+            // The cassette answers with a shell command that waits on the pipe of the project: the turn
+            // runs until the pipe is opened or the turn is cancelled.
+            self::assertTrue(posix_mkfifo($this->tempDir.'/release.fifo', 0600));
+            try {
+                $this->startAgent(function ($connection, AcpTestClient $client): void {
+                    $sessionId = $this->newSession($connection);
+                    $turn = $connection->prompt(new PromptRequest($sessionId, [new Text(self::HELD_PROMPT)]));
+                    // The command of the cassette is running: nothing but the pipe or a cancel ends it.
+                    $started = $client->awaitUpdate(
+                        $sessionId,
+                        static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate
+                            && ToolCallStatus::InProgress === $update->status,
+                    );
+                    self::assertSame('call_acp_wait', $started->toolCallId);
+
+                    self::assertRpcError(
+                        static fn () => $connection->prompt(new PromptRequest($sessionId, [new Text('Once more.')]))->await(),
+                        ErrorCode::InvalidParams,
+                        'is running and cannot take a prompt now.',
+                    );
+                    $connection->cancel(new CancelNotification($sessionId));
+
+                    self::assertSame('cancelled', self::stopReason($turn->await()));
+                    $updates = $client->updatesFor($sessionId);
+                    $call = $updates[0];
+                    self::assertInstanceOf(ToolCall::class, $call);
+                    self::assertSame('bash', $call->title);
+                    self::assertSame(ToolKind::Execute, $call->kind);
+                    // The command is known once the arguments are: it titles their update.
+                    self::assertSame('bash: read -r release < release.fifo', self::toolUpdates($updates)[0]->title);
+                    self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
+                    self::assertSame([], self::agentMessages($updates));
+
+                    // A cancelled turn does not end the session.
+                    $client->forgetUpdates();
+                    $again = $connection->prompt(new PromptRequest($sessionId, [new Text('Once more.')]))->await();
+
+                    self::assertSame('end_turn', self::stopReason($again));
+                    self::assertSame(['Back ', 'again.'], self::agentMessages($client->updatesFor($sessionId)));
+                });
+            } finally {
+                // Whatever became of the command, nothing may stay blocked on the pipe.
+                $this->releaseBlockedToolCall();
+            }
+        });
+
+        $this->assertSame(['user', 'user'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testAFailedRunAnswersThePromptWithTheOriginalErrorUntilTheClientLoadsTheSessionAgain(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $sessionId = $this->newSession($connection);
+                $prompt = static fn (): PromptRequest => new PromptRequest($sessionId, [new Text('A prompt no cassette interaction covers.')]);
+
+                // The fixture refuses the request of the provider it cannot answer.
+                // The runtime retries it five times before the run fails.
+                $refusal = 'HTTP 410: Unexpected response code 410: [invalid_request_error]: No cassette interaction ends with a user message containing: A prompt no cassette interaction covers.';
+                self::assertRpcError(static fn () => $connection->prompt($prompt())->await(), ErrorCode::InternalError, $refusal);
+                // The session failed: it refuses the prompt itself, and the runtime is not asked.
+                self::assertRpcError(static fn () => $connection->prompt($prompt())->await(), ErrorCode::InternalError, $refusal);
+
+                // Loaded again, the session has a runtime again: its next prompt starts a turn that reaches the
+                // provider, and is cancelled like any other instead of waiting out its retries.
+                $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+                $client->forgetUpdates();
+                $turn = $connection->prompt($prompt());
+                // The client advertised no notices: what would be one is the text of the agent in this turn.
+                $retry = $client->awaitUpdate(
+                    $sessionId,
+                    static fn (SessionUpdate $update): bool => 'Retrying LLM request' === match (true) {
+                        $update instanceof Notice => $update->title,
+                        $update instanceof AgentMessageChunk, $update instanceof AgentThoughtChunk => $update->content instanceof Text
+                            ? strtok($update->content->text, "\n")
+                            : null,
+                        default => null,
+                    },
+                );
+                $connection->cancel(new CancelNotification($sessionId));
+                $stopReason = self::stopReason($turn->await());
+
+                self::assertInstanceOf(AgentMessageChunk::class, $retry);
+                self::assertStringStartsWith("Retrying LLM request\n", self::agentMessages([$retry])[0]);
+                self::assertSame('cancelled', $stopReason);
+            });
+        });
+
+        // The six attempts of the failed turn and the first one of the cancelled turn reached the provider; the
+        // prompt the failed session refused itself did not.
+        $this->assertSame(array_fill(0, 7, 'user'), array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testTwoSessionsRunAtOnceEachOnItsOwnControllerWhichEndsWithTheConnection(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $first = $this->newSession($connection);
+                $second = $this->newSession($connection);
+                // A session that was never prompted owns no controller.
+                self::assertSame([], $this->controllerProcesses());
+
+                $turns = [
+                    $connection->prompt(new PromptRequest($first, [new Text(self::READ_PROMPT)])),
+                    $connection->prompt(new PromptRequest($second, [new Text(self::READ_PROMPT)])),
+                ];
+
+                self::assertSame(['end_turn', 'end_turn'], array_map(self::stopReason(...), await($turns)));
+                foreach ([$first, $second] as $sessionId) {
+                    $updates = $client->updatesFor($sessionId);
+                    self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+                    self::assertSame(ToolCallStatus::Completed, self::lastToolUpdate($updates)->status);
+                    self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
+                }
+                // One controller per session, and both keep serving theirs.
+                self::assertCount(2, $this->controllerProcesses());
+            });
+        });
+
+        // The client closed its connection: the controllers of the process stopped with it.
+        $this->assertSame([], $this->controllerProcesses());
+        $roles = array_count_values(array_column($this->completionRequests(), 'role'));
+        ksort($roles);
+        $this->assertSame(['tool' => 2, 'user' => 2], $roles);
+    }
+
+    public function testADisconnectRemovesASessionThatWasNeverPrompted(): void
+    {
+        $sessionId = $this->startAgent(fn ($connection): string => $this->newSession($connection));
+
+        // The agent exited on the disconnect: the draft it created must not stay behind.
+        $this->assertDirectoryDoesNotExist($this->tempDir.'/.hatfield/sessions/'.$sessionId);
+
+        $this->startAgent(function ($connection) use ($sessionId): void {
+            self::assertRpcError(
+                fn () => $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await(),
+                ErrorCode::ResourceNotFound,
+                'No resumable session "'.$sessionId.'".',
+            );
+        });
+    }
+
+    public function testAPromptForAnUnknownSessionIsRefused(): void
+    {
+        $this->startAgent(static function ($connection): void {
+            self::assertRpcError(
+                static fn () => $connection->prompt(new PromptRequest('acp-no-such-session', [new Text('Hello.')]))->await(),
+                ErrorCode::ResourceNotFound,
+                'Session not found: "acp-no-such-session".',
+            );
+        });
+    }
+
+    private function newSession(ClientConnection $connection): string
+    {
+        return $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await()->sessionId;
+    }
+
+    /** @param callable(): mixed $call */
+    private static function assertRpcError(callable $call, ErrorCode $code, string $messageContains): void
+    {
+        try {
+            $call();
+            self::fail('The call was answered where the error "'.$messageContains.'" was expected.');
+        } catch (JsonRpcException $e) {
+            $actual = $e->error->code;
+            self::assertSame($code->value, $actual instanceof ErrorCode ? $actual->value : $actual, $e->error->message);
+            self::assertStringContainsString($messageContains, $e->error->message);
+        }
+    }
+
+    private static function stopReason(PromptResponse $response): string
+    {
+        return $response->stopReason instanceof StopReason ? $response->stopReason->value : $response->stopReason;
+    }
+
+    /** @return list<string> */
+    private static function agentMessages(array $updates): array
+    {
+        return array_values(array_map(
+            static fn (AgentMessageChunk $chunk): string => $chunk->content->text,
+            array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof AgentMessageChunk),
+        ));
+    }
+
+    /** @return list<ToolCallUpdate> */
+    private static function toolUpdates(array $updates): array
+    {
+        return array_values(array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate));
+    }
+
+    /** The last update of the last tool call of the turn: how its execution ended. */
+    private static function lastToolUpdate(array $updates): ToolCallUpdate
+    {
+        $toolUpdates = self::toolUpdates($updates);
+        self::assertNotEmpty($toolUpdates, 'The turn reported no tool call.');
+
+        return $toolUpdates[\count($toolUpdates) - 1];
+    }
+
+    private static function toolContent(ToolCallUpdate $update): string
+    {
+        $text = '';
+        foreach ($update->content ?? [] as $content) {
+            $text .= $content instanceof Content ? $content->content->text : '';
+        }
+
+        return $text;
+    }
+}

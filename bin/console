@@ -230,6 +230,7 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
     $definition->setOptions($options);
     $visibleCommands = [
         'agent' => true,
+        'acp' => true,
         'agents:init' => true,
         'auth:chatgpt' => true,
         'auth:grok' => true,
@@ -267,6 +268,11 @@ for ($i = 1; $i < count($preflightArgv); ++$i) {
     }
 }
 $preflightInput = new ArgvInput($preflightArgv);
+// The acp command speaks its protocol on standard output alone: PHP's error output goes to standard
+// error from here on, so a warning raised by the kernel boot below cannot precede the first message.
+if ('acp' === $preflightInput->getFirstArgument()) {
+    ini_set('display_errors', 'stderr');
+}
 $preflightCommand = explode(':', $preflightInput->getFirstArgument() ?? '');
 // Symfony accepts unambiguous namespace-segment abbreviations (cache:i:cl).
 $isInstalledCleanup = 3 === count($preflightCommand);
