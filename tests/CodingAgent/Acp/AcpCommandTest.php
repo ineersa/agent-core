@@ -41,6 +41,7 @@ use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFix
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\Yaml\Yaml;
 
 use function Amp\Future\await;
 
@@ -519,6 +520,41 @@ final class AcpCommandTest extends AcpProcessTestCase
         $this->assertSame([], $this->controllerProcesses());
     }
 
+    public function testATemporarySessionIsGoneWhenTheClientDisconnectsWhileItsTurnRuns(): void
+    {
+        $this->withCompletions('acp-blocked-tool.json', function (): void {
+            // The cassette answers with a shell command that waits on the pipe of the project: the turn
+            // runs until the pipe is opened or the agent stops it.
+            self::assertTrue(posix_mkfifo($this->tempDir.'/release.fifo', 0600));
+            try {
+                $sessionId = $this->startAgent(function ($connection, AcpTestClient $client): string {
+                    $sessionId = $this->newSession($connection);
+                    // The client leaves before the turn ends: its answer never comes.
+                    $connection->prompt(new PromptRequest($sessionId, [new Text(self::HELD_PROMPT)]))->ignore();
+                    $started = $client->awaitUpdate(
+                        $sessionId,
+                        static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate
+                            && ToolCallStatus::InProgress === $update->status,
+                    );
+                    self::assertSame('call_acp_wait', $started->toolCallId);
+                    // A runtime at work writes into the session directory until the client is gone.
+                    self::assertCount(1, $this->controllerProcesses());
+                    self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
+
+                    return $sessionId;
+                }, null, ['--temporary']);
+            } finally {
+                // Whatever became of the command, nothing may stay blocked on the pipe.
+                $this->releaseBlockedToolCall();
+            }
+
+            // The runtime was stopped before the session was deleted, turn or no turn.
+            $this->assertNull($this->storedSessions([$sessionId])[$sessionId]);
+            $this->assertDirectoryDoesNotExist($this->tempDir.'/.hatfield/sessions/'.$sessionId);
+            $this->assertSame([], $this->controllerProcesses());
+        });
+    }
+
     public function testSessionLoadIsRefusedWhileTheAgentServesTemporarySessions(): void
     {
         $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
@@ -608,6 +644,12 @@ final class AcpCommandTest extends AcpProcessTestCase
             [null, null, 'low', 'low', 'high', 'high'],
             array_column($requests, 'reasoning_effort'),
         );
+
+        // What a session started with is not what the user starts every session with: the agents wrote no
+        // default. The home of the agents is their project, so the user's settings are this file.
+        $settings = Yaml::parseFile($this->tempDir.'/.hatfield/settings.yaml');
+        $this->assertSame('llama_cpp_test/test', $settings['ai']['default_model']);
+        $this->assertSame('off', $settings['ai']['default_reasoning']);
     }
 
     /**

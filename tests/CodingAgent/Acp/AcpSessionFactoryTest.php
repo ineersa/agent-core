@@ -85,8 +85,17 @@ final class AcpSessionFactoryTest extends IsolatedKernelTestCase
         $this->assertSame('acp_model', $row->modelName);
         $this->assertSame('off', $row->reasoning);
         $this->assertFalse($store->isResumable($temporary->sessionId()));
-        // Without the option a session is kept, as before.
-        $this->assertFalse($store->findSession($kept->sessionId())->temporary);
+        // Without the options a session is kept, as before, and its draft holds what the draft of the TUI holds:
+        // the selection a session of the user starts on, from the first prompt on.
+        $selection = self::getContainer()->get(ModelSelectionService::class);
+        $row = $store->findSession($kept->sessionId());
+        $defaultModel = $selection->resolveInitialModel();
+        $this->assertFalse($row->temporary);
+        $this->assertSame($defaultModel?->toString(), $row->model);
+        $this->assertSame(
+            $selection->effectiveDisplayReasoning($selection->resolveInitialReasoning(), $defaultModel),
+            $row->reasoning,
+        );
     }
 
     public function testASessionReportsToItsClientOnlyWhatTheClientCanShow(): void
