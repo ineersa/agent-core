@@ -98,7 +98,7 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertInstanceOf(Form::class, $request);
 
         $this->assertSame("Pick one\n\nWhich?", $request->message);
-        $this->assertEquals(new StringType(title: 'Which?', enum: ['red', 'blue']), $request->requestedSchema->properties['answer']);
+        $this->assertEquals(new StringType(title: 'Which?', minLength: 1, enum: ['red', 'blue']), $request->requestedSchema->properties['answer']);
     }
 
     public function testAFreeTextQuestionIsAskedAsAFormWithAStringAnswer(): void
@@ -108,7 +108,7 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertInstanceOf(Form::class, $request);
 
         $this->assertSame('Which?', $request->message);
-        $this->assertEquals(new StringType(title: 'Which?'), $request->requestedSchema->properties['answer']);
+        $this->assertEquals(new StringType(title: 'Which?', minLength: 1), $request->requestedSchema->properties['answer']);
     }
 
     public function testAnEventThatCarriesNoQuestionIsNotAsked(): void
@@ -159,6 +159,28 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertTrue($this->mapper->answer($confirm, new CreateElicitationResponse\Accept(content: ['answer' => true])));
         $this->assertSame('red', $this->mapper->answer($choice, new CreateElicitationResponse\Accept(content: ['answer' => 'red'])));
         $this->assertSame('because', $this->mapper->answer($text, new CreateElicitationResponse\Accept(content: ['answer' => 'because'])));
+    }
+
+    public function testAnAcceptedEmptyStringAnswersTheCancellationLikeADeclinedForm(): void
+    {
+        // The controller refuses an empty answer and applies nothing: the run would wait for its answer for good.
+        $text = $this->question(['schema' => ['type' => 'string']]);
+        $choice = $this->question(['schema' => ['type' => 'string', 'enum' => ['red', 'blue']]]);
+
+        $this->assertSame('Cancelled by user', $this->mapper->answer($text, new CreateElicitationResponse\Accept(content: ['answer' => ''])));
+        $this->assertSame('Cancelled by user', $this->mapper->answer($choice, new CreateElicitationResponse\Accept(content: ['answer' => ''])));
+    }
+
+    public function testTheOfferedFormTakesNoEmptyStringAnswer(): void
+    {
+        // What the wire carries for the answer property of a free-text question and of a choice.
+        $text = $this->question(['schema' => ['type' => 'string']])->request;
+        $choice = $this->question(['schema' => ['type' => 'string', 'enum' => ['red', 'blue']]])->request;
+        $this->assertInstanceOf(Form::class, $text);
+        $this->assertInstanceOf(Form::class, $choice);
+
+        $this->assertSame(['type' => 'string', 'title' => 'Which?', 'minLength' => 1], $text->requestedSchema->properties['answer']->jsonSerialize());
+        $this->assertSame(['type' => 'string', 'title' => 'Which?', 'minLength' => 1, 'enum' => ['red', 'blue']], $choice->requestedSchema->properties['answer']->jsonSerialize());
     }
 
     public function testADeclinedOrCancelledFormAnswersWithTheCancellationLiteral(): void

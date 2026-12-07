@@ -26,7 +26,9 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
  * question and reverse-map the answer by that exact string, so a permission option id is the option
  * string itself. ask_human questions are asked as a form whose single "answer" property carries the
  * boolean, enum or free-text answer. Declined, cancelled and malformed responses answer the literal
- * the runtime treats as a cancellation.
+ * the runtime treats as a cancellation, and so does an accepted empty string: the controller refuses an
+ * empty answer and applies nothing, so the run would wait for its answer for good. The form asks for at
+ * least one character, so a client that goes by its schema never sends one.
  */
 final class AcpQuestionMapper
 {
@@ -91,7 +93,7 @@ final class AcpQuestionMapper
 
     /**
      * The answer for the answer-human command, or the cancellation literal when the client declined,
-     * cancelled or answered with a value of the wrong type.
+     * cancelled, or answered with a value the controller refuses: one of the wrong type, or an empty string.
      *
      * @throws \InvalidArgumentException when the response does not answer the request's kind
      */
@@ -129,7 +131,7 @@ final class AcpQuestionMapper
             if ($property instanceof Boolean && \is_bool($value)) {
                 return $value;
             }
-            if ($property instanceof StringType && \is_string($value)) {
+            if ($property instanceof StringType && \is_string($value) && '' !== $value) {
                 return $value;
             }
         }
@@ -202,9 +204,9 @@ final class AcpQuestionMapper
         if (\is_array($enum)) {
             $choices = array_values(array_filter($enum, static fn (mixed $value): bool => \is_string($value)));
 
-            return [] === $choices ? new StringType(title: $prompt) : new StringType(title: $prompt, enum: $choices);
+            return [] === $choices ? new StringType(title: $prompt, minLength: 1) : new StringType(title: $prompt, minLength: 1, enum: $choices);
         }
 
-        return new StringType(title: $prompt);
+        return new StringType(title: $prompt, minLength: 1);
     }
 }

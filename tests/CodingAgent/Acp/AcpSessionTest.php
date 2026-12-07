@@ -355,6 +355,76 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         ], $answers);
     }
 
+    public function testAnAcceptedEmptyFormAnswerEndsTheQuestionAndTheNextOneIsAsked(): void
+    {
+        $sessionId = $this->store->createSession('Pick both');
+        $session = $this->session($sessionId);
+        $answers = [];
+        // The controller applies the answer it takes and refuses an empty one as AnswerHumanHandler does: a
+        // non-fatal protocol error about the run, and nothing applied. The run would then keep waiting for
+        // its answer, and so would every question queued behind it.
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$answers): void {
+            if (UserCommandTypeEnum::AnswerHuman !== $command->type) {
+                return;
+            }
+            $answers[] = $command->payload['answer'];
+            if ('' === $command->payload['answer']) {
+                $this->report($runId, RuntimeEventTypeEnum::ProtocolError, ['error' => 'answer_human requires non-empty answer']);
+
+                return;
+            }
+            $this->report($runId, RuntimeEventTypeEnum::HumanInputAnswered, [
+                'question_id' => $command->payload['question_id'],
+                'answer' => $command->payload['answer'],
+            ]);
+        });
+        $reader = async($this->connection->run(...));
+        $question = static fn (string $id): array => [
+            'kind' => 'interrupt',
+            'question_id' => $id,
+            'prompt' => 'Which colour?',
+            'schema' => ['type' => 'string'],
+            'ui_kind' => 'text',
+            'tool_call_id' => 'call-'.$id,
+            'tool_name' => 'ask_human',
+        ];
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, $question('q-1'));
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, $question('q-2'));
+
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The first question was not asked to the client, alone.',
+        );
+
+        // The client accepts the form with an empty string, which the offered schema rules out.
+        $this->transport->answerRequest(0, ['action' => 'accept', 'content' => ['answer' => '']]);
+        $this->observed->awaitState(
+            static function () use (&$answers): bool {
+                return 1 === \count($answers);
+            },
+            'The answer of the client did not reach the runtime.',
+        );
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1, 2] === $this->transport->requests(),
+            'The next question was not asked after the client accepted an empty answer.',
+        );
+
+        $this->transport->answerRequest(1, ['action' => 'accept', 'content' => ['answer' => 'red']]);
+        $this->observed->awaitState(
+            static function () use (&$answers): bool {
+                return 2 === \count($answers);
+            },
+            'The second answer of the client did not reach the runtime.',
+        );
+        $this->transport->close();
+        await([$reader]);
+
+        // The runtime got a cancellation for the empty answer, never the empty answer itself.
+        $this->assertSame(['Cancelled by user', 'red'], $answers);
+    }
+
     public function testAClientWithoutFormElicitationIsAnsweredWithTheCancellationLiteral(): void
     {
         $sessionId = $this->store->createSession('Ask me');

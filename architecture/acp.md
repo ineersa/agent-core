@@ -100,7 +100,10 @@ after a refused cancel, and is logged with the controller's reason.
 `AcpEventUpdateMapper` maps one event at a time; `AcpToolCallTracker` announces
 each tool call of the turn once and accumulates its arguments and output, and
 `AcpStreamTracker` counts what was streamed of each text and thinking block,
-per block and per message.
+per block and per message. Every update that refers to a tool call follows its
+announcement: the completion of a call's arguments announces the call itself
+when nothing did, because the buffer drops the announcement of a call once its
+arguments complete it.
 
 The client reads the controller through `RuntimeEventPerRunCompactBuffer`,
 which drops the deltas of a block once its completion was buffered before the
@@ -142,6 +145,11 @@ one question is with the client at a time: the next one is asked once
 |---|---|---|
 | `continuation_kind: tool_call`, a tool approval | `session/request_permission`, one option per approval wording | The chosen option, or `Cancelled by user` |
 | Any other question, from `ask_human` | `elicitation/create` with mode `form` and one required `answer` property | The accepted value, or `Cancelled by user` |
+
+A declined, cancelled or malformed form answers `Cancelled by user`, and so
+does an accepted empty string: the controller refuses an empty answer and
+applies nothing, so the run would wait for it for good. The string property of
+the form has `minLength: 1`, so a client that goes by its schema sends none.
 
 The runtime must not wait for an answer that is never asked for: a question no
 ACP request can carry, an approval without options or an answer schema of

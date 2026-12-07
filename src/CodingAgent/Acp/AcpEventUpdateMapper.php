@@ -76,9 +76,7 @@ final class AcpEventUpdateMapper
             RuntimeEventTypeEnum::ToolCallStarted->value => self::optional(
                 $toolCalls->announce($toolCallId, self::text($payload, 'tool_name')),
             ),
-            RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value => self::optional(
-                $toolCalls->arguments($toolCallId, self::text($payload, 'tool_name'), $payload['arguments'] ?? null),
-            ),
+            RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value => $this->argumentsCompleted($toolCalls, $payload),
             RuntimeEventTypeEnum::ToolExecutionStarted->value => $this->executionStarted($toolCalls, $payload),
             RuntimeEventTypeEnum::ToolExecutionOutputDelta->value => $this->toolUpdate(
                 $toolCalls,
@@ -227,6 +225,20 @@ final class AcpEventUpdateMapper
         }
 
         return $this->ended($toolCalls, $payload, ToolCallStatus::Completed);
+    }
+
+    /**
+     * The arguments of a tool call, after the announcement of the call when nothing announced it yet: the
+     * client of the runtime drops the announcement of a call once its arguments complete it, so the
+     * completion may be the first event of a call that a session reads.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function argumentsCompleted(AcpToolCallTracker $toolCalls, array $payload): AcpEventMappingResult
+    {
+        $update = $toolCalls->arguments(self::text($payload, 'tool_call_id'), self::text($payload, 'tool_name'), $payload['arguments'] ?? null);
+
+        return null === $update ? new AcpEventMappingResult() : $this->toolUpdate($toolCalls, $payload, $update);
     }
 
     /**

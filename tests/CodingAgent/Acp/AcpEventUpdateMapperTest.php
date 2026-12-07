@@ -192,6 +192,96 @@ final class AcpEventUpdateMapperTest extends TestCase
         ], $completed->updates);
     }
 
+    public function testACallTheBufferTookTheAnnouncementOfIsAnnouncedBeforeItsArguments(): void
+    {
+        // A tool call that was announced and given its arguments between two reads of its session reaches the
+        // session without its announcement: the client of the runtime drops it once the arguments complete it.
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        foreach ([
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolCallStarted->value, 'run-1', 0, ['tool_call_id' => 'call-1', 'tool_name' => 'bash']),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value, 'run-1', 0, [
+                'tool_call_id' => 'call-1',
+                'tool_name' => 'bash',
+                'arguments' => ['command' => 'ls'],
+            ]),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolExecutionStarted->value, 'run-1', 12, [
+                'tool_call_id' => 'call-1',
+                'tool_name' => 'bash',
+                'arguments' => ['command' => 'ls'],
+            ]),
+        ] as $event) {
+            $buffer->ingest($event, true);
+        }
+
+        $events = iterator_to_array($buffer->drain('run-1'), false);
+        $updates = $this->mapAll($events);
+
+        // The premise is what the runtime's client delivers. The call is announced before anything refers to
+        // it, and the start of its execution repeats neither the call nor its arguments.
+        $this->assertSame(['tool_call.arguments_completed', 'tool_execution.started'], array_map(static fn (RuntimeEvent $event): string => $event->type, $events));
+        $this->assertEquals([
+            new ToolCall('call-1', 'bash', kind: ToolKind::Execute, status: ToolCallStatus::Pending),
+            new ToolCallUpdate('call-1', title: 'bash: ls', rawInput: ['command' => 'ls']),
+            new ToolCallUpdate('call-1', status: ToolCallStatus::InProgress),
+        ], $updates);
+    }
+
+    public function testACallWhoseWholeLifeWasBufferedIsAnnouncedBeforeEveryUpdateOfIt(): void
+    {
+        // Its arguments streamed, its output streamed, and all of it was buffered until the call ended: the
+        // buffer keeps what completes the streams and drops the pieces.
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $call = ['tool_call_id' => 'call-1', 'tool_name' => 'read', 'arguments' => ['path' => 'notes.txt']];
+        foreach ([
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolCallStarted->value, 'run-1', 0, ['tool_call_id' => 'call-1', 'tool_name' => 'read']),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolCallArgumentsDelta->value, 'run-1', 0, ['tool_call_id' => 'call-1', 'delta' => '{"pa']),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value, 'run-1', 0, $call),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolExecutionStarted->value, 'run-1', 12, $call),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolExecutionOutputDelta->value, 'run-1', 0, ['tool_call_id' => 'call-1', 'delta' => 'hello ']),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolExecutionOutputDelta->value, 'run-1', 0, ['tool_call_id' => 'call-1', 'delta' => 'world']),
+            new RuntimeEvent(RuntimeEventTypeEnum::ToolExecutionCompleted->value, 'run-1', 13, $call),
+        ] as $event) {
+            $buffer->ingest($event, true);
+        }
+
+        $events = iterator_to_array($buffer->drain('run-1'), false);
+        $updates = $this->mapAll($events);
+
+        $this->assertSame(
+            ['tool_call.arguments_completed', 'tool_execution.started', 'tool_execution.completed'],
+            array_map(static fn (RuntimeEvent $event): string => $event->type, $events),
+        );
+        $this->assertEquals([
+            new ToolCall('call-1', 'read', kind: ToolKind::Read, status: ToolCallStatus::Pending),
+            new ToolCallUpdate('call-1', title: 'read: notes.txt', rawInput: ['path' => 'notes.txt']),
+            new ToolCallUpdate('call-1', status: ToolCallStatus::InProgress),
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Completed, rawOutput: null),
+        ], $updates);
+    }
+
+    #[TestWith([RuntimeEventTypeEnum::ToolCallArgumentsCompleted])]
+    #[TestWith([RuntimeEventTypeEnum::ToolExecutionStarted])]
+    #[TestWith([RuntimeEventTypeEnum::ToolExecutionOutputDelta])]
+    #[TestWith([RuntimeEventTypeEnum::ToolExecutionCompleted])]
+    #[TestWith([RuntimeEventTypeEnum::ToolExecutionFailed])]
+    #[TestWith([RuntimeEventTypeEnum::ToolExecutionCancelled])]
+    #[TestWith([RuntimeEventTypeEnum::ToolCallAcknowledged])]
+    public function testNothingRefersToAToolCallBeforeItIsAnnounced(RuntimeEventTypeEnum $type): void
+    {
+        // Whatever event of a tool call comes first for a turn, the update that reaches the client first is
+        // the announcement of the call.
+        $result = $this->map($type, [
+            'tool_call_id' => 'call-1',
+            'tool_name' => 'bash',
+            'arguments' => ['command' => 'ls'],
+            'delta' => 'x',
+            'result' => 'out',
+        ]);
+
+        $this->assertInstanceOf(ToolCall::class, $result->updates[0] ?? null, $type->value);
+        $this->assertSame('call-1', ($result->updates[0] ?? null)?->toolCallId, $type->value);
+    }
+
     public function testAnExecutionThatStartsWithoutStreamedToolCallEventsIsAnnouncedWithItsArguments(): void
     {
         $started = $this->map(

@@ -73,8 +73,9 @@ session that was never prompted is removed when the connection closes.
   wording, for example `✅ Allow` or `❌ Deny`, and the chosen one is returned to the agent unchanged.
   Cancelling the request refuses the tool call. See [approvals](approvals.md).
 - An `ask_human` question is asked with an `elicitation/create` form whose single `answer` property
-  takes a confirmation (boolean), a choice (string with an enum) or free text (string). Declining or
-  cancelling the form cancels the question. When the client does not advertise form elicitation,
+  takes a confirmation (boolean), a choice (string with an enum) or free text (string, at least one
+  character). Declining, cancelling or accepting the form with an empty text cancels the question. When
+  the client does not advertise form elicitation,
   `ask_human` is hidden from the model for the whole process. See [human input](human-input.md).
 - The questions of a turn reach the client one at a time, in the order in which the runtime raised
   them, and each answer is sent before the next one is asked: the runtime takes answers in that
