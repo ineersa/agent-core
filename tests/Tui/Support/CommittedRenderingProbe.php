@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Terminal\CompleteWriteTerminal;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Symfony\Component\Clock\Clock;
@@ -29,7 +28,7 @@ if (false === $control) {
 stream_set_timeout($control, 10);
 $clock = new MockClock('2026-12-01T00:00:00+00:00');
 Clock::set($clock);
-$tui = new SessionTui(terminal: new CompleteWriteTerminal(new Terminal(), \STDOUT), committedRegions: true);
+$tui = new SessionTui(terminal: new Terminal(), committedRegions: true);
 $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'committed-probe', new PromptEditor());
 $screen->mount($tui);
 $screen->setWorkingVisible(false);
