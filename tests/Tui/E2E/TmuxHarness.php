@@ -195,7 +195,7 @@ final class TmuxHarness
     public function capturePlain(TmuxPane $pane): string
     {
         return $this->runTmux(
-            \sprintf('tmux capture-pane -p -t %s 2>&1', escapeshellarg($pane->paneId)),
+            \sprintf('tmux capture-pane -p -t %s 2>&1', escapeshellarg(self::target($pane))),
             self::TMUX_CMD_TIMEOUT,
             throwOnTimeout: false,
         );
@@ -217,7 +217,7 @@ final class TmuxHarness
             \sprintf(
                 'tmux capture-pane -p -S -%d -E - -t %s 2>&1',
                 $lines,
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
             ),
             self::TMUX_CMD_TIMEOUT,
             throwOnTimeout: false,
@@ -230,7 +230,7 @@ final class TmuxHarness
     public function captureAnsi(TmuxPane $pane): string
     {
         return $this->runTmux(
-            \sprintf('tmux capture-pane -p -e -t %s 2>&1', escapeshellarg($pane->paneId)),
+            \sprintf('tmux capture-pane -p -e -t %s 2>&1', escapeshellarg(self::target($pane))),
             self::TMUX_CMD_TIMEOUT,
             throwOnTimeout: false,
         );
@@ -285,7 +285,7 @@ final class TmuxHarness
             'pane_pid' => $pid,
             'pane_state' => $this->runTmux(\sprintf(
                 'tmux display-message -p -t %s "pid=#{pane_pid} dead=#{pane_dead} command=#{pane_current_command}"',
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
             ), self::TMUX_CMD_TIMEOUT),
             'pane_proc_readable' => is_readable('/proc/'.$pid.'/status'),
             'processes' => $processes,
@@ -302,7 +302,7 @@ final class TmuxHarness
         $this->runTmux(
             \sprintf(
                 'tmux send-keys -t %s -l %s',
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
                 escapeshellarg($text),
             ),
             self::TMUX_CMD_TIMEOUT,
@@ -318,7 +318,7 @@ final class TmuxHarness
         $this->runTmux(
             \sprintf(
                 'tmux send-keys -t %s %s',
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
                 escapeshellarg($key),
             ),
             self::TMUX_CMD_TIMEOUT,
@@ -331,13 +331,13 @@ final class TmuxHarness
         $output = $this->runTmux(
             \sprintf(
                 'tmux display-message -p -t %s "#{pane_id}" 2>/dev/null',
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
             ),
             2.0,
             throwOnTimeout: false,
         );
 
-        return '' !== $output && str_starts_with($output, '%');
+        return $output === $pane->paneId;
     }
 
     /**
@@ -377,7 +377,7 @@ final class TmuxHarness
         $output = $this->runTmux(
             \sprintf(
                 'tmux display-message -p -t %s "#{pane_pid}" 2>/dev/null',
-                escapeshellarg($pane->paneId),
+                escapeshellarg(self::target($pane)),
             ),
             2.0,
             throwOnTimeout: true,
@@ -516,6 +516,18 @@ final class TmuxHarness
             $this->awaitOwnedSessionShutdownOrFail($session);
         }
         $this->sessionNames = [];
+    }
+
+    /**
+     * Target a pane through its exact session name. Pane ids are unique only
+     * within one tmux server: on the shared socket a server that exits with
+     * the last session is replaced by the next run's server, which hands out
+     * %0 again. The session name is unique per run, so a pane id reused by
+     * another session never resolves to this pane.
+     */
+    private static function target(TmuxPane $pane): string
+    {
+        return '='.$pane->session.':';
     }
 
     /**
