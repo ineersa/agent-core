@@ -147,6 +147,27 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
 
     #[Test]
     #[Group('tui-e2e-replay')]
+    public function paneIdReusedByAnotherSessionIsNotTheHarnessPane(): void
+    {
+        $this->tempDir = TestDirectoryIsolation::createOsTempDir('tmux-pane-reuse');
+        $socket = $this->tempDir.'/socket';
+        // A fresh server hands out %0 again, as when the shared server exited with the harness's last session.
+        new Process(['tmux', '-S', $socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'other-run',
+            'php', '-r', 'fread(STDIN, 1);'], env: ['HATFIELD_SESSION_ID' => false])->mustRun();
+        $originalTmux = getenv('TMUX');
+        $harness = new TmuxHarness();
+        try {
+            putenv('TMUX='.$socket.',1,0');
+            $this->assertTrue($harness->paneExists(new TmuxPane('other-run', '%0')));
+            $this->assertFalse($harness->paneExists(new TmuxPane('tmux-harness-exited', '%0')));
+        } finally {
+            false === $originalTmux ? putenv('TMUX') : putenv('TMUX='.$originalTmux);
+            $this->invokePrivate($harness, 'runTmux', ['tmux -S '.escapeshellarg($socket).' kill-server']);
+        }
+    }
+
+    #[Test]
+    #[Group('tui-e2e-replay')]
     public function killAllRefusesLiveNonzeroWindowAndCleansAfterProductShutdown(): void
     {
         if (!TmuxHarness::isAvailable()) {
