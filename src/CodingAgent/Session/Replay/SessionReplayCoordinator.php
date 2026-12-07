@@ -101,9 +101,11 @@ final readonly class SessionReplayCoordinator
     /**
      * Explicit display-only history read, with no execution-state reconstruction.
      *
+     * @param int|null $positionTurnNo Turn to read the display at; null reads the current history
+     *
      * @return list<TranscriptBlock>
      */
-    public function transcriptAtPosition(string $runId, int $positionTurnNo): array
+    public function transcriptAtPosition(string $runId, ?int $positionTurnNo): array
     {
         $source = $this->eventStore->historySource($runId);
         $cut = $source->log->historyCut($source->path, $runId, $positionTurnNo);

@@ -1,0 +1,76 @@
+---
+builtin: true
+description: Run Hatfield as an ACP agent so an editor or another ACP client can drive its sessions.
+---
+
+# ACP agent
+
+`hatfield acp` serves Hatfield as an [Agent Client Protocol (ACP)](https://agentclientprotocol.com)
+agent on its standard input and output, for editors and other ACP clients. Standard output carries
+the protocol alone; logs go to the logger.
+
+## Start
+
+```bash
+cd /path/to/your/project
+hatfield acp
+```
+
+| Option | Meaning |
+|---|---|
+| `--cwd=DIR` | Project directory for sessions and storage (default: the current directory) |
+| `--tools=a,b` | Only these tools are visible to the model |
+| `--tools-excluded=a,b` | These tools are hidden from the model |
+
+## Configure an editor
+
+An ACP client launches Hatfield with the command `hatfield` and the argument
+`acp`, in the directory of the project. In Zed, add it to `settings.json` as a
+custom agent and select it in the agent panel:
+
+```json
+{
+  "agent_servers": {
+    "Hatfield": {
+      "type": "custom",
+      "command": "hatfield",
+      "args": ["acp"]
+    }
+  }
+}
+```
+
+Other clients take the same command and argument where they register a custom
+ACP agent. Use the absolute path of `hatfield` when the client's environment
+does not resolve it.
+
+## Sessions and turns
+
+- `session/new` creates a stored session of the project.
+- `session/load` resumes a stored session and replays its conversation before it answers: user and
+  assistant messages, thinking, and tool calls with their results.
+- Every session runs in the project directory of the agent process. A `session/new` or
+  `session/load` for another directory is refused with both directories named.
+- `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
+  `session/cancel`. A prompt carries text blocks and resource links; other block types are refused.
+- A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
+  session then refuses further prompts until the client loads it again.
+
+Sessions created over ACP are ordinary stored sessions: the terminal can resume them later. A
+session that was never prompted is removed when the connection closes.
+
+## Questions and approvals
+
+- A tool approval is asked with `session/request_permission`. Each option is the approval's own
+  wording, for example `✅ Allow` or `❌ Deny`, and the chosen one is returned to the agent unchanged.
+  Cancelling the request refuses the tool call. See [approvals](approvals.md).
+- An `ask_human` question is asked with an `elicitation/create` form whose single `answer` property
+  takes a confirmation (boolean), a choice (string with an enum) or free text (string). Declining or
+  cancelling the form cancels the question. When the client does not advertise form elicitation,
+  `ask_human` is hidden from the model for the whole process. See [human input](human-input.md).
+
+## Limits
+
+- Session-scoped MCP servers sent with `session/new` or `session/load` are ignored with a logged
+  warning. Configure MCP servers in the [settings](mcp.md) instead.
+- A prompt is plain text: terminal slash commands have no effect over ACP.

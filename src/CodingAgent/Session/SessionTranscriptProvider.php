@@ -15,7 +15,8 @@ final readonly class SessionTranscriptProvider implements SessionTranscriptProvi
     {
     }
 
-    public function transcriptAtPosition(string $runId, int $positionTurnNo): SessionTranscriptSnapshotDTO
+    /** @param int|null $positionTurnNo Turn to read the display at; null reads the current history */
+    public function transcriptAtPosition(string $runId, ?int $positionTurnNo): SessionTranscriptSnapshotDTO
     {
         return new SessionTranscriptSnapshotDTO($this->coordinator->transcriptAtPosition($runId, $positionTurnNo));
     }

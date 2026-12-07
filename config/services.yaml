@@ -1290,6 +1290,25 @@ services:
       $interactiveMode: !service { class: Ineersa\Tui\Application\InteractiveMode, factory: current, arguments: [['@Ineersa\Tui\Application\InteractiveMode']], lazy: true }
       $controller: !service { class: Ineersa\CodingAgent\Runtime\Controller\HeadlessController, factory: current, arguments: [['@Ineersa\CodingAgent\Runtime\Controller\HeadlessController']], lazy: true }
 
+  # ─── ACP agent (hatfield acp) ───
+
+  # One per ACP session, never shared: JsonlProcessAgentSessionClient drives a single controller
+  # and ExtensionSessionEventPublisher holds one selected session, so every session needs its own.
+  acp.session_client:
+    class: Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient
+    shared: false
+    arguments:
+      $extensionEvents: '@acp.session_extension_events'
+
+  acp.session_extension_events:
+    class: Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher
+    shared: false
+
+  Ineersa\CodingAgent\Acp\AcpSessionFactory:
+    arguments:
+      $clients: !service_locator
+        Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient: '@acp.session_client'
+
   Ineersa\CodingAgent\Runtime\Messenger\PendingTransitionRecoverySubscriber:
     arguments:
       $transitions: !service { class: Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore, factory: current, arguments: [['@Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface']], lazy: true }

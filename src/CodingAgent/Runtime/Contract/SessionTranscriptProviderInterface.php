@@ -13,5 +13,8 @@ namespace Ineersa\CodingAgent\Runtime\Contract;
  */
 interface SessionTranscriptProviderInterface
 {
-    public function transcriptAtPosition(string $runId, int $positionTurnNo): SessionTranscriptSnapshotDTO;
+    /**
+     * @param int|null $positionTurnNo Turn to read the display at; null reads the current history
+     */
+    public function transcriptAtPosition(string $runId, ?int $positionTurnNo): SessionTranscriptSnapshotDTO;
 }

@@ -6,6 +6,7 @@
 |---|---|
 | Install or upgrade | [Installation](installation.md) |
 | Use the terminal, paste attachments, navigate or cancel | [Terminal usage](terminal-usage.md) |
+| Drive Hatfield from an editor or another ACP client | [ACP agent](acp.md) |
 | Change settings or discover effective configuration | [Settings](settings.md) |
 | Connect providers and select models | [Model settings](settings-models.md), [provider catalog](ai-catalog.md) |
 | Define agents, tools, skills or prompts | [Agent settings](settings-agents.md), [agents](agents.md), [skills](skills.md), [prompt templates](prompt-templates.md) |

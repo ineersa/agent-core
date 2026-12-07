@@ -13,7 +13,12 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 /** Selects one cassette per scenario; Symfony owns request verification and replay. */
 final class ProviderCassetteHttpClientFactory
 {
-    public static function forTestContainer(?string $draftCassette, ?string $mcpCapture = null): CassetteHttpClient
+    /**
+     * @param string|null $draftCassette            Where the draft bridge request is recorded
+     * @param string|null $mcpCapture               Where a live MCP provider exchange is recorded
+     * @param string|null $scriptedProviderCassette Where every request to a scripted provider is recorded
+     */
+    public static function forTestContainer(?string $draftCassette, ?string $mcpCapture = null, ?string $scriptedProviderCassette = null): CassetteHttpClient
     {
         if (null !== $mcpCapture && '' !== $mcpCapture) {
             $home = getenv('HOME');
@@ -22,6 +27,17 @@ final class ProviderCassetteHttpClientFactory
             }
 
             return new CassetteHttpClient(new HttpCassette($mcpCapture), HttpClient::create(['max_redirects' => 0]), record: true);
+        }
+        if (null !== $scriptedProviderCassette && '' !== $scriptedProviderCassette) {
+            $home = getenv('HOME');
+            if (false === $home || $home !== realpath($home) || is_link($home)
+                || $scriptedProviderCassette !== $home.'/llm-cassette.json' || is_link($scriptedProviderCassette)
+                || !is_dir($home.'/.hatfield') || !str_starts_with(basename($home), 'test-acp-')) {
+                throw new \RuntimeException('A scripted provider requires an isolated ACP fixture home.');
+            }
+
+            // The provider is a fixture of the loopback interface named by the settings; each request is recorded as a capture is.
+            return new CassetteHttpClient(new HttpCassette($scriptedProviderCassette), HttpClient::create(['max_redirects' => 0]), record: true);
         }
         if (null === $draftCassette || '' === $draftCassette) {
             return self::offline();

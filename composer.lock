@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "572e96296e42b2851097779838200d30",
+    "content-hash": "77dd558b1f031f3f774a37d061237f62",
     "packages": [
         {
             "name": "amphp/amp",
@@ -3037,6 +3037,72 @@
                 "source": "https://github.com/HelgeSverre/toon-php/tree/v3.3.0"
             },
             "time": "2026-11-06T13:07:31+00:00"
+        },
+        {
+            "name": "ineersa/acp-sdk",
+            "version": "v0.1.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/ineersa/acp-sdk.git",
+                "reference": "c24f4ab62d97b232296b71ba700a5922574ecb7d"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/ineersa/acp-sdk/zipball/c24f4ab62d97b232296b71ba700a5922574ecb7d",
+                "reference": "c24f4ab62d97b232296b71ba700a5922574ecb7d",
+                "shasum": ""
+            },
+            "require": {
+                "amphp/amp": "^3",
+                "amphp/byte-stream": "^2.1.2",
+                "amphp/process": "^2.1.2",
+                "php": "^8.3",
+                "psr/log": "^3.0",
+                "revolt/event-loop": "^1"
+            },
+            "conflict": {
+                "amphp/pipeline": "<1.2.1 || 1.2.2"
+            },
+            "require-dev": {
+                "deptrac/deptrac": "^4.0",
+                "opis/json-schema": "^2.6",
+                "php-cs-fixer/shim": "^3.91",
+                "phpstan/phpstan": "^2.2",
+                "phpunit/phpunit": "^12.5"
+            },
+            "suggest": {
+                "ext-posix": "Required to start an agent process with ProcessTransport on POSIX"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Ineersa\\AcpSdk\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Ineersa\\AcpSdk\\Tests\\": "tests/"
+                },
+                "files": [
+                    "tools/generate-schema.php"
+                ]
+            },
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Agent Client Protocol SDK for PHP: agent and client sides",
+            "keywords": [
+                "acp",
+                "agent",
+                "agent-client-protocol",
+                "protocol",
+                "sdk"
+            ],
+            "support": {
+                "source": "https://github.com/ineersa/acp-sdk/tree/v0.1.0",
+                "issues": "https://github.com/ineersa/acp-sdk/issues"
+            },
+            "time": "2026-12-06T23:33:59+00:00"
         },
         {
             "name": "ineersa/hatfield-extension-api",

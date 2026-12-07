@@ -230,6 +230,7 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
     $definition->setOptions($options);
     $visibleCommands = [
         'agent' => true,
+        'acp' => true,
         'agents:init' => true,
         'auth:chatgpt' => true,
         'auth:grok' => true,

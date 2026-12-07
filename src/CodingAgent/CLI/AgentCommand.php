@@ -7,16 +7,12 @@ namespace Ineersa\CodingAgent\CLI;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
-use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Skills\SkillsConfig;
-use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Tui\Application\InteractiveMode;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -52,14 +48,10 @@ final class AgentCommand
         private ExtensionSessionEventPublisher $extensionEvents,
         private HatfieldSessionStore $sessionStore,
         private ModelSelectionService $modelSelectionService,
-        private SkillsConfig $skillsConfig,
-        private PromptTemplatesRuntimeConfig $promptTemplatesConfig,
-        private ToolFilterRuntimeConfig $toolFilterConfig,
         private LoggerInterface $logger,
-        private readonly ProjectGitignoreInitializer $projectGitignoreInitializer,
+        private readonly AgentStartup $agentStartup,
         private readonly StartupDatabaseMigrator $startupDatabaseMigrator,
         private HeadlessController $controller,
-        private readonly ToolRegistryInterface $toolRegistry,
     ) {
     }
 
@@ -115,47 +107,16 @@ final class AgentCommand
         bool $noPromptTemplates = false,
     ): int {
         try {
-            // Override CWD before any service access when --cwd is provided.
-            // This ensures app.cwd reflects the requested directory, not the
-            // directory where the cached container was compiled.
-            if ('' !== $cwd) {
-                if (!is_dir($cwd)) {
-                    throw new \RuntimeException(\sprintf('Working directory does not exist: %s', $cwd));
-                }
-                chdir($cwd);
-
-                // Keep HATFIELD_CWD env var in sync with the resolved CWD so
-                // any service that reads it lazily (e.g. via %%env(HATFIELD_CWD)%%)
-                // gets the correct value even though Kernel::boot() already ran with
-                // the original CWD.
-                $_ENV['HATFIELD_CWD'] = $cwd;
-                putenv('HATFIELD_CWD='.$cwd);
-            }
-
-            $projectCwd = getcwd();
-            if (false === $projectCwd) {
-                throw new \RuntimeException('Unable to determine project working directory.');
-            }
-            ($this->projectGitignoreInitializer)($projectCwd);
-
-            // Populate skills config from CLI options before any session starts.
-            // SkillDiscovery reads this config lazily on first discover() call.
-            $this->skillsConfig->noSkills = $noSkills;
-            $this->skillsConfig->skillsPaths = $skillsPath;
-            $this->skillsConfig->preloadSkills = $skills;
-
-            // Populate prompt-template runtime config from CLI options.
-            // This is read by PromptTemplateLoader when the service first
-            // loads templates, and by JsonlProcessAgentSessionClient when
-            // spawning a controller child process.
-            $this->promptTemplatesConfig->promptTemplatePaths = $promptTemplate;
-            $this->promptTemplatesConfig->noPromptTemplates = $noPromptTemplates;
-
-            // Apply tool filtering before any session/client starts so the
-            // system prompt and toolbox reflect CLI-specified allowlist/denylist.
-            // Canonical state is also stored for process-transport controller/worker
-            // propagation (argv + dedicated internal env).
-            $this->toolFilterConfig->applyFromCli($tools, $toolsExcluded, $this->toolRegistry);
+            ($this->agentStartup)(
+                $cwd,
+                $noSkills,
+                $skillsPath,
+                $skills,
+                $noPromptTemplates,
+                $promptTemplate,
+                $tools,
+                $toolsExcluded,
+            );
 
             // Run pending database migrations once on agent startup.
             // StartupDatabaseMigrator is idempotent per process lifetime and

@@ -8,7 +8,7 @@ handlers **inside** the LLM and tool consumer processes.
 
 | Question | Reference |
 |---|---|
-| Which processes own execution? | [Processes and queues](processes-and-queues.md), [runtime supervision](runtime.md) |
+| Which processes own execution? | [Processes and queues](processes-and-queues.md), [runtime supervision](runtime.md), [ACP agent](acp.md) |
 | How does a prompt become an answer? | [Request lifecycle](request-lifecycle.md) |
 | What is durable, and what can recover? | [State and recovery](state-and-recovery.md), [session runtime storage](session-runtime.md) |
 | How do PHP scripts and recurring work run? | [Code mode and scheduling](code-mode-and-scheduling.md) |
@@ -27,6 +27,7 @@ Architecture pages are repository references, not part of `hatfield_docs`.
 ```mermaid
 flowchart TB
     TUI["TUI process: AgentSessionClient"] <-->|"JSONL stdin/stdout: commands, ACKs, runtime events"| Controller["Session controller: agent --controller"]
+    ACP["ACP process: hatfield acp"] <-->|"One AgentSessionClient per session, each with its own controller"| Controller
     Controller -->|Supervises| Broker["Session sqlite-queue broker + async SQLite helper"]
     Controller -->|Supervises| RC["run_control consumer"]
     Controller -->|Supervises| LLM["llm consumer: handler Fibers"]
@@ -51,6 +52,8 @@ flowchart TB
 ```
 
 Parent and child runs share these consumers; a child does not get a new controller.
+The [ACP agent](acp.md) is the second front-end on `AgentSessionClient`: one
+process, one controller per ACP session.
 Every consumer writes runtime events to its stdout; the controller polls those
 pipes and forwards them to the TUI. Queue results return to `run_control`, the
 only process that changes run state. The scheduler generates recurring messages;
@@ -103,7 +106,7 @@ A session's `session_id` equals its `run_id`. State transitions belong to
 - [Request lifecycle](request-lifecycle.md) · [State and recovery](state-and-recovery.md) · [Session runtime storage](session-runtime.md)
 - [Code mode and scheduling](code-mode-and-scheduling.md) · [Tools and MCP](tools-and-mcp.md) · [Backgrounding](backgrounding.md)
 - [Extensions and agents](extensions-and-agents.md) · [Agent communication](agent-communication.md)
-- [Context and projection](context-and-projection.md) · [History conversion](history-conversion.md) · [TUI](tui.md)
+- [Context and projection](context-and-projection.md) · [History conversion](history-conversion.md) · [TUI](tui.md) · [ACP agent](acp.md)
 - [ORM freshness](orm-freshness-map.md) · [Build and observability](build-and-observability.md) · [Logging](logging.md)
 
 Sources: [HeadlessController](../src/CodingAgent/Runtime/Controller/HeadlessController.php),
