@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "77dd558b1f031f3f774a37d061237f62",
+    "content-hash": "890511931afd20d30b361b3a074591c8",
     "packages": [
         {
             "name": "amphp/amp",
@@ -3040,16 +3040,16 @@
         },
         {
             "name": "ineersa/acp-sdk",
-            "version": "v0.1.0",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/acp-sdk.git",
-                "reference": "c24f4ab62d97b232296b71ba700a5922574ecb7d"
+                "reference": "3ab7b0e1244ec740eff6822e115e6ffc553e851e"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/acp-sdk/zipball/c24f4ab62d97b232296b71ba700a5922574ecb7d",
-                "reference": "c24f4ab62d97b232296b71ba700a5922574ecb7d",
+                "url": "https://api.github.com/repos/ineersa/acp-sdk/zipball/3ab7b0e1244ec740eff6822e115e6ffc553e851e",
+                "reference": "3ab7b0e1244ec740eff6822e115e6ffc553e851e",
                 "shasum": ""
             },
             "require": {
@@ -3099,10 +3099,10 @@
                 "sdk"
             ],
             "support": {
-                "source": "https://github.com/ineersa/acp-sdk/tree/v0.1.0",
+                "source": "https://github.com/ineersa/acp-sdk/tree/v0.1.1",
                 "issues": "https://github.com/ineersa/acp-sdk/issues"
             },
-            "time": "2026-12-06T23:33:59+00:00"
+            "time": "2026-12-07T16:57:10+00:00"
         },
         {
             "name": "ineersa/hatfield-extension-api",
