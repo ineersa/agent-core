@@ -54,7 +54,8 @@ does not resolve it.
 - `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
   `session/cancel`. A prompt carries text blocks and resource links; other block types are refused.
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
-  session then refuses further prompts until the client loads it again.
+  runtime of the session stops, and the session refuses further prompts until the client loads the
+  session again, on the same connection.
 
 Sessions created over ACP are ordinary stored sessions: the terminal can resume them later. A
 session that was never prompted is removed when the connection closes.
@@ -74,3 +75,8 @@ session that was never prompted is removed when the connection closes.
 - Session-scoped MCP servers sent with `session/new` or `session/load` are ignored with a logged
   warning. Configure MCP servers in the [settings](mcp.md) instead.
 - A prompt is plain text: terminal slash commands have no effect over ACP.
+- While a session's controller starts, on a prompt that begins a session, on `session/load`, after
+  a controller that crashed and while the runtime of a failed session stops, the agent answers
+  nothing else until the controller is up or down.
+- A question asked from inside a subagent is not shown over ACP. The turn then waits until the
+  client cancels it.

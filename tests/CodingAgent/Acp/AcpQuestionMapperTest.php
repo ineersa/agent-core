@@ -14,11 +14,11 @@ use Ineersa\AcpSdk\Schema\RequestPermissionOutcome\Cancelled;
 use Ineersa\AcpSdk\Schema\RequestPermissionOutcome\Selected;
 use Ineersa\AcpSdk\Schema\RequestPermissionRequest;
 use Ineersa\AcpSdk\Schema\RequestPermissionResponse;
-use Ineersa\AgentCore\Domain\Run\HumanInputContinuationKindEnum;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Tests\Acp\Support\HumanInputPayloads;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
@@ -116,19 +116,27 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertNull($this->mapper->request($this->event([]), []));
         $this->assertNull($this->mapper->request($this->event(['question_id' => 'q-1']), ['question_id' => 'q-1']));
         $this->assertNull($this->mapper->request($this->event(['prompt' => 'Why?']), ['prompt' => 'Why?']));
-        // An approval without options has nothing to choose from.
-        $event = $this->event(self::approvalPayload(options: null));
-        $this->assertNull($this->mapper->request($event, $event->payload));
     }
 
-    public function testAnAnswerSchemaOfAnotherTypeIsRefused(): void
+    public function testAQuestionNoAcpRequestCanCarryKeepsItsIdAndHasNoRequest(): void
     {
+        // An approval without options has nothing to choose from.
+        $event = $this->event(HumanInputPayloads::approval(options: null));
+        $approval = $this->mapper->request($event, $event->payload);
+        $this->assertSame('q-1', $approval?->questionId);
+        $this->assertNull($approval->request);
+
+        // An answer schema of a type no elicitation property carries.
         $event = $this->event(['kind' => 'interrupt', 'question_id' => 'q-2', 'prompt' => 'Which?', 'schema' => ['type' => 'object'], 'ui_kind' => 'text']);
+        $question = $this->mapper->request($event, $event->payload);
+        $this->assertSame('q-2', $question?->questionId);
+        $this->assertNull($question->request);
 
+        // Nothing can be answered through a question without request.
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Unsupported answer schema type "object" for a human question.');
+        $this->expectExceptionMessage('Question "q-2" has no request to answer.');
 
-        $this->mapper->request($event, $event->payload);
+        $this->mapper->answer($question, new CreateElicitationResponse\Decline());
     }
 
     public function testTheOptionTheClientChoseIsTheAnswer(): void
@@ -195,34 +203,11 @@ final class AcpQuestionMapperTest extends TestCase
     /** @param list<string>|null $options */
     private function approval(?array $options = ['✅ Allow', '❌ Deny'], ?string $toolCallId = 'call-1'): AcpPendingQuestion
     {
-        $event = $this->event(self::approvalPayload($options, $toolCallId));
+        $event = $this->event(HumanInputPayloads::approval($options, $toolCallId));
         $question = $this->mapper->request($event, $event->payload);
         $this->assertNotNull($question);
 
         return $question;
-    }
-
-    /**
-     * @param list<string>|null $options
-     *
-     * @return array<string, mixed>
-     */
-    private static function approvalPayload(?array $options, ?string $toolCallId = 'call-1'): array
-    {
-        $payload = [
-            'kind' => 'interrupt',
-            'question_id' => 'q-1',
-            'prompt' => 'Run "rm -rf scratch"?',
-            'schema' => null === $options ? null : ['type' => 'string', 'enum' => $options],
-            'ui_kind' => 'approval',
-            'continuation_kind' => HumanInputContinuationKindEnum::ToolCall->value,
-            'tool_name' => 'bash',
-        ];
-        if (null !== $toolCallId) {
-            $payload['tool_call_id'] = $toolCallId;
-        }
-
-        return $payload;
     }
 
     /** @param array<string, mixed> $extra */

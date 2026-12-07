@@ -30,8 +30,6 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
         $registry->add($first);
         $registry->add($second);
 
-        $this->assertTrue($registry->has('1'));
-        $this->assertFalse($registry->has('3'));
         $this->assertSame($first, $registry->find('1'));
         $this->assertSame($second, $registry->find('2'));
         $this->assertNull($registry->find('3'));
@@ -58,8 +56,8 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
 
         $registry->clear();
 
-        $this->assertFalse($registry->has('1'));
-        $this->assertFalse($registry->has('2'));
+        $this->assertNull($registry->find('1'));
+        $this->assertNull($registry->find('2'));
         $this->assertSame([], $registry->all());
     }
 

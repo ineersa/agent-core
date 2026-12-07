@@ -6,14 +6,12 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Amp\CancelledException;
 use Amp\DeferredCancellation;
-use Amp\DeferredFuture;
 use Amp\NullCancellation;
 use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\StopReason;
-use Ineersa\AgentCore\Domain\Run\HumanInputContinuationKindEnum;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
@@ -32,13 +30,14 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpSessionObservation;
+use Ineersa\CodingAgent\Tests\Acp\Support\HumanInputPayloads;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Log\NullLogger;
-use Revolt\EventLoop;
 
 use function Amp\async;
 use function Amp\Future\await;
@@ -58,6 +57,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     private RecordingAcpTransport $transport;
     private AgentConnection $connection;
     private TestLogger $logger;
+    private AcpSessionObservation $observed;
 
     /** @var list<list<RuntimeEvent>> What the runtime reports, one list per read; a read takes the first */
     private array $reads = [];
@@ -84,6 +84,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             new NullLogger(),
         );
         $this->logger = new TestLogger();
+        $this->observed = new AcpSessionObservation($this->logger);
         $this->reads = [[]];
     }
 
@@ -92,7 +93,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         foreach ($this->sessions as $session) {
             $session->shutdown();
         }
-        $this->settleLoopReports();
+        $this->observed->settleReports();
         parent::tearDown();
     }
 
@@ -184,6 +185,26 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         self::assertError($this->promptError($session, 'Second'), self::PROVIDER_ERROR);
     }
 
+    public function testAFailedSessionStopsItsRuntime(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $stopped = false;
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            $stopped = true;
+        });
+        $this->report($sessionId, RuntimeEventTypeEnum::RunFailed, ['error' => self::PROVIDER_ERROR, 'reason' => 'failed']);
+
+        self::assertError($this->promptError($session, 'First'), self::PROVIDER_ERROR);
+        $this->assertTrue($session->isFailed());
+
+        // The runtime stops in a callback the session defers to the loop, which runs once the read that found
+        // the failure is over.
+        $this->observed->awaitState(static function () use (&$stopped): bool {
+            return $stopped;
+        }, 'The runtime of the failed session kept running.');
+    }
+
     public function testAToolApprovalIsAskedToTheClientAndTheChosenOptionIsTheAnswerOfTheRuntime(): void
     {
         $sessionId = $this->store->createSession('Remove it');
@@ -197,7 +218,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $session->shutdown();
             $this->transport->close();
         });
-        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, self::approvalPayload());
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
 
         // The question is asked from its own fiber; the connection then reads the client's answer.
         $session->drain();
@@ -255,14 +276,14 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $sessionId,
             new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Remove it'),
         );
-        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, self::approvalPayload());
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
 
         $session->drain();
         $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
         $this->assertSame(StopReason::Cancelled, $this->prompt($session, 'Remove it'));
 
         $this->assertSame('session/request_permission', $this->transport->sent[0]['method']);
-        $this->awaitLogged('acp.session.question_abandoned');
+        $this->observed->awaitLogged('acp.session.question_abandoned');
     }
 
     public function testAClientWithoutFormElicitationIsAnsweredWithTheCancellationLiteral(): void
@@ -279,7 +300,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
         // Nothing was asked of the client.
         $this->assertSame([], $this->transport->sent);
-        self::assertLogged('acp.session.question_without_elicitation');
+        $this->observed->assertLogged('acp.session.question_without_elicitation');
     }
 
     public function testAQuestionTheEventDoesNotDescribeIsNotAnswered(): void
@@ -293,7 +314,37 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $session->drain();
 
         $this->assertSame([], $this->transport->sent);
-        self::assertLogged('acp.session.question_unanswerable');
+        $this->observed->assertLogged('acp.session.question_unanswerable');
+    }
+
+    public function testAQuestionNoAcpRequestCanCarryIsAnsweredWithTheCancellationLiteral(): void
+    {
+        $sessionId = $this->store->createSession('Whatever');
+        $session = $this->session($sessionId);
+        $answers = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$answers): void {
+            $answers[] = $command->payload;
+        });
+        // An answer schema no elicitation property carries, then an approval without options.
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3', 'prompt' => 'How many?', 'schema' => ['type' => 'integer']]);
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, [
+            ...HumanInputPayloads::approval(),
+            'question_id' => 'q-4',
+            'schema' => ['type' => 'string'],
+        ]);
+
+        $session->drain();
+
+        // Nothing was asked of the client: the runtime got the cancellation for both, so that no run waits forever.
+        $this->assertSame([], $this->transport->sent);
+        $this->assertSame([
+            ['question_id' => 'q-3', 'answer' => 'Cancelled by user'],
+            ['question_id' => 'q-4', 'answer' => 'Cancelled by user'],
+        ], $answers);
+        $this->assertSame(2, \count(array_filter(
+            $this->logger->records,
+            static fn (array $record): bool => 'acp.session.question_unsupported' === ($record['context']['event_type'] ?? null),
+        )));
     }
 
     public function testCancelReachesTheRuntimeWhileATurnRunsOnly(): void
@@ -396,6 +447,44 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
     }
 
+    public function testAViewTheRuntimeOffersAgainWhileATurnRunsIsAcknowledgedAndTheTurnEnds(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $descriptor = new SessionBootstrapDescriptorDTO(
+            runId: $sessionId,
+            bootstrapId: str_repeat('a', 32),
+            viewEpoch: 2,
+            canonicalSeq: 12,
+            endOffset: 340,
+            selectedAnchor: 0,
+            records: 3,
+            bytes: 300,
+            checksum: str_repeat('b', 64),
+        );
+        $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($descriptor->toArray());
+        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
+
+        // The client restarted a controller that crashed mid-turn: it offers its view again, and reports nothing
+        // else until the view is acknowledged, whatever state the session is in.
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $descriptor->toArray());
+        $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $descriptor->toArray());
+        $this->endRead();
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Where it stood.']);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+
+        // No history is replayed for a turn: the client was told everything the session reported before.
+        $this->assertSame(
+            [['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => 'Where it stood.']]]],
+            $this->transport->sessionUpdates(),
+        );
+    }
+
     public function testAHistoryThatCannotBeReadFailsTheLoadWithTheOriginalError(): void
     {
         $sessionId = $this->store->createSession('Read notes.txt');
@@ -469,52 +558,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         self::assertSame($message, $e->error->message);
     }
 
-    /**
-     * A future that failed with nobody awaiting it reports that on the next tick of the loop, once it is collected.
-     * Running that tick here attributes such a report to the test that left it, not to a later one.
-     */
-    private function settleLoopReports(): void
-    {
-        gc_collect_cycles();
-
-        $tick = new DeferredFuture();
-        EventLoop::queue(static fn () => $tick->complete(null));
-        $tick->getFuture()->await();
-    }
-
-    private function assertLogged(string $eventType): void
-    {
-        $this->assertTrue($this->isLogged($eventType), \sprintf('The "%s" event was not logged.', $eventType));
-    }
-
-    /**
-     * Yields to the loop until the logger holds the event. A fiber a turn cancelled reports through steps the
-     * loop runs one after another, so the record itself is awaited; the deadline only bounds a hang.
-     */
-    private function awaitLogged(string $eventType): void
-    {
-        $deadline = hrtime(true) + 2_000_000_000;
-        do {
-            if ($this->isLogged($eventType)) {
-                return;
-            }
-            \Amp\delay(0.01);
-        } while (hrtime(true) < $deadline);
-
-        $this->fail(\sprintf('The "%s" event was not logged.', $eventType));
-    }
-
-    private function isLogged(string $eventType): bool
-    {
-        foreach ($this->logger->records as $record) {
-            if ($eventType === ($record['context']['event_type'] ?? null)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /** @param array<string, mixed> $payload */
     private function report(string $sessionId, RuntimeEventTypeEnum $type, array $payload = []): void
     {
@@ -525,21 +568,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     private function endRead(): void
     {
         $this->reads[] = [];
-    }
-
-    /** @return array<string, mixed> */
-    private static function approvalPayload(): array
-    {
-        return [
-            'kind' => 'interrupt',
-            'question_id' => 'q-1',
-            'prompt' => 'Run "rm -rf scratch"?',
-            'schema' => ['type' => 'string', 'enum' => ['✅ Allow', '❌ Deny']],
-            'ui_kind' => 'approval',
-            'continuation_kind' => HumanInputContinuationKindEnum::ToolCall->value,
-            'tool_call_id' => 'call-1',
-            'tool_name' => 'bash',
-        ];
     }
 
     /** @return array<string, mixed> */

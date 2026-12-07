@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\ControllerReplayE2eTestCase;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Replay\ControllerReplaySourceMessengerConsole;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
+use Ineersa\CodingAgent\Tests\Support\OwnedProcessTree;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\Assert;
 use Symfony\Component\Process\Process;
@@ -59,6 +60,19 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
     private ?ProcessTransport $transport = null;
     private ?AcpTestClient $client = null;
     private ?string $providerBaseUrl = null;
+
+    /** @var list<array{pid:int, start:string, cmdline:string, exe:string}> The tree of the agent last started, read while it ran; empty once it ended */
+    private array $ownedAgentTree = [];
+
+    protected function tearDown(): void
+    {
+        try {
+            // The safety net of a scenario that ended before it could ask its agent to exit.
+            $this->endWhatTheAgentLeft();
+        } finally {
+            parent::tearDown();
+        }
+    }
 
     protected function tempDirPrefix(): string
     {
@@ -133,13 +147,25 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
             ...$this->controllerSubprocessEnv(),
         ];
 
-        $this->transport = ProcessTransport::start(
-            [\PHP_BINARY, $script, 'acp', '--cwd='.$this->tempDir],
-            $this->tempDir,
-            $environment,
-            $logger,
-            self::EXIT_GRACE,
-        );
+        // The agent must be signalable by this test when it tears its tree down, and a process tagged with the id
+        // of the Hatfield session this test runs in never is. The transport merges the environment of this process
+        // into the agent's, so the tag is taken out of it for the start only.
+        $tag = getenv('HATFIELD_SESSION_ID');
+        putenv('HATFIELD_SESSION_ID');
+        try {
+            $this->transport = ProcessTransport::start(
+                [\PHP_BINARY, $script, 'acp', '--cwd='.$this->tempDir],
+                $this->tempDir,
+                $environment,
+                $logger,
+                self::EXIT_GRACE,
+            );
+        } finally {
+            if (false !== $tag) {
+                putenv('HATFIELD_SESSION_ID='.$tag);
+            }
+        }
+        $this->ownedAgentTree = $this->ownedTree();
 
         $connection = new ClientConnection(
             function (): AcpTestClient {
@@ -214,7 +240,11 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         $pids = [];
         foreach (explode("\n", trim($listing->getOutput())) as $line) {
             if (str_contains($line, 'agent --controller') && str_contains($line, '--cwd='.$this->tempDir)) {
-                $pids[] = (string) strtok(trim($line), ' ');
+                // A process that ended and waits to be reaped is listed too: it is not running.
+                $pid = (int) strtok(trim($line), ' ');
+                if ($this->isControllerPidAlive($pid)) {
+                    $pids[] = (string) $pid;
+                }
             }
         }
 
@@ -241,6 +271,9 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
      */
     private function stopAgent(TestLogger $logger): int
     {
+        // Read while the agent still heads its tree: a process that outlives it is reparented, and is no
+        // descendant of this test any more.
+        $this->ownedAgentTree = $this->ownedTree();
         $transport = $this->transport;
         $this->transport = null;
         $this->client = null;
@@ -250,6 +283,7 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
             // The transport itself ends the wait once the grace period is over.
             $exitCode = await([$transport->exitCode()])[0];
         } finally {
+            $this->endWhatTheAgentLeft();
             $this->agentStderr = [...$this->agentStderr, ...array_map(
                 static fn (array $record): string => (string) ($record['context']['line'] ?? $record['message']),
                 $logger->records,
@@ -257,5 +291,37 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         }
 
         return $exitCode;
+    }
+
+    /**
+     * The agent and what it started, as this test owns them: the processes under this test whose command line
+     * names the directory of the test. Meaningful while the agent runs, which is when its tree hangs together.
+     *
+     * @return list<array{pid:int, start:string, cmdline:string, exe:string}>
+     */
+    private function ownedTree(): array
+    {
+        return array_values(array_filter(
+            OwnedProcessTree::descendants(getmypid()),
+            fn (array $row): bool => str_contains($row['cmdline'], $this->tempDir),
+        ));
+    }
+
+    /**
+     * Ends the processes of the agent's tree that outlived it. The agent is asked to stop the runtime of its
+     * sessions before it exits; a survivor is signalled when the ownership checks allow it. A controller carries
+     * the id of its session, and such a process is never signalled by a test: it ends on its own, on the closed
+     * pipe of its agent.
+     */
+    private function endWhatTheAgentLeft(): void
+    {
+        $owned = $this->ownedAgentTree;
+        $this->ownedAgentTree = [];
+
+        $survivors = array_values(array_filter($owned, OwnedProcessTree::stillAlive(...)));
+        $this->terminateTrackedControllerPids(array_map(
+            static fn (array $row): int => $row['pid'],
+            array_filter($survivors, OwnedProcessTree::canSignal(...)),
+        ));
     }
 }

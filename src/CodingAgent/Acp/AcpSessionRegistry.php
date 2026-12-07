@@ -22,11 +22,6 @@ final class AcpSessionRegistry
         return $this->sessions[$sessionId] ?? null;
     }
 
-    public function has(string $sessionId): bool
-    {
-        return isset($this->sessions[$sessionId]);
-    }
-
     public function remove(AcpSession $session): void
     {
         unset($this->sessions[$session->sessionId()]);

@@ -98,11 +98,18 @@ final class HatfieldAcpAgent extends Agent
         $this->assertProjectDirectory($request->cwd, 'session/load');
         $this->warnAboutClientServers($request->mcpServers);
 
-        if ($this->sessions->has($request->sessionId)) {
+        $failed = $this->sessions->find($request->sessionId);
+        if (null !== $failed && !$failed->isFailed()) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is already loaded.', $request->sessionId)));
         }
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
+        }
+        // A session that failed keeps refusing work until the client loads it again: it is replaced, and what it
+        // still held ends here.
+        if (null !== $failed) {
+            $this->sessions->remove($failed);
+            $failed->shutdown();
         }
 
         $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->formElicitation);

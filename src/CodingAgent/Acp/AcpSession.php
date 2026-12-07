@@ -11,6 +11,7 @@ use Amp\DeferredFuture;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\ConnectionClosedException;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
+use Ineersa\AcpSdk\Schema\CreateElicitationRequest\Form;
 use Ineersa\AcpSdk\Schema\Error;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\RequestPermissionRequest;
@@ -42,8 +43,9 @@ use function Amp\async;
  * the client from its own fiber so the run's other events keep flowing meanwhile.
  *
  * The state changes only from event-loop fibers: the repeater, the prompt and load handlers and the
- * question fibers. They never run at the same time, and the controller boots inside the blocking
- * calls of the handlers, never inside the repeater.
+ * question fibers, which never run at the same time. The blocking calls of the client run on the
+ * loop: a controller boots inside the prompt and load handlers, and one that crashed is restarted
+ * by the client inside the read of the repeater, which stalls the loop for the time of that restart.
  */
 final class AcpSession
 {
@@ -86,6 +88,12 @@ final class AcpSession
     public function sessionId(): string
     {
         return $this->sessionId;
+    }
+
+    /** Whether the session failed. It refuses further work with its error until the client loads it again. */
+    public function isFailed(): bool
+    {
+        return AcpSessionStateEnum::Failed === $this->state;
     }
 
     /**
@@ -224,6 +232,8 @@ final class AcpSession
 
     private function handle(RuntimeEvent $event): void
     {
+        $this->acknowledgeOfferedView($event);
+
         if (AcpSessionStateEnum::Loading === $this->state) {
             $this->handleWhileLoading($event);
 
@@ -256,10 +266,7 @@ final class AcpSession
         }
     }
 
-    /**
-     * The attach handshake: the runtime offers its bounded history view, the client mounts it, and
-     * session.ready reports the session attached. Only then is the transcript replayed.
-     */
+    /** While a session loads, the events of its attach are reported like those of a turn; session.ready replays the history. */
     private function handleWhileLoading(RuntimeEvent $event): void
     {
         $result = $this->mapper->map($event, $this->toolCalls);
@@ -272,6 +279,18 @@ final class AcpSession
             return;
         }
 
+        if (RuntimeEventTypeEnum::SessionReady->value === $event->type) {
+            $this->replayHistory();
+        }
+    }
+
+    /**
+     * The history view the runtime offers, acknowledged as the attach handshake demands: the runtime reports
+     * nothing else until its cut is acknowledged. It offers the view when the session attaches and again
+     * whenever the client restarted a controller that crashed, so it is acknowledged in every state.
+     */
+    private function acknowledgeOfferedView(RuntimeEvent $event): void
+    {
         try {
             match ($event->type) {
                 RuntimeEventTypeEnum::BootstrapAvailable->value => $this->bootstrapDescriptor = SessionBootstrapDescriptorDTO::fromArray(
@@ -280,7 +299,6 @@ final class AcpSession
                 RuntimeEventTypeEnum::BootstrapEnd->value => $this->client->acknowledgeBootstrap(
                     $this->bootstrapDescriptor?->toArray() ?? [],
                 ),
-                RuntimeEventTypeEnum::SessionReady->value => $this->replayHistory(),
                 default => null,
             };
         } catch (\RuntimeException $e) {
@@ -310,15 +328,20 @@ final class AcpSession
     /** Asks the client from its own fiber: the run waits for the answer while its other events keep flowing. */
     private function ask(RuntimeEvent $event): void
     {
-        try {
-            $question = $this->questionMapper->request($event, $event->payload);
-        } catch (\InvalidArgumentException $e) {
-            $this->logger->error('acp.session.question_unsupported', $this->logContext('acp.session.question_unsupported', ['exception' => $e]));
-            $question = null;
-        }
+        $question = $this->questionMapper->request($event, $event->payload);
         if (null === $question) {
-            // Without an answer the run keeps waiting for its question.
+            // The event names no question, so there is nothing to answer: the run keeps waiting for its question.
             $this->logger->error('acp.session.question_unanswerable', $this->logContext('acp.session.question_unanswerable'));
+
+            return;
+        }
+        if (null === $question->request) {
+            // No ACP request carries this question: the run gets the cancellation instead of an endless wait.
+            $this->logger->error('acp.session.question_unsupported', $this->logContext('acp.session.question_unsupported', [
+                'question_id' => $question->questionId,
+                'schema' => $event->payload['schema'] ?? null,
+            ]));
+            $this->answer($question, AcpQuestionMapper::CANCELLED_ANSWER);
 
             return;
         }
@@ -331,20 +354,25 @@ final class AcpSession
             return;
         }
 
+        $this->askClient($question, $question->request);
+    }
+
+    private function askClient(AcpPendingQuestion $question, RequestPermissionRequest|Form $request): void
+    {
         $cancellation = new DeferredCancellation();
         $this->questions[$question->questionId] = $cancellation;
 
-        async(function () use ($question, $cancellation): void {
+        async(function () use ($question, $request, $cancellation): void {
             try {
                 // The request carries the cancellation itself: an abandoned question leaves no pending request behind.
-                $request = match (true) {
-                    $question->request instanceof RequestPermissionRequest => $this->connection->requestPermission(
-                        $question->request,
+                $clientRequest = match (true) {
+                    $request instanceof RequestPermissionRequest => $this->connection->requestPermission(
+                        $request,
                         $cancellation->getCancellation(),
                     ),
-                    default => $this->connection->createElicitation($question->request, $cancellation->getCancellation()),
+                    default => $this->connection->createElicitation($request, $cancellation->getCancellation()),
                 };
-                $value = $this->questionMapper->answer($question, $request->await());
+                $value = $this->questionMapper->answer($question, $clientRequest->await());
             } catch (CancelledException|ConnectionClosedException $e) {
                 // The turn or the connection ended: the answer has nowhere to go.
                 $this->logger->info('acp.session.question_abandoned', $this->logContext('acp.session.question_abandoned', ['exception' => $e]));
@@ -398,6 +426,16 @@ final class AcpSession
         $this->state = AcpSessionStateEnum::Failed;
         $this->stopPolling();
         $this->endPending($error);
+
+        // A failed session takes no further work, so its runtime is stopped. Deferred out of the read that found
+        // the failure: a failure may be recorded while the client's events are being read.
+        EventLoop::defer(function (): void {
+            try {
+                $this->client->shutdown();
+            } catch (\Throwable $e) {
+                $this->logger->error('acp.session_shutdown_failed', $this->logContext('acp.session_shutdown_failed', ['exception' => $e]));
+            }
+        });
 
         return $error;
     }

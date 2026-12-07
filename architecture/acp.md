@@ -39,9 +39,17 @@ maps what arrived (`AcpSession::drain()`); it is cancelled when the session
 fails or shuts down.
 
 Session state changes only from loop fibers: the repeater, the prompt and load
-handlers, and the question fibers. They never run at the same time, and a
-controller boots inside the blocking calls of the handlers, never inside the
-repeater.
+handlers, and the question fibers. They never run at the same time. A
+controller boots inside the blocking calls of the handlers. The client restarts
+a controller that crashed inside `events()`, so that restart happens in the
+read of the repeater and stalls the loop for the time it takes; the session
+then acknowledges the history view the runtime offers again (`bootstrap.*`),
+as it does while loading, and the turn continues from where the run was
+resumed.
+
+The runtime of a session that failed stops right after the error of its turn
+was answered, deferred out of the read that found the failure: that stop
+blocks the loop for as long as the controller takes to exit.
 
 ## A turn
 
@@ -53,7 +61,7 @@ sends it. The call awaits a future that the terminal runtime event completes:
 |---|---|
 | `run.completed` | `stopReason: end_turn` |
 | `run.cancelled` | `stopReason: cancelled` |
-| `run.failed` | A JSON-RPC error carrying the original message; the session refuses further prompts until it is loaded again |
+| `run.failed` | A JSON-RPC error carrying the original message; the runtime of the session stops and the session refuses further prompts until `session/load` replaces it |
 
 `turn.completed` and `turn.failed` have no producer in the runtime, and
 `turn.cancelled` only reports the aborted LLM step before `run.cancelled`, so
@@ -91,6 +99,11 @@ fiber, so the other events of the run keep flowing (`AcpQuestionMapper`):
 |---|---|---|
 | `continuation_kind: tool_call`, a tool approval | `session/request_permission`, one option per approval wording | The chosen option, or `Cancelled by user` |
 | Any other question, from `ask_human` | `elicitation/create` with mode `form` and one required `answer` property | The accepted value, or `Cancelled by user` |
+
+The runtime must not wait for an answer that is never asked for: a question no
+ACP request can carry, an approval without options or an answer schema of
+another type than boolean and string, is answered `Cancelled by user` without
+asking the client.
 
 `initialize` reads whether the client advertises form elicitation. When it does
 not, `ask_human` is added to `ToolFilterRuntimeConfig` before the first session

@@ -35,7 +35,9 @@ final class AcpQuestionMapper
     private const string ANSWER_PROPERTY = 'answer';
 
     /**
-     * The request for a human_input.requested event, or null when the event carries no answerable question.
+     * The request for a human_input.requested event: null when the event carries no question to answer, and
+     * a question without request when no ACP request can carry it (a permission question without options, or
+     * an answer schema of another type than boolean and string).
      *
      * @param array<string, mixed> $payload
      */
@@ -50,7 +52,7 @@ final class AcpQuestionMapper
         if (HumanInputContinuationKindEnum::ToolCall->value === ($payload['continuation_kind'] ?? null)) {
             $options = $this->permissionOptions($payload['schema'] ?? null);
             if ([] === $options) {
-                return null;
+                return new AcpPendingQuestion($questionId, null);
             }
 
             return new AcpPendingQuestion(
@@ -67,6 +69,10 @@ final class AcpQuestionMapper
         }
 
         $header = $payload['header'] ?? null;
+        $answer = $this->answerProperty($payload['schema'] ?? null, $prompt);
+        if (null === $answer) {
+            return new AcpPendingQuestion($questionId, null);
+        }
 
         return new AcpPendingQuestion(
             $questionId,
@@ -74,7 +80,7 @@ final class AcpQuestionMapper
                 message: \is_string($header) && '' !== $header ? $header."\n\n".$prompt : $prompt,
                 requestedSchema: new ElicitationSchema(
                     type: 'object',
-                    properties: [self::ANSWER_PROPERTY => $this->answerProperty($payload['schema'] ?? null, $prompt)],
+                    properties: [self::ANSWER_PROPERTY => $answer],
                     required: [self::ANSWER_PROPERTY],
                 ),
                 sessionId: $event->runId,
@@ -92,6 +98,9 @@ final class AcpQuestionMapper
     public function answer(AcpPendingQuestion $question, RequestPermissionResponse|CreateElicitationResponse $response): mixed
     {
         $request = $question->request;
+        if (null === $request) {
+            throw new \InvalidArgumentException(\sprintf('Question "%s" has no request to answer.', $question->questionId));
+        }
 
         if ($request instanceof RequestPermissionRequest) {
             if (!$response instanceof RequestPermissionResponse) {
@@ -173,18 +182,16 @@ final class AcpQuestionMapper
 
     /**
      * The single form property of an ask_human question: its schema is a boolean for a confirmation,
-     * a string enum for a choice and a free string otherwise.
-     *
-     * @throws \InvalidArgumentException when the question carries an answer schema of another type
+     * a string enum for a choice and a free string otherwise. Null when the schema is of another type.
      */
-    private function answerProperty(mixed $schema, string $prompt): Boolean|StringType
+    private function answerProperty(mixed $schema, string $prompt): Boolean|StringType|null
     {
         $type = \is_array($schema) ? ($schema['type'] ?? null) : null;
 
         return match ($type) {
             'boolean' => new Boolean(title: $prompt),
             'string' => $this->stringProperty($schema, $prompt),
-            default => throw new \InvalidArgumentException(\sprintf('Unsupported answer schema type "%s" for a human question.', \is_string($type) ? $type : get_debug_type($type))),
+            default => null,
         };
     }
 

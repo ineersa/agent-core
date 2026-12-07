@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Acp;
 
 use Ineersa\AcpSdk\Agent\AgentConnection;
-use Ineersa\AcpSdk\Transport\StreamTransport;
+use Ineersa\AcpSdk\Transport\Transport;
 use Psr\Log\LoggerInterface;
 
 use function Amp\async;
@@ -14,9 +14,10 @@ use function Amp\Future\await;
 /**
  * Serves one ACP connection on the event loop and owns the sessions it opened.
  *
- * Standard input carries the client's messages and standard output the agent's, newline-delimited
- * JSON-RPC. The SDK reads the stream on the same Revolt loop the sessions poll their runtime on.
- * When the client disconnects, every session's runtime is stopped before the loop is left.
+ * The command passes the standard streams: standard input carries the client's messages and standard
+ * output the agent's, newline-delimited JSON-RPC. The SDK reads them on the same Revolt loop the
+ * sessions poll their runtime on. When the client disconnects, every session's runtime is stopped
+ * before the loop is left.
  */
 final class AcpAgentProcess
 {
@@ -27,8 +28,8 @@ final class AcpAgentProcess
     ) {
     }
 
-    /** Serves the client until it disconnects. */
-    public function run(string $agentVersion): void
+    /** Serves the client over the transport until the connection ends, then stops every session it opened. */
+    public function run(string $agentVersion, Transport $transport): void
     {
         $connection = new AgentConnection(
             function (AgentConnection $connection) use ($agentVersion): HatfieldAcpAgent {
@@ -36,7 +37,7 @@ final class AcpAgentProcess
 
                 return $this->agent;
             },
-            StreamTransport::stdio(),
+            $transport,
             $this->logger,
         );
 
@@ -49,6 +50,7 @@ final class AcpAgentProcess
         }
     }
 
+    /** A session whose runtime fails to stop is reported and does not keep the others running. */
     private function shutdown(): void
     {
         foreach ($this->sessions->all() as $session) {

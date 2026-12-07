@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Acp;
 
+use Ineersa\AcpSdk\Transport\StreamTransport;
 use Ineersa\CodingAgent\CLI\AgentStartup;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Psr\Log\LoggerInterface;
@@ -49,16 +50,13 @@ final class AcpCommand
         #[Option(description: 'Comma-separated denylist of tool names to hide from the model')]
         string $toolsExcluded = '',
     ): int {
-        // Standard output carries the protocol alone: PHP's error output goes to standard error.
-        ini_set('display_errors', 'stderr');
-
         try {
             ($this->agentStartup)($cwd, false, [], [], false, [], $tools, $toolsExcluded);
 
             // Run pending database migrations before any session client accesses the DB.
             ($this->startupDatabaseMigrator)();
 
-            $this->agentProcess->run($application->getVersion());
+            $this->agentProcess->run($application->getVersion(), StreamTransport::stdio());
 
             return 0;
         } catch (\Throwable $e) {
