@@ -225,7 +225,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             ThemeColorEnum::Error->value => '#ff3366',
             ThemeColorEnum::Text->value => '',
         ]);
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: $this->sessionId,
             palette: $palette,

@@ -134,7 +134,7 @@ final class TranscriptVisualProjectorTest extends TestCase
         $this->assertTrue($compact->isStable($nodes[0], followed: true));
 
         // Ordinary transcript: every notice keeps its own visible node between the calls.
-        $ordinary = new TranscriptVisualProjector()->replaceAll($blocks)->nodes;
+        $ordinary = self::ordinaryProjector()->replaceAll($blocks)->nodes;
         $this->assertSame(['exchange:a', 'notice-a', 'exchange:b', 'notice-b', 'orphan-result', 'notice-orphan', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($ordinary));
         $this->assertSame([TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($ordinary, 'kind'));
     }
@@ -178,7 +178,7 @@ final class TranscriptVisualProjectorTest extends TestCase
     public function testStructuralTailsRetainHistoricalNodesAndMatchFullProjection(): void
     {
         foreach ([10, 1000] as $size) {
-            $projector = new TranscriptVisualProjector();
+            $projector = self::ordinaryProjector();
             $history = [];
             for ($i = 0; $i < $size; ++$i) {
                 $history[] = new TranscriptBlock('history-'.$i, TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, $i + 1, 'history');
@@ -207,7 +207,7 @@ final class TranscriptVisualProjectorTest extends TestCase
                     $this->assertSame($node, $current[$key], 'Retained visual nodes must not be reconstructed as history grows.');
                 }
                 array_push($history, ...$delta);
-                $reference = new TranscriptVisualProjector();
+                $reference = self::ordinaryProjector();
                 $full = $reference->replaceAll($history);
                 $this->assertSame($full->order, $patch->order);
                 $this->assertEquals($nodes->getValue($reference), $nodes->getValue($projector));
@@ -219,7 +219,7 @@ final class TranscriptVisualProjectorTest extends TestCase
     {
         foreach ([10, 1000] as $size) {
             foreach ([false, true] as $resultFirst) {
-                $projector = new TranscriptVisualProjector();
+                $projector = self::ordinaryProjector();
                 $history = [];
                 for ($i = 0; $i < $size; ++$i) {
                     $history[] = new TranscriptBlock('history-'.$i, TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, $i + 1, 'history');
@@ -242,7 +242,7 @@ final class TranscriptVisualProjectorTest extends TestCase
                 foreach ($original as $key => $node) {
                     $this->assertSame($node, $nodes->getValue($projector)[$key], 'Mixed ordinary batches must retain historical nodes.');
                 }
-                $reference = new TranscriptVisualProjector();
+                $reference = self::ordinaryProjector();
                 $full = $reference->replaceAll([...$history, $call, $result]);
                 $this->assertSame($full->order, $patch->order);
                 $this->assertEquals($nodes->getValue($reference), $nodes->getValue($projector));
@@ -271,7 +271,7 @@ final class TranscriptVisualProjectorTest extends TestCase
                 $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, $size + 1, 'thinking', streaming: true);
                 $assistant = new TranscriptBlock('assistant', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, $size + 2, 'partial', streaming: true);
                 $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, $size + 3, 'arguments', ['tool_call_id' => 'mixed', 'tool_name' => 'read'], true);
-                $projector = new TranscriptVisualProjector();
+                $projector = self::ordinaryProjector();
                 $projector->replaceAll([...$history, $thinking, $assistant, ...($existingCall ? [$call] : [])]);
                 $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
                 $original = $nodes->getValue($projector);
@@ -285,7 +285,7 @@ final class TranscriptVisualProjectorTest extends TestCase
                 foreach ($history as $block) {
                     $this->assertSame($original[$block->id], $nodes->getValue($projector)[$block->id]);
                 }
-                $reference = new TranscriptVisualProjector();
+                $reference = self::ordinaryProjector();
                 $full = $reference->replaceAll([...$history, $thinking, $assistant, $call, $result]);
                 $this->assertSame($full->order, $patch->order);
                 $this->assertEquals($nodes->getValue($reference), $nodes->getValue($projector));
@@ -299,13 +299,13 @@ final class TranscriptVisualProjectorTest extends TestCase
             $assistant = new TranscriptBlock('assistant', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 1, $before, streaming: true);
             $question = new TranscriptBlock('question', TranscriptBlockKindEnum::Question, self::SESSION_ID, 2, 'Choose');
             $next = new TranscriptBlock('next', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 3, 'thinking');
-            $projector = new TranscriptVisualProjector();
+            $projector = self::ordinaryProjector();
             $projector->replaceAll([$assistant, ...($existingQuestion ? [$question] : [])]);
             $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
             $original = $nodes->getValue($projector);
             $assistant = $assistant->with(text: $after, streaming: false);
             $projector->applyChangeSet(TranscriptChangeSet::incremental([$assistant, ...($existingQuestion ? [] : [$question]), $next]));
-            $reference = new TranscriptVisualProjector();
+            $reference = self::ordinaryProjector();
             $reference->replaceAll([$assistant, $question, $next]);
             $this->assertEquals($nodes->getValue($reference), $nodes->getValue($projector));
             $order = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodeOrder');
@@ -319,7 +319,7 @@ final class TranscriptVisualProjectorTest extends TestCase
     #[Test]
     public function testPureTailStreamEmitsContentOnlyPatchWithoutOrderSnapshot(): void
     {
-        $projector = new TranscriptVisualProjector();
+        $projector = self::ordinaryProjector();
 
         $history = [];
         for ($i = 0; $i < 40; ++$i) {
@@ -366,7 +366,7 @@ final class TranscriptVisualProjectorTest extends TestCase
     #[Test]
     public function testExistingToolUpdatesAreBoundedAndKeepBothCanonicalSources(): void
     {
-        $projector = new TranscriptVisualProjector();
+        $projector = self::ordinaryProjector();
         $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'arguments', [
             'tool_name' => 'read', 'tool_call_id' => 'distant', 'arguments' => ['path' => 'before.txt'],
         ], true);
@@ -407,7 +407,7 @@ final class TranscriptVisualProjectorTest extends TestCase
     #[Test]
     public function testPairingChangesKeepFullPolicyAndMatchFreshProjection(): void
     {
-        $projector = new TranscriptVisualProjector();
+        $projector = self::ordinaryProjector();
         $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'read', [
             'tool_name' => 'read', 'tool_call_id' => 'competing',
         ]);
@@ -425,10 +425,10 @@ final class TranscriptVisualProjectorTest extends TestCase
             [[$call], [$user, $duplicate]],
             [[$call, $duplicate], [$user, $first]],
         ] as [$before, $arrival]) {
-            $candidate = new TranscriptVisualProjector();
+            $candidate = self::ordinaryProjector();
             $candidate->replaceAll($before);
             $candidate->applyChangeSet(TranscriptChangeSet::incremental($arrival));
-            $reference = new TranscriptVisualProjector();
+            $reference = self::ordinaryProjector();
             $reference->replaceAll([...$before, ...$arrival]);
             $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
             $this->assertEquals($nodes->getValue($reference), $nodes->getValue($candidate), 'Fallback must not retain partially planned nodes.');
@@ -444,7 +444,7 @@ final class TranscriptVisualProjectorTest extends TestCase
         $changedCall = $call->with(meta: [...$call->meta, 'tool_name' => 'ask_human']);
         $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental([$changedCall]));
         $this->assertFalse($patch->isContentOnly(), 'Suppression and tool identity changes remain structural');
-        $fresh = new TranscriptVisualProjector()->replaceAll($projector->exportBlocks());
+        $fresh = self::ordinaryProjector()->replaceAll($projector->exportBlocks());
         $snapshot = new \ReflectionProperty($projector, 'nodesByKey')->getValue($projector);
         $this->assertEquals($fresh->nodes, array_values($snapshot));
 
@@ -459,5 +459,14 @@ final class TranscriptVisualProjectorTest extends TestCase
         $removed = $projector->applyChangeSet(TranscriptChangeSet::incremental([], ['second']));
         $this->assertFalse($removed->isContentOnly());
         $this->assertNull($removed->upserts[0]->secondary);
+    }
+
+    /**
+     * The projector in the ordinary transcript view: patch assertions must not
+     * depend on the product's default view (compact activity).
+     */
+    private static function ordinaryProjector(): TranscriptVisualProjector
+    {
+        return new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: false));
     }
 }

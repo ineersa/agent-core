@@ -7,6 +7,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
@@ -23,6 +24,8 @@ require dirname(__DIR__, 4).'/vendor/autoload.php';
  * Synthetic stress fixture with 1350 blocks and over 600 markdown widgets.
  * This is not the production session-2 retention window or an end-to-end
  * resume measurement. Markers are checked on mounted widget text.
+ * Mounted in the ordinary transcript view: the widget budget is measured with
+ * every block mounted, so it must not follow the product's default view.
  */
 ini_set('memory_limit', '128M');
 
@@ -106,7 +109,7 @@ $theme = new DefaultTheme($palette);
 $terminal = new VirtualTerminal(columns: 120, rows: 40);
 $tui = new Tui(terminal: $terminal);
 $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($palette));
-$transcript = new TranscriptMountedWidget(theme: $theme);
+$transcript = new TranscriptMountedWidget(theme: $theme, displayState: new TranscriptDisplayState(compactGroups: false));
 $tui->add($transcript);
 $transcript->setBlocks($blocks);
 $tui->requestRender(force: true);

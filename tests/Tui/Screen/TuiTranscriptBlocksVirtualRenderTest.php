@@ -484,7 +484,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
             $harness = new VirtualTuiHarness(
                 sessionId: self::SESSION_ID,
                 palette: $palette,
-                displayState: new TranscriptDisplayState(previewableBlocksExpanded: $expanded),
+                displayState: new TranscriptDisplayState(previewableBlocksExpanded: $expanded, compactGroups: false),
             );
             $harness->screen()->setWorkingVisible(false);
             foreach ($events as $event) {
@@ -544,7 +544,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $this->assertNotNull($event);
         $this->assertArrayNotHasKey('structuredContent', $event->payload);
         $projector->accept($event);
-        $harness = new VirtualTuiHarness(rows: 40, columns: 150, sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(previewableBlocksExpanded: $expanded));
+        $harness = new VirtualTuiHarness(rows: 40, columns: 150, sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(previewableBlocksExpanded: $expanded, compactGroups: false));
         $harness->screen()->setWorkingVisible(false);
         $harness->screen()->setTranscriptBlocks($projector->blocks());
         $screen = $harness->plainScreenText();
@@ -1255,7 +1255,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
             ThemeColorEnum::Muted->value => '#718096',
             ThemeColorEnum::Text->value => '',
         ]);
-        $harness = new VirtualTuiHarness(rows: 35, sessionId: self::SESSION_ID, palette: $palette, displayState: new TranscriptDisplayState(previewableBlocksExpanded: true));
+        $harness = new VirtualTuiHarness(rows: 35, sessionId: self::SESSION_ID, palette: $palette, displayState: new TranscriptDisplayState(previewableBlocksExpanded: true, compactGroups: false));
         $image = ['path' => '/tmp/shot.png', 'media_type' => 'image/png', 'width' => 10, 'height' => 20, 'bytes' => 99];
         $raw = ['type' => 'view_image', ...$image, 'processed_dimensions' => true, 'exceeds_encoded_limit' => true, 'warning' => 'provider limit exceeded',
             'attachment_refs' => [['type' => 'image_ref', ...$image]],
@@ -1387,7 +1387,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(toolResultLines: 1)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: true),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: true, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -1419,7 +1419,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(diffLines: 3)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(
@@ -1456,7 +1456,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(
             sessionId: self::SESSION_ID,
             displayConfig: new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(diffLines: 2)),
-            displayState: new TranscriptDisplayState(previewableBlocksExpanded: true),
+            displayState: new TranscriptDisplayState(previewableBlocksExpanded: true, compactGroups: false),
         );
         $harness->screen()->setTranscriptBlocks([
             new TranscriptBlock(

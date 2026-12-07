@@ -155,10 +155,15 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         $errorLog = $this->redirectErrorLog();
         $ended = [];
         $initialPreviewState = [];
+        $initialCompactState = [];
         $mode = $this->createInteractiveMode($snapshot, [
-            new class($ended, $initialPreviewState, $selected) implements TuiListenerRegistrar {
-                /** @param list<string> $ended */
-                public function __construct(private array &$ended, private array &$initialPreviewState, private bool $selected)
+            new class($ended, $initialPreviewState, $initialCompactState, $selected) implements TuiListenerRegistrar {
+                /**
+                 * @param list<string> $ended
+                 * @param list<bool>   $initialPreviewState
+                 * @param list<bool>   $initialCompactState
+                 */
+                public function __construct(private array &$ended, private array &$initialPreviewState, private array &$initialCompactState, private bool $selected)
                 {
                 }
 
@@ -175,6 +180,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                     Assert::assertFalse($cleanup(), 'Repeated cleanup with no overlays must be a no-op.');
                     $ended = &$this->ended;
                     $this->initialPreviewState[] = $context->state->transcriptDisplayState->previewableBlocksExpanded;
+                    $this->initialCompactState[] = $context->state->transcriptDisplayState->compactGroups;
                     $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $type) use (&$ended): void {
                         if (TuiSessionLifecycleEventTypeEnum::SessionEnded === $type) {
                             $ended[] = 'ended';
@@ -206,6 +212,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             $this->assertSame(0, $exit->exitCode);
             $this->assertSame(['ended'], $ended);
             $this->assertSame([false], $initialPreviewState);
+            // The transcript config carries its defaults: the session starts in compact activity.
+            $this->assertSame([true], $initialCompactState);
             $this->assertGreaterThanOrEqual(2, $calls, 'Mount and shutdown checkpoints must still be attempted');
         } finally {
             $this->restoreErrorLog($errorLog);
@@ -219,10 +227,11 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         $errorLog = $this->redirectErrorLog();
         $iterations = 0;
         $initialPreviewStates = [];
+        $initialCompactStates = [];
         $draftIds = [];
         $mode = $this->createInteractiveMode($snapshot, [
-            new class($iterations, $initialPreviewStates, $draftIds) implements TuiListenerRegistrar {
-                public function __construct(private int &$iterations, private array &$initialPreviewStates, private array &$draftIds)
+            new class($iterations, $initialPreviewStates, $initialCompactStates, $draftIds) implements TuiListenerRegistrar {
+                public function __construct(private int &$iterations, private array &$initialPreviewStates, private array &$initialCompactStates, private array &$draftIds)
                 {
                 }
 
@@ -237,6 +246,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                     $displayState = $context->state->transcriptDisplayState;
                     $this->initialPreviewStates[] = $displayState->previewableBlocksExpanded;
                     $displayState->previewableBlocksExpanded = false;
+                    $this->initialCompactStates[] = $displayState->compactGroups;
+                    $displayState->compactGroups = true;
                     $context->ticks->add(function () use ($tui, $switch): ?bool {
                         ++$this->iterations;
                         if (1 === $this->iterations) {
@@ -251,7 +262,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                 }
             },
             new QuitListener(),
-        ], new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(expandedByDefault: true)));
+        ], new TuiTranscriptConfig(previews: new TuiTranscriptPreviewsConfig(expandedByDefault: true), compactGroups: false));
 
         $client = $this->createMock(AgentSessionClient::class);
         $client->expects($this->once())->method('shutdown');
@@ -264,6 +275,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             $this->assertSame(0, $exit->exitCode);
             $this->assertGreaterThanOrEqual(2, $iterations);
             $this->assertSame([true, true], $initialPreviewStates);
+            // Each session starts in the view the transcript config asks for, not in the default one.
+            $this->assertSame([false, false], $initialCompactStates);
             $this->assertCount(2, array_unique($draftIds));
             $this->assertNull(self::getContainer()->get(HatfieldSessionStore::class)->findSession($draftIds[1]));
             $this->assertGreaterThanOrEqual(3, $calls, 'Mount+shutdown on first session and mount on second must attempt checkpoints');

@@ -22,6 +22,8 @@ use Symfony\Component\Tui\Tui;
  * Mounts {@see ChatScreen} on Symfony {@see VirtualTerminal} and exposes plain
  * screen text via {@see ScreenBuffer}. Optional {@see startInputLoop()} wires
  * the same terminal input callback as {@see Tui::run()} without blocking Revolt.
+ * Without an explicit {@see TranscriptDisplayState} the harness shows the ordinary
+ * transcript, so layout assertions do not depend on the product's default view.
  */
 final class VirtualTuiHarness
 {
@@ -48,7 +50,7 @@ final class VirtualTuiHarness
             sessionId: $sessionId,
             promptEditor: new PromptEditor(),
             displayConfig: $displayConfig ?? new TuiTranscriptConfig(),
-            displayState: $displayState ?? new TranscriptDisplayState(),
+            displayState: $displayState ?? new TranscriptDisplayState(compactGroups: false),
             temporary: $temporary,
         );
         $this->tui = new SessionTui(terminal: $this->terminal);

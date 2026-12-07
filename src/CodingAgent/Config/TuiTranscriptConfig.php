@@ -10,7 +10,7 @@ namespace Ineersa\CodingAgent\Config;
  * Tied to the YAML structure:
  *   tui:
  *     transcript:
- *       compact_groups: false
+ *       compact_groups: true
  *       thinking:
  *         visible: true
  *         style: dim_italic
@@ -34,7 +34,7 @@ final readonly class TuiTranscriptConfig
     public function __construct(
         public TuiTranscriptThinkingConfig $thinking = new TuiTranscriptThinkingConfig(),
         public TuiTranscriptPreviewsConfig $previews = new TuiTranscriptPreviewsConfig(),
-        public bool $compactGroups = false,
+        public bool $compactGroups = true,
     ) {
     }
 }

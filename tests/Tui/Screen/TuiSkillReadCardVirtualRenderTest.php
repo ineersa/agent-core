@@ -128,7 +128,7 @@ final class TuiSkillReadCardVirtualRenderTest extends TestCase
             ThemeColorEnum::Dim->value => 'bright_black',
         ]);
 
-        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false);
+        $displayState = new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false);
         $harness = new VirtualTuiHarness(
             sessionId: 'skill-read-card-session',
             palette: $palette,
