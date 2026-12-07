@@ -841,7 +841,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertGreaterThan($cleanup[array_key_last($cleanup)]->seq, $after[array_key_last($after)]->seq);
     }
 
-    public function testColdRecoveryFailureStillEmitsSanitizedCorrelatedRepairReply(): void
+    public function testColdRecoveryFailureStillEmitsCorrelatedRepairReplyWithItsError(): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('invalid recovery');
@@ -859,12 +859,13 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->fail('Invalid canonical recovery must fail.');
         } catch (HandlerFailedException $exception) {
             $this->assertNotEmpty($exception->getWrappedExceptions());
+            $cause = $exception->getWrappedExceptions()[array_key_first($exception->getWrappedExceptions())];
         }
         $reply = $this->repairReply($run);
         $this->assertSame('recovery-request', $reply->payload['commandId']);
         $this->assertSame('failed', $reply->payload['status']);
         $this->assertSame(\InvalidArgumentException::class, $reply->payload['exception_class']);
-        $this->assertArrayNotHasKey('error', $reply->payload);
+        $this->assertSame($cause->getMessage(), $reply->payload['error']);
         $this->assertArrayNotHasKey('message', $reply->payload);
         $this->assertStringNotContainsString('private recovery content', json_encode($reply->payload, \JSON_THROW_ON_ERROR));
         $this->assertSame($before, file_get_contents($this->archivePath($run)));

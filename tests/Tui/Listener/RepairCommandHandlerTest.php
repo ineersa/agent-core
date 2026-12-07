@@ -126,7 +126,7 @@ final class RepairCommandHandlerTest extends TestCase
     }
 
     #[Test]
-    public function logsStructuredDegradationWhenRepairThrows(): void
+    public function showsAndLogsTheOriginalErrorWhenRepairThrows(): void
     {
         $client = new RepairCommandSpyClient();
         $client->throwOnRepair = true;
@@ -139,13 +139,13 @@ final class RepairCommandHandlerTest extends TestCase
         $result = $handler->handle(new SlashCommand('repair', '', '/repair'));
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
-        $this->assertSame('Session repair failed due to an internal error.', $result->text);
+        $this->assertSame('Session repair failed: corrupt json with secrets', $result->text);
         $this->assertCount(1, $logger->records);
         $this->assertSame('session_repair.command_failed', $logger->records[0]['message']);
         $this->assertSame('run-err', $logger->records[0]['context']['run_id']);
         $this->assertSame(\RuntimeException::class, $logger->records[0]['context']['exception_class']);
         $this->assertArrayNotHasKey('exception', $logger->records[0]['context']);
-        $this->assertArrayNotHasKey('exception_message', $logger->records[0]['context']);
+        $this->assertSame('corrupt json with secrets', $logger->records[0]['context']['exception_message']);
     }
 }
 

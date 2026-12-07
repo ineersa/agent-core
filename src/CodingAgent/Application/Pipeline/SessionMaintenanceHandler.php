@@ -133,7 +133,7 @@ final readonly class SessionMaintenanceHandler
                 $result = new RepairResult($result->repairableStaleCancellationDetected, $result->staleCancellationRepaired, $result->message, $result->refusalReason, $result->activeOperationsRedriven, $tailRepair);
             }
         } catch (\Throwable $exception) {
-            $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'failed', 'exception_class' => $exception::class]));
+            $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'failed', 'exception_class' => $exception::class, 'error' => $exception->getMessage()]));
             throw $exception;
         }
         $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: RepairResultNormalizer::toArray($result) + ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'completed']));

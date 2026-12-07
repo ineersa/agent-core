@@ -59,10 +59,11 @@ final class RepairCommandHandler implements SlashCommandHandler
                 'event_type' => 'session_repair.command_failed',
                 'exception_class' => $exception::class,
                 'exception_code' => $exception->getCode(),
+                'exception_message' => $exception->getMessage(),
             ]);
 
             return new TranscriptMessage(
-                'Session repair failed due to an internal error.',
+                'Session repair failed: '.$exception->getMessage(),
                 'system',
                 'error',
             );

@@ -194,8 +194,11 @@ Appends flush but do not fsync, so an unclean machine shutdown can leave
 `events.jsonl` ending in bytes after the last newline: a zero-filled block or a
 partial record. Every history read refuses such a log. Ordinary attach never
 truncates it; it fails, and the attach reply carries the original error, which
-names the incomplete record and `/repair`. The TUI accepts `/repair` while it is
-not attached.
+names the incomplete record and `/repair`. That reply disarms the controller's
+pending bootstrap transfer, so no later timeout replaces the cause. Repair
+replies pass the bootstrap output filter. The TUI accepts `/repair` while it is
+not attached. A failed repair reply carries the original error message to the
+client, the TUI and its log.
 
 `/repair` handles the tail first, under the run lock and only when no prepared
 append journal exists. It copies the bytes after the last newline to

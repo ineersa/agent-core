@@ -121,6 +121,7 @@ fwrite(STDOUT, json_encode([
         'commandType' => $command['type'],
         'status' => 'failed',
         'exception_class' => 'Symfony\\Component\\DependencyInjection\\Exception\\EnvNotFoundException',
+        'error' => 'Environment variable not found: "HATFIELD_TEST".',
     ],
 ]) . "\n");
 fflush(STDOUT);
@@ -135,7 +136,7 @@ PHP);
             $this->fail('Expected RuntimeTransportException');
         } catch (RuntimeTransportException $exception) {
             $this->assertStringContainsString('Controller repair failed', $exception->getMessage());
-            $this->assertStringNotContainsString('Environment variable not found', $exception->getMessage());
+            $this->assertStringContainsString('Environment variable not found: "HATFIELD_TEST".', $exception->getMessage());
         }
     }
 
