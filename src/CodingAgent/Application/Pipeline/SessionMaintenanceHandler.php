@@ -76,7 +76,7 @@ final readonly class SessionMaintenanceHandler
             } catch (\Throwable $exception) {
                 // The attach reply is this failure. Redelivery would repeat the same
                 // refusal, so the waiting client receives the original cause once.
-                $this->logger->warning('session.attach.failed', ['run_id' => $command->runId, 'session_id' => $command->runId, 'component' => 'session.maintenance', 'event_type' => 'session.attach.failed', 'exception_class' => $exception::class]);
+                $this->logger->warning('session.attach.failed', ['run_id' => $command->runId, 'session_id' => $command->runId, 'component' => 'session.maintenance', 'event_type' => 'session.attach.failed', 'exception_class' => $exception::class, 'exception_message' => $exception->getMessage()]);
                 $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::ProtocolError->value, runId: $command->runId, seq: 0, payload: ['error' => $exception->getMessage(), 'exception_class' => $exception::class, 'command_id' => $command->commandId]));
             } finally {
                 $this->bootstrap->release();

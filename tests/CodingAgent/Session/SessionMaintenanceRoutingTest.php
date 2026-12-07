@@ -888,7 +888,11 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $bus = $container->get('agent.command.bus');
         $sink = $container->get(InMemoryRuntimeEventSink::class);
 
-        $bus->dispatch(new Envelope(new AttachRun($run, [], 'attach-torn'), [new ReceivedStamp('run_control')]));
+        $logger = new TestLogger();
+        $this->maintenanceHandler($logger)->attach(new AttachRun($run, [], 'attach-torn'));
+        $failures = array_values(array_filter($logger->records, static fn (array $record): bool => 'session.attach.failed' === $record['message']));
+        $this->assertCount(1, $failures);
+        $this->assertStringContainsString('incomplete record', $failures[0]['context']['exception_message']);
         $refused = array_values(array_filter(iterator_to_array($sink->drain($run)), static fn (RuntimeEvent $event): bool => RuntimeEventTypeEnum::ProtocolError->value === $event->type));
         $this->assertCount(1, $refused, 'A failed attach must answer the waiting client once with its cause.');
         $this->assertSame('attach-torn', $refused[0]->payload['command_id']);
@@ -1342,6 +1346,15 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         self::getContainer()->get(ActiveRunContextInterface::class)->loadRecovered(new RunState($run, RunStatus::Running, turnNo: 1, lastSeq: $store->latestSequenceFor($run), model: 'test-model'));
 
         return $run;
+    }
+
+    private function maintenanceHandler(TestLogger $logger): SessionMaintenanceHandler
+    {
+        $c = self::getContainer();
+
+        return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $c->get(InMemoryRuntimeEventSink::class),
+            $c->get(StdoutRuntimeEventSink::class), false, $logger, $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
+            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class));
     }
 
     /** Cold history ending where the reported session stopped: a turn advanced after tools, its model step in flight. */
