@@ -76,6 +76,7 @@ fwrite(STDOUT, json_encode([
         'message' => 'Active operation redriven.',
         'refusal_reason' => null,
         'active_operations_redriven' => 1,
+        'tail_repair' => null,
     ],
 ]) . "\n" . json_encode([
     'type' => 'run.completed',
@@ -160,6 +161,7 @@ fwrite(STDOUT, json_encode([
         'message' => 'internal',
         'refusal_reason' => 'active_streaming',
         'active_operations_redriven' => 0,
+        'tail_repair' => null,
     ],
 ]) . "\n");
 fflush(STDOUT);

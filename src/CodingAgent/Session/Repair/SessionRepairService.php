@@ -38,6 +38,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -66,6 +67,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         private DeferredToolCompletionRepository $deferred,
         private ToolPayloadStoreInterface $payloads,
         private BackgroundCompletionReceiptRepository $receipts,
+        private RunHistorySourceProviderInterface $sources,
     ) {
         $this->toolExecutionEndPayloadCodec = new ToolExecutionEndPayloadCodec($this->serializer);
     }
@@ -107,6 +109,41 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             }
 
             return $decision;
+        });
+    }
+
+    public function cutIncompleteTail(string $runId, bool $apply): ?string
+    {
+        return $this->lockManager->synchronized($runId, function () use ($runId, $apply): ?string {
+            $source = $this->sources->historySource($runId);
+            if (!$apply) {
+                foreach ($source->log->locatedLines($source->path) as $location) {
+                    if (!str_ends_with($location['line'], "\n")) {
+                        return \sprintf('The session log ends with an incomplete tail of %d bytes; repair would save and cut it.', \strlen($location['line']));
+                    }
+                }
+
+                return null;
+            }
+            $cut = $source->log->cutIncompleteTail($source->path, $runId);
+            if (null === $cut) {
+                return null;
+            }
+            $this->logger->warning('session_repair.incomplete_tail_cut', [
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'component' => 'session.repair',
+                'event_type' => 'session_repair.incomplete_tail_cut',
+                'bytes' => $cut['bytes'],
+                'last_seq' => $cut['last_seq'],
+                'next_seq' => $cut['next_seq'],
+                'saved_path' => $cut['saved_path'],
+            ]);
+
+            return \sprintf(
+                'Cut an incomplete tail of %d bytes left by an unclean shutdown and saved it to %s. History now ends at sequence %d; the next event is sequence %d.',
+                $cut['bytes'], $cut['saved_path'], $cut['last_seq'], $cut['next_seq'],
+            );
         });
     }
 

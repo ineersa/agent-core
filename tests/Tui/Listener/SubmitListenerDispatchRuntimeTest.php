@@ -147,7 +147,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
      */
     public static function restoreAllowedCommandSpellings(): iterable
     {
-        foreach (['/exit', '/quit', '/q', '/resume', '/r', '/r some-session', '/new', '/reload'] as $text) {
+        foreach (['/exit', '/quit', '/q', '/resume', '/r', '/r some-session', '/new', '/reload', '/repair'] as $text) {
             yield $text => [$text];
         }
     }
@@ -176,7 +176,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
             }
         };
         $registry = new SlashCommandRegistry($this->catalog);
-        foreach (['exit', 'resume', 'new', 'reload'] as $name) {
+        foreach (['exit', 'resume', 'new', 'reload', 'repair'] as $name) {
             $registry->bind($name, $recorder);
         }
 

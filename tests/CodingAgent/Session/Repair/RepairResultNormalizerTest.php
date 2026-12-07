@@ -21,6 +21,7 @@ final class RepairResultNormalizerTest extends TestCase
             message: 'internal',
             refusalReason: SessionRepairRefusalReasonEnum::DuplicateSequences,
             activeOperationsRedriven: 0,
+            tailRepair: 'Cut 3 bytes.',
         );
 
         $decoded = RepairResultNormalizer::fromArray(RepairResultNormalizer::toArray($original));
@@ -30,6 +31,7 @@ final class RepairResultNormalizerTest extends TestCase
         $this->assertSame($original->message, $decoded->message);
         $this->assertSame($original->refusalReason, $decoded->refusalReason);
         $this->assertSame($original->activeOperationsRedriven, $decoded->activeOperationsRedriven);
+        $this->assertSame($original->tailRepair, $decoded->tailRepair);
     }
 
     public function testRejectsMissingResultInsteadOfReportingSuccess(): void
@@ -47,6 +49,7 @@ final class RepairResultNormalizerTest extends TestCase
             'message' => 'x',
             'refusal_reason' => 'not_a_real_reason',
             'active_operations_redriven' => 0,
+            'tail_repair' => null,
         ]);
     }
 }

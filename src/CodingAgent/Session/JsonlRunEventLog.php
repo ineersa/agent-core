@@ -208,6 +208,83 @@ final class JsonlRunEventLog
         }
     }
 
+    /**
+     * Explicit repair of an unclean-shutdown tail: bytes after the last newline are
+     * saved beside the log, then cut. Complete records are never changed, and an
+     * invalid last complete record stays a hard error.
+     *
+     * @return array{bytes: int, last_seq: int, next_seq: int, saved_path: string}|null null when no incomplete tail exists
+     */
+    public function cutIncompleteTail(string $path, string $runId): ?array
+    {
+        $lock = $this->lockFactory->createLock('hatfield-run-'.$runId);
+        $lock->acquire(true);
+        try {
+            // A prepared append owns the bytes after its offset; only its journal completes or refuses them.
+            if (is_file($path.'.append.pending.json')) {
+                throw new \RuntimeException('Canonical log has a pending append; its recovery must finish before a tail can be cut.');
+            }
+            $last = null;
+            $tail = null;
+            foreach ($this->locatedLines($path) as $location) {
+                if (!str_ends_with($location['line'], "\n")) {
+                    $tail = $location;
+                    break;
+                }
+                $last = $location['line'];
+            }
+            if (null === $tail) {
+                return null;
+            }
+            $lastSeq = 0;
+            if (null !== $last) {
+                try {
+                    $record = $this->decodeLine($last);
+                } catch (\JsonException $exception) {
+                    throw new \RuntimeException('The last complete canonical record is invalid; repair cuts only an incomplete tail.', 0, $exception);
+                }
+                if (!\is_array($record) || ($record['run_id'] ?? null) !== $runId || !\is_int($record['seq'] ?? null)) {
+                    throw new \RuntimeException('The last complete canonical record is invalid; repair cuts only an incomplete tail.');
+                }
+                $lastSeq = $record['seq'];
+            }
+
+            // An interrupted earlier repair may already have saved this exact tail.
+            $savedPath = $path.'.incomplete-tail-'.$tail['offset'];
+            if (!is_file($savedPath) || file_get_contents($savedPath) !== $tail['line']) {
+                if (is_file($savedPath)) {
+                    throw new \RuntimeException('A different saved tail already exists at '.$savedPath);
+                }
+                (new Filesystem())->dumpFile($savedPath, $tail['line']);
+            }
+            $handle = @fopen($path, 'r+b');
+            if (false === $handle) {
+                throw new \RuntimeException('Cannot open canonical log to cut its incomplete tail.');
+            }
+            try {
+                if (!ftruncate($handle, $tail['offset'])) {
+                    throw new \RuntimeException('Cannot cut the incomplete canonical tail.');
+                }
+            } finally {
+                fclose($handle);
+            }
+
+            // Sequences are reserved before their append, so a cursor ahead of the log
+            // leaves only a hole, which replay allows. A cursor behind it would reuse
+            // sequences, and an unreadable one would stop every append.
+            $counter = FileRunSequenceAllocator::counterPathForEventsLog($path);
+            $cursor = is_file($counter) ? trim((string) file_get_contents($counter)) : '';
+            if ('' !== $cursor && (!ctype_digit($cursor) || (int) $cursor < $lastSeq)) {
+                (new Filesystem())->dumpFile($counter, $lastSeq."\n");
+                $cursor = (string) $lastSeq;
+            }
+
+            return ['bytes' => \strlen($tail['line']), 'last_seq' => $lastSeq, 'next_seq' => ('' === $cursor ? $lastSeq : (int) $cursor) + 1, 'saved_path' => $savedPath];
+        } finally {
+            $lock->release();
+        }
+    }
+
     public function assertTransitionReady(string $path, string $runId): void
     {
         $lock = $this->lockFactory->createLock('hatfield-run-'.$runId);

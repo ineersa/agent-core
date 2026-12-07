@@ -8,6 +8,9 @@ use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 
 interface SessionRepairServiceInterface
 {
+    /** Saves and cuts an incomplete log tail; returns what was done, or null when the log ends cleanly. */
+    public function cutIncompleteTail(string $runId, bool $apply): ?string;
+
     public function integrityRefusal(string $runId): ?RepairResult;
 
     /** @param list<object> $postCommitActions */

@@ -87,6 +87,29 @@ final class RepairCommandHandlerTest extends TestCase
     }
 
     #[Test]
+    public function reportsTailCutWithRedriveAndTellsUnattachedSessionToReload(): void
+    {
+        $client = new RepairCommandSpyClient();
+        $client->result = new RepairResult(false, false, 'Active operation redrive requested.', activeOperationsRedriven: 1, tailRepair: 'Cut an incomplete tail of 9 bytes.');
+        $state = new TuiSessionState('repair');
+        $state->handle = new RunHandle('run-torn');
+        $state->sessionReady = false;
+        $handler = new RepairCommandHandler($client, $state, new NullLogger());
+
+        $result = $handler->handle(new SlashCommand('repair', '', '/repair'));
+
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertSame('Cut an incomplete tail of 9 bytes. Active operation redrive requested. Run /reload to attach the session.', $result->text);
+        $this->assertSame('system', $result->style);
+
+        $client->result = new RepairResult(false, false, 'No repair needed.', tailRepair: 'Cut an incomplete tail of 9 bytes.');
+        $state->sessionReady = true;
+        $result = $handler->handle(new SlashCommand('repair', '', '/repair'));
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertSame('Cut an incomplete tail of 9 bytes.', $result->text);
+    }
+
+    #[Test]
     public function reportsAppliedRepairMessage(): void
     {
         $client = new RepairCommandSpyClient();

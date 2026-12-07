@@ -68,6 +68,18 @@ final class RepairCommandHandler implements SlashCommandHandler
             );
         }
 
+        if (null !== $result->tailRepair) {
+            $message = $result->tailRepair;
+            if (null !== $result->refusalReason || $result->repairableStaleCancellationDetected || $result->activeOperationsRedriven > 0) {
+                $message .= ' '.$this->formatUserMessage($result);
+            }
+            if (!$this->state->sessionReady) {
+                $message .= ' Run /reload to attach the session.';
+            }
+
+            return new TranscriptMessage($message, 'system', null !== $result->refusalReason ? 'error' : 'system');
+        }
+
         return new TranscriptMessage(
             $this->formatUserMessage($result),
             'system',
