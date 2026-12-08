@@ -226,9 +226,12 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
     /** Scenario 7. */
     public function testTwoSessionsRunAtOnceAndNoReportOfOneNamesTheOther(): void
     {
-        $prompts = ['Do not call any tools. Reply with exactly the single word: alpha', 'Do not call any tools. Reply with exactly the single word: omega'];
+        // One harmless command per session, named in its prompt. The arguments of the call the model makes for it
+        // are told apart on the protocol; what the model says about it is not read.
+        $commands = ['echo seven-alpha', 'echo seven-omega'];
+        $prompts = array_map(static fn (string $command): string => 'Call the bash tool with the command `'.$command.'` and wait for it to finish. Do not run any other command. When it has finished, reply with the single word: done.', $commands);
 
-        $this->startAgent(function ($connection, AcpTestClient $client) use ($prompts): void {
+        $this->startAgent(function ($connection, AcpTestClient $client) use ($commands, $prompts): void {
             $sessions = [$this->newSession($connection), $this->newSession($connection)];
 
             $turns = [
@@ -239,18 +242,22 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $this->assertSame('end_turn', $this->stopReason($turns[0]->await()));
             $this->assertSame('end_turn', $this->stopReason($turns[1]->await()));
 
-            // Each session was answered, under its own id.
-            foreach ($sessions as $sessionId) {
-                $updates = $client->updatesFor($sessionId);
-                $this->assertNotSame('', implode('', self::agentMessages($updates)), "The session {$sessionId} reported no agent message. ".self::reported($updates));
-            }
-
             // Every report named one of the two sessions.
             $ids = array_values(array_unique($client->reportedSessionIds()));
             sort($ids);
             $expected = $sessions;
             sort($expected);
             $this->assertSame($expected, $ids);
+
+            // Each session was reported the call of its own prompt, by the arguments of that call, and never the
+            // call of the other.
+            foreach ($sessions as $i => $sessionId) {
+                $updates = $client->updatesFor($sessionId);
+                $called = self::commandsCalled($updates);
+                $seen = json_encode($called, \JSON_UNESCAPED_SLASHES);
+                $this->assertContains($commands[$i], $called, "The session {$sessionId} was reported no call with its own command; its commands were {$seen}. ".self::reported($updates));
+                $this->assertNotContains($commands[1 - $i], $called, "The session {$sessionId} was reported the call of the other session; its commands were {$seen}.");
+            }
         });
 
         // What the two controllers asked the model is not read: each records into the one cassette of the scenario

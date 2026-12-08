@@ -261,8 +261,25 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
     }
 
     /**
+     * @return list<string> The commands the bash calls of a session were made with, in the order reported: the
+     *                      arguments of a call are in the report that follows its announcement
+     */
+    protected static function commandsCalled(array $updates): array
+    {
+        $commands = [];
+        foreach ($updates as $update) {
+            if ($update instanceof ToolCallUpdate && \is_array($update->rawInput) && \is_string($update->rawInput['command'] ?? null)) {
+                $commands[] = $update->rawInput['command'];
+            }
+        }
+
+        return $commands;
+    }
+
+    /**
      * The first call in the messages of a provider request that is the tool with these arguments, among others;
-     * null when the model made no such call.
+     * null when the model made no such call. Every argument named here is in the call with that value, strictly;
+     * the order in which the model wrote them is not part of the call.
      *
      * @param array<string, string|bool|int> $arguments
      *
@@ -271,9 +288,17 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
     protected static function callMade(array $request, string $tool, array $arguments): ?array
     {
         foreach (self::callsMade($request) as $call) {
-            if ($tool === $call[0] && $arguments === array_intersect_key($call[1], $arguments)) {
-                return $call;
+            if ($tool !== $call[0]) {
+                continue;
             }
+
+            foreach ($arguments as $name => $value) {
+                if (!\array_key_exists($name, $call[1]) || $value !== $call[1][$name]) {
+                    continue 2;
+                }
+            }
+
+            return $call;
         }
 
         return null;

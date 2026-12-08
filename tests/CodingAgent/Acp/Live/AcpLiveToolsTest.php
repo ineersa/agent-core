@@ -211,13 +211,14 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
 
     /**
      * Scenarios 10 and 11. The client answers every approval of the turn one way, or cancels it; what the model
-     * makes of a refusal is its own: every call it was asked about is refused, and the turn ends.
+     * makes of a refusal is its own, and a model that asks again after one is answered the same way: every call it
+     * was asked about is refused for that one reason, and the turn ends.
      */
     private function assertTheCommandIsRefused(?string $answer, string $reason, string $message): void
     {
         $this->startAgent(function (ClientConnection $connection, AcpTestClient $client) use ($answer, $reason, $message): void {
             if (null !== $answer) {
-                $client->permissionAnswers[] = $answer;
+                $client->standingPermissionAnswer = $answer;
             }
             $probe = $this->tempDir.'/probe.txt';
             file_put_contents($probe, 'to be removed');
