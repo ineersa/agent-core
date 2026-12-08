@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use stdClass;
 
 final class ToolFilterRuntimeConfigTest extends TestCase
 {
@@ -31,7 +30,7 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     {
         $registry = new ToolRegistry();
         foreach (['read', 'bash'] as $name) {
-            $registry->registerTool(name: $name, description: $name, handler: new stdClass(), promptLine: $name);
+            $registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
         // Code mode enabled: no tool is excluded by settings, so the registry needs no code_mode tool.
         $filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
