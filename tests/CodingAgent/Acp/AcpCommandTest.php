@@ -164,11 +164,14 @@ final class AcpCommandTest extends AcpProcessTestCase
                     $client->forgetUpdates();
                     $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
 
-                    // A turn whose tool result was dropped never ends and reaches the safety cap of the scenario.
+                    // A turn whose tool result was dropped never ends and reaches the safety cap of the scenario. Whether two turns
+                    // of this test get byte-identical results depends on the tool's duration, so the handler test is the
+                    // deterministic proof and this is the proof that the whole path ends turn after turn.
                     $label = 'turn '.$turn;
                     self::assertSame('end_turn', self::stopReason($response), $label);
                     $updates = $client->updatesFor($sessionId);
                     self::assertInstanceOf(ToolCall::class, $updates[0], $label);
+                    self::assertSame('call_acp_read', $updates[0]->toolCallId, $label);
                     self::assertSame(ToolCallStatus::Completed, self::toolUpdates($updates)[2]->status, $label);
                     self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates), $label);
                 }
