@@ -1110,6 +1110,72 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame(['call-1', 'call-2', 'call-1', 'call-2'], array_map(static fn ($message): string => $message->toolCallId, $collected->nextState->messages));
     }
 
+    public function testACancelledTurnThatReusesTheCallIdsOfAnEarlierTurnProjectsItsOwnResults(): void
+    {
+        [$handler, $collector, $store] = $this->handlerOverASessionBatchStore();
+        $runId = 'run-cancel-reused';
+        $earlier = [
+            new AgentMessage('assistant', [], metadata: ['tool_calls' => [
+                ['id' => 'call-1', 'name' => 'read', 'arguments' => [], 'order_index' => 0],
+                ['id' => 'call-2', 'name' => 'read', 'arguments' => [], 'order_index' => 1],
+            ]]),
+            new AgentMessage('tool', [['type' => 'text', 'text' => 'turn 1 first']], toolCallId: 'call-1', metadata: ['order_index' => 0]),
+            new AgentMessage('tool', [['type' => 'text', 'text' => 'turn 1 second']], toolCallId: 'call-2', metadata: ['order_index' => 1]),
+            new AgentMessage('assistant', [], metadata: ['tool_calls' => [
+                ['id' => 'call-1', 'name' => 'read', 'arguments' => [], 'order_index' => 0],
+                ['id' => 'call-2', 'name' => 'read', 'arguments' => [], 'order_index' => 1],
+            ]]),
+        ];
+        $this->registerReusedBatch($collector, $store, $runId, 2, 'step-2', ['call-1', 'call-2']);
+        $running = RunStateBuilder::running($runId)->withVersion(5)->withTurnNo(2)->withLastSeq(12)
+            ->withPendingToolCalls(['call-1' => false, 'call-2' => false])->withActiveStepId('step-2')->withMessages($earlier)->build();
+        $first = $handler->handle($this->reusedCallResult($runId, 2, 'step-2', 'call-1', 0, ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'turn 2 first']]]), $running);
+        $this->acceptIntoTheStore($store, $first);
+
+        // Cancelled with call-1 accepted but deferred, then call-2 answers while Cancelling.
+        $cancelled = $handler->handle(
+            $this->reusedCallResult($runId, 2, 'step-2', 'call-2', 1, ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'turn 2 second']]]),
+            $first->nextState->with(['status' => RunStatus::Cancelling]),
+        );
+
+        $this->assertNotNull($cancelled->nextState);
+        $this->assertSame(RunStatus::Cancelled, $cancelled->nextState->status);
+        $this->assertSame(['turn 2 first', 'turn 2 second'], array_map(
+            static fn (AgentMessage $message): ?string => $message->content[0]['text'] ?? null,
+            \array_slice($cancelled->nextState->messages, 4),
+        ));
+        new AgentMessageToolCallSequenceValidator()->validate([...$cancelled->nextState->messages, new AgentMessage('user', [['type' => 'text', 'text' => 'Continue']])]);
+    }
+
+    public function testAnEarlierTurnsResultArrivingWhileCancellingIsNotRecordedAsTheAnswerOfTheReusedCallId(): void
+    {
+        [$handler] = $this->handlerOverASessionBatchStore();
+        $runId = 'run-cancel-stale';
+        $call = ['id' => 'call-1', 'name' => 'read', 'arguments' => [], 'order_index' => 0];
+        $cancelling = RunStateBuilder::running($runId)->withStatus(RunStatus::Cancelling)->withVersion(5)->withTurnNo(2)->withLastSeq(12)
+            ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-2')->withMessages([
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [$call]]),
+                new AgentMessage('tool', [['type' => 'text', 'text' => 'turn 1 answer']], toolCallId: 'call-1', metadata: ['order_index' => 0]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [$call]]),
+            ])->build();
+
+        // Batch cleanup after a commit is best effort, so admission can still hand over the earlier turn's result.
+        $stale = $this->reusedCallResult($runId, 1, 'step-1', 'call-1', 0, ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'turn 1 answer']]]);
+        $cancelled = $handler->handle($stale, $cancelling);
+
+        $this->assertNotNull($cancelled->nextState);
+        $this->assertSame(RunStatus::Cancelled, $cancelled->nextState->status);
+        $this->assertCount(4, $cancelled->nextState->messages);
+        $this->assertSame('Tool execution cancelled by user.', $cancelled->nextState->messages[3]->content[0]['text'] ?? null);
+        [$serializer] = AttributeSerializerValidatorTestFactory::create();
+        $ends = array_values(array_filter($cancelled->events, static fn ($event): bool => RunEventTypeEnum::ToolExecutionEnd->value === $event->type));
+        $this->assertCount(1, $ends);
+        $end = (new ToolExecutionEndPayloadCodec($serializer))->fromEventPayload($ends[0]->payload);
+        $this->assertSame([2, 'step-2', true], [$end->turnNo(), $end->stepId(), $end->isError]);
+        $committed = array_values(array_filter($cancelled->events, static fn ($event): bool => RunEventTypeEnum::ToolBatchCommitted->value === $event->type));
+        $this->assertSame(['count' => 1, 'turn_no' => 2, 'step_id' => 'step-2'], $committed[0]->payload ?? null);
+    }
+
     public function testCancellingSyntheticUnresolvedToolExecutionEndHasResultAndCancellationMetadata(): void
     {
         $handler = new ToolCallResultHandler(
