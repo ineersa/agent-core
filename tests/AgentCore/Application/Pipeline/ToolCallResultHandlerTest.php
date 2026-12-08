@@ -1172,6 +1172,8 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertCount(1, $ends);
         $end = (new ToolExecutionEndPayloadCodec($serializer))->fromEventPayload($ends[0]->payload);
         $this->assertSame([2, 'step-2', true], [$end->turnNo(), $end->stepId(), $end->isError]);
+        $committed = array_values(array_filter($cancelled->events, static fn ($event): bool => RunEventTypeEnum::ToolBatchCommitted->value === $event->type));
+        $this->assertSame(['count' => 1, 'turn_no' => 2, 'step_id' => 'step-2'], $committed[0]->payload ?? null);
     }
 
     public function testCancellingSyntheticUnresolvedToolExecutionEndHasResultAndCancellationMetadata(): void

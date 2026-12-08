@@ -190,7 +190,8 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
                     'payload' => [
                         'count' => $projectedToolMessageCount,
                         'turn_no' => $state->turnNo,
-                        'step_id' => $message->stepId(),
+                        // The batch is the active step's, even when another step's result triggered the cancellation.
+                        'step_id' => $collectorStepId,
                     ],
                 ];
             }
