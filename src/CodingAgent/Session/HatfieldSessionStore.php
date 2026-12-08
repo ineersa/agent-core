@@ -88,12 +88,11 @@ final class HatfieldSessionStore
      *
      * @throws \RuntimeException if session creation cannot complete
      */
-    public function createSession(string $prompt = '', ?string $goal = null, bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null, bool $temporary = false): string
+    public function createSession(string $prompt = '', bool $draft = false, ?AiModelReference $model = null, ?string $reasoning = null, bool $temporary = false): string
     {
         $session = new HatfieldSession();
         $session->cwd = $this->appConfig->cwd;
         $session->prompt = '' !== $prompt ? $prompt : null;
-        $session->goal = $goal;
         $session->draft = $draft;
         $session->temporary = $temporary;
         $session->model = $model?->toString();
@@ -283,9 +282,9 @@ final class HatfieldSessionStore
         );
     }
 
-    public function promoteDraft(string $sessionId, string $prompt, ?string $goal): void
+    public function promoteDraft(string $sessionId, string $prompt): void
     {
-        $this->withStorage($sessionId, function () use ($sessionId, $prompt, $goal): void {
+        $this->withStorage($sessionId, function () use ($sessionId, $prompt): void {
             $session = $this->fetchEntityOrNull($sessionId);
             if (null === $session) {
                 throw new \RuntimeException(\sprintf('Draft session "%s" not found.', $sessionId));
@@ -294,7 +293,6 @@ final class HatfieldSessionStore
             if ($session->draft) {
                 $session->draft = false;
                 $session->prompt = '' !== $prompt ? $prompt : null;
-                $session->goal = $goal;
                 $session->name = $this->resolveDefaultName($prompt);
                 $this->entityManager->flush();
             }

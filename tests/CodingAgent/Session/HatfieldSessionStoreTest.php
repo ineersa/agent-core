@@ -198,7 +198,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertNull($this->store->findSession($discard));
         $this->assertDirectoryDoesNotExist($this->store->resolveSessionsBasePath().'/'.$discard);
 
-        $this->store->promoteDraft($promote, 'First prompt', null);
+        $this->store->promoteDraft($promote, 'First prompt');
         $this->store->deleteDraft($promote);
         $this->assertFalse($this->store->findSession($promote)?->draft);
         $this->assertContains($promote, array_column($this->store->listSessions(), 'sessionId'));
@@ -223,7 +223,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
     {
         $temporary = $this->store->createSession(draft: true, temporary: true);
 
-        $this->store->promoteDraft($temporary, 'First prompt', null);
+        $this->store->promoteDraft($temporary, 'First prompt');
 
         $session = $this->store->findSession($temporary);
         $this->assertFalse($session->draft);
@@ -295,7 +295,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
     public function testDiscardingAPromotedTemporaryDraftKeepsItsRowAndFiles(): void
     {
         $id = $this->store->createSession(draft: true, temporary: true);
-        $this->store->promoteDraft($id, 'First prompt', null);
+        $this->store->promoteDraft($id, 'First prompt');
         $directory = $this->store->resolveSessionsBasePath().'/'.$id;
 
         $this->store->deleteDraft($id);

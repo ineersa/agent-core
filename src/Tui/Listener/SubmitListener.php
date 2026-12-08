@@ -450,9 +450,8 @@ final class SubmitListener implements TuiListenerRegistrar
             return;
         }
 
-        $sessionStore->promoteDraft($state->sessionId, $seedPrompt, $state->pendingGoal);
+        $sessionStore->promoteDraft($state->sessionId, $seedPrompt);
         $state->draft = false;
-        $state->pendingGoal = null;
         $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionStarted);
         $logger->info('Draft session promoted to real session', [
             'component' => 'SubmitListener',
