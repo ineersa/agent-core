@@ -106,22 +106,24 @@ TXT;
         ]);
     }
 
-    public function formatCompletedResult(string $displayName, string $artifactId, string $finalMessages): string
+    public function formatCompletedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $finalMessages): string
     {
         $text = \sprintf(
-            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
+            "Subagent %s completed.\nArtifact: %s\nModel: %s (reasoning: %s)\n\nHandoff:\n\n%s",
             $displayName,
             $artifactId,
+            $model,
+            $reasoning,
             $finalMessages,
         );
 
         return $this->limitInlineHandoff($text, $artifactId, 'completed');
     }
 
-    public function formatFailedResult(string $displayName, string $artifactId, string $errorMsg): string
+    public function formatFailedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $errorMsg): string
     {
-        $text = \sprintf("Subagent %s failed: %s\nArtifact: %s",
-            $displayName, $errorMsg, $artifactId);
+        $text = \sprintf("Subagent %s failed: %s\nArtifact: %s\nModel: %s (reasoning: %s)",
+            $displayName, $errorMsg, $artifactId, $model, $reasoning);
 
         return $this->limitInlineHandoff($text, $artifactId, 'failed');
     }

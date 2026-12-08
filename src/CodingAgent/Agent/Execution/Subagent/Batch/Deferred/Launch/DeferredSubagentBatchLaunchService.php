@@ -38,6 +38,8 @@ final class DeferredSubagentBatchLaunchService
         string $parentRunId,
         string $agentName,
         string $task,
+        ?string $model = null,
+        ?string $reasoning = null,
     ): DeferredToolCompletionOutcome {
         $toolContext = $this->contextAccessor->requireCurrent();
         if ($parentRunId !== $toolContext->runId()) {
@@ -52,6 +54,8 @@ final class DeferredSubagentBatchLaunchService
             trim($task),
             parentModel: $toolContext->parentModel(),
             launchContext: $toolContext->launchContext(),
+            modelOverride: $model,
+            reasoningOverride: $reasoning,
         );
         $projection = $this->reserveInvocation($parentRunId, $toolCallId, $plan);
         $this->assertPlanMatchesPreparedChild($plan, $this->requirePreparedChild($projection));

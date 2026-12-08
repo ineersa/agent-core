@@ -51,6 +51,8 @@ final class SubagentLaunchPreparationService
         ?ChildRunIdentityDTO $identityTemplate = null,
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
+        ?string $modelOverride = null,
+        ?string $reasoningOverride = null,
     ): PreparedAgentChildRunDTO {
         $artifactId ??= 'agent_'.bin2hex(random_bytes(8));
         $childRunId ??= Uuid::v4()->toRfc4122();
@@ -75,6 +77,8 @@ final class SubagentLaunchPreparationService
             $policy['mcp'],
             parentModel: $parentModel,
             launchContext: $launchContext,
+            modelOverride: $modelOverride,
+            reasoningOverride: $reasoningOverride,
         );
 
         if (!$skipReservation) {

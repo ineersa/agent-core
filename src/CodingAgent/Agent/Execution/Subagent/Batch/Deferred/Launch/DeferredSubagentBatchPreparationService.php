@@ -36,6 +36,8 @@ final class DeferredSubagentBatchPreparationService
         string $task,
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
+        ?string $modelOverride = null,
+        ?string $reasoningOverride = null,
     ): DeferredSubagentBatchLaunchPlanDTO {
         $this->launchPreparation->assertDepthAllowed($parentRunId);
 
@@ -48,6 +50,8 @@ final class DeferredSubagentBatchPreparationService
             $definition,
             $parentRunId,
             $parentModel,
+            $modelOverride,
+            $reasoningOverride,
         );
         $childIntent = new DeferredSubagentBatchChildIntentDTO(
             batchIndex: 1,
@@ -74,6 +78,8 @@ final class DeferredSubagentBatchPreparationService
             identity: $identity,
             parentModel: $parentModel,
             launchContext: $launchContext,
+            modelOverride: $modelOverride,
+            reasoningOverride: $reasoningOverride,
         );
     }
 
@@ -114,6 +120,8 @@ final class DeferredSubagentBatchPreparationService
                 identityTemplate: $identity,
                 parentModel: $plan->parentModel,
                 launchContext: $plan->launchContext,
+                modelOverride: $plan->modelOverride,
+                reasoningOverride: $plan->reasoningOverride,
             );
             $this->artifactLifecycle->ensureReservedPending($identity);
 
