@@ -108,6 +108,22 @@ final class ToolPayloadAdmissionTest extends TestCase
         $this->admission($this->state($call), $replay, $events)->canPublish($call);
     }
 
+    public function testAResultOfAnEarlierTurnIsRefusedThoughItsCallIdIsAwaitedAgain(): void
+    {
+        $events = $this->events();
+        $events->method('latestSequenceFor')->willReturn(7);
+        // The earlier turn's settled batch is gone after its commit; the awaited turn's batch holds the call.
+        $batches = $this->createStub(ToolBatchStoreInterface::class);
+        $batches->method('loadCallReference')->willReturnCallback(static fn (string $runId, int $turnNo): ?ToolPayloadReferenceDTO => 2 === $turnNo
+            ? new ToolPayloadReferenceDTO('call', 'run', 2, 'step-2', 1, 'exec-step-2', 'call-1', 0, 'read', str_repeat('a', 64), 100)
+            : null);
+        $awaiting = new RunState('run', RunStatus::Running, turnNo: 2, lastSeq: 7, pendingToolCalls: ['call-1' => false], activeStepId: 'step-2');
+        $admission = $this->admission($awaiting, $this->createStub(RunStateRebuilderInterface::class), $events, $batches);
+
+        $this->assertFalse($admission->accepts(new ToolPayloadReferenceDTO('result', 'run', 1, 'step-1', 1, 'exec-step-1', 'call-1', 0, 'read', str_repeat('a', 64), 100), true));
+        $this->assertTrue($admission->accepts(new ToolPayloadReferenceDTO('result', 'run', 2, 'step-2', 1, 'exec-step-2', 'call-1', 0, 'read', str_repeat('a', 64), 100), true));
+    }
+
     private function shell(): ExecuteShellToolCall
     {
         return new ExecuteShellToolCall('run', 1, 'shell-step', 1, 'sh_'.hash('sha256', 'command-key'), 'true', true);
@@ -133,11 +149,11 @@ final class ToolPayloadAdmissionTest extends TestCase
         return $events;
     }
 
-    private function admission(RunState $state, RunStateRebuilderInterface $replay, EventStoreInterface $events): ToolPayloadAdmission
+    private function admission(RunState $state, RunStateRebuilderInterface $replay, EventStoreInterface $events, ?ToolBatchStoreInterface $batches = null): ToolPayloadAdmission
     {
         $registry = new TestActiveRunContext();
         $registry->loadRecovered($state);
 
-        return new ToolPayloadAdmission($this->createStub(ToolBatchStoreInterface::class), $registry, $replay, $events, new TestLogger(), new CanonicalToolInvocationReader($this->createStub(RunHistorySourceProviderInterface::class)));
+        return new ToolPayloadAdmission($batches ?? $this->createStub(ToolBatchStoreInterface::class), $registry, $replay, $events, new TestLogger(), new CanonicalToolInvocationReader($this->createStub(RunHistorySourceProviderInterface::class)));
     }
 }

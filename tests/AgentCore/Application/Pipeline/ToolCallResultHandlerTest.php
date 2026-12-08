@@ -21,9 +21,11 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
 use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
+use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
@@ -1019,6 +1021,37 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertContains('tool_batch_committed', $eventTypes);
     }
 
+    public function testAResultOfALaterTurnThatReusesACallIdAndItsDetailsIsCollectedForItsOwnStep(): void
+    {
+        [$handler, $awaiting, , $second] = $this->secondTurnAwaitingTheCallIdTheFirstReused();
+
+        $collected = $handler->handle($second, $awaiting);
+
+        $this->assertNotNull($collected->nextState);
+        $this->assertSame([RunEventTypeEnum::ToolExecutionEnd->value, RunEventTypeEnum::ToolBatchCommitted->value], array_map(static fn ($e) => $e->type, $collected->events));
+        $this->assertSame([], $collected->nextState->pendingToolCalls);
+        $this->assertCount(2, $collected->nextState->messages);
+        $this->assertNotEmpty($collected->postCommitActions);
+    }
+
+    public function testARedeliveryOfAnEarlierTurnsResultIsDroppedThoughItsCallIdIsAwaitedAgain(): void
+    {
+        [$handler, $awaiting, $first, $second] = $this->secondTurnAwaitingTheCallIdTheFirstReused();
+
+        // The earlier turn's settled batch can outlive its commit, so admission can hand its result over once more.
+        $stale = $handler->handle($first, $awaiting);
+
+        $this->assertNull($stale->nextState);
+        $this->assertSame([], $stale->events);
+        $this->assertSame([], $stale->postCommitActions);
+        $this->assertSame([], $stale->postCommitEffects);
+
+        $collected = $handler->handle($second, $awaiting);
+
+        $this->assertNotNull($collected->nextState);
+        $this->assertSame([RunEventTypeEnum::ToolExecutionEnd->value, RunEventTypeEnum::ToolBatchCommitted->value], array_map(static fn ($e) => $e->type, $collected->events));
+    }
+
     public function testCancellingSyntheticUnresolvedToolExecutionEndHasResultAndCancellationMetadata(): void
     {
         $handler = new ToolCallResultHandler(
@@ -1129,6 +1162,55 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame('saved read result', $result->nextState->messages[1]->content[0]['text']);
         $this->assertNotNull($subagent->launchContext);
         $this->assertSame('subagent-call', $subagent->launchContext->toolCallId);
+    }
+
+    /**
+     * A model or an endpoint that numbers its call ids per request gives every turn the same id; the tool answers the same.
+     *
+     * @return array{ToolCallResultHandler, RunState, ToolCallResult, ToolCallResult} The handler, the state of turn 2 awaiting its call, and the result of each turn
+     */
+    private function secondTurnAwaitingTheCallIdTheFirstReused(): array
+    {
+        $store = $this->createSessionToolBatchStore();
+        $collector = new ToolBatchCollector($store);
+        $handler = new ToolCallResultHandler(
+            toolBatchCollector: $collector,
+            eventFactory: new EventFactory(),
+            toolCallExtractor: new ToolCallExtractor(),
+            messageNormalizer: new AgentMessageNormalizer(),
+            serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
+        );
+        $result = [
+            'tool_name' => 'read',
+            'content' => [['type' => 'text', 'text' => 'same answer']],
+            'details' => ['duration_ms' => 3],
+        ];
+        $this->registerReusedCall($collector, $store, 'run-reused-id', 1);
+        $first = $handler->handle(
+            $this->reusedCallResult('run-reused-id', 1, $result),
+            RunStateBuilder::running('run-reused-id')->withVersion(3)->withTurnNo(1)->withLastSeq(6)
+                ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-1')->build(),
+        );
+        $this->assertCount(1, $first->nextState->messages);
+        $this->registerReusedCall($collector, $store, 'run-reused-id', 2);
+        $awaiting = RunStateBuilder::running('run-reused-id')->withVersion(5)->withTurnNo(2)->withLastSeq(12)
+            ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-2')->withMessages($first->nextState->messages)->build();
+
+        return [$handler, $awaiting, $this->reusedCallResult('run-reused-id', 1, $result), $this->reusedCallResult('run-reused-id', 2, $result)];
+    }
+
+    private function registerReusedCall(ToolBatchCollector $collector, ToolBatchStoreInterface $store, string $runId, int $turnNo): void
+    {
+        TestToolBatchRegistration::register($collector, $store, $runId, $turnNo, 'step-'.$turnNo, [
+            new ExecuteToolCall(runId: $runId, turnNo: $turnNo, stepId: 'step-'.$turnNo, attempt: 1, idempotencyKey: 'exec-step-'.$turnNo, toolCallId: 'call-1', toolName: 'read', args: [], orderIndex: 0),
+        ]);
+    }
+
+    /** @param array<string, mixed> $result */
+    private function reusedCallResult(string $runId, int $turnNo, array $result): ToolCallResult
+    {
+        return ToolCallResultBuilder::success($runId)->withTurnNo($turnNo)->withStepId('step-'.$turnNo)->withIdempotencyKey('result-step-'.$turnNo)
+            ->withToolCallId('call-1')->withOrderIndex(0)->withResult($result)->build();
     }
 
     private function createSessionToolBatchStore(): ToolBatchStoreInterface
