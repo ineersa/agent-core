@@ -138,6 +138,7 @@ streamed text is the beginning of the completed one, the whole text otherwise.
 | `tool_execution.started` | `tool_call_update`: `in_progress` |
 | `tool_execution.output_delta` | `tool_call_update`: the output accumulated so far |
 | `tool_execution.completed`, `failed`, `cancelled`, `tool_call.acknowledged` | `tool_call_update`: the result and the final status |
+| `tool_execution.completed` carrying `refused` | The same update with the status `failed`: a hook that refuses a call does not fail it, it answers it with the refusal as its result, and the runtime marks that result `refused` because its text alone cannot tell a refusal from what a call that ran answers. The content is the refusal as written. The stored result keeps the mark, and `session/load` replays it the same way; a result stored before the mark was kept is replayed as completed |
 | `human_input.answered` | `tool_call_update`: the answer completes the call that asked |
 | `llm.request_retrying` | `notice` (warning) with the provider's reason |
 | `protocol.error` | A `notice`, or the failure of the turn when the error is fatal |

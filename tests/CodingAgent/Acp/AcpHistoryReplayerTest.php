@@ -60,6 +60,37 @@ final class AcpHistoryReplayerTest extends TestCase
         ], $updates);
     }
 
+    /** A call a hook refused reads as it did while it ran, failed with the refusal as its content: the stored result says so. */
+    public function testARefusedToolResultIsReplayedAsFailedWithTheRefusalAsItWasWritten(): void
+    {
+        $refusal = "denied: true\nreason: safeguard_cancelled\nmessage: \"Tool \"bash\" was cancelled by the user.\"";
+
+        $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('b4', TranscriptBlockKindEnum::ToolResult, 'run-1', 9, '', ['tool_call_id' => 'call-1', 'result' => $refusal, 'refused' => true]),
+        ]));
+
+        $this->assertEquals([
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Failed, content: [new Content(new Text($refusal))], rawOutput: $refusal),
+        ], $updates);
+    }
+
+    /**
+     * A result without the mark is read by its error flag alone, never by its text: a call that ran may answer with
+     * the very document a hook writes, and a result stored before the mark was kept reads the same way.
+     */
+    public function testAResultWithoutTheMarkIsReplayedAsCompletedWhateverItsTextSays(): void
+    {
+        $output = '{"denied": true, "reason": "safeguard_denied", "message": "Tool \"bash\" was denied by SafeGuard: the human denied the operation."}';
+
+        $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('b4', TranscriptBlockKindEnum::ToolResult, 'run-1', 9, '', ['tool_call_id' => 'call-1', 'result' => $output]),
+        ]));
+
+        $this->assertEquals([
+            new ToolCallUpdate('call-1', status: ToolCallStatus::Completed, content: [new Content(new Text($output))], rawOutput: $output),
+        ], $updates);
+    }
+
     public function testAToolCallWithoutArgumentsIsReplayedWithAnEmptyObjectAsItsInput(): void
     {
         $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([

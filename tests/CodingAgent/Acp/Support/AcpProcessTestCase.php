@@ -8,18 +8,31 @@ use Amp\CancelledException;
 use Amp\TimeoutCancellation;
 use Amp\TimeoutException;
 use Ineersa\AcpSdk\Client\ClientConnection;
+use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
+use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
+use Ineersa\AcpSdk\Schema\NewSessionRequest;
+use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\AcpSdk\Schema\SessionUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
+use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
+use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
 use Ineersa\AcpSdk\Transport\ProcessTransport;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Entity\HatfieldSession;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\ControllerReplayE2eTestCase;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Replay\ControllerReplaySourceMessengerConsole;
+use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFixtureKernel;
 use Ineersa\CodingAgent\Tests\Support\Mcp\McpHttpFixture;
 use Ineersa\CodingAgent\Tests\Support\OwnedProcessTree;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\Assert;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
 
@@ -157,7 +170,7 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         // The agent is asked to exit whatever became of the scenario, and its exit is awaited first of all.
         $failure = null;
         try {
-            $result = $outcome->await(new TimeoutCancellation(self::SCENARIO_TIMEOUT));
+            $result = $outcome->await(new TimeoutCancellation($this->scenarioTimeout()));
         } catch (\Throwable $e) {
             $failure = $e;
         }
@@ -177,6 +190,23 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         Assert::assertSame(0, $exitCode, "hatfield acp exited with code {$exitCode}:\n".implode("\n", $this->agentStderr));
 
         return $result;
+    }
+
+    /**
+     * Safety cap for one scenario of {@see startAgent()}. What the scenario waits for is always an answer of the agent.
+     */
+    protected function scenarioTimeout(): float
+    {
+        return self::SCENARIO_TIMEOUT;
+    }
+
+    /**
+     * The client goes away while its scenario still runs. The input of the agent ends as it does for a client that
+     * exits, and the agent is left to end by itself: {@see startAgent()} then asserts the exit code it reached.
+     */
+    protected function disconnect(): void
+    {
+        $this->transport?->close();
     }
 
     /**
@@ -272,6 +302,113 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
             static fn (string $line): array => json_decode($line, true, 512, \JSON_THROW_ON_ERROR),
             array_filter(explode("\n", (string) file_get_contents($path))),
         ));
+    }
+
+    protected function newSession(ClientConnection $connection): string
+    {
+        return $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await()->sessionId;
+    }
+
+    /** @param callable(): mixed $call */
+    protected static function assertRpcError(callable $call, ErrorCode $code, string $messageContains): void
+    {
+        try {
+            $call();
+            self::fail('The call was answered where the error "'.$messageContains.'" was expected.');
+        } catch (JsonRpcException $e) {
+            $actual = $e->error->code;
+            self::assertSame($code->value, $actual instanceof ErrorCode ? $actual->value : $actual, $e->error->message);
+            self::assertStringContainsString($messageContains, $e->error->message);
+        }
+    }
+
+    protected static function stopReason(PromptResponse $response): string
+    {
+        return $response->stopReason instanceof StopReason ? $response->stopReason->value : $response->stopReason;
+    }
+
+    /** @return list<string> */
+    protected static function agentMessages(array $updates): array
+    {
+        return array_values(array_map(
+            static fn (AgentMessageChunk $chunk): string => $chunk->content->text,
+            array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof AgentMessageChunk),
+        ));
+    }
+
+    /** @return list<ToolCallUpdate> */
+    protected static function toolUpdates(array $updates): array
+    {
+        return array_values(array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate));
+    }
+
+    /** The last update of the last tool call of the turn: how its execution ended. */
+    protected static function lastToolUpdate(array $updates): ToolCallUpdate
+    {
+        $toolUpdates = self::toolUpdates($updates);
+        self::assertNotEmpty($toolUpdates, 'The turn reported no tool call.');
+
+        return $toolUpdates[\count($toolUpdates) - 1];
+    }
+
+    protected static function toolContent(ToolCallUpdate $update): string
+    {
+        $text = '';
+        foreach ($update->content ?? [] as $content) {
+            $text .= $content instanceof Content ? $content->content->text : '';
+        }
+
+        return $text;
+    }
+
+    /**
+     * The stored rows of the sessions, read by a kernel of this test against the database of the agent.
+     *
+     * @param list<string> $sessionIds
+     *
+     * @return array<string, HatfieldSession|null> By session id
+     */
+    protected function storedSessions(array $sessionIds): array
+    {
+        return $this->withAgentDatabase(static function (ContainerInterface $container) use ($sessionIds): array {
+            $store = $container->get(HatfieldSessionStore::class);
+            $rows = [];
+            foreach ($sessionIds as $sessionId) {
+                $rows[$sessionId] = $store->findSession($sessionId);
+            }
+
+            return $rows;
+        });
+    }
+
+    /** @return list<string> The ids of the sessions a listing keeps */
+    protected function storedListing(): array
+    {
+        return $this->withAgentDatabase(static fn (ContainerInterface $container): array => array_column(
+            $container->get(HatfieldSessionStore::class)->listSessions(),
+            'sessionId',
+        ));
+    }
+
+    /** @return list<string> The session directories of the project, by path */
+    protected function sessionDirectories(): array
+    {
+        $directories = glob($this->tempDir.'/.hatfield/sessions/*', \GLOB_ONLYDIR) ?: [];
+        sort($directories);
+
+        return $directories;
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(ContainerInterface): T $callback
+     *
+     * @return T
+     */
+    protected function withAgentDatabase(callable $callback): mixed
+    {
+        return ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-acp-'.$this->sessionId.'.sqlite', $callback);
     }
 
     /**

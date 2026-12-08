@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
 use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerContextDTO;
@@ -31,6 +32,9 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  *
  * Tool-call hooks are wired to ToolCallRequested, whose native deny/setResult
  * controls can stop registry-backed tool execution before the handler runs.
+ *
+ * A call a hook stops is answered with its refusal, wrapped in a {@see ToolExecutionRefusal}: the executor
+ * renders it as written and marks the result, which is what reports the call as refused.
  *
  * For RequireApproval decisions this subscriber returns a typed
  * {@see ToolExecutionHumanInputSuspension} (non-terminal). The tool worker exits;
@@ -84,7 +88,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                 try {
                     $this->applyResumedAnswer($event, $toolCall, $hook, $humanInputAnswer, $context);
                 } catch (\Throwable $exception) {
-                    $event->setResult(new ToolResult($toolCall, [
+                    $event->setResult(self::refusedResult($toolCall, [
                         'denied' => true,
                         'reason' => 'approval_resume_failed',
                         'message' => \sprintf(
@@ -119,7 +123,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
             try {
                 $decision = $hook->onToolCall($context);
             } catch (\Throwable $exception) {
-                $event->setResult(new ToolResult($toolCall, [
+                $event->setResult(self::refusedResult($toolCall, [
                     'denied' => true,
                     'reason' => 'extension_tool_call_hook_failed',
                     'message' => \sprintf('Extension tool-call hook failed: %s', $exception->getMessage()),
@@ -144,7 +148,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
 
             if (ToolCallDecisionKindEnum::Block === $decision->kind) {
                 $reason = $decision->reason ?? 'blocked_by_extension_hook';
-                $event->setResult(new ToolResult($toolCall, array_replace(
+                $event->setResult(self::refusedResult($toolCall, array_replace(
                     [
                         'denied' => true,
                         'reason' => $reason,
@@ -168,7 +172,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
 
                     return;
                 } catch (\Throwable $exception) {
-                    $event->setResult(new ToolResult($toolCall, [
+                    $event->setResult(self::refusedResult($toolCall, [
                         'denied' => true,
                         'reason' => 'approval_handler_failed',
                         'message' => \sprintf(
@@ -195,7 +199,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
         // Resumed answer must be consumed by its originating hook. If no registered hook
         // matched (hook unloaded/disabled), fail closed — never fall through to the real handler.
         if ($humanInputAnswer instanceof ToolCallHumanInputAnswerDTO) {
-            $event->setResult(new ToolResult($toolCall, [
+            $event->setResult(self::refusedResult($toolCall, [
                 'denied' => true,
                 'reason' => 'approval_origin_hook_unavailable',
                 'message' => \sprintf(
@@ -261,7 +265,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
         if (true === ($context->metadata['noninteractive_execution'] ?? false) || true === ($context->metadata['noninteractive_child_run'] ?? false)) {
             $noninteractiveExecution = true === ($context->metadata['noninteractive_execution'] ?? false);
             $reason = $decision->reason ?? ($noninteractiveExecution ? 'approval_denied_noninteractive' : 'approval_denied_noninteractive_child');
-            $event->setResult(new ToolResult($toolCall, array_replace(
+            $event->setResult(self::refusedResult($toolCall, array_replace(
                 [
                     'denied' => true,
                     'reason' => $reason,
@@ -385,7 +389,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
             ToolCallDecisionKindEnum::Allow => null,
             // Encode denial as TOON so transcript/tool output is human-readable
             // (raw PHP arrays become JSON via Symfony AI serialization).
-            ToolCallDecisionKindEnum::Block => $event->setResult(new ToolResult($toolCall, Toon::encode([
+            ToolCallDecisionKindEnum::Block => $event->setResult(self::refusedResult($toolCall, Toon::encode([
                 'denied' => true,
                 'reason' => $outcome->reason ?? 'denied',
                 'message' => $outcome->details['message'] ?? \sprintf('Tool "%s" was denied.', $toolCall->getName()),
@@ -393,6 +397,15 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
             ToolCallDecisionKindEnum::ReplaceResult => $event->setResult(new ToolResult($toolCall, $outcome->result)),
             ToolCallDecisionKindEnum::RequireApproval => throw new \LogicException('resolveApprovalAnswer must not return RequireApproval.'),
         };
+    }
+
+    /**
+     * The answer to a call a hook stopped: its refusal as the hook wrote it, marked so that the executor reports
+     * the call as refused and renders the refusal as it stands.
+     */
+    private static function refusedResult(ToolCall $toolCall, mixed $result): ToolResult
+    {
+        return new ToolResult($toolCall, new ToolExecutionRefusal($result));
     }
 
     private function isAnswerForHook(

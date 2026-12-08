@@ -53,9 +53,10 @@ function build_sequential_phpunit_command(string $pharEnv): string
     // packaged artifacts and use real PHPUnit skips when inputs are absent,
     // which would fail under --fail-on-all-issues. Run them via filters with
     // HATFIELD_BINARY_PATH / HATFIELD_NATIVE_BINARY_PATH or distribution:verify.
+    // acp-live needs a live model: `castor test:acp-live` is its only entry.
     return qa_observability_env_command().' APP_ENV=test '.$pharEnv.$phpBin.' vendor/bin/phpunit'
         .' --bootstrap='.escapeshellarg(paratest_bootstrap_path())
-        .' --exclude-group tui-e2e-replay --exclude-group controller-replay --exclude-group phar --exclude-group native-artifact'
+        .' --exclude-group tui-e2e-replay --exclude-group controller-replay --exclude-group acp-live --exclude-group phar --exclude-group native-artifact'
         .' '.$strictFlags.$llmFlags.$junitFlag;
 }
 
@@ -140,7 +141,7 @@ function test(
             .' --bootstrap='.escapeshellarg(paratest_bootstrap_path())
             .$suiteFlag
             .(null === $filter ? ' --exclude-group=phar --exclude-group=native-artifact' : ' --filter='.escapeshellarg($filter))
-            .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay'
+            .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=acp-live'
             .$coverageFlags
             .($coverage ? ' --fail-on-empty-test-suite' : '')
             .' '.phpunit_strict_issue_flags()
@@ -200,7 +201,7 @@ function test(
         .' --configuration=phpunit.xml.dist'
         .' --bootstrap='.escapeshellarg($bootstrap)
         .$suiteFlag
-        .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=phar --exclude-group=native-artifact'
+        .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=acp-live --exclude-group=phar --exclude-group=native-artifact'
         .' '.$strictFlags.$llmFlags.$junitFlag;
 
     $result = run_test_command_bounded('unit-paratest', $cmd, castor_test_runner_max_seconds());
@@ -228,7 +229,7 @@ function test(
  * This is a standalone command builder — it does NOT call phar_ensure()
  * and does NOT wrap in passthru/exit.  It excludes ALL groups that require
  * live LLM, tmux, or external tooling: tui-e2e-replay,
- * controller-replay, and phar.  The gate is fully deterministic.
+ * controller-replay, acp-live, and phar.  The gate is fully deterministic.
  */
 function build_check_paratest_command(): string
 {
@@ -244,7 +245,7 @@ function build_check_paratest_command(): string
         .' --processes='.$processes
         .' --configuration=phpunit.xml.dist'
         .' --bootstrap='.escapeshellarg($bootstrap)
-        .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=phar --exclude-group=native-artifact'
+        .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=acp-live --exclude-group=phar --exclude-group=native-artifact'
         .' '.$strictFlags.$llmFlags.$junitFlag;
 }
 
