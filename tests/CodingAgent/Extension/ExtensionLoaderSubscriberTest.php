@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -106,6 +107,18 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('', $this->filter->toolsExcluded);
     }
 
+    public function testAnyCommandHidesTheToolsSettingsDisable(): void
+    {
+        // Setup lists the registry's tools for agent definitions and never runs AgentStartup.
+        $this->registry->registerTool(name: CodeModeTool::NAME, description: 'code', handler: new class {}, promptLine: 'code');
+        $this->filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false));
+        $this->inherit('', '');
+
+        $this->dispatch('setup');
+
+        $this->assertSame(['read', 'bash'], $this->registry->activeToolNames());
+    }
+
     public function testANestedAgentStartsWithItsOwnFiltersWhatEverItInherited(): void
     {
         $this->inherit('nonexistent', 'fork');
@@ -163,6 +176,8 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
                 env: [
                     'APP_ENV' => 'prod',
                     'APP_DEBUG' => '0',
+                    // Not a worker of an enclosing session: keep its ownership tag off this process.
+                    'HATFIELD_SESSION_ID' => false,
                     'HOME' => $projectDir.'/home',
                     'HATFIELD_CACHE_DIR' => $projectDir.'/.hatfield/cache',
                     'HATFIELD_TOOLS' => $tools,
