@@ -62,9 +62,6 @@ function test_acp_live(): void
             $failure = 'acp-live test database migration failed: '.$migrate['output'];
         }
 
-        // Before any scenario. A run that cannot reach its model proves nothing: it fails with the exact blocker.
-        $failure ??= acp_live_model_blocker($prefix, $settings);
-
         if (null === $failure) {
             // Not run_test_command_bounded(): its cap is the gate's 210 s, and a live model is slower than that. The
             // gate and its budget are untouched; every scenario still runs on protocol events, never on a wait.
@@ -106,32 +103,6 @@ function test_acp_live(): void
     }
     echo sprintf("\nOK (%.1fs)\n", $result['duration']);
     exit(0);
-}
-
-/**
- * Asks the model for one token, before any scenario.
- *
- * In a process of its own ({@see acp-live-probe.php}): inside the Castor phar the Symfony HttpClient of this
- * project cannot be loaded. Returns null once the model answered. Anything else is what the probe said, the exact
- * blocker, so that the run is never reported as passed or skipped when its model is not there.
- */
-function acp_live_model_blocker(string $prefix, string $connectionFile): ?string
-{
-    // A safety cap: an endpoint that answers does so at once.
-    $probe = run_test_command_bounded(
-        'acp-live-model-probe',
-        $prefix.\PHP_BINARY.' .castor/acp-live-probe.php '.escapeshellarg($connectionFile),
-        60,
-    );
-    $said = trim($probe['output']);
-
-    if (0 !== $probe['exitCode']) {
-        // Its own words when it has any: a probe that crashed says why, and that is the blocker too.
-        return '' !== $said ? $said : 'The model probe ended with exit code '.$probe['exitCode'].' and said nothing.';
-    }
-    echo $said."\n";
-
-    return null;
 }
 
 /**

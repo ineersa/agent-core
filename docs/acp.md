@@ -133,8 +133,9 @@ takes a few minutes.
 - Prerequisite: your settings configure the provider `llama_cpp` with the model `flash`, and its
   endpoint is running. The task reads that connection before it enters its isolated environment
   and never writes your settings.
-- Before the first scenario the task asks the model for one token. When the model does not answer,
-  the task fails with the URL and the error. It never passes or skips on an unreachable model.
+- Before the first scenario the model is asked for one token. When it does not answer, the run
+  fails with the URL and the error and no scenario runs. It never passes or skips on an
+  unreachable model.
 - The scenarios assert what the protocol reports and what the controllers asked the model, never
   what the model answered. A scenario that needs a tool call names the tool and its exact
   arguments in its prompt; when the model does not make that call, the scenario fails and says so.

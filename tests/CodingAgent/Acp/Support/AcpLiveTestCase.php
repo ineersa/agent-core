@@ -17,6 +17,8 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\AssertionFailedError;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\HttpClient;
 
 use function Amp\Future\awaitFirst;
 
@@ -44,6 +46,28 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
      * SafeGuard matches `sleep`: no approval is asked for it.
      */
     private const string WAIT_PROMPT = 'Call the bash tool with the command `sleep 12` and wait for it to finish. Do not run it in the background. When it has finished, reply with the single word: done.';
+
+    /** Whether the model was asked in this process, and what it said: null once it answered. */
+    private static bool $modelAsked = false;
+    private static ?string $modelBlocker = null;
+
+    /**
+     * Before any scenario, once per run: the model answers. A run that cannot reach its model proves nothing, so no
+     * scenario runs: each is reported with the exact blocker, and none is skipped.
+     */
+    public static function setUpBeforeClass(): void
+    {
+        // Without the connection of the operator there is nothing to ask: setUp() of each scenario says how to run them.
+        $capture = getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
+        if (!self::$modelAsked && \is_string($capture) && '' !== $capture) {
+            self::$modelAsked = true;
+            self::$modelBlocker = self::modelBlocker(ExtensionAgentCassetteConnection::scenarioProviderForEnvironment());
+        }
+
+        if (self::$modelAsked && null !== self::$modelBlocker) {
+            throw new \RuntimeException(self::$modelBlocker);
+        }
+    }
 
     protected function setUp(): void
     {
@@ -328,6 +352,43 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         }
 
         return $text;
+    }
+
+    /**
+     * Asks the model for one token. Returns null once it answered; anything else is the exact blocker, with the URL
+     * and the error, never the key.
+     *
+     * @param array<string, mixed> $provider
+     */
+    private static function modelBlocker(array $provider): ?string
+    {
+        $url = rtrim((string) $provider['base_url'], '/').(string) $provider['completions_path'];
+        $headers = ['Content-Type: application/json', 'Accept: application/json'];
+        $apiKey = $provider['api_key'] ?? null;
+        if (\is_string($apiKey) && '' !== $apiKey) {
+            $headers[] = 'Authorization: Bearer '.$apiKey;
+        }
+
+        // Without following a redirect: the key goes to the endpoint the operator named and nowhere else.
+        $client = HttpClient::create(['headers' => $headers, 'max_redirects' => 0]);
+
+        try {
+            // Once: this client does not retry. Under a safety cap, as an endpoint that answers does so at once.
+            $response = $client->request('POST', $url, [
+                'json' => [
+                    'model' => explode('/', self::MODEL)[1],
+                    'messages' => [['role' => 'user', 'content' => 'Say hi.']],
+                    'max_tokens' => 1,
+                ],
+                'max_duration' => 60,
+            ]);
+            $status = $response->getStatusCode();
+            $body = $response->getContent(false);
+        } catch (TransportException $e) {
+            return 'The model did not answer at '.$url.': '.$e->getMessage();
+        }
+
+        return 200 === $status ? null : 'The model did not answer at '.$url.': HTTP '.$status.' '.$body;
     }
 
     /**
