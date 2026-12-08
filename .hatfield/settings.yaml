@@ -58,14 +58,3 @@ ai:
             compatibility:
                 supports_reasoning_effort: false
                 thinking_format: chatgpt
-        llama_cpp_test:
-            type: generic
-            enabled: true
-            base_url: 'http://10.0.0.89:9052/v1'
-            api_key: dummy
-            completions_path: /chat/completions
-            embeddings_path: /embeddings
-            supports_completions: true
-            supports_embeddings: false
-            supports_thinking_levels: false
-            models: { test: { name: test, context_window: 32768, max_tokens: 32768, input: [text, image], tool_calling: true, reasoning: false, cost: { input: 1000, output: 100000, cache_read: 0, cache_write: 0 } } }

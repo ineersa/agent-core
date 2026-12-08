@@ -6,7 +6,6 @@ declare(strict_types=1);
  * Agent runtime launchers: interactive TUI sessions.
  *
  * run:agent and run:agent-capture launch the TUI in the current terminal.
- * run:agent-test is the explicit tmux manual test helper.
  *
  * When ~/bin/pi-bwrap exists (override: HATFIELD_PI_BWRAP), run:agent and
  * run:agent-capture re-exec Castor under Bubblewrap so the PHAR-launched agent
@@ -34,16 +33,13 @@ require_once __DIR__.'/shared.php';
  * rebuild it freely even while a session is live. `castor clean:cleanup`
  * retains these copies because it cannot prove their consumers have stopped.
  * CastorTasks\phar_ensure() rebuilds the PHAR when source is newer than the last build.
- *
- * @param string $extraArgs Extra args appended after `agent` (e.g. '--model=...').
  */
-function agent_phar_invocation(string $extraArgs = ''): string
+function agent_phar_invocation(): string
 {
     $pharPath = \CastorTasks\phar_ensure();
     $sessionCopy = \CastorTasks\phar_materialize_session_copy($pharPath);
-    $tail = '' === $extraArgs ? '' : ' '.$extraArgs;
 
-    return sprintf('%s %s agent%s', \PHP_BINARY, escapeshellarg($sessionCopy), $tail);
+    return sprintf('%s %s agent', \PHP_BINARY, escapeshellarg($sessionCopy));
 }
 
 function agent_runtime_env_command(): string
@@ -69,24 +65,6 @@ function run_agent(): void
                 .' HATFIELD_DOGSTATSD_HOST=127.0.0.1'
                 .' HATFIELD_DOGSTATSD_PORT=8125',
             agent_phar_invocation(),
-        ),
-    );
-}
-
-/**
- * Launch the agent TUI in a tmux window using the local test model.
- */
-#[AsTask(name: 'run:agent-test', description: 'Run the agent in a tmux window using the local test model')]
-function run_agent_test(): void
-{
-    // Host tmux server starts the pane command outside Bubblewrap; no auto-wrap here.
-
-    launch_agent_tmux_session(
-        sessionName: 'hatfield-agent-test',
-        windowTitle: 'hatfield-agent-test',
-        innerShellCommand: build_agent_console_inner_command(
-            agent_runtime_env_command(),
-            agent_phar_invocation('--model=llama_cpp_test/test'),
         ),
     );
 }

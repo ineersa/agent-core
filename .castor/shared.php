@@ -99,8 +99,8 @@ function format_step_failures(array $failures): string
 /**
  * Assert tmux is installed.
  *
- * Several Castor tasks (test:tui, test:tui-update, run:agent-test)
- * require tmux for TUI E2E snapshots or the manual tmux test helper.
+ * The TUI E2E tasks (test:tui, test:tui-update) require tmux for
+ * snapshots.
  * Call this at the top of those tasks to fail early
  * with a clear diagnostic instead of a cryptic proc_open error.
  */
@@ -144,37 +144,6 @@ function launch_agent_direct_terminal(string $innerShellCommand): void
     passthru($cmd, $exitCode);
     if (0 !== $exitCode) {
         throw new RuntimeException(sprintf('Agent exited with code %d.', $exitCode));
-    }
-}
-
-/**
- * Launch the agent TUI in tmux (new window when already inside tmux, else new/attach session).
- */
-function launch_agent_tmux_session(string $sessionName, string $windowTitle, string $innerShellCommand): void
-{
-    check_tmux();
-
-    $insideTmux = false !== getenv('TMUX');
-
-    if ($insideTmux) {
-        shell_exec(sprintf(
-            'tmux new-window -n %s bash -c %s',
-            escapeshellarg($windowTitle),
-            escapeshellarg($innerShellCommand),
-        ));
-        echo "Created tmux window '{$windowTitle}'.\n";
-
-        return;
-    }
-
-    $cmd = sprintf(
-        'tmux new-session -A -s %s bash -lc %s',
-        escapeshellarg($sessionName),
-        escapeshellarg($innerShellCommand),
-    );
-    passthru($cmd, $exitCode);
-    if (0 !== $exitCode) {
-        throw new RuntimeException(sprintf('Agent session exited with code %d.', $exitCode));
     }
 }
 

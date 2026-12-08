@@ -21,6 +21,47 @@ namespace Ineersa\CodingAgent\Runtime\Process;
  */
 final class RuntimeProcessConfig
 {
+    /**
+     * Variables a session sets for its own controller, broker and workers
+     * (JsonlProcessAgentSessionClient, controller boot, ConsumerSupervisor,
+     * Symfony Console).
+     *
+     * Every user-facing launch (bash, code mode, MCP stdio servers, extension
+     * exec) removes them, so a command run from the session cannot reach its
+     * queues or inherit its filters, stdout event mode or APP_ENV/APP_DEBUG.
+     * The user's own APP_ENV/APP_DEBUG are not carried down the process chain:
+     * they stay unset in launched commands.
+     *
+     * HATFIELD_SESSION_ID is deliberately absent: it stays the ownership tag
+     * that process cleanup and the "never signal session-tagged processes"
+     * rule rely on, and nested Hatfield commands read it.
+     */
+    public const array SESSION_INTERNAL_ENV = [
+        'APP_ENV',
+        'APP_DEBUG',
+        'HATFIELD_CWD',
+        'HATFIELD_APPROVAL_CHANNEL',
+        'HATFIELD_CONSUMER_STDOUT_EVENTS',
+        'HATFIELD_CODE_MODE_REPLY_SLOT',
+        'HATFIELD_TOOLS',
+        'HATFIELD_TOOLS_EXCLUDED',
+        'HATFIELD_SQLITE_QUEUE_DATABASE',
+        'HATFIELD_SQLITE_QUEUE_ENDPOINT',
+        'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',
+        'HATFIELD_LLM_TRANSPORT_DSN',
+        'HATFIELD_CODE_MODE_REQUESTS_TRANSPORT_DSN',
+        'HATFIELD_TOOL_TRANSPORT_DSN',
+        'HATFIELD_AGENT_TRANSPORT_DSN',
+        'HATFIELD_MCP_TRANSPORT_DSN',
+        'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
+        // Symfony Console's Application::run() exports these in the TUI,
+        // controller and every worker: Hatfield's verbosity and terminal size,
+        // not the user's.
+        'SHELL_VERBOSITY',
+        'LINES',
+        'COLUMNS',
+    ];
+
     public function __construct(
         private readonly AppExecutableLocator $executableLocator,
         private readonly string $runtimeCwd = '',
@@ -59,5 +100,16 @@ final class RuntimeProcessConfig
     public function runtimeCwd(): string
     {
         return $this->runtimeCwd;
+    }
+
+    /**
+     * The current process environment without SESSION_INTERNAL_ENV, for
+     * launchers that take a complete replacement environment.
+     *
+     * @return array<string, string>
+     */
+    public static function userProcessEnvironment(): array
+    {
+        return array_diff_key(getenv(), array_flip(self::SESSION_INTERNAL_ENV));
     }
 }
