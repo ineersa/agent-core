@@ -88,8 +88,11 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
             $pendingToolCalls = $state->pendingToolCalls;
             $projectedToolMessageCount = 0;
 
-            // Suspension is not a finished tool result — never preserve its null body.
+            // Suspension is not a finished tool result — never preserve its null body. Cancelling skips the turn/step
+            // guard above, and a later step may await the same call id, so only the active step's own result is kept.
             $preserveIncoming = !$message->isHumanInputSuspension()
+                && $state->turnNo === $message->turnNo()
+                && $state->activeStepId === $message->stepId()
                 && \array_key_exists($message->toolCallId, $pendingToolCalls)
                 && false === $pendingToolCalls[$message->toolCallId];
 
@@ -131,7 +134,7 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
                         $stored = $storedResults[$tcId] ?? null;
                     }
 
-                    if ($this->toolMessageProjector->stateContainsToolMessageForId($messages, $tcId)) {
+                    if ($this->toolMessageProjector->activeBatchContainsToolMessageForId($messages, $tcId)) {
                         // Already projected into messages — do not duplicate.
                         continue;
                     }
