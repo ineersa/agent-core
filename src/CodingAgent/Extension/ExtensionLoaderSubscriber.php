@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension;
 
+use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
@@ -20,9 +21,12 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * Without loading here, the tool worker's ExtensionHookRegistry would be
  * empty and extension hooks (e.g. SafeGuard) would never fire.
  *
- * After extensions register tools, reapply process-transport tool filters so
- * the provider-visible ToolRegistry in controller/LLM workers matches the
- * parent CLI allowlist/denylist.
+ * After extensions register tools, worker commands reapply the controller's
+ * tool filters from HATFIELD_TOOLS* so the provider-visible ToolRegistry in
+ * LLM and tool workers matches the parent CLI allowlist/denylist. Other
+ * commands ignore those variables: a session exports them into every bash
+ * command it runs, and they must not reach unrelated commands or a nested
+ * agent, which applies its own --tools / --tools-excluded.
  */
 final class ExtensionLoaderSubscriber implements EventSubscriberInterface
 {
@@ -52,10 +56,17 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
 
         $diagnostics = $this->extensionManager->loadExtensions();
 
-        // Symfony Process propagates the controller process environment
-        // (including getenv/default env) on consumer launch/recycle. Controllers
-        // also receive the same filters via --tools / --tools-excluded argv.
-        $this->toolFilterConfig->hydrateFromEnvironment();
+        // ConsumerSupervisor passes the controller environment on consumer
+        // launch/recycle; workers get no filter options. The controller itself
+        // receives the same filters via --tools / --tools-excluded argv. An
+        // unknown name here is a configuration error from the worker's own
+        // controller and still throws.
+        if (\in_array($event->getCommand()?->getName(), ConsumerSupervisor::WORKER_COMMANDS, true)) {
+            $this->toolFilterConfig->hydrateFromEnvironment();
+        }
+        // Every command applies the filters: without inherited ones they still
+        // hide the tools settings disable (code_mode), for example in setup's
+        // tool list, which never runs AgentStartup.
         $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
 
         if ([] !== $diagnostics) {

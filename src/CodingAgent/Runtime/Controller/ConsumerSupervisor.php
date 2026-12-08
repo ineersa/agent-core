@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Runtime\Process\ProcessDiagnosticTailBuffer;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Psr\Log\LoggerInterface;
@@ -56,6 +57,16 @@ use Symfony\Component\Process\Process;
  */
 final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
 {
+    /** Symfony's stock worker command; its AsCommand attribute offers no constant. */
+    public const string MESSENGER_CONSUME = 'messenger:consume';
+
+    /**
+     * Every console command launch() starts. They receive the controller's tool
+     * filters only through HATFIELD_TOOLS* in their environment, so these are the
+     * only commands that apply inherited filters.
+     */
+    public const array WORKER_COMMANDS = [self::MESSENGER_CONSUME, LlmFiberConsumeCommand::NAME];
+
     private const int MAX_RESTARTS = 3;
     private const int RESTART_WINDOW_SECONDS = 60;
     private const int INITIAL_RESTART_DELAY_MS = 1000;
@@ -139,7 +150,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
                 // Stock messenger:consume --concurrency still spawns Amp children.
                 $command = [
                     ...$appCommand,
-                    'hatfield:messenger:consume-llm',
+                    LlmFiberConsumeCommand::NAME,
                     '--transport='.$transportName,
                     '--no-interaction',
                     '--memory-limit='.self::CONSUMER_MEMORY_LIMIT,
@@ -147,7 +158,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             } else {
                 $command = [
                     ...$appCommand,
-                    'messenger:consume',
+                    self::MESSENGER_CONSUME,
                     $transportName,
                     '--no-interaction',
                     '--memory-limit='.self::CONSUMER_MEMORY_LIMIT,
