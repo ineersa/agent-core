@@ -59,13 +59,6 @@ class HatfieldSession
     #[ORM\Column(name: 'is_temporary', type: 'boolean', options: ['default' => false])]
     public bool $temporary = false;
 
-    /** Current main-session objective; null after completion or cancellation. */
-    #[ORM\Column(type: 'text', nullable: true)]
-    public ?string $goal = null;
-
-    #[ORM\Column(name: 'goal_paused', type: 'boolean', options: ['default' => false])]
-    public bool $goalPaused = false;
-
     /** Future fork tree parent ID; null for root sessions. */
     #[ORM\Column(name: 'parent_id', type: 'string', nullable: true)]
     public ?string $parentId = null;

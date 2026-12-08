@@ -99,6 +99,28 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $this->assertSame(0, $connection->fetchOne('SELECT is_temporary FROM hatfield_session WHERE id = 42'));
     }
 
+    public function testGoalColumnsAreDroppedAndSessionsWithStoredGoalsAreKept(): void
+    {
+        $connection = $this->createSqliteConnection($this->isolatedDir.'/before-goal-removal.sqlite');
+        $executor = new ApplicationMigrationExecutor($connection, new NullLogger());
+        $executor();
+        // Recreate the exact pre-migration column shape on the executor-built schema.
+        $connection->executeStatement('ALTER TABLE hatfield_session ADD COLUMN goal CLOB DEFAULT NULL');
+        $connection->executeStatement('ALTER TABLE hatfield_session ADD COLUMN goal_paused BOOLEAN DEFAULT 0 NOT NULL');
+        $connection->delete('doctrine_migration_versions', ['version' => 'Version20261208041945']);
+        $connection->insert('hatfield_session', ['id' => 42, 'cwd' => '/example', 'name' => 'existing', 'goal' => 'Ship it', 'goal_paused' => 1, 'created_at' => '2026-12-07', 'updated_at' => '2026-12-07']);
+        // A deleted higher id must stay retired across the table rebuild.
+        $connection->insert('hatfield_session', ['id' => 43, 'cwd' => '/example', 'name' => 'deleted', 'created_at' => '2026-12-07', 'updated_at' => '2026-12-07']);
+        $connection->delete('hatfield_session', ['id' => 43]);
+        (new ApplicationMigrationExecutor($connection, new NullLogger()))();
+        $columns = $connection->createSchemaManager()->listTableColumns('hatfield_session');
+        $this->assertArrayNotHasKey('goal', $columns);
+        $this->assertArrayNotHasKey('goal_paused', $columns);
+        $this->assertSame('existing', $connection->fetchOne('SELECT name FROM hatfield_session WHERE id = 42'));
+        $connection->insert('hatfield_session', ['cwd' => '/example', 'name' => 'next', 'created_at' => '2026-12-08', 'updated_at' => '2026-12-08']);
+        $this->assertSame(44, (int) $connection->lastInsertId());
+    }
+
     public function testEmptySqliteDatabaseGetsAppSchemaAfterStartupExecutor(): void
     {
         $connection = $this->createSqliteConnection($this->isolatedDir.'/empty.sqlite');
@@ -107,7 +129,6 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $executor();
 
         $this->assertArrayHasKey('draft', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
-        $this->assertArrayHasKey('goal_paused', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $this->assertArrayHasKey('is_temporary', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $processColumns = $connection->createSchemaManager()->listTableColumns('background_process');
         $this->assertArrayHasKey('tool_call_id', $processColumns);

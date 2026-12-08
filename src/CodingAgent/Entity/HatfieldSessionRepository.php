@@ -104,69 +104,6 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
         );
     }
 
-    /** Read fresh metadata across the TUI, controller and tool-worker processes. */
-    public function findGoal(string $runId): ?string
-    {
-        return $this->goalState($runId)['objective'] ?? null;
-    }
-
-    /** @return array{objective: string, paused: bool}|null */
-    public function goalState(string $runId): ?array
-    {
-        if (!ctype_digit($runId)) {
-            return null;
-        }
-        $row = $this->getEntityManager()->getConnection()->fetchAssociative(
-            'SELECT goal, goal_paused FROM hatfield_session WHERE id = ? AND parent_id IS NULL AND goal IS NOT NULL',
-            [$runId],
-        );
-
-        return false === $row ? null : [
-            'objective' => (string) $row['goal'],
-            'paused' => (bool) $row['goal_paused'],
-        ];
-    }
-
-    public function pauseGoal(string $runId, string $objective): bool
-    {
-        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal_paused = 1 WHERE id = ? AND parent_id IS NULL AND goal = ? AND goal_paused = 0',
-            [$runId, $objective],
-        );
-    }
-
-    public function resumeGoal(string $runId, string $objective): bool
-    {
-        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal_paused = 0 WHERE id = ? AND parent_id IS NULL AND goal = ? AND goal_paused = 1',
-            [$runId, $objective],
-        );
-    }
-
-    public function updateGoal(string $runId, ?string $goal, bool $restart): bool
-    {
-        if ('' === $runId || !ctype_digit($runId)) {
-            return false;
-        }
-
-        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal = ?, goal_paused = CASE WHEN ? THEN 0 ELSE goal_paused END WHERE id = ? AND parent_id IS NULL',
-            [$goal, (int) ($restart || null === $goal), $runId],
-        );
-    }
-
-    public function clearGoalIfMatches(string $runId, string $expectedObjective): bool
-    {
-        if ('' === $runId || !ctype_digit($runId)) {
-            return false;
-        }
-
-        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET goal = NULL, goal_paused = 0 WHERE id = ? AND parent_id IS NULL AND goal = ?',
-            [$runId, $expectedObjective],
-        );
-    }
-
     /**
      * Return whether a session row currently exists in the database.
      *
