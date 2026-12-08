@@ -242,11 +242,6 @@ services:
     arguments:
       - '@Ineersa\CodingAgent\Config\AppConfig'
 
-  Ineersa\CodingAgent\Config\ForksConfigDTO:
-    factory: ['Ineersa\CodingAgent\Config\ForksConfigDTO', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
-
   # ─── Prompt Templates ───
 
   Ineersa\CodingAgent\Config\PromptsConfig:
@@ -281,8 +276,8 @@ services:
   Ineersa\Hatfield\ExtensionApi\Command\CommandRegistryInterface:
     alias: Ineersa\Tui\Extension\TuiCommandRegistryAdapter
 
-  # Lazy: ExtensionManager (and thus ChildExtensionSelectionService / fork+
-  # subagent launch builders) must not force-construct the AI Platform graph
+  # Lazy: ExtensionManager (and thus ChildExtensionSelectionService / subagent
+  # launch builders) must not force-construct the AI Platform graph
   # when only validating child extension selection. Bridge is only needed when
   # extensions actually register tools/hooks via loadExtensions().
   Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge:
@@ -923,11 +918,6 @@ services:
     arguments:
       $executionServiceLocator: !service_locator
         execution: '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
-
-  Ineersa\CodingAgent\Agent\Tool\ForkToolHandler:
-    arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Fork\ForkExecutionService'
 
   # code_mode: definition provider is tagged; toolbox resolves only at nested invoke time.
   Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService:

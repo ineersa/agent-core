@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
@@ -180,7 +179,6 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             artifactId: 'agent_child1',
             displayName: 'scout',
             taskSummary: 'task',
-            artifactKind: AgentArtifactKindEnum::Subagent,
         );
     }
 

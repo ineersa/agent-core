@@ -26,7 +26,7 @@ use Symfony\Component\Yaml\Yaml;
 /**
  * Tests AppConfig hydration via the production fromContainer() factory
  * through a controlled AppConfigLoader: ai.default_model validation at
- * boot time and fail-fast handling of malformed prompts/agents/forks
+ * boot time and fail-fast handling of malformed prompts/agents
  * sections (detailed per-field cases live in the DTO tests).
  */
 class AppConfigTest extends TestCase
@@ -75,17 +75,14 @@ class AppConfigTest extends TestCase
     {
         $defaults = $this->buildConfig()->contextBudgetReminders;
         $this->assertTrue($defaults->disableForMain);
-        $this->assertFalse($defaults->disableForForks);
         $this->assertFalse($defaults->disableForSubagents);
 
         $this->defaultsWith(['context_budget_reminders' => [
             'disable_for_main' => false,
-            'disable_for_forks' => true,
             'disable_for_subagents' => true,
         ]]);
         $configured = $this->buildConfig()->contextBudgetReminders;
         $this->assertFalse($configured->disableForMain);
-        $this->assertTrue($configured->disableForForks);
         $this->assertTrue($configured->disableForSubagents);
     }
 
@@ -325,7 +322,7 @@ class AppConfigTest extends TestCase
     }
 
     // ──────────────────────────────────────────────
-    //  Target sections (prompts / agents / forks)
+    //  Target sections (prompts / agents)
     // ──────────────────────────────────────────────
     //
     // Explicit malformed values fail configuration load; omission keeps
@@ -341,7 +338,6 @@ class AppConfigTest extends TestCase
                 'paths' => ['custom'],
                 'subagent_excluded_tools' => ['bash'],
             ],
-            'forks' => ['model' => 'deepseek/deepseek-v4-pro', 'thinking_level' => 'high'],
         ]);
 
         $config = $this->buildConfig();
@@ -352,21 +348,19 @@ class AppConfigTest extends TestCase
         $this->assertCount(1, $config->agents->paths);
         $this->assertStringEndsWith('custom', $config->agents->paths[0]);
         $this->assertSame(['bash'], $config->agents->subagentExcludedTools);
-        $this->assertSame('deepseek/deepseek-v4-pro', $config->forks->model);
-        $this->assertSame('high', $config->forks->thinkingLevel);
     }
 
-    public function testForksNullAndBlankUnsetValuesLoadAsNull(): void
+    public function testLeftoverForkSettingsAreIgnored(): void
     {
         $this->defaultsWith([
-            'forks' => ['model' => null, 'thinking_level' => '  '],
+            'forks' => ['enabled' => 'not-a-bool', 'model' => 5, 'extensions' => ['enabled' => ['A\\Ext']]],
+            'context_budget_reminders' => ['disable_for_forks' => 'not-a-bool', 'disable_for_subagents' => true],
         ]);
 
         $config = $this->buildConfig();
 
-        $this->assertTrue($config->forks->enabled);
-        $this->assertNull($config->forks->model);
-        $this->assertNull($config->forks->thinkingLevel);
+        $this->assertTrue($config->contextBudgetReminders->disableForSubagents);
+        $this->assertTrue($config->contextBudgetReminders->disableForMain);
     }
 
     /**
@@ -386,12 +380,6 @@ class AppConfigTest extends TestCase
         yield 'agents.paths associative map' => [['agents' => ['paths' => ['a' => 'x.md']]], 'Invalid value for agents.paths: expected list of strings, got associative array'];
         yield 'agents.extensions unknown key' => [['agents' => ['extensions' => ['bogus' => 1]]], 'Invalid key for agents.extensions: "bogus" is not supported'];
         yield 'agents.extensions explicit null' => [['agents' => ['extensions' => null]], 'Invalid value for agents.extensions: expected mapping, got null'];
-        yield 'forks wrong type' => [['forks' => 5], 'Invalid value for forks: expected mapping, got int'];
-        yield 'forks sequential list' => [['forks' => ['a', 'b']], 'Invalid value for forks: expected mapping, got list'];
-        yield 'forks explicit null' => [['forks' => null], 'Invalid value for forks: expected mapping, got null'];
-        yield 'forks unknown key' => [['forks' => ['bogus' => 1]], 'Invalid key for forks: "bogus" is not supported'];
-        yield 'forks.enabled wrong type' => [['forks' => ['enabled' => 'false']], 'Invalid value for forks.enabled: expected boolean'];
-        yield 'forks.model wrong type' => [['forks' => ['model' => 5]], 'Invalid value for forks.model'];
     }
 
     #[DataProvider('malformedTargetSectionCases')]
@@ -447,7 +435,7 @@ class AppConfigTest extends TestCase
 
     /**
      * Write defaults with the base sections plus the given top-level
-     * section overrides (prompts / agents / forks).
+     * section overrides (prompts / agents).
      *
      * @param array<string, mixed> $overrides
      */

@@ -99,16 +99,14 @@ and read the selected session through `ExtensionSessionContext`. The
 in-process transport, which the controller also uses internally, does not
 publish runtime events.
 
-## Subagent, resume, and fork entry points
+## Subagent and resume entry points
 
 ```mermaid
 flowchart TD
     Parent[Parent model tool call] --> Kind{Tool name}
     Kind -->|subagent| Definition[Resolve named definition and task]
     Kind -->|agent_resume| Existing[Resolve parent-owned child artifact]
-    Kind -->|fork| Snapshot[Capture inherited parent context and task]
     Definition --> Policy[Model, reasoning, tools, MCP, skills, extensions]
-    Snapshot --> Policy
     Existing --> Resume[Continue existing child run]
     Policy --> Create[Create distinct child session and run identity]
     Create --> Deferred[Deferred batch supervision]
@@ -127,18 +125,18 @@ still on the parent's current branch. It returns `cancellation_requested`, not
 proof that the child stopped. Steering and child notices use `agent_steer` and
 `notify_parent`; see [agent communication](agent-communication.md).
 
-| Property | Named subagent | Fork | Resume |
-|---|---|---|---|
-| Starting context | Agent definition, task, configured project context | Parent conversation context plus task | Existing child's retained context plus follow-up |
-| Transport for launch tool | `agent` | Default `tool` | `agent` |
-| Identity | New child | New child | Existing child |
-| Role configuration | Named definition | Fork configuration and explicit allowed overrides | Existing child configuration |
-| Completion | Deferred handoff | Deferred handoff | New handoff for continued child |
+| Property | Named subagent | Resume |
+|---|---|---|
+| Starting context | Agent definition, task, configured project context | Existing child's retained context plus follow-up |
+| Transport for launch tool | `agent` | `agent` |
+| Identity | New child | Existing child |
+| Role configuration | Named definition | Existing child configuration |
+| Completion | Deferred handoff | New handoff for continued child |
 
 The `agent` transport is only a routing label: the same shared tool consumer reads
-`tool` and `agent`, so launch, fork and resume share its capacity.
+`tool` and `agent`, so launch and resume share its capacity.
 
-A fork is not a Git branch or worktree operation. Filesystem isolation must be chosen
+A subagent is not a Git branch or worktree operation. Filesystem isolation must be chosen
 by the implementation owner. Separate child identities alone do not prevent concurrent
 writers from editing the same checkout.
 
@@ -156,7 +154,7 @@ sequenceDiagram
     participant Child as Child run on shared queues
     participant Artifact as Handoff artifacts
 
-    RC->>Tool: ExecuteToolCall for subagent, fork, or agent_resume
+    RC->>Tool: ExecuteToolCall for subagent or agent_resume
     Tool->>Batch: Validate, resolve policy, persist batch and child rows
     Tool->>Child: Start child or continue existing child
     Tool-->>RC: Deferred outcome, not final handoff

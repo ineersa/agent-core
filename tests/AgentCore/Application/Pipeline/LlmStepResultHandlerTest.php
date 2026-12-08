@@ -835,10 +835,9 @@ final class LlmStepResultHandlerTest extends TestCase
             public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
             {
                 return new ActiveToolSet(
-                    toolNames: ['fork', 'subagent', 'bash'],
-                    allowListNames: ['fork', 'subagent', 'bash'],
+                    toolNames: ['subagent', 'bash'],
+                    allowListNames: ['subagent', 'bash'],
                     executionModes: [
-                        'fork' => ToolExecutionMode::Parallel->value,
                         'subagent' => ToolExecutionMode::Parallel->value,
                         'bash' => ToolExecutionMode::Parallel->value,
                     ],
@@ -846,15 +845,9 @@ final class LlmStepResultHandlerTest extends TestCase
             }
         };
         $inputStore = $this->createMock(ToolLaunchInputStoreInterface::class);
-        $inputStore->expects($this->exactly(2))->method('publish')->willReturnCallback(
-            function (string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext, iterable $messages): ToolLaunchInputReferenceDTO {
+        $inputStore->expects($this->once())->method('publish')->willReturnCallback(
+            function (string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO {
                 $this->assertSame('OWNED_AGENTS', $agentsContext);
-                if ('fork' === $kind) {
-                    $this->assertSame('user-context', $messages[0]->role);
-                    $this->assertSame('assistant', $messages[1]->role);
-                } else {
-                    $this->assertSame([], $messages);
-                }
 
                 return new ToolLaunchInputReferenceDTO($kind, $runId, $turnNo, $stepId, $toolCallId, $model, str_repeat('a', 64), 100);
             },
@@ -901,7 +894,6 @@ final class LlmStepResultHandlerTest extends TestCase
             attempt: 1,
             idempotencyKey: 'llm-launch',
             assistantMessage: SymfonyAiTestMessages::assistantWithToolCalls([
-                ['id' => 'fork-1', 'name' => 'fork', 'arguments' => ['task' => 'a']],
                 ['id' => 'sub-1', 'name' => 'subagent', 'arguments' => ['tasks' => [['agent' => 'scout', 'prompt' => 'x']]]],
                 ['id' => 'bash-1', 'name' => 'bash', 'arguments' => ['command' => 'ls']],
             ], 'mixed'),
@@ -914,23 +906,18 @@ final class LlmStepResultHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
         CoordinationActionTestRunner::run($result->postCommitActions[0], null, $coordinationCollector, $coordinationDispatcher, batches: $coordinationBatches);
-        $this->assertCount(3, $executionBus->messages);
+        $this->assertCount(2, $executionBus->messages);
         $this->assertStringNotContainsString('OWNED_AGENTS', json_encode($result->events, \JSON_THROW_ON_ERROR));
 
-        $fork = $executionBus->messages[0];
-        $this->assertInstanceOf(ExecuteToolCall::class, $fork);
-        $this->assertNotNull($fork->launchContext);
-        $this->assertSame('fork', $fork->launchContext->kind);
-        $this->assertSame('run-launch-ctx', $fork->launchContext->producingRunId);
-        $this->assertSame(7, $fork->launchContext->producingTurnNo);
-        $this->assertSame('openai-codex/gpt-5.6-sol', $fork->launchContext->producingModel);
-
-        $sub = $executionBus->messages[1];
+        $sub = $executionBus->messages[0];
         $this->assertInstanceOf(ExecuteToolCall::class, $sub);
         $this->assertNotNull($sub->launchContext);
         $this->assertSame('subagent', $sub->launchContext->kind);
+        $this->assertSame('run-launch-ctx', $sub->launchContext->producingRunId);
+        $this->assertSame(7, $sub->launchContext->producingTurnNo);
+        $this->assertSame('openai-codex/gpt-5.6-sol', $sub->launchContext->producingModel);
 
-        $bash = $executionBus->messages[2];
+        $bash = $executionBus->messages[1];
         $this->assertInstanceOf(ExecuteToolCall::class, $bash);
         $this->assertNull($bash->launchContext);
         $this->assertSame('openai-codex/gpt-5.6-sol', $bash->parentModel);
@@ -989,25 +976,25 @@ final class LlmStepResultHandlerTest extends TestCase
         $this->assertNull($executionBus->messages[0]->launchContext);
         $this->assertSame('', $executionBus->messages[0]->parentModel);
 
-        $forkState = new RunState(
+        $childState = new RunState(
             runId: 'run-blank-model',
             status: RunStatus::Running,
             version: 1,
             turnNo: 1,
             lastSeq: 1,
             activeStepId: 'step-1',
-            currentOperation: new CurrentOperationDTO(1, 'step-1', 1, 'llm-blank-fork'),
+            currentOperation: new CurrentOperationDTO(1, 'step-1', 1, 'llm-blank-subagent'),
             model: '',
         );
-        $fork = new LlmStepResult(
+        $child = new LlmStepResult(
             runId: 'run-blank-model',
             turnNo: 1,
             stepId: 'step-1',
             attempt: 1,
-            idempotencyKey: 'llm-blank-fork',
+            idempotencyKey: 'llm-blank-subagent',
             assistantMessage: SymfonyAiTestMessages::assistantWithToolCalls([
-                ['id' => 'fork-1', 'name' => 'fork', 'arguments' => ['task' => 'x']],
-            ], 'fork'),
+                ['id' => 'sub-1', 'name' => 'subagent', 'arguments' => ['agent' => 'scout', 'task' => 'x']],
+            ], 'subagent'),
             usage: [],
             stopReason: 'tool_call',
             error: null,
@@ -1015,7 +1002,7 @@ final class LlmStepResultHandlerTest extends TestCase
         );
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('immutable child launch inheritance');
-        $handler->handle($fork, $forkState);
+        $handler->handle($child, $childState);
     }
 
     public function testExecuteToolCallHasNullTimeoutWithoutPerToolOverride(): void

@@ -38,7 +38,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionConsumptionPolicy;
@@ -157,7 +156,7 @@ final class BackgroundCodeModeInvocationHandlerTest extends PerMethodIsolatedKer
         $root = $run;
         if ('owned-child' === $phase) {
             $run = Uuid::v7()->toRfc4122();
-            $entry = $container->get(AgentArtifactRegistry::class)->create($root, 'owned-child', $run, 'scout', AgentArtifactKindEnum::Subagent);
+            $entry = $container->get(AgentArtifactRegistry::class)->create($root, 'owned-child', $run, 'scout');
             $container->get(AgentChildRunDirectory::class)->register($entry);
         }
         $call = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $run, 1, 'step', 1, 'key', 'call', 'code_mode', [], 0);

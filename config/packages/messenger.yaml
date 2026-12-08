@@ -81,7 +81,7 @@ framework:
                 middleware:
                     # Subagent tool routing: stamps toolName=subagent|agent_resume
                     # with TransportNamesStamp(['agent']) before ToolPayloadMiddleware
-                    # stamps unrouted calls for tool. fork stays on tool. Runs before MCP middleware.
+                    # stamps unrouted calls for tool. Runs before MCP middleware.
                     - Ineersa\CodingAgent\Agent\Messenger\SubagentExecuteToolCallRoutingMiddleware
                     # MCP-aware routing: stamps MCP-backed ExecuteToolCall with
                     # TransportNamesStamp(['mcp']) so send_message routes to the

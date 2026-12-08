@@ -99,23 +99,23 @@ main-orchestrated workflow and safe starter-update instructions.
 ## `subagent` tool
 
 - Required arguments: `agent` and `task`. Optional boolean `backgrounded` defaults to false. By default each call waits for one child and returns its full handoff inline unless the response exceeds 50,000 characters. There is no `tasks` argument.
-- Submit independent `subagent`, `fork`, Bash, or other tool calls together for concurrent execution, subject to available worker capacity and configured tool parallelism. Wait for prerequisites before submitting dependent work.
+- Submit independent `subagent`, Bash, or other tool calls together for concurrent execution, subject to available worker capacity and configured tool parallelism. Wait for prerequisites before submitting dependent work.
 - Concurrent writers must respect file and worktree ownership. Never assign concurrent writers to the same worktree.
 - Responses over 50,000 characters omit inline handoffs and return a notice with artifact references. The full handoffs remain available through `agent_retrieve`.
 - Default child denylist includes `hatfield_docs` (`agents.subagent_excluded_tools`). Empty list disables the denylist.
-- **Always stripped on every child:** `subagent`, `fork`, and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel`, `get_goal`/`set_goal`/`clear_goal` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
+- **Always stripped on every child:** `subagent` and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel`, `get_goal`/`set_goal`/`clear_goal` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
 - Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption. This is not a generic ToolExecutor cap.
-- Child extensions: `agents.extensions.always_on` ∪ per-agent frontmatter `extensions` only (does **not** use `forks.extensions.*` or parent `extensions.enabled`).
+- Child extensions: `agents.extensions.always_on` ∪ per-agent frontmatter `extensions` only (does **not** use parent `extensions.enabled`).
 
 ## Launch versus continue
 
-Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition explicitly configures its model and thinking level and uses normal child tool permissions. These frontmatter values are independent of `forks.model` and `forks.thinking_level`; removing them restores parent/default inheritance. Include relevant decisions and constraints from the conversation in the assignment.
+Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition explicitly configures its model and thinking level and uses normal child tool permissions. Removing these frontmatter values restores parent/default inheritance. Include relevant decisions and constraints from the conversation in the assignment.
 
 Use `agent_resume` when an existing child run in the same parent session already contains useful progress or an incomplete handoff. Resume the existing run instead of launching a duplicate child. Identify the run with the artifact/run identifier returned by the earlier launch; across parent sessions, launch a new child with the prior handoff as context.
 
 Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
 
-Child runs cannot resume or launch other children. Resume is same-parent-session scoped. Eligible forks may be resumed with `agent_resume`.
+Child runs cannot resume or launch other children. Resume is same-parent-session scoped.
 
 ## Active-child communication
 
@@ -129,7 +129,7 @@ source-submission receipt, not confirmation that the recipient received, read, o
 followed the text. There are no subjects, attachments, urgency flags, inbox views,
 or tracked question/reply operations.
 
-Use `agent_steer` to amend a running subagent or fork's task or provide new facts.
+Use `agent_steer` to amend a running subagent's task or provide new facts.
 It also targets the current active `agent_resume` activity. It cannot resume a
 terminal child, and delayed guidance cannot become instructions for a later resume.
 Use `agent_resume` explicitly for terminal children instead.
@@ -156,7 +156,7 @@ child wait does not create more execution capacity.
 
 ## `agent_cancel`
 
-Use `agent_cancel` to stop a running subagent or fork, including one that was
+Use `agent_cancel` to stop a running subagent, including one that was
 resumed. Only the main agent can use it, with either `artifact_id` or
 `agent_run_id` from its current session.
 
@@ -177,7 +177,7 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 | `task` | Required continuation instruction |
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
-- Rejects in-flight artifacts (`running`, `needs_clarification`). Same-parent-current-lifetime forks are resumable; foreign-session, previous-lifetime, and otherwise ineligible targets still fail with actionable errors.
+- Rejects in-flight artifacts (`running`, `needs_clarification`). Foreign-session, previous-lifetime, and otherwise ineligible targets fail with actionable errors.
 - Refuses oversized children when latest input tokens are near context limit (`min(75% contextWindow, 200k)`; 200k when window unknown).
 - Each call resumes one child and returns its full handoff inline. Submit independent calls together for concurrent execution. Responses over 50,000 characters return a notice and artifact references instead.
 - Same artifact id is preserved; each finalize appends an immutable handoff under `handoffs/<uuid>.md`.
@@ -223,30 +223,6 @@ These four deferred tools remain unavailable inside `code_mode`.
 - `/agents-main` (and `Ctrl+\` toggle) — return to the main agent.
 - Transcript cards surface live child progress and remind about `/agents-live`.
 - Live view is a dedicated navigation mode: most other slash commands require returning to main first.
-
-## `fork` tool
-
-Shipped model tool for **implementation delegation** to an isolated child with
-inherited parent conversation context (snapshot → sanitize → compact → deferred
-single-child launch). Distinct from `subagent`. Transport note: `subagent` and
-`agent_resume` route to the `agent` Messenger transport; `fork` stays on the
-default `tool` transport (see repository `architecture/tools-and-mcp.md`).
-
-| | `subagent` | `fork` |
-|---|---|---|
-| Purpose | Named roles, exploration/review, parallel tasks | Isolated implementation handoff |
-| Context | Child system prompt from agent Markdown | Inherits compacted parent messages |
-| Nested children | Nested `subagent`/`fork` **stripped** on every child | Nested `fork` **rejected**; children also lack `subagent` |
-| Extensions | `agents.extensions.always_on` ∪ definition `extensions` | `forks.extensions.enabled` |
-| Model/thinking | Definition `model`/`thinking` when set | explicit args → `forks.model` / `forks.thinking_level` → parent |
-| Concurrency | Independent single-child tool calls use normal parallel scheduling | Prefer ≤3 concurrent forks; never same worktree |
-
-Arguments: required `task`; optional `model`, `thinking`, `backgrounded` (default false).
-By default the call waits until the fork completes and returns a dense handoff through deferred tool completion. Set `backgrounded: true` for an acknowledgement and a later handoff. `agent_resume` accepts the same background launch option.
-
-To continue an eligible terminal fork in the same parent session, use `agent_resume` with the fork artifact/run id and a focused follow-up. Do not launch a duplicate `fork` when the existing child context still applies.
-
-Fork settings details: [settings-agents.md](settings-agents.md).
 
 ## Related
 

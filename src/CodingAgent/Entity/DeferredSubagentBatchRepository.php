@@ -636,7 +636,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->setParameter('parentRunId', $parentRunId)
             ->setParameter('launched', DeferredSubagentBatchLaunchStatusEnum::Launched)
             ->setParameter('pending', 'pending')
-            ->setParameter('tools', [ChildLaunchToolName::SUBAGENT, ChildLaunchToolName::FORK, AgentResumeToolHandler::NAME])
+            ->setParameter('tools', [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME])
             ->orderBy('batch.id', 'ASC');
     }
 

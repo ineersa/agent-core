@@ -61,7 +61,7 @@ final readonly class AgentToolPolicyResolver
     public function isChildEligible(string $name): bool
     {
         // Explicit lists must not reintroduce descendant controls or parent-only tools.
-        return !\in_array($name, [ChildLaunchToolName::SUBAGENT, ChildLaunchToolName::FORK, AgentResumeToolHandler::NAME, AgentSteerTool::NAME], true)
+        return !\in_array($name, [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME, AgentSteerTool::NAME], true)
             && !($this->toolRegistry->toolDefinition($name)->mainOnly ?? false)
             && !\in_array($name, $this->agentsConfig->subagentExcludedTools, true);
     }

@@ -74,7 +74,6 @@ final class ObservationalMemoryExtension implements ConfigurableExtensionInterfa
         $api->registerAfterTurnCommitHook(
             new ObserveBoundaryTerminalHook($api, $this->logger, $projectAllowed),
         );
-        // One public hook for CompactRun (watermark) and snapshot/fork (null watermark).
         $api->registerBeforeCompactionHook(
             new OmBeforeCompactionHook($query, $this->logger),
         );

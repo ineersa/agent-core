@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
 
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
@@ -72,7 +71,7 @@ final class AgentArtifactSessionListingTest extends IsolatedKernelTestCase
 
         // Create a child artifact/run under the parent.
         $childAgentRunId = 'child-run-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentSessionId, 'scout-001', $childAgentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentSessionId, 'scout-001', $childAgentRunId, 'scout');
 
         // Verify the session listing includes the parent.
         $sessions = $this->hatfieldSessionStore->listSessions();

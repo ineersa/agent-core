@@ -90,16 +90,15 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         try {
             $terminal->simulateInput("\r");
             $terminal->simulateInput("\r"); // Disable parent.
-            $this->assertSame(['parent' => 'false', 'forks' => 'off', 'agents' => 'false', 'addition' => 'false'], $flow->members);
+            $this->assertSame(['parent' => 'false', 'agents' => 'false', 'addition' => 'false'], $flow->members);
             $settings = $tui->getFocus();
             $this->assertInstanceOf(SettingsListWidget::class, $settings);
-            $this->assertSame('off', $settings->getValue('forks'));
             $this->assertSame('false', $settings->getValue('agents'));
 
             $terminal->simulateInput("\r"); // Re-enabling must not silently restore child choices.
-            $this->assertSame(['parent' => 'true', 'forks' => 'off', 'agents' => 'false', 'addition' => 'false'], $flow->members);
+            $this->assertSame(['parent' => 'true', 'agents' => 'false', 'addition' => 'false'], $flow->members);
             $terminal->simulateInput("\r");
-            for ($row = 0; $row < 4; ++$row) {
+            for ($row = 0; $row < 3; ++$row) {
                 $terminal->simulateInput("\x1b[B");
             }
             $terminal->simulateInput("\r"); // Open the masked allow_command_patterns field.
@@ -107,7 +106,6 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
             $this->assertSame('(configured)', $settings->getValue('allow_command_patterns'));
             $saved = Yaml::parseFile($this->isolatedCwd().'/.hatfield/settings.yaml');
             $this->assertSame([SchedulingExtension::class], $saved['extensions']['enabled']);
-            $this->assertSame([SchedulingExtension::class], $saved['forks']['extensions']['enabled']);
             $this->assertSame([SchedulingExtension::class], $saved['agents']['extensions']['always_on']);
             $this->assertFalse($saved['extensions']['settings']['safe_guard']['auto_deny_in_noninteractive']);
             $this->assertSame(['fixture-command'], $saved['extensions']['settings']['safe_guard']['allow_command_patterns']);
@@ -119,7 +117,6 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 $this->isolatedCwd(),
             );
             $this->assertNotContains(SafeGuardExtension::class, $layers->effective['extensions']['enabled']);
-            $this->assertNotContains(SafeGuardExtension::class, $layers->effective['forks']['extensions']['enabled']);
             $this->assertNotContains(SafeGuardExtension::class, $layers->effective['agents']['extensions']['always_on']);
         } finally {
             $tui->stop();
@@ -133,7 +130,7 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         foreach (['configuration' => $cfg, 'class' => 'fixture-task-workflow', 'key' => 'task_workflow'] as $property => $value) {
             (new \ReflectionProperty($flow, $property))->setValue($flow, $value);
         }
-        $flow->members = ['parent' => 'false', 'forks' => 'off', 'agents' => 'false', 'addition' => 'false'];
+        $flow->members = ['parent' => 'false', 'agents' => 'false', 'addition' => 'false'];
         (new \ReflectionMethod($flow, 'collectNodes'))->invoke($flow, $cfg->getConfigTreeBuilder()->buildTree());
         $path = $this->isolatedCwd().'/.hatfield/settings.yaml';
         $this->assertSame($this->isolatedCwd().'/.hatfield', realpath(\dirname($path)));
@@ -207,7 +204,6 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 'enabled' => [SafeGuardExtension::class, SchedulingExtension::class],
                 'settings' => ['safe_guard' => ['auto_deny_in_noninteractive' => false, 'allow_command_patterns' => ['fixture-command']]],
             ],
-            'forks' => ['extensions' => ['enabled' => [SafeGuardExtension::class, SchedulingExtension::class]]],
             'agents' => ['extensions' => ['always_on' => [SafeGuardExtension::class, SchedulingExtension::class]]],
             'logging' => ['path' => '.hatfield/unchanged-log'],
         ], 6));

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\ChildRun\Lifecycle;
 
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
@@ -90,7 +89,6 @@ final class ChildRunArtifactLifecycleServiceTest extends IsolatedKernelTestCase
             artifactId: $artifactId,
             displayName: 'scout',
             taskSummary: 'pending reservation',
-            artifactKind: AgentArtifactKindEnum::Subagent,
         );
 
         $this->adapter->reservePending($identity);

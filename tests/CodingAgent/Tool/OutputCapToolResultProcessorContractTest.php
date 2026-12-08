@@ -311,41 +311,6 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertArrayHasKey('raw_result', \is_array($processed->details) ? $processed->details : []);
     }
 
-    public function testSuccessfulForkHandoffBetweenDefaultAndDocCapStaysInline(): void
-    {
-        // Thesis: successful fork/subagent handoff reports use docCap (50k),
-        // not defaultCap (20k), even though the tool call has no path argument.
-        $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
-        $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
-
-        $handoff = str_repeat('H', 25000)."\n## Result\n";
-        $this->assertGreaterThan(20000, u($handoff)->length());
-        $this->assertLessThan(50000, u($handoff)->length());
-
-        $result = new ToolResult(
-            toolCallId: 'call-fork-1',
-            toolName: 'fork',
-            content: [['type' => 'text', 'text' => $handoff]],
-            details: ['raw_result' => $handoff],
-            isError: false,
-        );
-        $toolCall = new ToolCall(
-            toolCallId: 'call-fork-1',
-            toolName: 'fork',
-            arguments: ['task' => 'do work'],
-            orderIndex: 0,
-            runId: 'test-run',
-        );
-
-        $processed = $processor->process($result, $toolCall);
-
-        $this->assertSame($handoff, $processed->content[0]['text'] ?? null);
-        $details = \is_array($processed->details) ? $processed->details : [];
-        $this->assertArrayNotHasKey('model_notifications', $details);
-        $this->assertArrayNotHasKey('output_cap', $details);
-    }
-
     public function testSuccessfulSubagentHandoffBetweenDefaultAndDocCapStaysInline(): void
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);

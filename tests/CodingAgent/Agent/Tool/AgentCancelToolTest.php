@@ -15,7 +15,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
@@ -32,10 +31,10 @@ use Symfony\Component\Validator\ConstraintViolationListInterface;
 final class AgentCancelToolTest extends IsolatedKernelTestCase
 {
     #[DataProvider('selectors')]
-    public function testSubmitsNativeCancellationForOnlyTheSelectedChild(string $selector, AgentArtifactKindEnum $kind): void
+    public function testSubmitsNativeCancellationForOnlyTheSelectedChild(string $selector): void
     {
         $c = self::getContainer();
-        $f = new SubmissionFixture($c, kind: $kind);
+        $f = new SubmissionFixture($c);
         $transport = $c->get('messenger.transport.run_control');
         $transport->reset();
         $handle = 'artifact_id' === $selector ? $f->artifact : $f->child;
@@ -60,11 +59,11 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $this->assertNotNull(array_find($events, static fn ($event): bool => 'agent_end' === $event->type && 'cancelled' === ($event->payload['reason'] ?? null)));
     }
 
-    /** @return iterable<string, array{string, AgentArtifactKindEnum}> */
+    /** @return iterable<string, array{string}> */
     public static function selectors(): iterable
     {
-        yield 'subagent by artifact id' => ['artifact_id', AgentArtifactKindEnum::Subagent];
-        yield 'fork by run id' => ['agent_run_id', AgentArtifactKindEnum::Fork];
+        yield 'by artifact id' => ['artifact_id'];
+        yield 'by run id' => ['agent_run_id'];
     }
 
     public function testResumedChildUsesItsCurrentBatchOrigin(): void

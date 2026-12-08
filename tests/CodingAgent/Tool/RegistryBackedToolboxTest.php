@@ -11,7 +11,6 @@ use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
@@ -22,7 +21,6 @@ use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
-use Ineersa\CodingAgent\Tool\Arguments\ForkArgumentsDTO;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
@@ -83,7 +81,6 @@ final class RegistryBackedToolboxTest extends TestCase
     #[TestWith([BashTool::class, BashArgumentsDTO::class, ['command' => 'true']])]
     #[TestWith([CodeModeTool::class, CodeModeArgumentsDTO::class, ['script' => 'return 1;']])]
     #[TestWith([SubagentToolHandler::class, SubagentArgumentsDTO::class, ['agent' => 'scout', 'task' => 'inspect']])]
-    #[TestWith([ForkToolHandler::class, ForkArgumentsDTO::class, ['task' => 'inspect']])]
     #[TestWith([AgentResumeToolHandler::class, AgentResumeArgumentsDTO::class, ['task' => 'inspect', 'artifact_id' => 'agent_test']])]
     /** @param class-string $handler @param class-string $dto @param array<string, mixed> $arguments */
     public function testBackgroundLaunchSchemaAndStrictArguments(string $handler, string $dto, array $arguments): void
@@ -852,11 +849,11 @@ final class RegistryBackedToolboxTest extends TestCase
 
     /* ───────── Visibility filtering (excluded/allowlist) ───────── */
 
-    public function testDisabledForkIsHiddenAndNotCallableWithoutDisablingSubagents(): void
+    public function testSettingsDisabledToolIsHiddenAndNotCallableEvenWhenAllowlisted(): void
     {
         $registry = new ToolRegistry();
         $handler = $this->countingHandler('should not run');
-        foreach (['fork', 'subagent', 'agent_resume', 'code_mode'] as $name) {
+        foreach (['bash', 'subagent', 'agent_resume', 'code_mode'] as $name) {
             $registry->registerTool(
                 name: $name,
                 description: $name,
@@ -868,14 +865,15 @@ final class RegistryBackedToolboxTest extends TestCase
         }
 
         $filters = new ToolFilterRuntimeConfig();
-        $filters->applyFromCli('fork,subagent,agent_resume', '', $registry);
+        // Code mode is disabled by default settings, so the allowlist cannot reveal it.
+        $filters->applyFromCli('code_mode,subagent,agent_resume', '', $registry);
 
         $this->assertSame(['subagent', 'agent_resume'], $registry->activeToolNames());
         $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLines());
         $this->assertSame(['subagent', 'agent_resume'], array_keys($registry->permanentGuidelinesByTool()));
 
         try {
-            $this->createToolbox($registry)->execute(new ToolCall('call-fork', 'fork', []));
+            $this->createToolbox($registry)->execute(new ToolCall('call-code-mode', 'code_mode', []));
             $this->fail('Expected ToolNotFoundException.');
         } catch (ToolNotFoundException) {
             $this->assertSame(0, $handler->calls);

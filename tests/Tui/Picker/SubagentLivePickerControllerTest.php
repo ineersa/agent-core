@@ -129,7 +129,7 @@ final class SubagentLivePickerControllerTest extends TestCase
         }
     }
 
-    public function testOpenShowsRunningAgentsAndForksBeforeCompletedInventory(): void
+    public function testOpenShowsRunningChildrenBeforeCompletedInventory(): void
     {
         $harness = new VirtualTuiHarness(sessionId: 'picker-order');
         $state = new TuiSessionState('picker-order');

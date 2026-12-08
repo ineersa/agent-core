@@ -11,9 +11,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class AgentCancelArgumentsDTO
 {
     public function __construct(
-        #[Schema(description: 'Artifact ID of the subagent or fork to stop.')]
+        #[Schema(description: 'Artifact ID of the subagent to stop.')]
         #[Assert\NotBlank(normalizer: 'trim', allowNull: true)] public ?string $artifact_id = null,
-        #[Schema(description: 'Run ID of the subagent or fork to stop.')]
+        #[Schema(description: 'Run ID of the subagent to stop.')]
         #[Assert\NotBlank(normalizer: 'trim', allowNull: true)] public ?string $agent_run_id = null,
     ) {
     }

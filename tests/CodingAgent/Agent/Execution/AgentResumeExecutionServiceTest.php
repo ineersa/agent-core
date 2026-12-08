@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Pipeline\AgentRunner;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
@@ -34,10 +35,12 @@ use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
+use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Agent\Execution\AgentDepthGuard;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
@@ -60,6 +63,7 @@ use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
@@ -96,11 +100,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         );
     }
 
-    public function testResumesForkWithUnmodifiedFollowUpAndPreservesHandoffHistory(): void
+    public function testResumesChildWithUnmodifiedFollowUpAndPreservesHandoffHistory(): void
     {
-        $parent = $this->parentSession('fork-kind');
-        $artifactId = 'agent_fork_kind';
-        $childRunId = 'child-fork-kind';
+        $parent = $this->parentSession('child-kind');
+        $artifactId = 'agent_child_kind';
+        $childRunId = 'child-child-kind';
         $this->seedTerminalChild(
             $parent,
             $artifactId,
@@ -108,10 +112,9 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             latestInputTokens: 10,
             contextWindow: 200_000,
             artifactStatus: AgentArtifactStatusEnum::Completed,
-            agentName: 'fork',
-            kind: AgentArtifactKindEnum::Fork,
+            agentName: 'worker',
         );
-        $identity = new ChildRunIdentityDTO($parent, $childRunId, $artifactId, 'fork', 'implement slice', AgentArtifactKindEnum::Fork);
+        $identity = new ChildRunIdentityDTO($parent, $childRunId, $artifactId, 'worker', 'implement slice');
         $inheritedHuman = 'Inherited requirement: preserve ownership'.str_repeat("\nInherited human detail.", 9)."\nInherited human final line.";
         $state = new RunState(
             runId: $childRunId,
@@ -134,7 +137,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'Address review: fix ownership wording'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
-            toolCallId: 'tc-fork-resume-1',
+            toolCallId: 'tc-child-resume-1',
         );
 
         $this->assertCount(1, $commandBus->messages);
@@ -148,7 +151,6 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $entry = $this->registry()->get($parent, $artifactId);
         $this->assertNotNull($entry);
-        $this->assertSame(AgentArtifactKindEnum::Fork, $entry->kind);
         $this->assertSame($childRunId, $entry->agentRunId);
         $this->assertSame(AgentArtifactStatusEnum::Running, $entry->status);
 
@@ -189,7 +191,58 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertNotNull($resumedEntry);
         $this->assertSame($artifactId, $resumedEntry->artifactId);
         $this->assertSame($childRunId, $resumedEntry->agentRunId);
-        $this->assertSame(AgentArtifactKindEnum::Fork, $resumedEntry->kind);
+    }
+
+    public function testHistoricalRegistryWithForkAndSubagentKindsHydratesRetrievesAndResumes(): void
+    {
+        $parent = $this->parentSession('historical-kinds');
+        $this->seedTerminalChild($parent, 'agent_hist_fork', 'child-hist-fork', latestInputTokens: 10, contextWindow: 200_000, agentName: 'fork');
+        $this->seedTerminalChild($parent, 'agent_hist_sub', 'child-hist-sub', latestInputTokens: 10, contextWindow: 200_000);
+        // Registries written before forks were removed tag every entry with a kind discriminator;
+        // older runs also recorded child_kind. Both keys must load as plain child entries.
+        $path = self::getContainer()->get(SessionAgentArtifactPathResolver::class)->registryPath($parent);
+        $stored = json_decode((string) file_get_contents($path), true, flags: \JSON_THROW_ON_ERROR);
+        foreach ($stored['entries'] as $index => $entry) {
+            $kind = 'agent_hist_fork' === $entry['artifact_id'] ? 'fork' : 'subagent';
+            $stored['entries'][$index] += ['kind' => $kind, 'child_kind' => $kind];
+        }
+        file_put_contents($path, json_encode($stored, \JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('"kind":"fork"', (string) file_get_contents($path));
+
+        $entries = $this->registry()->list($parent);
+        $this->assertSame(['agent_hist_fork', 'agent_hist_sub'], array_map(static fn ($entry): string => $entry->artifactId, $entries));
+        $this->assertSame([AgentArtifactStatusEnum::Completed, AgentArtifactStatusEnum::Completed], array_map(static fn ($entry): AgentArtifactStatusEnum => $entry->status, $entries));
+
+        $retrieval = new AgentArtifactRetrievalService(
+            artifactRegistry: $this->registry(),
+            childRunDirectory: self::getContainer()->get(AgentChildRunDirectory::class),
+            presentationReader: self::getContainer()->get(RunPresentationReader::class),
+            eventStore: $this->createStub(EventStoreInterface::class),
+            logger: new NullLogger(),
+            toolExecutionEndPayloadCodec: self::getContainer()->get(ToolExecutionEndPayloadCodec::class),
+        );
+        foreach (['agent_hist_fork' => 'child-hist-fork', 'agent_hist_sub' => 'child-hist-sub'] as $artifactId => $childRunId) {
+            $metadata = $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(artifact_id: $artifactId, mode: 'metadata'));
+            $this->assertSame($childRunId, $metadata['agent_run_id']);
+            $this->assertSame('completed', $metadata['status']);
+            $this->assertArrayNotHasKey('kind', $metadata);
+        }
+
+        $followUps = [];
+        $agentRunner = $this->createMock(AgentRunnerInterface::class);
+        $agentRunner->expects($this->once())->method('followUp')->willReturnCallback(static function (string $runId, AgentMessage $message) use (&$followUps): void {
+            $followUps[$runId] = $message;
+        });
+        $this->resume(
+            parentRunId: $parent,
+            task: new AgentResumeArgumentsDTO(artifact_id: 'agent_hist_fork', task: 'continue the historical child'),
+            childRunId: 'child-hist-fork',
+            agentRunner: $agentRunner,
+            toolCallId: 'tc-historical-fork',
+        );
+        $this->assertSame('continue the historical child', $followUps['child-hist-fork']->content[0]['text']);
+        $this->assertSame(AgentArtifactStatusEnum::Running, $this->registry()->get($parent, 'agent_hist_fork')?->status);
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry()->get($parent, 'agent_hist_sub')?->status);
     }
 
     public function testSubagentResumeKeepsRawFollowUpTaskText(): void
@@ -223,7 +276,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('running');
         $artifactId = 'agent_running';
         $childRunId = 'child-running';
-        $this->registry()->create($parent, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry()->create($parent, $artifactId, $childRunId, 'scout');
         $this->registry()->update($parent, $artifactId, status: AgentArtifactStatusEnum::Running);
 
         $this->expectException(ToolCallException::class);
@@ -241,7 +294,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('clarify');
         $artifactId = 'agent_clarify';
         $childRunId = 'child-clarify';
-        $this->registry()->create($parent, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry()->create($parent, $artifactId, $childRunId, 'scout');
         $this->registry()->update(
             $parent,
             $artifactId,
@@ -282,12 +335,12 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         );
     }
 
-    public function testRejectsRunningForkDespiteTerminalArtifact(): void
+    public function testRejectsRunningChildDespiteTerminalArtifact(): void
     {
-        $parent = $this->parentSession('stale-fork');
-        $artifactId = 'agent_stale_fork';
-        $childRunId = 'child-stale-fork';
-        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000, agentName: 'fork', kind: AgentArtifactKindEnum::Fork);
+        $parent = $this->parentSession('stale-child');
+        $artifactId = 'agent_stale_child';
+        $childRunId = 'child-stale-child';
+        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->never())->method('followUp');
 
@@ -384,8 +437,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $failedChildRunId = 'child-failed';
         $cancelledArtifactId = 'agent_cancelled';
         $cancelledChildRunId = 'child-cancelled';
-        $this->seedTerminalChild($parent, $failedArtifactId, $failedChildRunId, latestInputTokens: 10, contextWindow: 200_000, artifactStatus: AgentArtifactStatusEnum::Failed, agentName: 'fork', kind: AgentArtifactKindEnum::Fork);
-        $this->seedTerminalChild($parent, $cancelledArtifactId, $cancelledChildRunId, latestInputTokens: 10, contextWindow: 200_000, artifactStatus: AgentArtifactStatusEnum::Cancelled, agentName: 'fork', kind: AgentArtifactKindEnum::Fork);
+        $this->seedTerminalChild($parent, $failedArtifactId, $failedChildRunId, latestInputTokens: 10, contextWindow: 200_000, artifactStatus: AgentArtifactStatusEnum::Failed);
+        $this->seedTerminalChild($parent, $cancelledArtifactId, $cancelledChildRunId, latestInputTokens: 10, contextWindow: 200_000, artifactStatus: AgentArtifactStatusEnum::Cancelled);
 
         $followUps = [];
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
@@ -424,7 +477,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('nested');
         $artifactId = 'agent_nested';
         $childRunId = 'child-nested';
-        $this->registry()->create($parent, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry()->create($parent, $artifactId, $childRunId, 'scout');
         $this->registry()->update($parent, $artifactId, status: AgentArtifactStatusEnum::Completed, summary: 'done');
 
         $this->expectException(\RuntimeException::class);
@@ -1075,9 +1128,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         ?int $contextWindow,
         AgentArtifactStatusEnum $artifactStatus = AgentArtifactStatusEnum::Completed,
         string $agentName = 'scout',
-        AgentArtifactKindEnum $kind = AgentArtifactKindEnum::Subagent,
     ): void {
-        $this->registry()->create($parent, $artifactId, $childRunId, $agentName, $kind);
+        $this->registry()->create($parent, $artifactId, $childRunId, $agentName);
         $this->registry()->update($parent, $artifactId, status: $artifactStatus, summary: 'done');
 
         /** @var SerializerInterface $serializer */

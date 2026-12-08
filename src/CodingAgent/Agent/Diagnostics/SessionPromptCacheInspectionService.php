@@ -95,7 +95,7 @@ final class SessionPromptCacheInspectionService
             $diagnostics = [];
         }
 
-        $this->collectRun($families, $entry->agentRunId, $entry->kind->value, $events, $diagnostics);
+        $this->collectRun($families, $entry->agentRunId, 'subagent', $events, $diagnostics);
     }
 
     /**

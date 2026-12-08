@@ -18,7 +18,6 @@ use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
@@ -83,7 +82,7 @@ $nestedDeferred = 'c-nested-deferred-'.$run;
 $nestedFork = 'd-nested-fork-'.$run;
 $artifacts = $setup->get(AgentArtifactRegistry::class);
 foreach ([[$run, $fork], [$run, $deferred], [$fork, $nestedDeferred], [$deferred, $nestedFork]] as [$parent, $childRun]) {
-    $artifacts->create($parent, 'artifact-'.$childRun, $childRun, 'test', AgentArtifactKindEnum::Fork);
+    $artifacts->create($parent, 'artifact-'.$childRun, $childRun, 'test');
 }
 $manager = $setup->get(EntityManagerInterface::class);
 foreach ([[$run, $deferred], [$fork, $nestedDeferred]] as [$parent, $childRun]) {

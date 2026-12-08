@@ -41,9 +41,8 @@ storage or processing fallback.
 
 Linked Git worktree targets are excluded: no remote calls,
 commands, memory tools or prompt additions, and no primary-checkout redirection.
-Uncertain Git identity fails closed. Children and forks cannot observe, retrieve
-or project memory even if explicitly allowlisted. A snapshot prepared for a fork
-still uses the parent's identity and may project that parent's memory.
+Uncertain Git identity fails closed. Child runs cannot observe, retrieve
+or project memory even if explicitly allowlisted.
 
 Temporary sessions (started with `hatfield --temporary` or `/temporary`) are not
 observed: Hatfield deletes them when they end, so their turns never dispatch an

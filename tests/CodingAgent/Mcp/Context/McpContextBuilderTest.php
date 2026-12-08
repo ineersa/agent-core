@@ -4,15 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Context;
 
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
-use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkLaunchTaskDTO;
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
@@ -23,7 +18,6 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
-use PHPUnit\Framework\Attributes\DataProvider;
 
 final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
 {
@@ -85,23 +79,17 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('discovery', $logger->records[0]['context']['error']);
     }
 
-    #[DataProvider('childKinds')]
-    public function testLaunchBuildersPlaceOnlyTheirOwnMcpScopeInThePrologue(AgentArtifactKindEnum $kind): void
+    public function testLaunchBuilderPlacesOnlyItsOwnMcpScopeInThePrologue(): void
     {
         // Each launch variant replaces the builder before resolving its DI graph.
         self::bootKernel(['environment' => 'test', 'debug' => false]);
         $container = self::getContainer();
         $container->set(McpContextBuilder::class, $this->builder(['one' => ['description' => 'One service'], 'two' => ['description' => 'Other service']], registry: $container->get(ToolRegistryInterface::class)));
-        $identity = new ChildRunIdentityDTO('parent-context', 'child-context', 'agent_context', 'test-agent', 'Task', $kind);
+        $identity = new ChildRunIdentityDTO('parent-context', 'child-context', 'agent_context', 'test-agent', 'Task');
         $tools = ['code_mode', 'one_read'];
         $mcp = ['mode' => 'specific', 'tools' => ['one_read']];
-        if (AgentArtifactKindEnum::Fork === $kind) {
-            $inherited = [new AgentMessage('user-context', [['type' => 'text', 'text' => 'Other service']], metadata: ['source' => 'mcp_servers']), new AgentMessage('user', [['type' => 'text', 'text' => 'Earlier question']])];
-            $prepared = $container->get(ForkChildLaunchInputBuilder::class)->buildPrepared($identity, new ForkLaunchTaskDTO('Task', $inherited, modelOverride: 'deepseek/deepseek-v4-flash', reasoningOverride: 'high'), ['tools' => $tools, 'mcp' => $mcp], 'deepseek/deepseek-v4-flash');
-        } else {
-            $definition = new AgentDefinitionDTO(name: 'test-agent', description: 'Test', tools: $tools, model: 'deepseek/deepseek-v4-flash', thinking: 'high', inheritProjectContext: false);
-            $prepared = $container->get(SubagentChildLaunchInputFactory::class)->buildPrepared($identity, $definition, $tools, $mcp, 'deepseek/deepseek-v4-flash');
-        }
+        $definition = new AgentDefinitionDTO(name: 'test-agent', description: 'Test', tools: $tools, model: 'deepseek/deepseek-v4-flash', thinking: 'high', inheritProjectContext: false);
+        $prepared = $container->get(SubagentChildLaunchInputFactory::class)->buildPrepared($identity, $definition, $tools, $mcp, 'deepseek/deepseek-v4-flash');
         $contexts = [];
         foreach ($prepared->startRunInput->messages as $message) {
             if ('user' === $message->role) {
@@ -113,12 +101,6 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         }
         $this->assertSame(["<mcp_servers>\none: One service\n</mcp_servers>"], $contexts);
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
-    }
-
-    public static function childKinds(): iterable
-    {
-        yield 'subagent' => [AgentArtifactKindEnum::Subagent];
-        yield 'fork' => [AgentArtifactKindEnum::Fork];
     }
 
     private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null): McpContextBuilder
@@ -137,8 +119,6 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         if (null === $registry) {
             $registry = new ToolRegistry();
             $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
-            // The runtime filter always excludes fork, even in this minimal registry.
-            $registry->registerTool(ForkToolHandler::NAME, 'Fork', static fn () => null, 'Fork');
         }
         $filters->applyToRegistry($registry);
 

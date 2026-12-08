@@ -55,7 +55,6 @@ final class RunStartedMetadataSerializerTest extends TestCase
 
         $this->assertInstanceOf(RunStartedMetadataDTO::class, $dto);
         $this->assertTrue($dto->isAgentChild());
-        $this->assertNull($dto->session->childKind);
         $this->assertSame('parent-1', $dto->session->parentRunId);
         $this->assertSame('scout', $dto->session->agentName);
         $this->assertSame('agent_abc123', $dto->session->artifactId);
@@ -70,8 +69,9 @@ final class RunStartedMetadataSerializerTest extends TestCase
         );
     }
 
-    public function testCanonicalForkEnvelopeDenormalizesChildKind(): void
+    public function testHistoricalForkEnvelopeLoadsAsPlainChild(): void
     {
+        // Runs launched by the removed fork tool recorded child_kind; it is ignored now.
         $dto = $this->denormalizer->denormalize([
             'payload' => [
                 'metadata' => [
@@ -96,7 +96,6 @@ final class RunStartedMetadataSerializerTest extends TestCase
 
         $this->assertInstanceOf(RunStartedMetadataDTO::class, $dto);
         $this->assertTrue($dto->isAgentChild());
-        $this->assertSame('fork', $dto->session->childKind);
         $this->assertSame(['read'], $dto->allowedToolsForChild());
         $this->assertSame([], $dto->allowedExtensionsForChild());
     }
@@ -250,7 +249,6 @@ final class RunStartedMetadataSerializerTest extends TestCase
         $this->assertNotNull($typed);
         $this->assertTrue($typed->isAgentChild());
         $this->assertSame('parent-9', $typed->session->parentRunId);
-        $this->assertSame('fork', $typed->session->childKind);
         $this->assertSame('m', $typed->model);
     }
 

@@ -41,8 +41,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentLa
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
-use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkToolPolicyResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -181,29 +179,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $batch = $batchRepo->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertNotNull($batch);
         $this->assertCount(1, $batch->children);
-    }
-
-    public function testOrdinaryLaunchApiHasNoNullableProfileAndProfiledPathIsRequiredSingleChild(): void
-    {
-        // Thesis B: ordinary deferred batch launch API has no nullable fork profile;
-        // explicit profiled path launches exactly one deferred child and does not accept multi-task misuse.
-        $launch = new \ReflectionMethod(DeferredSubagentBatchLaunchService::class, 'launch');
-        $this->assertCount(3, $launch->getParameters());
-        foreach ($launch->getParameters() as $parameter) {
-            $this->assertStringNotContainsStringIgnoringCase('profile', $parameter->getName());
-        }
-
-        $profiled = new \ReflectionMethod(DeferredSubagentBatchLaunchService::class, 'launchSingleChildProfile');
-        $this->assertTrue($profiled->isPublic());
-        $this->assertCount(3, $profiled->getParameters());
-
-        $prepareFromDefinition = new \ReflectionMethod(SubagentLaunchPreparationService::class, 'prepareFromDefinition');
-        foreach ($prepareFromDefinition->getParameters() as $parameter) {
-            $this->assertStringNotContainsStringIgnoringCase('profile', $parameter->getName());
-        }
-        $this->assertTrue(
-            (new \ReflectionMethod(SubagentLaunchPreparationService::class, 'prepareForkFromProfile'))->isPublic(),
-        );
     }
 
     public function testPreparationFailureLeavesFailedInvocationAndNoStarts(): void
@@ -434,8 +409,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             $definitionPolicy,
             $artifactLifecycle,
             $launchInputFactory,
-            self::getContainer()->get(ForkChildLaunchInputBuilder::class),
-            self::getContainer()->get(ForkToolPolicyResolver::class),
         );
         $lifecyclePolicyFactory = self::getContainer()->get(ChildRunBatchLifecyclePolicyDTO::class);
         $batchLaunchService = new ChildRunBatchLaunchService(
@@ -458,7 +431,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             $identityFactory,
             $artifactLifecycle,
             $launchInputFactory,
-            self::getContainer()->get(ForkChildLaunchInputBuilder::class),
         );
 
         return new DeferredSubagentBatchLaunchService(

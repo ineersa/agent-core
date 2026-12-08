@@ -1086,18 +1086,18 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame('Tool execution cancelled by user.', $result->nextState->messages[1]->content[0]['text'] ?? null);
     }
 
-    public function testMixedForkCancellationPreservesCompletedSiblingResult(): void
+    public function testMixedSubagentCancellationPreservesCompletedSiblingResult(): void
     {
         $store = $this->createSessionToolBatchStore();
         $collector = new ToolBatchCollector($store);
-        $runId = 'run-cancel-fork-retention';
-        $fork = new ExecuteToolCall(
+        $runId = 'run-cancel-subagent-retention';
+        $subagent = new ExecuteToolCall(
             runId: $runId, turnNo: 1, stepId: 'tools', attempt: 1,
-            idempotencyKey: 'fork-execution', toolCallId: 'fork-call', toolName: 'fork', args: [],
+            idempotencyKey: 'subagent-execution', toolCallId: 'subagent-call', toolName: 'subagent', args: [],
             orderIndex: 1, mode: 'parallel',
             launchContext: new ToolLaunchInputReferenceDTO(
-                kind: 'fork', producingRunId: $runId, producingTurnNo: 1, producingModel: 'test-model',
-                producingStepId: 'tools', toolCallId: 'fork-call', sha256: str_repeat('a', 64), bytes: 100,
+                kind: 'subagent', producingRunId: $runId, producingTurnNo: 1, producingModel: 'test-model',
+                producingStepId: 'tools', toolCallId: 'subagent-call', sha256: str_repeat('a', 64), bytes: 100,
             ),
         );
         TestToolBatchRegistration::register($collector, $store, $runId, 1, 'tools', [
@@ -1106,7 +1106,7 @@ final class ToolCallResultHandlerTest extends TestCase
                 idempotencyKey: 'read-execution', toolCallId: 'read-call', toolName: 'read',
                 args: ['path' => 'file.txt'], orderIndex: 0, mode: 'parallel',
             ),
-            $fork,
+            $subagent,
         ]);
         $read = ToolCallResultBuilder::success($runId)->withTurnNo(1)->withStepId('tools')
             ->withToolCallId('read-call')->withOrderIndex(0)
@@ -1118,17 +1118,17 @@ final class ToolCallResultHandlerTest extends TestCase
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
         );
         $state = RunStateBuilder::running($runId)->withTurnNo(1)->withActiveStepId('tools')
-            ->withPendingToolCalls(['read-call' => true, 'fork-call' => false])
+            ->withPendingToolCalls(['read-call' => true, 'subagent-call' => false])
             ->withMessages([new AgentMessage(role: 'assistant', content: [], metadata: ['tool_calls' => [
                 ['id' => 'read-call', 'name' => 'read', 'arguments' => ['path' => 'file.txt'], 'order_index' => 0],
-                ['id' => 'fork-call', 'name' => 'fork', 'arguments' => [], 'order_index' => 1],
+                ['id' => 'subagent-call', 'name' => 'subagent', 'arguments' => [], 'order_index' => 1],
             ]])])->build()->with(['status' => RunStatus::Cancelling]);
         $result = $handler->handle($read, $state);
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
         $this->assertSame('saved read result', $result->nextState->messages[1]->content[0]['text']);
-        $this->assertNotNull($fork->launchContext);
-        $this->assertSame('fork-call', $fork->launchContext->toolCallId);
+        $this->assertNotNull($subagent->launchContext);
+        $this->assertSame('subagent-call', $subagent->launchContext->toolCallId);
     }
 
     private function createSessionToolBatchStore(): ToolBatchStoreInterface

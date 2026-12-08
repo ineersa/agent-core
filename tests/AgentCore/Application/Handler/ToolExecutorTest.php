@@ -683,7 +683,7 @@ final class ToolExecutorTest extends TestCase
                 unset($toolCall);
 
                 return new SymfonyToolResult(
-                    new SymfonyToolCall(id: 'call-deferred', name: 'fork', arguments: []),
+                    new SymfonyToolCall(id: 'call-deferred', name: 'subagent', arguments: []),
                     $this->outcome,
                 );
             }
@@ -710,7 +710,7 @@ final class ToolExecutorTest extends TestCase
         };
 
         $result = $executor->execute(ToolCallBuilder::create('call-deferred')
-            ->withToolName('fork')
+            ->withToolName('subagent')
             ->withArguments([])
             ->withOrderIndex(0)
             ->withContext(['cancel_token' => $token])

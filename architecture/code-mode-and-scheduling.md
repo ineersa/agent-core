@@ -96,8 +96,8 @@ Nested calls are refused at two layers:
 
 | Layer | Refused names |
 |---|---|
-| PHP bootstrap `tool()`, before any broker request | `subagent`, `fork`, `agent_resume`, `agent_cancel`, `agent_steer`, `notify_parent`, `ask_human` |
-| Host `CodeModeCallRequestHandler` | `code_mode`, plus `CodeModeUnsupportedTools` (`subagent`, `fork`, `agent_resume`, `ask_human`) |
+| PHP bootstrap `tool()`, before any broker request | `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`, `notify_parent`, `ask_human` |
+| Host `CodeModeCallRequestHandler` | `code_mode`, plus `CodeModeUnsupportedTools` (`subagent`, `agent_resume`, `ask_human`) |
 
 The host also rejects names outside the invocation's active allowlist and any
 nested result that is a deferred outcome or human-input suspension.

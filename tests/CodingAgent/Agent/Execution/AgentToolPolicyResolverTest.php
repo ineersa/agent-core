@@ -29,9 +29,8 @@ final class AgentToolPolicyResolverTest extends TestCase
     public function testResolveExcludesSubagentByDefault(): void
     {
         $resolver = new AgentToolPolicyResolver($this->registry(['read']), $this->mcpResolver([]), new AgentsConfig());
-        $policy = $resolver->resolve($this->definition(['read', 'subagent', 'fork', 'agent_resume']), 'run-1');
+        $policy = $resolver->resolve($this->definition(['read', 'subagent', 'agent_resume']), 'run-1');
         $this->assertNotContains('subagent', $policy['tools']);
-        $this->assertNotContains('fork', $policy['tools']);
         $this->assertNotContains('agent_resume', $policy['tools']);
     }
 
@@ -41,7 +40,7 @@ final class AgentToolPolicyResolverTest extends TestCase
         // (global + availability-specific). Omitted tools must strip the full catalog MCP
         // set and re-add only globally available MCP tools — not leak specific servers.
         $resolver = new AgentToolPolicyResolver(
-            $this->registry(['read', 'context7_resolve', 'websearch_search', 'subagent', 'fork']),
+            $this->registry(['read', 'context7_resolve', 'websearch_search', 'subagent']),
             $this->mcpResolver(['context7_resolve', 'websearch_search']),
             new AgentsConfig(),
         );
@@ -54,18 +53,17 @@ final class AgentToolPolicyResolverTest extends TestCase
 
     public function testStructuralRecursionToolsAlwaysRemovedEvenWhenConfiguredExclusionsEmpty(): void
     {
-        // Thesis A: child policy always removes fork and subagent even when
-        // agents.subagent_excluded_tools is [] and the definition names both tools.
+        // Thesis A: child policy always removes subagent even when
+        // agents.subagent_excluded_tools is [] and the definition names it.
         $resolver = new AgentToolPolicyResolver(
-            $this->registry(['read', 'subagent', 'fork']),
+            $this->registry(['read', 'subagent']),
             $this->mcpResolver([]),
             new AgentsConfig(subagentExcludedTools: []),
         );
-        $policy = $resolver->resolve($this->definition(['read', 'subagent', 'fork']), 'run-1');
+        $policy = $resolver->resolve($this->definition(['read', 'subagent']), 'run-1');
 
         $this->assertContains('read', $policy['tools']);
         $this->assertNotContains('subagent', $policy['tools']);
-        $this->assertNotContains('fork', $policy['tools']);
     }
 
     public function testExplicitToolsMergeGlobalAndSelectedSpecificMcpTools(): void

@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Session;
 
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Serializer\SerializerInterface;
 
 /** Sealed, per-invocation files separate from mutable batch snapshots. */
 final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStoreInterface
@@ -18,12 +16,11 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
     public function __construct(
         private ToolBatchRunStoragePathsInterface $paths,
         private LockFactory $lockFactory,
-        private SerializerInterface $serializer,
         private Filesystem $filesystem,
     ) {
     }
 
-    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext, iterable $messages): ToolLaunchInputReferenceDTO
+    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO
     {
         $path = $this->path($runId, $toolCallId);
         $lock = $this->lockFactory->createLock('tool-launch-input.'.hash('sha256', $runId.'|'.$toolCallId));
@@ -34,9 +31,6 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
             try {
                 $header = compact('kind', 'runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
                 $this->filesystem->appendToFile($staging, json_encode($header, \JSON_THROW_ON_ERROR)."\n");
-                foreach ($messages as $message) {
-                    $this->filesystem->appendToFile($staging, $this->serializer->serialize($message, 'json')."\n");
-                }
                 $bytes = filesize($staging);
                 $sha256 = hash_file('sha256', $staging);
                 if (false === $bytes || false === $sha256) {
@@ -129,15 +123,8 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 || ($header['model'] ?? null) !== $reference->producingModel) {
                 throw new \RuntimeException('Tool launch input ownership mismatch.');
             }
-            $messages = [];
-            while (false !== ($line = fgets($stream))) {
-                $messages[] = $this->serializer->deserialize($line, AgentMessage::class, 'json');
-            }
-            if (!feof($stream)) {
-                throw new \RuntimeException('Incomplete tool launch input read.');
-            }
 
-            return new ToolLaunchContextDTO($reference->kind, $reference->producingRunId, $reference->producingTurnNo, $reference->producingModel, $header['agentsContext'], $messages);
+            return new ToolLaunchContextDTO($reference->kind, $reference->producingRunId, $reference->producingTurnNo, $reference->producingModel, $header['agentsContext']);
         } finally {
             fclose($stream);
         }

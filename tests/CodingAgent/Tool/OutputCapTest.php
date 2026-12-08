@@ -530,7 +530,7 @@ final class OutputCapTest extends TestCase
             false,
             'handoff-report.md',
         ];
-        yield 'failed fork is default' => ['fork', ['task' => 'x'], true, null];
+        yield 'failed subagent is default' => ['subagent', ['agent' => 'scout', 'task' => 'x'], true, null];
         yield 'bash remains default' => ['bash', ['command' => 'ls'], false, null];
         yield 'code_mode success is document' => [
             'code_mode',

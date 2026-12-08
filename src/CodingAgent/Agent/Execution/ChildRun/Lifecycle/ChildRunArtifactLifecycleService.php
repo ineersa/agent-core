@@ -24,7 +24,6 @@ final class ChildRunArtifactLifecycleService
             artifactId: $identity->artifactId,
             agentRunId: $identity->childRunId,
             agentName: $identity->displayName,
-            kind: $identity->artifactKind,
         );
         $this->childRunDirectory->register($entry);
     }
@@ -36,7 +35,6 @@ final class ChildRunArtifactLifecycleService
             artifactId: $identity->artifactId,
             agentRunId: $identity->childRunId,
             agentName: $identity->displayName,
-            kind: $identity->artifactKind,
         );
         $this->childRunDirectory->register($entry);
     }

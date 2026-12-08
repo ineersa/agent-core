@@ -46,7 +46,7 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
 
     public static function excluded(): iterable
     {
-        yield 'child/fork despite allowed project' => [true, true];
+        yield 'child despite allowed project' => [true, true];
         yield 'disallowed project' => [false, false];
     }
 

@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tests\Compaction;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
-use Ineersa\AgentCore\Contract\Compaction\MessageSnapshotCompactionResult;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
@@ -870,17 +869,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             {
                 throw new \RuntimeException('not called');
             }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
-            }
         };
 
         $summaryOnlySubscriber = new AutoCompactionHookSubscriber(
@@ -958,17 +946,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             {
                 throw new \RuntimeException('not called');
             }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
-            }
         };
 
         $summaryPlusFreshSubscriber = new AutoCompactionHookSubscriber(
@@ -1023,17 +1000,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             public function buildCompactedMessages(string $summaryText, CompactionPrepareResult $result): CompactResult
             {
                 throw new \RuntimeException('not called');
-            }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
             }
         };
 

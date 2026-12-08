@@ -90,7 +90,6 @@ final class BackgroundWorkWidget extends AbstractWidget
         $lines = [];
         foreach ($shown as $row) {
             $color = match ($row['kind']) {
-                'fork' => ThemeColorEnum::Warning,
                 'agent' => ThemeColorEnum::Accent,
                 'code_mode' => ThemeColorEnum::Success,
                 default => ThemeColorEnum::ThinkingLow,

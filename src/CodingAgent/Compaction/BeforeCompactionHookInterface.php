@@ -22,8 +22,7 @@ namespace Ineersa\CodingAgent\Compaction;
  * attribute when needed). Exceptions from a single hook are caught, logged,
  * and do not stop later hooks.
  *
- * CompactRun also dispatches public ExtensionApi hooks after internal ones;
- * snapshot/fork paths use only this internal surface (no public watermark).
+ * CompactRun also dispatches public ExtensionApi hooks after internal ones.
  */
 interface BeforeCompactionHookInterface
 {

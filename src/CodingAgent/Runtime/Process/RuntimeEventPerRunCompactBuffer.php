@@ -47,7 +47,7 @@ final class RuntimeEventPerRunCompactBuffer
         // Stream checkpoints (durable seq > 0 or transient seq = 0) prune superseded deltas.
         // Observed runs must retain the checkpoint itself: parent-first JSONL demux would
         // otherwise leave child live projection with tool results and no ToolCall arguments
-        // (fork/subagent bash cards). Native text messages complete before their durable
+        // (subagent bash cards). Native text messages complete before their durable
         // LLM step: retain one transient snapshot per block even for unobserved children,
         // so live-view entry can render them until the durable message supersedes them.
         // Other unobserved checkpoints remain pruning-only, with no durable backlog.

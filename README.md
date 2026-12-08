@@ -166,7 +166,7 @@ can add tools and commands tailored to the repository.
 | Control tool approvals | [Approvals](docs/approvals.md), [human input](docs/human-input.md) |
 | See available tools and their limits | [Tool catalog](docs/tools.md) |
 | Use external tools | [MCP](docs/mcp.md) |
-| Delegate to another agent | [Agents, subagents, and forks](docs/agents.md) |
+| Delegate to another agent | [Agents and subagents](docs/agents.md) |
 | Reuse task instructions | [Skills](docs/skills.md), [prompt templates](docs/prompt-templates.md) |
 | Reduce a long conversation's model context | [Compaction](docs/compaction.md) |
 | Manage long-running commands | [Background processes](docs/background-processes.md) |
