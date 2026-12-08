@@ -2614,6 +2614,40 @@ function ensure_dead_code_symfony_container_xml(): string
 }
 
 /**
+ * Write the Castor-only part of .castor.stub.php to var/phpstan-dead-code/.
+ *
+ * The stub also bundles the Symfony, PSR and Monolog classes Castor ships with.
+ * Scanned as-is, those copies shadow vendor/ for the whole lane, and ShipMonk
+ * keeps an override alive only when its parent is declared under vendor/, so
+ * the Castor version would decide which application methods count as dead.
+ * Castor writes the stub as braced namespace blocks; only Castor\* ones are kept.
+ */
+function ensure_dead_code_castor_stub(): string
+{
+    $source = project_root_dir().'/.castor.stub.php';
+    $target = dead_code_cache_root_dir().'/castor-stub.php';
+
+    $stub = is_file($source) ? file_get_contents($source) : false;
+    if (false === $stub) {
+        throw new \RuntimeException(\sprintf('Castor stub "%s" is missing or unreadable; run any castor command to regenerate it.', $source));
+    }
+
+    $blocks = preg_split('/^(?=namespace\s)/m', $stub);
+    $castorOnly = array_shift($blocks);
+    foreach ($blocks as $block) {
+        if (1 === preg_match('/^namespace\s+Castor(\\\\\S+)?\s*\{/', $block)) {
+            $castorOnly .= $block;
+        }
+    }
+
+    if (false === file_put_contents($target, $castorOnly)) {
+        throw new \RuntimeException(\sprintf('Unable to write Castor-only stub "%s".', $target));
+    }
+
+    return $target;
+}
+
+/**
  * Absolute path of the ShipMonk dead-code baseline file.
  */
 function dead_code_baseline_path(): string

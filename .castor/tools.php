@@ -15,6 +15,7 @@ use Symfony\Component\Filesystem\Path;
 use function Castor\context;
 use function Castor\run;
 use function CastorTasks\composer_github_auth_env;
+use function CastorTasks\ensure_dead_code_castor_stub;
 use function CastorTasks\ensure_dead_code_symfony_container_xml;
 use function CastorTasks\github_token;
 use function CastorTasks\project_root_dir;
@@ -171,6 +172,7 @@ function lsp_check(string $path = ''): void
 function dead_code(): void
 {
     try {
+        ensure_dead_code_castor_stub();
         ensure_dead_code_symfony_container_xml();
     } catch (Throwable $e) {
         fail_quality($e->getMessage());
@@ -196,6 +198,7 @@ function dead_code(): void
 function dead_code_baseline(): void
 {
     try {
+        ensure_dead_code_castor_stub();
         ensure_dead_code_symfony_container_xml();
         $result = regenerate_dead_code_baseline();
     } catch (Throwable $e) {
