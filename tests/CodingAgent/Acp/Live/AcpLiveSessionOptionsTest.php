@@ -9,13 +9,17 @@ use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\PromptRequest;
+use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpLiveTestCase;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
- * The scenarios of the acceptance suite (#956) that came with the process options of #997, as each landed: what a
- * client gets from an agent started with one of them.
+ * The scenarios of the acceptance suite (#956) that came with the session options, as each landed: what a client
+ * gets from an agent started with the process options of #997, and from the config options of #1000.
  *
  * The model is live (llama_cpp/flash): the scenarios assert what the protocol reports, never what the model says.
  */
@@ -71,5 +75,57 @@ final class AcpLiveSessionOptionsTest extends AcpLiveTestCase
                 'No resumable session "'.$sessionId.'".',
             );
         });
+    }
+
+    /** Scenario 20. One turn per agent: the turn is asked with what the session was set to. */
+    public function testAModelOrAnEffortSetOnASessionIsWhatItsTurnAsksTheModelWith(): void
+    {
+        // What the model of the suite cannot show as it is declared: a level to set, and a second name on the
+        // endpoint. They go into the settings of the isolated project of this scenario alone, and nowhere else;
+        // its settings are written when the project is created, so it is created again.
+        $provider = &$this->extraSettings['ai']['providers']['llama_cpp'];
+        $provider['models']['flash']['thinking_level_map'] = ['off' => 'none', 'low' => 'low', 'high' => 'high'];
+        $provider['models']['flash-again'] = ['name' => 'flash-again'] + $provider['models']['flash'];
+        $this->createIsolatedProjectDir();
+        $effort = static fn (string $current): array => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => $current, 'values' => ['off', 'low', 'high']];
+
+        // The options of a new session, and an effort set: the answer says so, and the turn asks the model at it.
+        $this->startAgent(function (ClientConnection $connection) use ($effort): void {
+            $created = $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await();
+            $sessionId = $created->sessionId;
+
+            $options = AcpConfigOptions::of($created->configOptions);
+            $this->assertSame('llama_cpp/flash', $options['model']['current']);
+            $this->assertContains('llama_cpp/flash-again', $options['model']['values']);
+            $this->assertSame($effort('off'), $options['effort']);
+            $set = AcpConfigOptions::of($connection->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: 'effort', value: 'high'))->await()->configOptions);
+            $this->assertSame($effort('high'), $set['effort']);
+
+            $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::ANSWER_PROMPT)]))->await();
+            $this->assertSame('end_turn', $this->stopReason($response));
+        });
+        $requests = $this->providerRequests();
+        $this->assertNotEmpty($requests, 'The turn made no request to the model. '.$this->whatTheAgentReported());
+        foreach ($requests as $request) {
+            $this->assertSame('high', $request['reasoning_effort'] ?? null);
+        }
+
+        // A model set: the answer says so, and the turn asks the model under the name that was set. The cassette
+        // keeps what the first agent's controller recorded, so this reads what was recorded since.
+        $before = \count($this->providerRequests());
+        $this->startAgent(function (ClientConnection $connection): void {
+            $sessionId = $this->newSession($connection);
+
+            $set = AcpConfigOptions::of($connection->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: 'model', value: 'llama_cpp/flash-again'))->await()->configOptions);
+
+            $this->assertSame('llama_cpp/flash-again', $set['model']['current']);
+            $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::ANSWER_PROMPT)]))->await();
+            $this->assertSame('end_turn', $this->stopReason($response));
+        });
+        $requests = \array_slice($this->providerRequests(), $before);
+        $this->assertNotEmpty($requests, 'The turn made no request to the model. '.$this->whatTheAgentReported());
+        foreach ($requests as $request) {
+            $this->assertSame('flash-again', $request['model'] ?? null);
+        }
     }
 }

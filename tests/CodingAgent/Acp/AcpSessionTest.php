@@ -211,6 +211,61 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         }, 'The runtime of the failed session kept running.');
     }
 
+    public function testTheConfigurationOfANewDraftAndOfAnIdleSessionCanChange(): void
+    {
+        $draft = $this->session($this->store->createSession(draft: true), draft: true);
+        $idle = $this->session($this->store->createSession('Read notes.txt'));
+
+        // Neither refuses: the row of each is what a change writes.
+        $draft->assertCanChangeConfiguration();
+        $idle->assertCanChangeConfiguration();
+
+        $this->assertFalse($draft->isFailed());
+        $this->assertFalse($idle->isFailed());
+    }
+
+    public function testTheConfigurationOfAFailedSessionIsRefusedWithItsError(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunFailed, ['error' => self::PROVIDER_ERROR, 'reason' => 'failed']);
+
+        self::assertError($this->promptError($session, 'First'), self::PROVIDER_ERROR);
+
+        // The same error a prompt gets, not another one.
+        self::assertError($this->configurationError($session), self::PROVIDER_ERROR);
+    }
+
+    public function testTheConfigurationOfASessionThatIsLoadingIsRefused(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $attached = false;
+        $this->client->method('attach')->willReturnCallback(static function () use (&$attached, $sessionId): RunHandle {
+            $attached = true;
+
+            return new RunHandle($sessionId);
+        });
+        $this->transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+
+        // The load attached and waits for the view the runtime offers, which nothing reported yet: it is loading.
+        $load = async(static fn () => $session->load(new NullCancellation()));
+        $this->observed->awaitState(static function () use (&$attached): bool {
+            return $attached;
+        }, 'The load did not attach.');
+
+        $refused = $this->configurationError($session);
+        $this->assertSame(ErrorCode::InvalidParams, $refused->error->code);
+        $this->assertSame(\sprintf('Session "%s" is loading and its configuration cannot change now.', $sessionId), $refused->error->message);
+
+        // The view the runtime offers ends the load.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+        $load->await();
+        $this->assertFalse($session->isFailed());
+    }
+
     public function testAToolApprovalIsAskedToTheClientAndTheChosenOptionIsTheAnswerOfTheRuntime(): void
     {
         $sessionId = $this->store->createSession('Remove it');
@@ -1147,6 +1202,17 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         }
 
         return $this->fail('The prompt was answered where an error was expected.');
+    }
+
+    private function configurationError(AcpSession $session): JsonRpcException
+    {
+        try {
+            $session->assertCanChangeConfiguration();
+        } catch (JsonRpcException $e) {
+            return $e;
+        }
+
+        return $this->fail('The configuration changed where a refusal was expected.');
     }
 
     /** The view a restarted controller offers: a cut the client acknowledges before it reports the session again. */

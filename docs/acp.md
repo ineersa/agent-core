@@ -28,8 +28,9 @@ hatfield acp
 `--model` and `--reasoning` take the values `hatfield` takes: the model as
 `provider/model`, the level as `off`, `minimal`, `low`, `medium`, `high`, `xhigh`
 or `max`, kept as far as the model supports it. An invalid value fails the
-command on its error output before it speaks the protocol. A loaded session keeps
-the model and reasoning it was started with.
+command on its error output before it speaks the protocol. A session, new or loaded,
+starts from the model and reasoning it is stored with, or from your defaults when
+that model is no longer offered; a client can change both for that session (see [Model and reasoning effort](#model-and-reasoning-effort)).
 
 ## Configure an editor
 
@@ -77,6 +78,41 @@ does not resolve it.
 
 Without `--temporary`, sessions created over ACP are ordinary stored sessions: the terminal can
 resume them later. A session that was never prompted is removed when the connection closes.
+
+## Model and reasoning effort
+
+`session/new` and `session/load` answer `configOptions` with two `select` options, as a
+client's model picker shows them:
+
+- `model` (category `model`): the value and the name of each choice are `provider/model`,
+  the models `/model` offers in the terminal, favorites first. The current value is
+  the model the session runs on: its stored model while that is still offered,
+  otherwise your default model.
+- `effort` (category `thought_level`): the reasoning levels that can be set for the
+  session, named as `hatfield` names them (`off`, `minimal`, `low`, `medium`, `high`,
+  `xhigh`, `max`). They are the levels the model keeps when `hatfield` clamps a level
+  to it: those of the model's thinking level map when it declares one, a level that
+  sends no reasoning option to the provider included; every level when it declares
+  none; and `off` alone when the model does not run with thinking levels. The current
+  value is the level the session runs at, its stored level as that clamp leaves it, so
+  the option never shows another one: setting the shown value again changes nothing.
+
+`session/set_config_option` changes one of them for that session and answers the whole
+list as it is then, so a client shows what the answer says:
+
+- `model` switches the session to another model. The effort is kept as far as the new model
+  supports it, and the effort option lists that model's levels.
+- `effort` sets the level. A level the `effort` option does not offer is refused
+  with `invalid params` and changes nothing.
+
+The change holds from the next request the session makes to the model: the next step of a
+running turn, or its next turn, as `/model` does in the terminal. It is accepted while the
+session is new, idle or running a turn, and refused for a session that failed, with its
+error, or is still loading. An unknown option or value is refused with `invalid params`
+and changes nothing.
+
+Only the session changes. Your default model and reasoning level are not written, and a
+session created afterwards does not inherit the change.
 
 ## Temporary sessions
 

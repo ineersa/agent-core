@@ -261,6 +261,41 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertNull($session->reasoning);
     }
 
+    public function testAModelChangeThatWritesTheSessionOnlyClampsItsEffortAndWritesNoDefault(): void
+    {
+        [$service, $appConfig] = $this->buildServiceWithConfig($this->standardAiData());
+        $settingsBefore = file_get_contents($this->homeSettingsPath());
+        $aiBefore = $appConfig->ai;
+        $catalogBefore = $appConfig->catalog;
+
+        // An effort the model it changes to does not have: clamped for that session, as the TUI's change does.
+        $service->changeReasoning('xhigh', $this->sessionId, writeDefaults: false);
+        $service->changeModel(new AiModelReference('deepseek', 'deepseek-v4-flash'), $this->sessionId, writeDefaults: false);
+
+        $session = $this->findSessionEntity($this->sessionId);
+        $this->assertNotNull($session);
+        $this->assertSame('deepseek/deepseek-v4-flash', $session->model);
+        $this->assertSame('off', $session->reasoning);
+        // The user's defaults are not written, and the process still holds what it held of them.
+        $this->assertSame($settingsBefore, file_get_contents($this->homeSettingsPath()));
+        $this->assertSame($aiBefore, $appConfig->ai);
+        $this->assertSame($catalogBefore, $appConfig->catalog);
+    }
+
+    public function testAnEffortChangeThatWritesTheSessionOnlyWritesNoDefault(): void
+    {
+        [$service, $appConfig] = $this->buildServiceWithConfig($this->standardAiData());
+        $settingsBefore = file_get_contents($this->homeSettingsPath());
+        $aiBefore = $appConfig->ai;
+
+        $service->changeReasoning('high', $this->sessionId, writeDefaults: false);
+
+        $this->assertSame('high', $this->findSessionEntity($this->sessionId)?->reasoning);
+        $this->assertSame('high', $service->getCurrentReasoning($this->sessionId));
+        $this->assertSame($settingsBefore, file_get_contents($this->homeSettingsPath()));
+        $this->assertSame($aiBefore, $appConfig->ai);
+    }
+
     // ──────────────────────────────────────────────
     //  Favorites
     // ──────────────────────────────────────────────

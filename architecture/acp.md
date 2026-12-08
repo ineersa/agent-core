@@ -199,6 +199,40 @@ load with the original message: the controller emits a non-fatal
 The session is then failed, so `HatfieldAcpAgent::loadSession` does not keep it:
 a second `session/load` attaches a new session to the stored one.
 
+## Model and reasoning effort
+
+`session/new` and `session/load` answer the session's `configOptions` from
+`AcpConfigOptionMapper`: one select for the model, one for the reasoning effort.
+Both are read for the session each time through `ModelSelectionService`. The models
+are those of the TUI's picker (`getOrderedModels()`, favorites first). The efforts are
+those a client can set (`ModelResolver::getSettableReasoningLevels()`, through
+`getOfferedReasoningLevels()`): the levels that the runtime's clamp
+(`clampReasoningLevel()`, which every model request passes the stored level through)
+leaves unchanged for the session's model, so the level set is the level the request is
+resolved from; a model that does not run with thinking levels has `off` alone. The
+current model is the one the session runs on: its stored model while the catalog still
+offers it, otherwise the user's default. The current effort is `getDisplayReasoning()`,
+the stored level as the same clamp leaves it, so it is always one of the offered levels
+and a client never sets a level other than the one it shows. The TUI's cycling list
+(`getSupportedReasoningLevels()`) is another list and is not used here. The option ids
+are `model` and `effort`: Hatfield 360 reads them by name.
+
+`HatfieldAcpAgent::setSessionConfigOption()` finds the session in the
+`AcpSessionRegistry` and calls `AcpSession::assertCanChangeConfiguration()`
+first, so a failed session answers with its own error and a loading one is
+refused. The model is validated as the TUI validates it, and the effort must be
+one the `effort` option offers; a refused value changes nothing. The SDK's reader
+names the boolean variant of the request alone and hands one typed any other way
+over as it came, so the handler reads such a request as a value id when it names a
+string value, as the schema says of that variant. An accepted
+value goes through `ModelSelectionService::changeModel()` or `changeReasoning()`
+with `writeDefaults` false: they write the session row alone, and skip the
+user's settings and the `AppConfig` sync, which the TUI's callers keep. No
+process is told: the controller resolves the model and the level from the row
+at every model request (`SessionAwareModelResolver`), so the change holds from
+the next request. No agent capability is advertised and no `config_option_update`
+is sent; the response carries the whole list.
+
 ## Shutdown
 
 `run()` ends when the client disconnects, after the SDK answered the handlers
@@ -222,4 +256,5 @@ Sources: [AcpAgentProcess](../src/CodingAgent/Acp/AcpAgentProcess.php),
 [AcpQuestionMapper](../src/CodingAgent/Acp/AcpQuestionMapper.php),
 [AcpStreamTracker](../src/CodingAgent/Acp/AcpStreamTracker.php),
 [AcpClientCapabilities](../src/CodingAgent/Acp/DTO/AcpClientCapabilities.php),
+[AcpConfigOptionMapper](../src/CodingAgent/Acp/AcpConfigOptionMapper.php),
 [AcpProcessOptions](../src/CodingAgent/Acp/DTO/AcpProcessOptions.php).
