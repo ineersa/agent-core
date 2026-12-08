@@ -215,7 +215,8 @@ The former image encoding/resize, Bash polling, artifact path/retention and
 background stop-grace keys described above are also no longer configurable.
 Remove these keys from existing overrides; Hatfield does not rewrite settings on startup.
 Forks were removed: a leftover `forks` section or
-`context_budget_reminders.disable_for_forks` key is ignored.
+`context_budget_reminders.disable_for_forks` key is ignored. The `fork` tool
+name is unknown now, so remove it from `--tools` and `--tools-excluded` filters.
 Provider `api` and `compatibility.supports_developer_role` controls are removed;
 model `max_tokens` may remain descriptive catalog metadata but is not an enforced
 output limit or an editable setup control.

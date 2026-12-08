@@ -84,13 +84,20 @@ PHP);
         parent::tearDown();
     }
 
-    public function testEmptyFiltersOmitArgvAndEnv(): void
+    public function testEmptyFiltersOmitArgvAndClearExcludedEnv(): void
     {
-        $dump = $this->startAndCapture(
-            tools: '',
-            toolsExcluded: '',
-            codeModeEnabled: true,
-        );
+        // An enclosing Hatfield's exclusions are visible to processes it spawns.
+        $inherited = getenv('HATFIELD_TOOLS_EXCLUDED');
+        putenv('HATFIELD_TOOLS_EXCLUDED=bash');
+        try {
+            $dump = $this->startAndCapture(
+                tools: '',
+                toolsExcluded: '',
+                codeModeEnabled: true,
+            );
+        } finally {
+            putenv(false === $inherited ? 'HATFIELD_TOOLS_EXCLUDED' : 'HATFIELD_TOOLS_EXCLUDED='.$inherited);
+        }
 
         $this->assertContains('agent', $dump['argv']);
         $this->assertContains('--controller', $dump['argv']);
@@ -99,6 +106,7 @@ PHP);
             $this->assertStringStartsNotWith('--tools-excluded=', $arg);
         }
         $this->assertNull($dump['env']['HATFIELD_TOOLS']);
+        // The inherited 'bash' must not reach the controller (proc_open drops the empty override).
         $this->assertNull($dump['env']['HATFIELD_TOOLS_EXCLUDED']);
     }
 

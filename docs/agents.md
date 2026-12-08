@@ -223,3 +223,9 @@ These four deferred tools remain unavailable inside `code_mode`.
 - `/agents-main` (and `Ctrl+\` toggle) — return to the main agent.
 - Transcript cards surface live child progress and remind about `/agents-live`.
 - Live view is a dedicated navigation mode: most other slash commands require returning to main first.
+
+## Related
+
+- Human questions in children: [human-input.md](human-input.md)
+- Approvals: [approvals.md](approvals.md)
+- MCP tool availability: [mcp.md](mcp.md)

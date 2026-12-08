@@ -117,10 +117,10 @@ final class ToolFilterRuntimeConfig
             $env['HATFIELD_TOOLS'] = $this->tools;
         }
 
-        $excluded = $this->effectiveExcludedToolNames();
-        if ([] !== $excluded) {
-            $env['HATFIELD_TOOLS_EXCLUDED'] = implode(',', $excluded);
-        }
+        // Always set: the controller env starts from getenv(), so an omitted key
+        // would inherit an enclosing Hatfield's exclusions. An empty value
+        // replaces the inherited one and proc_open then leaves it unset.
+        $env['HATFIELD_TOOLS_EXCLUDED'] = implode(',', $this->effectiveExcludedToolNames());
 
         return $env;
     }
