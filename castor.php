@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 use function Castor\import;
 
+// Castor 1.8+ asks for an explicit choice ahead of 2.0, where changing into the context's working
+// directory becomes the default. The tasks here rely on the current behaviour, so keep it.
+defined('CASTOR_USE_CHDIR') || define('CASTOR_USE_CHDIR', false);
+
 // ── Load order reflects cross-file dependencies ─────────────────
 // Each file defines global functions and/or #[AsTask] entries.
 // Files imported earlier make their functions available to files
