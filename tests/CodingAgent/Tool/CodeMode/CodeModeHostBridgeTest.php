@@ -28,6 +28,7 @@ use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Extension\ExtensionRegistrationContext;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
@@ -144,14 +145,17 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $supervisor->start($paths);
             $_SERVER[$endpoint] = $paths->endpointPath;
             $bridge = $container->get(ExtensionToolRegistryBridge::class);
-            $bridge->registerTool(new ToolRegistrationDTO(
-                name: 'read_task', description: 'Read offline GitHub task fixture.',
-                parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
-                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings, new TaskProjectResolver($tasks, $tasks->workspace->root)),
-            ));
             $memory = $this->offlineMemory($tasks->workspace->root);
-            $bridge->registerTool(OmToolRegistrationFactory::search($memory));
-            $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            // Extension tools register under their owner, as ExtensionManager does.
+            ExtensionRegistrationContext::withOwner(self::class, static function () use ($bridge, $tasks, $memory): void {
+                $bridge->registerTool(new ToolRegistrationDTO(
+                    name: 'read_task', description: 'Read offline GitHub task fixture.',
+                    parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
+                    handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings, new TaskProjectResolver($tasks, $tasks->workspace->root)),
+                ));
+                $bridge->registerTool(OmToolRegistrationFactory::search($memory));
+                $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            });
             $catalog = $container->get(McpToolCatalogStoreInterface::class);
             $catalog->write($runId, new McpToolCatalogDTO(runId: $runId, servers: [
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
@@ -204,10 +208,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
                 .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
                 .' try { tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
-                .' $first = \Amp\async(static fn () => tool("read", ["path" => '.var_export($fixture, true).']));'
+                .' $first = \Amp\async(static fn () => read('.var_export($fixture, true).'));'
                 .' $second = \Amp\async(static function () {'
                 .' \Revolt\EventLoop::queue(static fn () => file_put_contents('.var_export($ready, true).', "C"));'
-                .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
+                .' return read('.var_export($otherFixture, true).'); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' file_put_contents('.var_export($ready, true).', "S"); fread(fopen('.var_export($shutdownRelease, true).', "r"), 1); echo "late-shutdown-diagnostics"; }); });'
                 .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null];';
@@ -253,7 +257,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest, 17 => $outerRequest] = $consume(18);
+            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest] = $consume(17);
             $this->assertSame('search_tools', $search->operation);
             $this->assertSame('describe_tool', $describe->operation);
             $this->assertSame('describe_server', $server->operation);
@@ -261,15 +265,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame(['text' => 'cold worker fixture'], $mcpRequest->arguments);
             $this->assertSame('read', $invalidRequest->name);
             $this->assertSame(['invalid list'], $invalidRequest->arguments);
-            $this->assertSame('code_mode', $outerRequest->name);
             // Do not handle either read until both Fibers entered tool(). The
             // queued marker runs only once the second Fiber has yielded.
             $await('C');
             [$readRequest] = $consume(2);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $invalidRequest);
-            $this->assertInstanceOf(CodeModeCallRequestDTO::class, $outerRequest);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $readRequest);
-            $this->assertSame($outcome->deferredId, $outerRequest->invocationId);
             $this->assertSame($outcome->deferredId, $readRequest->invocationId);
             $this->assertSame($outcome->deferredId, $readRequest->rootId);
             $record = $owner->invocation($runId, $readRequest->invocationId);
@@ -372,7 +373,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture');
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $standaloneScript = 'if (!str_contains(read('.var_export($fixture, true).'), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } session_store("save", "prior", 42); $refused = []; foreach ([["agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]], ["read", ["path" => "x"]], ["edit", ["path" => "x", "edits" => []]]] as [$name, $args]) { try { tool($name, $args); $refused[] = "accepted " . $name; } catch (RuntimeException $error) { $refused[] = $error->getMessage(); } } if ($refused !== ["Tool \"agent_retrieve\" is not supported inside code_mode. Call it directly, outside the script.", "Tool \"read\" is a function in code mode: call read(...) instead of tool().", "Tool \"edit\" is not available inside code_mode."]) { throw new RuntimeException("Unexpected tool() reach: " . json_encode($refused)); } $task = tool("read_task", ["task" => "7"]); $matches = memory_search("retained"); $memory = recall($matches["matches"][0]["id"]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
             $functionFixture = $this->tmpDir.'/functions.txt';
             $standaloneScript .= ' $fixture = '.var_export($functionFixture, true).';';
             $standaloneScript .= <<<'PHP'
@@ -402,14 +403,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     // The read_task fixture is registered without a runtime definition, so it has no function.
                     throw new RuntimeException('Unexpected extension or built-in function results: '.json_encode([$stored, $loaded, $search]));
                 }
-                $errors = [];
-                $expect = static function ($name, $args, $expected) use (&$errors): void {
-                    try {
-                        if (tool($name, $args) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
-                    } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
-                };
-                $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
-                if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
+                $ambiguous = recall(str_repeat('b', 12));
+                if ($ambiguous !== ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]) {
+                    throw new RuntimeException('recall returned unexpected data: '.json_encode($ambiguous));
+                }
                 if (json_encode(describeTool('fixture_empty')['outputSchema'], JSON_THROW_ON_ERROR) !== '{}' ||
                     json_encode(describeTool('fixture_numeric')['outputSchema'], JSON_THROW_ON_ERROR) !== '{"0":true}') {
                     throw new LogicException('Schema root object was converted into a list');
@@ -434,7 +431,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(23, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(24, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -456,9 +453,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('', $direct->text);
             $this->assertSame('Specification', $direct->structuredContent['task']['body']);
 
-            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])) { throw new LogicException("Missing prior working value"); }'
-                .' try { tool("session_store", ["action" => "load", "key" => "missing"]); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
-                .' tool("session_store", ["action" => "save", "key" => "prior", "value" => 43]); throw new RuntimeException("after committed save");';
+            $failingScript = 'if (42 !== session_store("load", "prior")) { throw new LogicException("Missing prior working value"); }'
+                .' try { session_store("load", "missing"); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
+                .' session_store("save", "prior", 43); throw new RuntimeException("after committed save");';
             $previousSlot = getenv('HATFIELD_CODE_MODE_REPLY_SLOT');
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=extension_agent');
             try {

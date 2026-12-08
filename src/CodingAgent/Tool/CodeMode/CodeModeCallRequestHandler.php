@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -97,7 +98,7 @@ final readonly class CodeModeCallRequestHandler
                 // Admission carries the declarations the script defines as functions,
                 // for the same tool set its nested calls are checked against.
                 $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
-                $names = array_values(array_filter($active->allowListNames, static fn (string $name): bool => CodeModeTool::NAME !== $name && !CodeModeUnsupportedTools::contains($name)));
+                $names = array_values(array_filter($active->allowListNames, static fn (string $name): bool => !CodeModeUnsupportedTools::isDirect($name)));
                 $reply = ['ok' => true, 'result' => ['functions' => $this->registry->runtimeDefinitions($names)]];
             }
             $respond($reply);
@@ -158,15 +159,25 @@ final readonly class CodeModeCallRequestHandler
 
                     return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'MCP discovery result')];
                 }
-                if (CodeModeTool::NAME === $request->name || CodeModeUnsupportedTools::contains($request->name)) {
+                if (CodeModeUnsupportedTools::isDirect($request->name)) {
                     return ['ok' => false, 'error' => CodeModeUnsupportedTools::rejectionMessage($request->name)];
                 }
                 $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
                 if (!\in_array($request->name, $active->allowListNames, true)) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
                 }
-                if ('function' === $request->operation && [] === $this->registry->runtimeDefinitions([$request->name])) {
+                // A tool with a function is called as that function; tool() reaches the rest
+                // except built-in tools, which are either functions or direct only.
+                $definition = $this->registry->toolDefinition($request->name);
+                $hasFunction = null !== $definition?->runtimeDefinition;
+                if ('function' === $request->operation && !$hasFunction) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" has no code mode function.', $request->name)];
+                }
+                if ('tool' === $request->operation && $hasFunction) {
+                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is a function in code mode: call %s(...) instead of tool().', $request->name, $request->name)];
+                }
+                if ('tool' === $request->operation && null !== $definition && null === $definition->extensionOwnerClass && !$definition->handler instanceof McpToolHandler) {
+                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is not available inside code_mode.', $request->name)];
                 }
                 $owner = new ToolContext($runId, $turn, $ownerId, 'code_mode', $token, null, $call->orderIndex ?? 0, stepId: $call?->stepId(), parentModel: $call?->parentModel, retainOutput: $policy['retainOutput'], attachmentOwnerToolCallId: $policy['attachmentOwner']);
                 $id = 'code-mode-'.hash('sha256', $request->invocationId.':'.$request->callId);

@@ -171,7 +171,7 @@ if (!\function_exists('tool')) {
         $unsupported = /* @unsupported-tools@ */ [];
         if (in_array($name, $unsupported, true)) {
             throw new RuntimeException(sprintf(
-                'Tool "%s" is not supported inside code_mode. Child launches, agent communication, and interactive ask_human calls must run outside the script.',
+                'Tool "%s" is not supported inside code_mode. Call it directly, outside the script.',
                 $name,
             ));
         }

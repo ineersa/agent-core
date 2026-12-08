@@ -13,18 +13,12 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
-use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
-use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
-use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
-use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\SqliteQueue\Client;
 use Psr\Log\LoggerInterface;
@@ -183,14 +177,7 @@ final readonly class CodeModeHostBridge
             if (false === $contents) {
                 throw new \RuntimeException(\sprintf('Unable to read code-mode bootstrap from "%s".', $source));
             }
-            $this->filesystem->dumpFile($target, str_replace('/* @unsupported-tools@ */ []', var_export([
-                SubagentToolHandler::NAME,
-                AgentResumeToolHandler::NAME,
-                AgentCancelTool::NAME,
-                AgentSteerTool::NAME,
-                NotifyParentTool::NAME,
-                AskHumanTool::NAME,
-            ], true), $contents));
+            $this->filesystem->dumpFile($target, str_replace('/* @unsupported-tools@ */ []', var_export(CodeModeUnsupportedTools::DIRECT, true), $contents));
         } catch (\Throwable $exception) {
             throw new ToolCallException('Failed to materialize code-mode bootstrap for subprocess execution.', retryable: true, previous: $exception);
         }
