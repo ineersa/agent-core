@@ -21,6 +21,7 @@ use Ineersa\AcpSdk\Schema\PermissionOption;
 use Ineersa\AcpSdk\Schema\PermissionOptionKind;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
@@ -30,6 +31,8 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\SystemPrompt;
+use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
@@ -54,6 +57,8 @@ final class AcpCommandTest extends AcpProcessTestCase
     private const string READ_PROMPT = 'Read notes.txt and tell me what it says.';
     private const string READ_PROMPT_AGAIN = 'Read notes.txt once more and tell me what it says.';
     private const string HELD_PROMPT = 'Take your time.';
+    private const string CLIENT_SYSTEM_PROMPT = 'Answer in French, briefly.';
+    private const string CLIENT_SYSTEM_PROMPT_AGAIN = 'Answer in German, briefly.';
 
     protected function setUp(): void
     {
@@ -72,6 +77,8 @@ final class AcpCommandTest extends AcpProcessTestCase
             self::assertSame(1, $answer->protocolVersion);
             self::assertNotNull($answer->agentCapabilities);
             self::assertTrue($answer->agentCapabilities->loadSession);
+            // The client system prompt is offered in append mode alone: an empty object names no other mode.
+            self::assertEquals(new SessionSystemPromptCapabilities(), $answer->agentCapabilities->sessionCapabilities?->systemPrompt);
             self::assertNull($answer->agentCapabilities->promptCapabilities);
             self::assertNull($answer->authMethods);
             self::assertNotNull($answer->agentInfo);
@@ -92,6 +99,37 @@ final class AcpCommandTest extends AcpProcessTestCase
                 ErrorCode::InvalidParams,
                 'session/new cwd "'.$other.'" is not the project directory of this agent "'.$this->tempDir.'"; every session runs there.',
             );
+        });
+    }
+
+    public function testASystemPromptTheAgentDoesNotTakeIsRefusedAndLeavesNoSessionBehind(): void
+    {
+        $sessions = $this->tempDir.'/.hatfield/sessions';
+        $before = scandir($sessions) ?: [];
+        $cwd = $this->tempDir;
+
+        $this->startAgent(static function ($connection) use ($sessions, $before, $cwd): void {
+            self::assertRpcError(
+                static fn () => $connection->newSession(new NewSessionRequest(
+                    cwd: $cwd,
+                    mcpServers: [],
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Override, [new Text('Replace everything.')]),
+                ))->await(),
+                ErrorCode::InvalidParams,
+                'systemPrompt.mode must be "append"',
+            );
+            // Refused before the session is looked up: an unknown session stays unknown to a load that is refused.
+            self::assertRpcError(
+                static fn () => $connection->loadSession(new LoadSessionRequest(
+                    mcpServers: [],
+                    cwd: $cwd,
+                    sessionId: '1',
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('Answer briefly.'), new Image('aW1hZ2U=', 'image/png')]),
+                ))->await(),
+                ErrorCode::InvalidParams,
+                'Unsupported systemPrompt block type "image" at position 1',
+            );
+            self::assertSame($before, scandir($sessions) ?: [], 'A refused system prompt left a session behind.');
         });
     }
 
@@ -233,6 +271,54 @@ final class AcpCommandTest extends AcpProcessTestCase
         });
 
         $this->assertSame(['user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testTheClientsSystemPromptEndsTheOneSystemMessageOfEveryTurnAtNewAndAtLoad(): void
+    {
+        // The agent process stores the text at session/new; the controller that runs the turn is another process,
+        // which reads it there. What the provider is given is the proof.
+        $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
+            function ($connection): string {
+                $sessionId = $connection->newSession(new NewSessionRequest(
+                    cwd: $this->tempDir,
+                    mcpServers: [],
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT)]),
+                ))->await()->sessionId;
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                return $sessionId;
+            },
+        ));
+        $newRequests = $this->completionRequests();
+
+        // A second process loads the session with another text: it replaces the first, before the turn runs.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $this->startAgent(function ($connection) use ($sessionId): void {
+                $connection->loadSession(new LoadSessionRequest(
+                    mcpServers: [],
+                    cwd: $this->tempDir,
+                    sessionId: $sessionId,
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT_AGAIN)]),
+                ))->await();
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT_AGAIN)]))->await();
+            });
+        });
+        $loadedRequests = \array_slice($this->completionRequests(), \count($newRequests));
+
+        $this->assertSame(['user', 'tool'], array_column($newRequests, 'role'));
+        $this->assertSame(['user', 'tool'], array_column($loadedRequests, 'role'));
+        // Every request of a turn carries the same system prompt: Hatfield's text, then the client's after a blank line.
+        foreach ($newRequests as $request) {
+            $this->assertCount(1, $request['system']);
+            $this->assertStringEndsWith("\n\n".self::CLIENT_SYSTEM_PROMPT, $request['system'][0]);
+        }
+        $hatfieldText = substr($newRequests[0]['system'][0], 0, -\strlen("\n\n".self::CLIENT_SYSTEM_PROMPT));
+        foreach ($loadedRequests as $request) {
+            $this->assertSame([$hatfieldText."\n\n".self::CLIENT_SYSTEM_PROMPT_AGAIN], $request['system']);
+        }
+        $this->assertNotSame('', $hatfieldText);
+        // The text the session was created with is gone: a load with a system prompt replaces it.
+        $this->assertStringNotContainsString(self::CLIENT_SYSTEM_PROMPT, $loadedRequests[0]['system'][0]);
     }
 
     public function testAResourceLinkInThePromptReachesTheRuntimeAsAProjectPath(): void

@@ -121,6 +121,26 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $this->assertSame(44, (int) $connection->lastInsertId());
     }
 
+    public function testClientSystemPromptMigrationKeepsExistingRowsAndARetiredId(): void
+    {
+        $connection = $this->createSqliteConnection($this->isolatedDir.'/before-client-system-prompt.sqlite');
+        (new ApplicationMigrationExecutor($connection, new NullLogger()))();
+        // Recreate the exact pre-migration column shape on the executor-built schema.
+        $connection->executeStatement('ALTER TABLE hatfield_session DROP COLUMN client_system_prompt');
+        $connection->delete('doctrine_migration_versions', ['version' => 'Version20261208230438']);
+        $row = ['cwd' => '/example', 'created_at' => '2026-12-08', 'updated_at' => '2026-12-08'];
+        $connection->insert('hatfield_session', ['id' => 42, 'name' => 'existing', ...$row]);
+        // A deleted higher id must stay retired: the upgrade adds a column and does not rebuild the table.
+        $connection->insert('hatfield_session', ['id' => 43, 'name' => 'deleted', ...$row]);
+        $connection->delete('hatfield_session', ['id' => 43]);
+        (new ApplicationMigrationExecutor($connection, new NullLogger()))();
+        $this->assertArrayHasKey('client_system_prompt', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
+        $this->assertNull($connection->fetchOne('SELECT client_system_prompt FROM hatfield_session WHERE id = 42'));
+        $this->assertSame('existing', $connection->fetchOne('SELECT name FROM hatfield_session WHERE id = 42'));
+        $connection->insert('hatfield_session', ['name' => 'next', ...$row]);
+        $this->assertSame(44, (int) $connection->lastInsertId());
+    }
+
     public function testEmptySqliteDatabaseGetsAppSchemaAfterStartupExecutor(): void
     {
         $connection = $this->createSqliteConnection($this->isolatedDir.'/empty.sqlite');
@@ -130,6 +150,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
 
         $this->assertArrayHasKey('draft', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $this->assertArrayHasKey('is_temporary', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
+        $this->assertArrayHasKey('client_system_prompt', $connection->createSchemaManager()->listTableColumns('hatfield_session'));
         $processColumns = $connection->createSchemaManager()->listTableColumns('background_process');
         $this->assertArrayHasKey('tool_call_id', $processColumns);
         $this->assertArrayHasKey('background_requested', $processColumns);

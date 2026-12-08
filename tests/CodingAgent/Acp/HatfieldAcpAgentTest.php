@@ -10,6 +10,8 @@ use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
+use Ineersa\AcpSdk\Schema\ContentBlock\Image;
+use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
 use Ineersa\AcpSdk\Schema\ErrorCode;
@@ -18,10 +20,14 @@ use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionResponse;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
+use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean as BooleanOption;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\SystemPrompt;
+use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Transport\Transport;
 use Ineersa\CodingAgent\Acp\AcpConfigOptionMapper;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
@@ -60,6 +66,7 @@ use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 
@@ -83,7 +90,14 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $response = $this->agent()->initialize(new InitializeRequest(1));
 
         $this->assertSame(1, $response->protocolVersion);
-        $this->assertEquals(new AgentCapabilities(loadSession: true), $response->agentCapabilities);
+        // The client system prompt is offered in append mode alone: an empty object, so no mode is named.
+        $this->assertEquals(
+            new AgentCapabilities(loadSession: true, sessionCapabilities: new SessionCapabilities(systemPrompt: new SessionSystemPromptCapabilities())),
+            $response->agentCapabilities,
+        );
+        $wire = json_encode($response->agentCapabilities->jsonSerialize(), \JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('"sessionCapabilities":{"systemPrompt":{}}', $wire);
+        $this->assertStringNotContainsString('override', $wire);
         $this->assertNull($response->authMethods);
         $this->assertEquals(new Implementation(name: 'hatfield', version: '9.9.9'), $response->agentInfo);
     }
@@ -252,6 +266,97 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // Nothing was attached or started: the stored session is as it was, and the agent holds no session.
         $this->assertSame([], $registry->all());
         $this->assertTrue($store->isResumable($sessionId));
+    }
+
+    public function testANewSessionStoresTheTextOfTheClientsSystemPrompt(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+
+        $withText = $agent->newSession(new NewSessionRequest(
+            cwd: (string) getcwd(),
+            mcpServers: [],
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('Answer in French.'), new Text(''), new Text('Keep it short.')]),
+        ), new NullCancellation())->sessionId;
+        $without = $this->newSession($agent);
+
+        // Text blocks are joined by newlines, as the blocks of a prompt are; an empty block adds nothing.
+        $this->assertSame("Answer in French.\nKeep it short.", $store->findClientSystemPrompt($withText));
+        $this->assertNull($store->findClientSystemPrompt($without));
+    }
+
+    public function testASessionLoadedWithASystemPromptGetsItAndOneLoadedWithoutKeepsWhatItHad(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $replaced = $store->createSession('First');
+        $store->updateMetadata($replaced, ['client_system_prompt' => 'The old text.']);
+        $kept = $store->createSession('Second');
+        $store->updateMetadata($kept, ['client_system_prompt' => 'The text to keep.']);
+        $textWhenAttached = null;
+        $agent = $this->agentOverRuntimes([$this->attachingClient($replaced, $textWhenAttached), $this->attachingClient($kept)]);
+
+        self::load($agent, new LoadSessionRequest(
+            mcpServers: [],
+            cwd: (string) getcwd(),
+            sessionId: $replaced,
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]),
+        ));
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $kept));
+
+        $this->assertSame('The new text.', $store->findClientSystemPrompt($replaced));
+        // The row was written before the load: the controller builds the session's context when it attaches.
+        $this->assertSame('The new text.', $textWhenAttached);
+        $this->assertSame('The text to keep.', $store->findClientSystemPrompt($kept));
+    }
+
+    /** @return iterable<string, array{SystemPrompt, string}> */
+    public static function systemPromptsTheAgentRefuses(): iterable
+    {
+        yield 'a mode the agent does not offer' => [
+            new SystemPrompt(SystemPromptMode::Override, [new Text('Replace everything.')]),
+            'systemPrompt.mode must be "append"',
+        ];
+        yield 'a mode nothing defines' => [
+            new SystemPrompt('prepend', [new Text('Before everything.')]),
+            'systemPrompt.mode must be "append"',
+        ];
+        yield 'a block that is not text' => [
+            new SystemPrompt(SystemPromptMode::Append, [new Text('Answer briefly.'), new Image('aW1hZ2U=', 'image/png')]),
+            'Unsupported systemPrompt block type "image" at position 1',
+        ];
+        yield 'an empty list' => [
+            new SystemPrompt(SystemPromptMode::Append, []),
+            'systemPrompt.content carries no text',
+        ];
+        yield 'blocks without text' => [
+            new SystemPrompt(SystemPromptMode::Append, [new Text('')]),
+            'systemPrompt.content carries no text',
+        ];
+    }
+
+    #[DataProvider('systemPromptsTheAgentRefuses')]
+    public function testASystemPromptTheAgentDoesNotTakeIsRefusedBeforeAnythingIsCreatedOrAttached(SystemPrompt $systemPrompt, string $message): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $existing = $store->createSession('Read notes.txt');
+        // No runtime is offered: a load that went on would ask for one and fail.
+        $agent = $this->agentOverRuntimes([]);
+        $rows = static fn (): int => (int) self::getContainer()->get('doctrine.dbal.default_connection')->fetchOne('SELECT COUNT(*) FROM hatfield_session');
+        $before = $rows();
+
+        foreach ([
+            static fn () => $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: [], systemPrompt: $systemPrompt), new NullCancellation()),
+            static fn () => self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $existing, systemPrompt: $systemPrompt)),
+        ] as $call) {
+            $refusal = $this->refused($call);
+            $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
+            $this->assertStringContainsString($message, $refusal->error->message);
+        }
+
+        $this->assertSame($before, $rows(), 'No session row was created.');
+        $this->assertNull($store->findClientSystemPrompt($existing));
+        $this->assertTrue($store->isResumable($existing));
     }
 
     public function testANewSessionIsATemporaryDraftWithWhatTheProcessStartsItsSessionsWith(): void
@@ -491,6 +596,67 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
     private function newSession(HatfieldAcpAgent $agent): string
     {
         return $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: []), new NullCancellation())->sessionId;
+    }
+
+    /**
+     * An agent over the given runtimes, one for each session it loads, in order; a load that finds none left fails.
+     *
+     * @param list<AgentSessionClient> $clients
+     */
+    private function agentOverRuntimes(array $clients): HatfieldAcpAgent
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $transcripts = $this->createStub(SessionTranscriptProviderInterface::class);
+        $transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+        $agent = new HatfieldAcpAgent(
+            new AcpSessionRegistry(),
+            new AcpSessionFactory(
+                new SessionClientLocator($clients),
+                $store,
+                new AcpEventUpdateMapper(),
+                new AcpQuestionMapper(),
+                new AcpHistoryReplayer(),
+                $transcripts,
+                new NullLogger(),
+                self::getContainer()->get(ModelSelectionService::class),
+            ),
+            $store,
+            self::getContainer()->get(ToolFilterRuntimeConfig::class),
+            self::getContainer()->get(ToolRegistryInterface::class),
+            new AcpPromptRequestMapper(),
+            // Folded into the agent when the container is compiled: it is built as the container would.
+            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class)),
+            self::getContainer()->get(ModelSelectionService::class),
+            new NullLogger(),
+        );
+        $agent->bind($this->connection(), '9.9.9');
+
+        return $agent;
+    }
+
+    /**
+     * A runtime that attaches to the session and reports it ready, with nothing to replay. When asked, it reports
+     * through $clientTextAtAttach what the session's row held about a client system prompt as it attached.
+     */
+    private function attachingClient(string $sessionId, ?string &$clientTextAtAttach = null): AgentSessionClient
+    {
+        $reads = [[new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 1, 'end_offset' => 1])]];
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('attach')->willReturnCallback(static function () use ($sessionId, &$clientTextAtAttach): RunHandle {
+            $clientTextAtAttach = self::getContainer()->get(HatfieldSessionStore::class)->findClientSystemPrompt($sessionId);
+
+            return new RunHandle($sessionId);
+        });
+        $client->method('events')->willReturnCallback(static function () use (&$reads): array {
+            return array_shift($reads) ?? [];
+        });
+
+        return $client;
+    }
+
+    private static function load(HatfieldAcpAgent $agent, LoadSessionRequest $request): LoadSessionResponse
+    {
+        return await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5))[0];
     }
 
     /** @return array<string, mixed> The option list the agent answers with */

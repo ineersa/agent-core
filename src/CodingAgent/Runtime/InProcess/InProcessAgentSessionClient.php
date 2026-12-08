@@ -379,7 +379,14 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // Build and prepend the system prompt as the first message.
         // This ensures the model receives system instructions before user input.
         // CWD is sourced from AppConfig (bootstrap-resolved working directory).
+        // A client's instructions (an ACP systemPrompt) ride inside this same message,
+        // after a blank line: every provider still receives one system message, and the
+        // context refresh on attach replaces Hatfield's text and the client's together.
         $systemPromptText = $this->systemPromptBuilder->build();
+        $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
+        if (null !== $clientSystemPrompt) {
+            $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;
+        }
         if ('' !== $systemPromptText) {
             $messages[] = new AgentMessage(
                 role: 'system',
