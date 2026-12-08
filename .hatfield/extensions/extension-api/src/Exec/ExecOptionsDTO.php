@@ -20,7 +20,7 @@ final readonly class ExecOptionsDTO
     /**
      * @param string|null                         $cwd               Working directory for the subprocess (null = inherit)
      * @param float|null                          $timeout           Timeout in seconds (null = no timeout)
-     * @param array<string, string>               $env               Environment variables merged on top of the inherited parent process environment
+     * @param array<string, string>               $env               Environment variables merged on top of the inherited parent process environment, which leaves out the Hatfield session's internal variables (see extension-api-runtime.md); an explicit value wins
      * @param ToolCancellationTokenInterface|null $cancellationToken Cooperative cancellation signal polled while the process runs
      */
     public function __construct(

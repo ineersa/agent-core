@@ -10,9 +10,11 @@ use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientAdapter;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Mcp\Client\Auth\AuthorizationHandlerInterface;
 use Mcp\Client\Client;
 use Mcp\Client\Configuration;
+use Mcp\Client\Transport\StdioTransport;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 
@@ -31,5 +33,35 @@ final class McpSdkClientFactoryTest extends TestCase
             $this->assertSame(3 + $extra, $config->initTimeout);
             $this->assertSame(7 + $extra, $config->requestTimeout);
         }
+    }
+
+    /**
+     * Thesis: a stdio server without its own env inherits ours without the
+     * session's internal variables; a configured env still replaces it whole.
+     */
+    public function testStdioServersDoNotInheritSessionInternalVariables(): void
+    {
+        $factory = new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())));
+        $transportProperty = new \ReflectionProperty(McpSdkClientAdapter::class, 'transport');
+        $envProperty = new \ReflectionProperty(StdioTransport::class, 'env');
+        $saved = [];
+        foreach (['HATFIELD_SESSION_ID', ...RuntimeProcessConfig::SESSION_INTERNAL_ENV] as $name) {
+            $saved[$name] = getenv($name);
+            putenv($name.'=leaked');
+        }
+        try {
+            $inherited = $envProperty->getValue($transportProperty->getValue($factory->create(new McpServerDefinitionDTO('local', command: 'mcp-server'))));
+            $configured = $envProperty->getValue($transportProperty->getValue($factory->create(new McpServerDefinitionDTO('own', command: 'mcp-server', env: ['APP_ENV' => 'dev']))));
+        } finally {
+            foreach ($saved as $name => $value) {
+                false === $value ? putenv($name) : putenv($name.'='.$value);
+            }
+        }
+
+        $this->assertIsArray($inherited);
+        $this->assertSame([], array_intersect(RuntimeProcessConfig::SESSION_INTERNAL_ENV, array_keys($inherited)));
+        $this->assertSame('leaked', $inherited['HATFIELD_SESSION_ID'] ?? null);
+        $this->assertSame(getenv('PATH'), $inherited['PATH'] ?? null);
+        $this->assertSame(['APP_ENV' => 'dev'], $configured);
     }
 }

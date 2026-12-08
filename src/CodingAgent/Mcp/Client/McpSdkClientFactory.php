@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpOAuthDiagnostic;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Mcp\Client\Auth\AuthorizationHandlerInterface;
 use Mcp\Client\Client as SdkClient;
 use Mcp\Client\Transport\HttpTransport;
@@ -74,7 +75,9 @@ final class McpSdkClientFactory
                 command: $server->command ?? throw new \RuntimeException('STDIO transport requires a command.'),
                 args: $server->args,
                 cwd: $server->cwd,
-                env: [] !== $server->env ? $server->env : null,
+                // A server's own env replaces the environment; otherwise it
+                // inherits ours without the session's internal variables.
+                env: [] !== $server->env ? $server->env : RuntimeProcessConfig::userProcessEnvironment(),
             );
         }
 
