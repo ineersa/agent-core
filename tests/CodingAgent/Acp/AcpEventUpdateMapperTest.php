@@ -331,10 +331,12 @@ final class AcpEventUpdateMapperTest extends TestCase
         ], $result->updates);
     }
 
-    public function testAResultThatOnlySpeaksOfADenialEndsItsCallAsCompleted(): void
+    /** An answer is not a refusal because it speaks of one, nor because the output is a document that carries the field. */
+    #[TestWith(["ls: cannot open '/etc/shadow': Permission denied"])]
+    #[TestWith(['{"denied":true}'])]
+    #[TestWith(['denied: true'])]
+    public function testAResultThatIsNotARefusalEndsItsCallAsCompleted(string $output): void
     {
-        $output = "ls: cannot open '/etc/shadow': Permission denied";
-
         $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $output]);
 
         $this->assertEquals([

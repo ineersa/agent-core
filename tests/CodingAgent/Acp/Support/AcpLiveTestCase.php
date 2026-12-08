@@ -17,7 +17,6 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\AssertionFailedError;
-use Symfony\Component\Process\Process;
 
 use function Amp\Future\awaitFirst;
 
@@ -38,6 +37,7 @@ use function Amp\Future\awaitFirst;
 abstract class AcpLiveTestCase extends AcpProcessTestCase
 {
     private const string MODEL = 'llama_cpp/flash';
+    private const float SCENARIO_TIMEOUT = 120.0;
 
     /**
      * Names the tool and its exact arguments, and a command that keeps the turn at work for a while. Nothing in
@@ -63,8 +63,6 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         $this->assertConnectionIsPrivateToTheRun($capture, $runId);
 
         // Set before the project of the scenario is created: its settings take the provider from here.
-        // A live model is slower than a cassette: the idle timeout of the harness is a safety cap here.
-        $this->extraSettings['ai']['http'] = ['timeout' => 120, 'max_retries' => 0];
         $this->extraSettings['ai']['providers']['llama_cpp'] = $connection;
 
         parent::setUp();
@@ -75,8 +73,14 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
 
     protected function tearDown(): void
     {
-        // The parent forgets the project of the scenario; what survived it is read by its path.
-        $project = $this->tempDir;
+        // A scenario whose setUp stopped before it had a project is the failure of the test: nothing else is
+        // looked for in it.
+        if (!isset($this->tempDir) || '' === $this->tempDir) {
+            parent::tearDown();
+
+            return;
+        }
+
         $failure = null;
         try {
             parent::tearDown();
@@ -87,25 +91,44 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
 
         // On a pass and on a failure alike: the agent, its controllers, their consumers and the servers they
         // started are gone. The agent ends the runtime of its sessions before it exits, so none outlives the exit.
-        $left = $this->processesNaming($project);
+        $left = $this->processesOfTheRun();
         if ([] !== $left) {
             $this->fail(
-                "Processes of the agent's tree survived the scenario:\n".implode("\n", $left)
-                .(null === $failure ? '' : "\nThe teardown failed too:\n".$failure->getMessage()),
-            );
-        }
-        // Nor does a command a turn ran, a cancelled one included: its command line may name nothing of the
-        // project, but it inherited the environment of the agent, which does.
-        $orphans = $this->processesRaisedIn($project);
-        if ([] !== $orphans) {
-            $this->fail(
-                "Processes raised in the environment of the scenario survived it:\n".implode("\n", $orphans)
+                "Processes raised in the environment of the scenario survived it:\n".implode("\n", $left)
                 .(null === $failure ? '' : "\nThe teardown failed too:\n".$failure->getMessage()),
             );
         }
         if (null !== $failure) {
             throw $failure;
         }
+    }
+
+    /**
+     * A live model is slower than a cassette, and the turns of the scenarios run commands of 12 s and of 20 s: the
+     * cap of a cassette-backed scenario would be a deadline here. This one is a safety cap. Nothing waits for it;
+     * a scenario ends on its own events, and the longest took a quarter of it.
+     */
+    protected function scenarioTimeout(): float
+    {
+        return self::SCENARIO_TIMEOUT;
+    }
+
+    /**
+     * The processes that carry the id of this run in their environment, other than this process and its parents:
+     * everything the task and the agents it started raised, down to a command a turn ran and a server of an MCP
+     * configuration, for as long as it runs. This is the leak check of a QA run, read after each scenario and not
+     * only after the run.
+     *
+     * @return list<string>
+     */
+    protected function processesOfTheRun(): array
+    {
+        require_once \dirname(__DIR__, 4).'/.castor/helpers.php';
+
+        return array_map(
+            static fn (array $process): string => $process['pid'].' (ppid '.$process['ppid'].'): '.$process['cmd'].' [cwd '.$process['cwd'].']',
+            \CastorTasks\collect_qa_check_run_leaked_processes((string) getenv('HATFIELD_QA_RUN_ID')),
+        );
     }
 
     protected function startAgent(callable $scenario, ?ClientCapabilities $capabilities = null, array $arguments = []): mixed
@@ -305,51 +328,6 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         }
 
         return $text;
-    }
-
-    /**
-     * The processes whose command line names the project of this test: the agent, its controllers, their consumers
-     * and the servers they started, for as long as they run.
-     *
-     * @return list<string>
-     */
-    protected function processesNaming(string $path): array
-    {
-        $listing = new Process(['ps', '-ww', '-eo', 'pid=,args=']);
-        $listing->setTimeout(5);
-        $listing->mustRun();
-
-        return array_values(array_filter(
-            explode("\n", trim($listing->getOutput())),
-            static fn (string $line): bool => str_contains($line, $path),
-        ));
-    }
-
-    /**
-     * The processes, other than this one, whose environment carries the path: everything the agent started
-     * inherits it, down to a command of a tool call and a server of an MCP configuration.
-     *
-     * @return list<string>
-     */
-    protected function processesRaisedIn(string $path): array
-    {
-        $mine = getmypid();
-        $found = [];
-        foreach (glob('/proc/[0-9]*/environ') ?: [] as $environ) {
-            $pid = (int) basename(\dirname($environ));
-            if ($mine === $pid) {
-                continue;
-            }
-            // The environment of a process of another user, or of one that ended meanwhile, is not readable: neither is a survivor.
-            $variables = @file_get_contents($environ);
-            if (false !== $variables && str_contains($variables, $path)) {
-                $found[] = $pid.' '.trim(str_replace("\0", ' ', (string) (@file_get_contents(\dirname($environ).'/cmdline') ?: '')));
-            }
-        }
-
-        sort($found);
-
-        return $found;
     }
 
     /**

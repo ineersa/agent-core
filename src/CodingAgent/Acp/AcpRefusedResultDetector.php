@@ -13,6 +13,9 @@ use HelgeSverre\Toon\Toon;
  * `denied`, which it writes as TOON or, where it set the result as an array, as JSON. The runtime reports such a
  * call as a completed execution. Over ACP its status is `failed`, while its content stays the refusal as written:
  * the reason and the message are the agent's to read, and are never replaced.
+ *
+ * The field alone is not a refusal. A call may well answer with a document that carries it, such as a file it read;
+ * a refusal also says why, and every writer of the field writes the reason or the message beside it.
  */
 final class AcpRefusedResultDetector
 {
@@ -32,6 +35,10 @@ final class AcpRefusedResultDetector
             $decoded = Toon::decode($result);
         }
 
-        return \is_array($decoded) && true === ($decoded['denied'] ?? false);
+        if (!\is_array($decoded) || true !== ($decoded['denied'] ?? false)) {
+            return false;
+        }
+
+        return \is_string($decoded['reason'] ?? null) || \is_string($decoded['message'] ?? null);
     }
 }

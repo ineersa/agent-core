@@ -119,7 +119,7 @@ final class AcpTestClient extends Client
     {
         foreach ($this->notifications as $notification) {
             if ($sessionId === $notification->sessionId && $predicate($notification->update)) {
-                return Future::value($notification->update);
+                return Future::complete($notification->update);
             }
         }
 

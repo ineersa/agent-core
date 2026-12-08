@@ -42,7 +42,7 @@ function test_acp_live(): void
     initialize_standalone_qa_run();
     // Inside the directory of this run: its finalizer removes that with the run, whatever ends the task.
     $runId = getenv('HATFIELD_QA_RUN_ID');
-    if (!\is_string($runId) || '' === $runId) {
+    if (!is_string($runId) || '' === $runId) {
         throw new RuntimeException('The QA run of this task has no id.');
     }
     $private = OwnedTemporaryDirectory::allocate($root.'/var/tmp/'.$runId, 'acp-live-'.bin2hex(random_bytes(8)), 0700);
@@ -63,7 +63,7 @@ function test_acp_live(): void
         }
 
         // Before any scenario. A run that cannot reach its model proves nothing: it fails with the exact blocker.
-        $failure ??= acp_live_model_blocker($connection);
+        $failure ??= acp_live_model_blocker($prefix, $settings);
 
         if (null === $failure) {
             // Not run_test_command_bounded(): its cap is the gate's 210 s, and a live model is slower than that. The
@@ -111,49 +111,25 @@ function test_acp_live(): void
 /**
  * Asks the model for one token, before any scenario.
  *
- * Returns null once it answered. Anything else is the exact blocker, so that the run is never reported as passed or
- * skipped when its model is not there.
- *
- * @param array{base_url: non-empty-string, api_key: ?string} $connection
+ * In a process of its own ({@see acp-live-probe.php}): inside the Castor phar the Symfony HttpClient of this
+ * project cannot be loaded. Returns null once the model answered. Anything else is what the probe said, the exact
+ * blocker, so that the run is never reported as passed or skipped when its model is not there.
  */
-function acp_live_model_blocker(array $connection): ?string
+function acp_live_model_blocker(string $prefix, string $connectionFile): ?string
 {
-    $url = rtrim($connection['base_url'], '/').'/chat/completions';
-    $headers = ['Content-Type: application/json', 'Accept: application/json'];
-    if (null !== $connection['api_key'] && '' !== $connection['api_key']) {
-        $headers[] = 'Authorization: Bearer '.$connection['api_key'];
-    }
+    // A safety cap: an endpoint that answers does so at once.
+    $probe = run_test_command_bounded(
+        'acp-live-model-probe',
+        $prefix.\PHP_BINARY.' .castor/acp-live-probe.php '.escapeshellarg($connectionFile),
+        60,
+    );
+    $said = trim($probe['output']);
 
-    // The curl extension, not Symfony HttpClient: inside the Castor phar, its internals are those of the phar.
-    $handle = curl_init($url);
-    if (false === $handle) {
-        return 'The model did not answer at '.$url.': curl_init() failed.';
+    if (0 !== $probe['exitCode']) {
+        // Its own words when it has any: a probe that crashed says why, and that is the blocker too.
+        return '' !== $said ? $said : 'The model probe ended with exit code '.$probe['exitCode'].' and said nothing.';
     }
-    curl_setopt_array($handle, [
-        CURLOPT_POST => true,
-        CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_POSTFIELDS => json_encode([
-            'model' => 'flash',
-            'messages' => [['role' => 'user', 'content' => 'Say hi.']],
-            'max_tokens' => 1,
-        ], \JSON_THROW_ON_ERROR),
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => false,
-        // A safety cap: an endpoint that answers does so at once.
-        CURLOPT_TIMEOUT => 60,
-    ]);
-    $body = curl_exec($handle);
-    $status = (int) curl_getinfo($handle, \CURLINFO_RESPONSE_CODE);
-    $error = curl_error($handle);
-
-    if (false === $body) {
-        return 'The model did not answer at '.$url.': '.$error;
-    }
-    if (200 !== $status) {
-        return 'The model did not answer at '.$url.': HTTP '.$status.' '.$body;
-    }
-
-    echo 'The model answered at '.$url.".\n";
+    echo $said."\n";
 
     return null;
 }
@@ -165,14 +141,20 @@ function acp_live_model_blocker(array $connection): ?string
 function acp_live_scenario_durations(): string
 {
     $path = report_path('phpunit-acp-live.junit.xml');
-    $xml = is_file($path) ? @simplexml_load_file($path) : false;
+    // A file PHPUnit wrote that does not parse is said, not hidden behind an empty table.
+    $before = libxml_use_internal_errors(true);
+    $xml = is_file($path) ? simplexml_load_file($path) : false;
+    $why = libxml_get_last_error();
+    libxml_clear_errors();
+    libxml_use_internal_errors($before);
     if (false === $xml) {
-        return "Scenario durations unavailable.\n";
+        return 'Scenario durations unavailable: '.(is_file($path) && null !== $why ? trim($why->message) : 'no JUnit file was written').".\n";
     }
 
     $lines = ["\nScenario durations:"];
     $total = 0.0;
-    foreach ($xml->xpath('//testcase') ?: [] as $case) {
+    // xpath() answers false when no testcase matched.
+    foreach (false === ($cases = $xml->xpath('//testcase')) ? [] : $cases as $case) {
         $seconds = (float) ($case['time'] ?? 0);
         $total += $seconds;
         $lines[] = sprintf('  %6.1fs  %s', $seconds, (string) $case['name']);
