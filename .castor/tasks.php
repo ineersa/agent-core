@@ -66,6 +66,7 @@ use function CastorTasks\assert_castor_check_lane_artifacts_integrity;
 use function CastorTasks\assert_castor_check_run_no_process_leaks;
 use function CastorTasks\castor_check_lock_enabled;
 use function CastorTasks\castor_cli_executable;
+use function CastorTasks\ensure_castor_only_stub;
 use function CastorTasks\finalize_qa_run_tui_tmux_sessions;
 use function CastorTasks\initialize_qa_check_run;
 use function CastorTasks\release_castor_check_lock;
@@ -170,6 +171,13 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
     }
     $strictFlags = phpunit_strict_issue_flags();
     $llmFlags = ' --colors=never --no-progress';
+    // The phpstan lane runs PHPStan directly, so write its Castor-only stub here;
+    // the dead-code lane runs `castor dead-code`, which writes its own copy.
+    try {
+        ensure_castor_only_stub($root.'/var/phpstan');
+    } catch (Throwable $e) {
+        fail_quality($e->getMessage());
+    }
 
     // Each lane is a shell command that runs the underlying tool
     // directly — not through a Castor task closure — to stay safe
