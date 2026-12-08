@@ -153,19 +153,20 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
         $factory = $this->factory();
         $definition = $this->definition('fixture/plain', thinking: 'high');
 
+        $launch = $factory->resolveLaunchIdentity($definition, $parentRunId, 'deepseek/deepseek-v4-flash', 'fixture/levels');
         $prepared = $factory->buildPrepared(
             identity: $this->identity($parentRunId, null),
             definition: $definition,
             allowedTools: [],
             mcp: [],
             parentModel: 'deepseek/deepseek-v4-flash',
-            modelOverride: 'fixture/levels',
+            launch: $launch,
         );
 
         // The definition's high is not a level of fixture/levels: it runs at the next one up.
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $launch);
         $this->assertSame('fixture/levels', $prepared->startRunInput->metadata?->model);
         $this->assertSame('xhigh', $prepared->startRunInput->metadata?->reasoning);
-        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $factory->resolveLaunchIdentity($definition, $parentRunId, 'deepseek/deepseek-v4-flash', 'fixture/levels'));
     }
 
     public function testToolModelOverrideWithoutLevelsFallsBackToTheParentLevelWhenTheDefinitionHasNone(): void
@@ -183,17 +184,9 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
         $parentRunId = 'parent-override-reasoning';
         $this->seedParentRunStarted($parentRunId, reasoning: 'low');
 
-        $prepared = $this->factory()->buildPrepared(
-            identity: $this->identity($parentRunId, null),
-            definition: $this->definition('fixture/levels', thinking: 'low'),
-            allowedTools: [],
-            mcp: [],
-            parentModel: 'deepseek/deepseek-v4-flash',
-            reasoningOverride: 'medium',
-        );
+        $launch = $this->factory()->resolveLaunchIdentity($this->definition('fixture/levels', thinking: 'low'), $parentRunId, 'deepseek/deepseek-v4-flash', null, 'medium');
 
-        $this->assertSame('fixture/levels', $prepared->startRunInput->metadata?->model);
-        $this->assertSame('medium', $prepared->startRunInput->metadata?->reasoning);
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'medium'], $launch);
     }
 
     public function testToolReasoningOverrideTheModelLacksIsClampedNotRefused(): void

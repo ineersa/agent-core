@@ -40,6 +40,9 @@ final class SubagentLaunchPreparationService
         return $this->definitionPolicy->requireForegroundDefinition($agentName);
     }
 
+    /**
+     * @param array{model: string, reasoning: string}|null $launch Reserved launch identity of the child
+     */
     public function prepareFromDefinition(
         string $parentRunId,
         AgentDefinitionDTO $definition,
@@ -51,8 +54,7 @@ final class SubagentLaunchPreparationService
         ?ChildRunIdentityDTO $identityTemplate = null,
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
-        ?string $modelOverride = null,
-        ?string $reasoningOverride = null,
+        ?array $launch = null,
     ): PreparedAgentChildRunDTO {
         $artifactId ??= 'agent_'.bin2hex(random_bytes(8));
         $childRunId ??= Uuid::v4()->toRfc4122();
@@ -77,8 +79,7 @@ final class SubagentLaunchPreparationService
             $policy['mcp'],
             parentModel: $parentModel,
             launchContext: $launchContext,
-            modelOverride: $modelOverride,
-            reasoningOverride: $reasoningOverride,
+            launch: $launch,
         );
 
         if (!$skipReservation) {
@@ -97,8 +98,6 @@ final class SubagentLaunchPreparationService
         AgentDefinitionDTO $definition,
         ?string $parentModel,
     ): ChildRunIdentityDTO {
-        $launch = $this->launchInputFactory->resolveLaunchIdentity($definition, $parentRunId, $parentModel);
-
         return new ChildRunIdentityDTO(
             parentRunId: $parentRunId,
             childRunId: $childRunId,

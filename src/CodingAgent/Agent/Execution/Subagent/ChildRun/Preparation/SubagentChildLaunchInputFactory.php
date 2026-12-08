@@ -64,8 +64,9 @@ final class SubagentChildLaunchInputFactory
     }
 
     /**
-     * @param list<string>         $allowedTools
-     * @param array<string, mixed> $mcp
+     * @param list<string>                                 $allowedTools
+     * @param array<string, mixed>                         $mcp
+     * @param array{model: string, reasoning: string}|null $launch       Launch identity already resolved and reserved for this child; null resolves it from the definition
      */
     public function buildPrepared(
         ChildRunIdentityDTO $identity,
@@ -74,8 +75,7 @@ final class SubagentChildLaunchInputFactory
         array $mcp,
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
-        ?string $modelOverride = null,
-        ?string $reasoningOverride = null,
+        ?array $launch = null,
     ): PreparedAgentChildRunDTO {
         $effectiveExtensions = $this->childExtensionSelection->resolveForSubagent($definition);
         $this->childExtensionSelection->assertSelectedAvailable(
@@ -98,12 +98,12 @@ final class SubagentChildLaunchInputFactory
             mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
 
-        // Pin the effective child model at launch: tool override, definition
-        // model, else the exact parent execution model that produced the tool call.
-        // Reasoning: tool override, definition thinking, else canonical parent/session
-        // resolution (run_started metadata → session → ai.default_reasoning → medium),
-        // clamped to the effective model.
-        $launch = $this->resolveLaunchIdentity($definition, $identity->parentRunId, $parentModel, $modelOverride, $reasoningOverride);
+        // The run starts on exactly the reserved launch identity. Without one,
+        // pin the definition model, else the exact parent execution model that
+        // produced the tool call; reasoning is the definition thinking, else
+        // canonical parent/session resolution (run_started metadata → session →
+        // ai.default_reasoning → medium), clamped to the effective model.
+        $launch ??= $this->resolveLaunchIdentity($definition, $identity->parentRunId, $parentModel);
         $effectiveModel = $launch['model'];
         $effectiveReasoning = $launch['reasoning'];
 

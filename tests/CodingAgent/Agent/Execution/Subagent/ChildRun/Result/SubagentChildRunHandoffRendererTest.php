@@ -28,6 +28,7 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
         $short = $renderer->formatCompletedResult('scout', 'agent_123', 'zai/glm-5.3-flash', 'high', $handoff.'x');
         $this->assertStringContainsString('exceeds 50,000 characters', $short);
         $this->assertStringContainsString('Artifact: agent_123', $short);
+        $this->assertStringContainsString("Model: zai/glm-5.3-flash (reasoning: high)\n", $short);
         $this->assertStringContainsString('agent_retrieve', $short);
         $this->assertStringNotContainsString('é', $short);
         $this->assertLessThan(50000, \strlen($short));

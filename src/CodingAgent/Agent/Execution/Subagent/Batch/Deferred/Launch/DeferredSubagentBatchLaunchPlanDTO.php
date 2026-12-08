@@ -18,8 +18,6 @@ final readonly class DeferredSubagentBatchLaunchPlanDTO
         public ?AgentDefinitionDTO $definition = null,
         public ?string $parentModel = null,
         public ?ToolLaunchContextDTO $launchContext = null,
-        public ?string $modelOverride = null,
-        public ?string $reasoningOverride = null,
     ) {
     }
 }
