@@ -101,6 +101,8 @@ Nested calls are refused at two layers:
 
 The host also rejects names outside the invocation's active allowlist and any
 nested result that is a deferred outcome or human-input suspension.
+A nested Bash call may still set `backgrounded: true` under a model turn; the
+job becomes a session-owned background record ([backgrounding](backgrounding.md)).
 
 ### Background and launch evidence
 
