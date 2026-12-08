@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "890511931afd20d30b361b3a074591c8",
+    "content-hash": "dc48173e41ad135f238b53a49be9c551",
     "packages": [
         {
             "name": "amphp/amp",
@@ -9776,16 +9776,16 @@
         },
         {
             "name": "symfony/tui",
-            "version": "dev-tui-committed-live-regions",
+            "version": "dev-tui-skip-committed",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/tui.git",
-                "reference": "d08e7fa5bb902731f12f9c6d2279955c3dcd5564"
+                "reference": "1c5f1e31a03f7fc32e08a53393e5591da9195c61"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/tui/zipball/d08e7fa5bb902731f12f9c6d2279955c3dcd5564",
-                "reference": "d08e7fa5bb902731f12f9c6d2279955c3dcd5564",
+                "url": "https://api.github.com/repos/ineersa/tui/zipball/1c5f1e31a03f7fc32e08a53393e5591da9195c61",
+                "reference": "1c5f1e31a03f7fc32e08a53393e5591da9195c61",
                 "shasum": ""
             },
             "require": {
@@ -9830,9 +9830,9 @@
                 "tui"
             ],
             "support": {
-                "source": "https://github.com/ineersa/tui/tree/tui-committed-live-regions"
+                "source": "https://github.com/ineersa/tui/tree/tui-skip-committed"
             },
-            "time": "2026-12-06T22:18:55+00:00"
+            "time": "2026-12-08T04:48:05+00:00"
         },
         {
             "name": "symfony/type-info",
@@ -14272,7 +14272,7 @@
         },
         {
             "package": "symfony/tui",
-            "version": "dev-tui-committed-live-regions",
+            "version": "dev-tui-skip-committed",
             "alias": "8.3.x-dev",
             "alias_normalized": "8.3.9999999.9999999-dev"
         }

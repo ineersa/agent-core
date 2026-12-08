@@ -80,7 +80,7 @@
         "symfony/ai-platform": "^1.0@beta",
         "symfony/validator": "8.2.*",
         "symfony/uid": "8.2.*",
-        "symfony/tui": "dev-tui-committed-live-regions as 8.3.x-dev",
+        "symfony/tui": "dev-tui-skip-committed as 8.3.x-dev",
         "symfony/ai-generic-platform": "^1.0@beta",
         "symfony/ai-open-responses-platform": "dev-main#92c1f346f5352438848e8b2b721c4fd66cc66453 as 1.0.0-BETA1",
         "monolog/monolog": "^3.10",
