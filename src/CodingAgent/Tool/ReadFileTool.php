@@ -125,6 +125,19 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Read a text file, or part of it, as plain content.
+                 *
+                 * $offset is the first line (1-based); $limit the maximum number of lines (default cap 2000).
+                 * When more lines follow, the text ends with a "--- N more lines (use read with offset=…) ---" marker.
+                 * Large output may be capped and saved to a file; read that file with offset and limit.
+                 * Binary files, images, PDFs and device paths are rejected (the call throws).
+                 *
+                 * @return string The file content.
+                 */
+                function read(string $path, ?int $offset = null, ?int $limit = null)
+                PHP,
             promptLine: 'read path [offset=N] [limit=N] — read all or part of a text file as plain content; use view_image for images',
             promptGuidelines: [
                 'Use offset and limit together for follow-up reads after large or capped output — avoid reading huge files wholesale.',

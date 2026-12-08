@@ -373,7 +373,25 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture');
             $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $functionFixture = $this->tmpDir.'/functions.txt';
+            $standaloneScript .= ' $fixture = '.var_export($functionFixture, true).';';
             $standaloneScript .= <<<'PHP'
+                $written = write(path: $fixture, content: "alpha\nbeta");
+                $replaced = replace($fixture, 'beta', 'gamma');
+                $read = read($fixture, limit: 1);
+                $shell = bash(command: 'printf function-bash; exit 3');
+                $typeErrors = [];
+                foreach ([static fn () => read(), static fn () => read(path: 5), static fn () => replace(path: $fixture, old: 'x')] as $call) {
+                    try { $call(); } catch (ArgumentCountError|TypeError $error) { $typeErrors[] = $error::class; }
+                }
+                try { replace($fixture, 'missing', 'x'); $missing = null; } catch (RuntimeException $error) { $missing = $error->getMessage(); }
+                try { hatfield_code_mode_broker_call('function', 'edit', []); } catch (RuntimeException $error) { $typeErrors[] = $error->getMessage(); }
+                if (!str_starts_with($written, 'Successfully wrote 11 bytes') || $replaced !== ['replacements' => 1, 'lines' => [2]]
+                    || !str_starts_with($read, "alpha\n") || str_contains($read, 'gamma')
+                    || [$shell['state'], $shell['exit_code'], $shell['output']] !== ['completed', 3, 'function-bash']
+                    || $typeErrors !== ['ArgumentCountError', 'TypeError', 'ArgumentCountError', 'Tool "edit" has no code mode function.'] || !str_contains((string) $missing, 'was not found')) {
+                    throw new RuntimeException('Unexpected function results: '.json_encode([$written, $replaced, $read, $shell, $typeErrors, $missing]));
+                }
                 $errors = [];
                 $expect = static function ($name, $args, $expected) use (&$errors): void {
                     try {
@@ -406,7 +424,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(13, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(19, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -585,6 +603,29 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $process->run();
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame('["search","tool","server"]', $process->getOutput());
+    }
+
+    public function testBootstrapDefinesEachFunctionOnItsOwnAndSkipsTakenOrBrokenOnes(): void
+    {
+        // The host runs a workspace copy of the bootstrap; stubs are written beside it.
+        $bootstrap = $this->tmpDir.'/bootstrap.php';
+        copy(\dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc', $bootstrap);
+        $declarations = [
+            'toon_encode' => 'function toon_encode(mixed $value)',
+            'broken' => 'function broken(',
+            'probe' => "/** Docblock kept. */\n".'function probe(string $path, ?int $limit = null)',
+        ];
+        $script = 'require '.var_export($bootstrap, true).'; hatfield_code_mode_define_functions('.var_export($declarations, true).');'
+            .' $reflection = new ReflectionFunction("probe");'
+            .' echo json_encode([function_exists("broken"), $reflection->getNumberOfRequiredParameters(), $reflection->getParameters()[1]->getName(), $reflection->hasReturnType()]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('[false,1,"limit",false]', $process->getOutput());
+        $this->assertStringContainsString("Function toon_encode() is not defined because the name is already taken; call tool('toon_encode', [...]) instead.", $process->getErrorOutput());
+        $this->assertStringContainsString('Function broken() is not defined because its declaration is invalid', $process->getErrorOutput());
+        $this->assertStringContainsString("return hatfield_code_mode_function('probe', get_defined_vars());", (string) file_get_contents($this->tmpDir.'/functions/1.php'));
     }
 
     public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void

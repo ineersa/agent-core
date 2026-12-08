@@ -111,6 +111,17 @@ final class WriteFileTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Sequential,
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Create a file or overwrite it with $content; parent directories are created.
+                 *
+                 * Non-empty content gets a trailing newline if it has none.
+                 * To change part of an existing file use replace() or replace_all().
+                 *
+                 * @return string "Successfully wrote N bytes to <absolute path>".
+                 */
+                function write(string $path, string $content)
+                PHP,
             promptLine: 'write path content — create or overwrite a text file',
             promptGuidelines: [
                 'The reported byte count reflects the written bytes after newline normalization.',

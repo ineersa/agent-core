@@ -20,6 +20,7 @@ use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
@@ -46,6 +47,7 @@ final readonly class CodeModeCallRequestHandler
         private CodeModeReplyTransportFactory $replies,
         private McpDiscoveryService $discovery,
         private NormalizerInterface $normalizer,
+        private ToolRegistryInterface $registry,
     ) {
     }
 
@@ -92,7 +94,11 @@ final readonly class CodeModeCallRequestHandler
             if ($process['fenced'] || isset($process['interruption']) || null !== $metadata?->interruptionReason) {
                 $reply = ['ok' => false, 'error' => 'Code-mode launch is no longer admitted.'];
             } else {
-                $reply = ['ok' => true];
+                // Admission carries the declarations the script defines as functions,
+                // for the same tool set its nested calls are checked against.
+                $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
+                $names = array_values(array_filter($active->allowListNames, static fn (string $name): bool => CodeModeTool::NAME !== $name && !CodeModeUnsupportedTools::contains($name)));
+                $reply = ['ok' => true, 'result' => ['functions' => $this->registry->runtimeDefinitions($names)]];
             }
             $respond($reply);
 
@@ -131,7 +137,7 @@ final readonly class CodeModeCallRequestHandler
 
                     return ['ok' => true, 'result' => ['status' => 'submitted', 'notice_id' => $identity]];
                 }
-                if ('tool' !== $request->operation) {
+                if ('tool' !== $request->operation && 'function' !== $request->operation) {
                     $arguments = $this->discoveryArguments($request);
                     $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
                     $result = match ($request->operation) {
@@ -158,6 +164,9 @@ final readonly class CodeModeCallRequestHandler
                 $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
                 if (!\in_array($request->name, $active->allowListNames, true)) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
+                }
+                if ('function' === $request->operation && [] === $this->registry->runtimeDefinitions([$request->name])) {
+                    return ['ok' => false, 'error' => \sprintf('Tool "%s" has no code mode function.', $request->name)];
                 }
                 $owner = new ToolContext($runId, $turn, $ownerId, 'code_mode', $token, null, $call->orderIndex ?? 0, stepId: $call?->stepId(), parentModel: $call?->parentModel, retainOutput: $policy['retainOutput'], attachmentOwnerToolCallId: $policy['attachmentOwner']);
                 $id = 'code-mode-'.hash('sha256', $request->invocationId.':'.$request->callId);

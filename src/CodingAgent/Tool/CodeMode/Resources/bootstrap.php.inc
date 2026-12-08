@@ -81,6 +81,44 @@ function hatfield_code_mode_terminal(array $frame): void
 
 }
 
+/**
+ * Body of every generated tool function: forwards the declared parameters by
+ * name. A null argument means omitted, so the tool applies its own default.
+ *
+ * @param array<string, mixed> $arguments
+ */
+function hatfield_code_mode_function(string $name, array $arguments): mixed
+{
+    return hatfield_code_mode_broker_call('function', $name, array_filter($arguments, static fn (mixed $value): bool => null !== $value));
+}
+
+/**
+ * Defines one function per declaration. Each loads on its own, so a taken name
+ * or a broken declaration only loses that function, reported on stderr.
+ *
+ * @param array<string, string> $declarations tool name => declaration without body
+ */
+function hatfield_code_mode_define_functions(array $declarations): void
+{
+    $index = 0;
+    foreach ($declarations as $name => $declaration) {
+        if (\function_exists($name)) {
+            fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken; call tool('%s', [...]) instead.\n", $name, $name));
+            continue;
+        }
+        $file = __DIR__.'/functions/'.$index++.'.php';
+        if (!is_dir(\dirname($file))) {
+            mkdir(\dirname($file));
+        }
+        file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\n".$declaration."\n{\n    return hatfield_code_mode_function(".var_export($name, true).", get_defined_vars());\n}\n");
+        try {
+            require $file;
+        } catch (\Throwable $error) {
+            fwrite(\STDERR, \sprintf("Function %s() is not defined because its declaration is invalid (%s); call tool('%s', [...]) instead.\n", $name, $error->getMessage(), $name));
+        }
+    }
+}
+
 if (!\function_exists('notify_owner')) {
     /** @return array<string, mixed> Submission is not consumption or acknowledgement. */
     function notify_owner(string $message): array
@@ -237,7 +275,8 @@ $payloads = new \Ineersa\CodingAgent\Session\SessionToolPayloadStore(
     new \Symfony\Component\Filesystem\Filesystem(),
 );
 $replyPayloads = $payloads->forWorkspaceReplies($runId, __DIR__);
-hatfield_code_mode_broker_call('admit', 'admit', []);
+$admission = hatfield_code_mode_broker_call('admit', 'admit', []);
+hatfield_code_mode_define_functions(\is_array($admission['functions'] ?? null) ? $admission['functions'] : []);
 
 register_shutdown_function(static function (): void {
     $error = error_get_last();

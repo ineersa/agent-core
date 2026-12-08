@@ -205,6 +205,21 @@ final class BashTool implements HatfieldToolProviderInterface
             ),
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Run a shell command through bash -c and wait for it, unless $backgrounded is true.
+                 *
+                 * $timeout is in seconds (the default applies when null). A nonzero exit code is
+                 * returned, not thrown; timeouts and supervision failures throw. When the output
+                 * does not fit, 'output' holds its tail, 'output_truncated' is true and 'output_path'
+                 * names a file with the full output (read it with offset and limit).
+                 * With $backgrounded true the command keeps running as a tracked background job and
+                 * you are notified when it finishes; never use nohup or & instead.
+                 *
+                 * @return array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: ?string}|array{state: 'backgrounded', pid: int}
+                 */
+                function bash(string $command, ?int $timeout = null, bool $backgrounded = false)
+                PHP,
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
             promptGuidelines: [
                 \sprintf(
