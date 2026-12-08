@@ -401,7 +401,16 @@ function qa_test_home_dir(): string
         $segment = sanitize_qa_run_id_segment((string) $runId);
         $resolved = $projectRoot.'/var/tmp/'.$segment.'/qa-home';
     } else {
-        $resolved = $projectRoot.'/var/tmp/qa-home/pid-'.getmypid();
+        // Outside a QA run nothing else removes this HOME, so the invocation owns it.
+        $owned = OwnedTemporaryDirectory::allocate($projectRoot.'/var/tmp/qa-home', 'pid-'.getmypid().'-'.bin2hex(random_bytes(8)), 0777);
+        register_shutdown_function(static function () use ($owned): void {
+            try {
+                $owned->remove();
+            } catch (\Throwable $e) {
+                fwrite(\STDERR, 'Standalone test HOME cleanup failed: '.$e->getMessage()."\n");
+            }
+        });
+        $resolved = $owned->path;
     }
 
     $hatfieldDir = $resolved.'/.hatfield';
