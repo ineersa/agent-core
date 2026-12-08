@@ -38,4 +38,21 @@ final class RefreshRunContextHandlerTest extends IsolatedKernelTestCase
         $removed = (new RefreshRunContextHandler())->handle(new RefreshRunContext($state->runId, $withoutMcp), $result->nextState);
         $this->assertSame([...$withoutMcp, ...$tail], $removed->nextState->messages);
     }
+
+    public function testRepeatedResumeKeepsOneScratchDirectoryMessage(): void
+    {
+        $scratch = static fn (string $path): AgentMessage => new AgentMessage('user-context', [['type' => 'text', 'text' => '<scratch_directory>'.$path.'</scratch_directory>']], metadata: ['source' => 'scratch_directory']);
+        $system = new AgentMessage('system', [['type' => 'text', 'text' => 'system']]);
+        $question = new AgentMessage('user', [['type' => 'text', 'text' => 'question']]);
+        $state = new RunState('scratch-refresh', RunStatus::Completed, messages: [$system, $scratch('/tmp/start'), $question]);
+        $handler = new RefreshRunContextHandler();
+
+        $first = $handler->handle(new RefreshRunContext($state->runId, [$system, $scratch('/tmp/first')]), $state);
+        $second = $handler->handle(new RefreshRunContext($state->runId, [$system, $scratch('/tmp/second')]), $first->nextState);
+
+        $this->assertEquals([$system, $scratch('/tmp/second'), $question], $second->nextState?->messages);
+        $start = RunEvent::forAppend($state->runId, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => array_map(static fn (AgentMessage $m): array => $m->toArray(), $state->messages)]]);
+        $replayed = self::getContainer()->get(RunStateReducer::class)->replay($state, [$start, $first->events[0], $second->events[0]]);
+        $this->assertCount(1, array_filter($replayed->messages, static fn (AgentMessage $m): bool => 'scratch_directory' === ($m->metadata['source'] ?? null)));
+    }
 }

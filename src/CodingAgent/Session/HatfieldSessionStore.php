@@ -12,7 +12,10 @@ use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
 use Ineersa\CodingAgent\Session\DTO\SessionModelMetadataDTO;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\Event\SessionDeletedEvent;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 
@@ -59,6 +62,7 @@ final class HatfieldSessionStore
         private readonly EntityManagerInterface $entityManager,
         private readonly EventDispatcherInterface $dispatcher,
         private readonly LockFactory $lockFactory,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -416,6 +420,22 @@ final class HatfieldSessionStore
     }
 
     /**
+     * Model scratch directory of a session, under the system temp directory.
+     *
+     * Session IDs are only unique within one project store, so the name also
+     * carries a hash of the store's real path: two projects or worktrees never
+     * share a directory. Only the path is derived here; SessionScratchDirectory
+     * creates and checks it.
+     */
+    public function resolveScratchDirectory(string $sessionId): string
+    {
+        $store = $this->getSessionsDir();
+        $real = realpath($store);
+
+        return rtrim(sys_get_temp_dir(), '/').'/hatfield-scratch-'.substr(hash('sha256', false === $real ? $store : $real), 0, 16).'-'.$sessionId;
+    }
+
+    /**
      * Ensure the session attachments directory exists and return its absolute path.
      *
      * Pasted images from the TUI are stored here for replay/resume (issue #119).
@@ -525,11 +545,53 @@ final class HatfieldSessionStore
         // A reentrant deletion invalidates the held publication scope only
         // after SQL commits. Failed deletion must leave its authority intact.
         $this->storageLocks[$sessionId] = false;
+        if ($entity->temporary) {
+            $this->removeScratchDirectory($sessionId);
+        }
         (new Filesystem())->remove(array_unique([$sessionDir, ...$shutdown->payloadDirectories]));
         // Unlike shutdown listeners, extension notifications run only after both
         // local persistence and filesystem deletion have succeeded.
         if (!$draftOnly) {
             $this->dispatcher->dispatch($deleted);
+        }
+    }
+
+    /**
+     * Remove a deleted temporary session's scratch directory.
+     *
+     * Subagents are runs inside the session and share this directory; ordinary
+     * sessions keep theirs until the system clears its temp directory. The
+     * model owns the contents, so a failure here is logged and never undoes
+     * the session's deletion. A path SessionScratchDirectory refused (symlink,
+     * another user's) was never this session's to remove.
+     */
+    private function removeScratchDirectory(string $sessionId): void
+    {
+        $scratch = $this->resolveScratchDirectory($sessionId);
+        if (is_link($scratch) || !is_dir($scratch) || fileowner($scratch) !== posix_geteuid()) {
+            return;
+        }
+        try {
+            // Read-only directories the model left would block removal. Only
+            // real directories are made writable; links are never followed.
+            $directories = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($scratch, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+            @chmod($scratch, 0700);
+            foreach ($directories as $path => $entry) {
+                if ($entry instanceof \SplFileInfo && $entry->isDir() && !$entry->isLink()) {
+                    @chmod((string) $path, 0700);
+                }
+            }
+            (new Filesystem())->remove($scratch);
+        } catch (IOException|\UnexpectedValueException $exception) {
+            // Intentional local degradation: the session is already deleted, and
+            // the system's temp cleanup removes what is left.
+            $this->logger->warning('scratch_directory.remove_failed', [
+                'component' => 'session.scratch',
+                'event_type' => 'scratch_directory.remove_failed',
+                'run_id' => $sessionId,
+                'session_id' => $sessionId,
+                'exception' => $exception,
+            ]);
         }
     }
 

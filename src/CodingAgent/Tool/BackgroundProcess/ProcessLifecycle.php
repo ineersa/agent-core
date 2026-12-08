@@ -49,17 +49,18 @@ final class ProcessLifecycle
      * SIGTERM, and records exit status to a status file. Returns the
      * child PID and PGID.
      *
-     * @param string $command    The shell command to run. Must already be
-     *                           shell-escaped if it contains user tokens.
-     * @param string $pidFile    Path to the .pid file for wrapper PID record
-     * @param string $logFile    Path to the .log file for stdout/stderr
-     * @param string $statusFile Path to the .status file for exit code
+     * @param string                $command     The shell command to run. Must already be
+     *                                           shell-escaped if it contains user tokens.
+     * @param string                $pidFile     Path to the .pid file for wrapper PID record
+     * @param string                $logFile     Path to the .log file for stdout/stderr
+     * @param string                $statusFile  Path to the .status file for exit code
+     * @param array<string, string> $environment Variables added over the user process environment
      *
      * @return array{pid: int, pgid: int|null}
      *
      * @throws \RuntimeException on launch failure
      */
-    public function launchProcess(string $command, string $pidFile, string $logFile, string $statusFile, ?string $afterExit = null, bool $boundBashOutput = false): array
+    public function launchProcess(string $command, string $pidFile, string $logFile, string $statusFile, ?string $afterExit = null, bool $boundBashOutput = false, array $environment = []): array
     {
         // Use the same spelling in the native ownership marker and lock identity.
         // Unresolved launch directories retain their existing failure behavior.
@@ -123,7 +124,7 @@ final class ProcessLifecycle
         // The session's internal variables stay out of user commands; the
         // launcher, log writer and code-mode wakeup need none of them, and
         // code mode passes its own variables inline in the command.
-        $launcher = Process::start([...$this->runtime->executableCommand(), DetachedProcessLauncher::FLAG, $bash, $shellCode], environment: RuntimeProcessConfig::userProcessEnvironment());
+        $launcher = Process::start([...$this->runtime->executableCommand(), DetachedProcessLauncher::FLAG, $bash, $shellCode], environment: [...RuntimeProcessConfig::userProcessEnvironment(), ...$environment]);
         $launcher->getStdin()->close();
         // Reading launch-pipe EOF cooperatively preserves wrapper readiness.
         $output = trim(buffer($launcher->getStdout()));

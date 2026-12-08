@@ -25,6 +25,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionToolPayloadStore;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -32,6 +33,7 @@ use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Uid\UuidV7;
@@ -263,6 +265,67 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         }
         $this->assertNull($this->store->findSession($temporary));
         $this->assertDirectoryDoesNotExist($this->store->resolveSessionsBasePath().'/'.$temporary);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testOnlyDeletingATemporarySessionRemovesItsScratchDirectory(bool $temporary): void
+    {
+        $id = $this->store->createSession('scratch', temporary: $temporary);
+        $scratch = $this->store->resolveScratchDirectory($id);
+        // The QA run's TMPDIR scope, never the user's temp directory.
+        $this->assertStringStartsWith((string) getenv('HATFIELD_QA_RUN_ID').'-', basename(\dirname($scratch)));
+        (new Filesystem())->dumpFile($scratch.'/kept.txt', 'kept');
+        try {
+            $this->store->deleteSession($id);
+
+            $this->assertSame(!$temporary, is_file($scratch.'/kept.txt'));
+        } finally {
+            (new Filesystem())->remove($scratch);
+        }
+    }
+
+    public function testReadOnlyScratchContentsDoNotBlockTemporarySessionDeletion(): void
+    {
+        $id = $this->store->createSession('read-only scratch', temporary: true);
+        $scratch = $this->store->resolveScratchDirectory($id);
+        $outside = TestDirectoryIsolation::createProjectTempDir('scratch-outside', 0o750);
+        (new Filesystem())->dumpFile($scratch.'/locked/inner/file.txt', 'kept');
+        symlink($outside, $scratch.'/locked/outside');
+        chmod($scratch.'/locked/inner', 0o500);
+        chmod($scratch.'/locked', 0o500);
+        try {
+            $this->store->deleteSession($id);
+
+            $this->assertNull($this->store->findSession($id));
+            $this->assertFileDoesNotExist($scratch);
+            $this->assertSame(0o750, fileperms($outside) & 0o777, 'A link inside the scratch directory is not followed');
+        } finally {
+            if (is_dir($scratch)) {
+                (new Filesystem())->chmod($scratch, 0o700, 0o000, true);
+                (new Filesystem())->remove($scratch);
+            }
+            TestDirectoryIsolation::removeDirectory($outside);
+        }
+    }
+
+    public function testATemporarySessionLeavesARefusedScratchPathAlone(): void
+    {
+        $id = $this->store->createSession('scratch link', temporary: true);
+        $scratch = $this->store->resolveScratchDirectory($id);
+        $target = TestDirectoryIsolation::createProjectTempDir('scratch-link-target');
+        try {
+            symlink($target, $scratch);
+
+            $this->store->deleteSession($id);
+
+            $this->assertNull($this->store->findSession($id));
+            $this->assertTrue(is_link($scratch));
+            $this->assertDirectoryExists($target);
+        } finally {
+            (new Filesystem())->remove($scratch);
+            TestDirectoryIsolation::removeDirectory($target);
+        }
     }
 
     public function testTemporarySessionFilesGoBeforeItsRowSoAFailedRemovalKeepsTheRow(): void

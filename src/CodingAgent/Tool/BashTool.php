@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
@@ -42,6 +43,7 @@ final class BashTool implements HatfieldToolProviderInterface
         private readonly LoggerInterface $logger,
         private readonly ToolPayloadStoreInterface $payloads,
         private readonly OutputCap $outputCap,
+        private readonly SessionScratchDirectory $scratch,
         private readonly BashToolConfig $config = new BashToolConfig(),
     ) {
     }
@@ -91,6 +93,7 @@ final class BashTool implements HatfieldToolProviderInterface
                 backgroundRequested: $arguments->backgrounded,
                 invocationKey: $outerInvocation && null !== $context ? json_encode([$context->turnNo(), $context->stepId(), $toolCallId], \JSON_THROW_ON_ERROR) : null,
                 foregroundDeadlineNanoseconds: $deadline,
+                environment: null === $sessionId || '' === $sessionId ? [] : $this->scratch->environment($sessionId),
             );
             $pid = $startResult->pid;
             $statusPath = $startResult->statusPath;
