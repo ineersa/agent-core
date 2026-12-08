@@ -1170,6 +1170,12 @@ services:
     arguments:
       $clock: '@Symfony\Component\Clock\MonotonicClock'
 
+  # The autoloaded ReplaceTool is `replace`; the same class with $all is `replace_all`.
+  coding_agent.tool.replace_all:
+    class: Ineersa\CodingAgent\Tool\ReplaceTool
+    arguments:
+      $all: true
+
   # Only LLM retry backoff uses cooperative sleep; OAuth and other clock users
   # keep their existing framework clock binding.
   Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\AmpRetryClock:

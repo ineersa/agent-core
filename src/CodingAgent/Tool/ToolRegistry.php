@@ -78,6 +78,8 @@ final class ToolRegistry implements ToolRegistryInterface
                 timeoutSeconds: $definition->timeoutSeconds,
                 mainOnly: $definition->mainOnly,
                 outputJsonSchema: $definition->outputJsonSchema,
+                scriptOnly: $definition->scriptOnly,
+                runtimeDefinition: $definition->runtimeDefinition,
             );
         }
     }
@@ -94,6 +96,8 @@ final class ToolRegistry implements ToolRegistryInterface
         ?string $extensionOwnerClass = null,
         bool $mainOnly = false,
         ?array $outputJsonSchema = null,
+        bool $scriptOnly = false,
+        ?string $runtimeDefinition = null,
     ): void {
         if ('' === $name || '' === $description) {
             throw new \InvalidArgumentException(\sprintf('Tool name and description must be non-empty strings, got name="%s" description="%s".', $name, $description));
@@ -116,6 +120,8 @@ final class ToolRegistry implements ToolRegistryInterface
             timeoutSeconds: $timeoutSeconds,
             extensionOwnerClass: $extensionOwnerClass,
             mainOnly: $mainOnly,
+            scriptOnly: $scriptOnly,
+            runtimeDefinition: $runtimeDefinition,
         );
         $this->permanentOrder[] = $name;
     }
@@ -194,10 +200,12 @@ final class ToolRegistry implements ToolRegistryInterface
                 continue;
             }
             $line = $this->permanentTools[$name]->promptLine;
-            if (!isset($seen[$line])) {
-                $seen[$line] = true;
-                $lines[] = $line;
+            // Tools without a prompt line (script-only tools) contribute none.
+            if ('' === trim($line) || isset($seen[$line])) {
+                continue;
             }
+            $seen[$line] = true;
+            $lines[] = $line;
         }
 
         return $lines;
@@ -381,6 +389,20 @@ final class ToolRegistry implements ToolRegistryInterface
         }
 
         return null;
+    }
+
+    public function runtimeDefinitions(array $names): array
+    {
+        $requested = $this->normalizeRequestedPermanentNames($names);
+        $definitions = [];
+        foreach ($this->permanentOrder as $name) {
+            $definition = $this->permanentTools[$name]->runtimeDefinition;
+            if (isset($requested[$name]) && $this->isToolVisible($name) && null !== $definition) {
+                $definitions[$name] = $definition;
+            }
+        }
+
+        return $definitions;
     }
 
     /**
