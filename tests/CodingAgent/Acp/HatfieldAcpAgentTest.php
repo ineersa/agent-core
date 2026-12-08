@@ -16,19 +16,33 @@ use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\Implementation;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Schema\LoadSessionResponse;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
+use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean as BooleanOption;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Transport\Transport;
+use Ineersa\CodingAgent\Acp\AcpConfigOptionMapper;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
 use Ineersa\CodingAgent\Acp\AcpPromptRequestMapper;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
+use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\AcpSessionFactory;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
+use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
+use Ineersa\CodingAgent\Config\Ai\AiConfig;
+use Ineersa\CodingAgent\Config\Ai\AiModelDefinition;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
+use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
+use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -38,6 +52,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\SessionClientLocator;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
@@ -46,6 +61,7 @@ use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 
 use function Amp\async;
@@ -172,6 +188,9 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
             self::getContainer()->get(ToolRegistryInterface::class),
             new AcpPromptRequestMapper(),
+            // Folded into the agent when the container is compiled: it is built as the container would.
+            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class)),
+            self::getContainer()->get(ModelSelectionService::class),
             new NullLogger(),
         );
         $agent->bind($this->connection($transport), '9.9.9');
@@ -186,11 +205,22 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertNull($registry->find($sessionId));
 
         // The session is not kept as loaded: loading it again attaches a runtime to it, and replays the history.
-        await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5));
+        $loaded = await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5))[0];
 
-        $loaded = $registry->find($sessionId);
-        $this->assertSame($sessionId, $loaded?->sessionId());
-        $this->assertFalse($loaded?->isFailed() ?? true);
+        $this->assertInstanceOf(LoadSessionResponse::class, $loaded);
+        // The options of the session as it is loaded.
+        $this->assertSame(
+            [
+                AcpConfigOptionMapper::MODEL => ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/test', 'values' => ['llama_cpp_test/test']],
+                AcpConfigOptionMapper::EFFORT => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off']],
+            ],
+            AcpConfigOptions::of($loaded->configOptions),
+        );
+
+        $session = $registry->find($sessionId);
+        $this->assertSame($sessionId, $session?->sessionId());
+        $this->assertFalse($session?->isFailed() ?? true);
+
         // The failed load was reported to the client, a client without notices, as the text of the agent.
         $this->assertSame(
             [
@@ -199,7 +229,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             ],
             $transport->sessionUpdates(),
         );
-        $loaded->shutdown();
+        $session->shutdown();
     }
 
     public function testSessionLoadIsRefusedWhileTheProcessServesTemporarySessions(): void
@@ -252,6 +282,235 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
         $this->assertNull($store->findSession($sessionId));
         $this->assertDirectoryDoesNotExist($store->resolveSessionsBasePath().'/'.$sessionId);
+    }
+
+    public function testANewSessionAnswersTheOptionsOfItsModelAndItsEffort(): void
+    {
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+
+        $created = $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: []), new NullCancellation());
+
+        // The one model of this container, and "off" alone: no model here has thinking levels.
+        $this->assertSame(
+            [
+                AcpConfigOptionMapper::MODEL => ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/test', 'values' => ['llama_cpp_test/test']],
+                AcpConfigOptionMapper::EFFORT => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off']],
+            ],
+            AcpConfigOptions::of($created->configOptions),
+        );
+    }
+
+    public function testAModelSetChangesThatSessionOnlyAndAnswersTheOptionsWithTheEffortClamped(): void
+    {
+        $this->offerAModelWithThinkingLevels();
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $settings = self::getContainer()->get(SettingsPathResolver::class)->getHomeDir().'/.hatfield/settings.yaml';
+        $this->assertFileExists($settings);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $changed = $this->newSession($agent);
+        $other = $this->newSession($agent);
+        $settingsBefore = file_get_contents($settings);
+
+        $effort = [AcpConfigOptionMapper::EFFORT => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off', 'low', 'high']]];
+
+        // A model with thinking levels: the answer is the whole list, so the effort gains its levels at once.
+        $switched = AcpConfigOptions::of(self::set($agent, $changed, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/thinking'));
+        $this->assertSame(
+            ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/thinking', 'values' => ['llama_cpp_test/test', 'llama_cpp_test/thinking']],
+            $switched[AcpConfigOptionMapper::MODEL],
+        );
+        $this->assertSame($effort[AcpConfigOptionMapper::EFFORT], $switched[AcpConfigOptionMapper::EFFORT]);
+        // An effort of that model.
+        $effort[AcpConfigOptionMapper::EFFORT]['current'] = 'high';
+        $this->assertSame($effort, self::effortOf($this->set($agent, $changed, AcpConfigOptionMapper::EFFORT, 'high')));
+        // Back to a model without thinking levels: the effort is clamped to the one it has, and the list says so.
+        $effort[AcpConfigOptionMapper::EFFORT]['current'] = 'off';
+        $effort[AcpConfigOptionMapper::EFFORT]['values'] = ['off'];
+        $this->assertSame($effort, self::effortOf($this->set($agent, $changed, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test')));
+
+        // The row of the session says what its options said.
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $changed));
+        // The other session kept what it started with, and the user's defaults were not written.
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $other));
+        $this->assertSame($settingsBefore, file_get_contents($settings));
+    }
+
+    public function testAnEffortTheModelDoesNotOfferIsRefusedAndChangesNothing(): void
+    {
+        $this->offerAModelWithThinkingLevels();
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+
+        // The session is on the model without thinking levels, although another offers "high".
+        $refused = $this->refused(static fn () => self::set($agent, $sessionId, AcpConfigOptionMapper::EFFORT, 'high'));
+
+        $this->assertSame(ErrorCode::InvalidParams, $refused->error->code);
+        $this->assertSame(\sprintf('Value "high" is not one the option "effort" offers for the model of session "%s": off.', $sessionId), $refused->error->message);
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $sessionId));
+    }
+
+    #[TestWith(['effort', 'sideways', 'Invalid reasoning level "sideways". Valid levels: off, minimal, low, medium, high, xhigh, max.'])]
+    #[TestWith(['model', 'nope', 'Invalid value "nope" for the option "model": a model is "provider/model".'])]
+    #[TestWith(['model', 'llama_cpp_test/missing', 'Model "llama_cpp_test/missing" is not available.'])]
+    public function testAValueTheSelectionRefusesIsRefusedWithItsMessageAndChangesNothing(string $configId, string $value, string $message): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+
+        $refused = $this->refused(static fn () => self::set($agent, $sessionId, $configId, $value));
+
+        $this->assertSame(ErrorCode::InvalidParams, $refused->error->code);
+        $this->assertSame($message, $refused->error->message);
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $sessionId));
+    }
+
+    public function testAnUnknownOptionOrShapeIsRefusedAndAnUnknownSessionIsNotFound(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+
+        // An option this agent does not have.
+        $unknown = $this->refused(static fn () => self::set($agent, $sessionId, 'temperature', '1'));
+        $this->assertSame(ErrorCode::InvalidParams, $unknown->error->code);
+        $this->assertSame('Unknown session config option "temperature": this agent has "model" and "effort".', $unknown->error->message);
+        // An option that takes a value, given true or false.
+        $boolean = $this->refused(static fn () => $agent->setSessionConfigOption(new BooleanOption(sessionId: $sessionId, configId: AcpConfigOptionMapper::MODEL, value: true)));
+        $this->assertSame(ErrorCode::InvalidParams, $boolean->error->code);
+        $this->assertSame(\sprintf('The option "model" of session "%s" takes a value, not true or false.', $sessionId), $boolean->error->message);
+        // A request that names no value.
+        $shapeless = $this->refused(static fn () => $agent->setSessionConfigOption(new UnknownSetSessionConfigOptionRequest(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL])));
+        $this->assertSame(ErrorCode::InvalidParams, $shapeless->error->code);
+        $this->assertSame('session/set_config_option takes {sessionId, configId, value}.', $shapeless->error->message);
+        // A session this agent does not serve.
+        $missing = $this->refused(static fn () => self::set($agent, '424242', AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test'));
+        $this->assertSame(ErrorCode::ResourceNotFound, $missing->error->code);
+        $this->assertSame('Session not found: "424242".', $missing->error->message);
+
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $sessionId));
+    }
+
+    public function testASetOnAFailedSessionIsRefusedWithItsError(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('First');
+        // A runtime that reports the failure of the turn on its second read; the first is what precedes the turn.
+        $reads = [
+            [],
+            [new RuntimeEvent(RuntimeEventTypeEnum::RunFailed->value, $sessionId, 0, ['error' => 'The provider is away.', 'reason' => 'failed'])],
+        ];
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('events')->willReturnCallback(static function () use (&$reads): array {
+            return array_shift($reads) ?? [];
+        });
+        $connection = $this->connection();
+        $session = new AcpSession(
+            sessionId: $sessionId,
+            draft: false,
+            temporary: false,
+            capabilities: new AcpClientCapabilities(),
+            client: $client,
+            connection: $connection,
+            mapper: new AcpEventUpdateMapper(),
+            questionMapper: new AcpQuestionMapper(),
+            replayer: new AcpHistoryReplayer(),
+            transcripts: $this->createMock(SessionTranscriptProviderInterface::class),
+            sessionStore: $store,
+            logger: new NullLogger(),
+        );
+        self::getContainer()->get(AcpSessionRegistry::class)->add($session);
+        $agent = $this->agent();
+        $agent->bind($connection, '9.9.9');
+
+        try {
+            await([async(static fn () => $session->prompt('First', new NullCancellation()))], new TimeoutCancellation(5));
+            $this->fail('The turn was answered where a failure was expected.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame('The provider is away.', $e->error->message);
+        }
+        $this->assertTrue($session->isFailed());
+
+        // The error the session keeps, as a prompt gets it.
+        $refused = $this->refused(static fn () => self::set($agent, $sessionId, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test'));
+        $this->assertSame('The provider is away.', $refused->error->message);
+    }
+
+    private function newSession(HatfieldAcpAgent $agent): string
+    {
+        return $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: []), new NullCancellation())->sessionId;
+    }
+
+    /** @return array<string, mixed> The option list the agent answers with */
+    private static function set(HatfieldAcpAgent $agent, string $sessionId, string $configId, string $value): array
+    {
+        return $agent->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: $configId, value: $value))->configOptions;
+    }
+
+    /** @return array{string, string} The model and the reasoning the row of the session names */
+    private function rowOf(HatfieldSessionStore $store, string $sessionId): array
+    {
+        $row = $store->findModelMetadata($sessionId);
+
+        return [$row->model, $row->reasoning];
+    }
+
+    /** @return array<string, mixed> The effort option alone, as the tests compare it */
+    private static function effortOf(array $options): array
+    {
+        return [AcpConfigOptionMapper::EFFORT => AcpConfigOptions::of($options)[AcpConfigOptionMapper::EFFORT]];
+    }
+
+    private function refused(callable $call): JsonRpcException
+    {
+        try {
+            $call();
+        } catch (JsonRpcException $e) {
+            return $e;
+        }
+
+        return $this->fail('The request was answered where a refusal was expected.');
+    }
+
+    /** Offers, for this test only, a second model of the test provider, with the thinking levels low and high. */
+    private function offerAModelWithThinkingLevels(): void
+    {
+        $appConfig = self::getContainer()->get(AppConfig::class);
+        $ai = $appConfig->ai;
+        $provider = $ai->providers['llama_cpp_test'];
+        $providers = $ai->providers;
+        $providers['llama_cpp_test'] = new AiProviderConfig(
+            id: $provider->id,
+            type: $provider->type,
+            enabled: $provider->enabled,
+            baseUrl: $provider->baseUrl,
+            apiKey: $provider->apiKey,
+            completionsPath: $provider->completionsPath,
+            embeddingsPath: $provider->embeddingsPath,
+            supportsCompletions: $provider->supportsCompletions,
+            supportsEmbeddings: $provider->supportsEmbeddings,
+            supportsThinkingLevels: true,
+            compatibility: $provider->compatibility,
+            models: [...$provider->models, 'thinking' => AiModelDefinition::fromArray([
+                'name' => 'thinking',
+                'context_window' => 32768,
+                'max_tokens' => 256,
+                'input' => ['text'],
+                'tool_calling' => true,
+                'reasoning' => true,
+                'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
+                'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
+            ], 'thinking')],
+        );
+        // What the service does after a write of the defaults: the process sees the new catalogue at once.
+        $appConfig->ai = new AiConfig(defaultModel: $ai->defaultModel, defaultReasoning: $ai->defaultReasoning, providers: $providers, favoriteModels: $ai->favoriteModels);
+        $appConfig->catalog = new HatfieldModelCatalog($appConfig->ai);
     }
 
     private function agent(): HatfieldAcpAgent

@@ -129,6 +129,25 @@ final class AcpSession
     }
 
     /**
+     * Whether the configuration of the session can change now.
+     *
+     * It can while the session is a new draft, idle, or running a turn: the change is what the next model request
+     * resolves. A session that failed refuses with the error it failed with, as it refuses a prompt; one that is
+     * loading a stored session refuses until the load is over.
+     *
+     * @throws JsonRpcException when the session failed earlier or is loading
+     */
+    public function assertCanChangeConfiguration(): void
+    {
+        if (AcpSessionStateEnum::Failed === $this->state) {
+            throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
+        }
+        if (AcpSessionStateEnum::Loading === $this->state) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is loading and its configuration cannot change now.', $this->sessionId)));
+        }
+    }
+
+    /**
      * Sends the prompt and returns when its turn ends.
      *
      * The first prompt of a session created by session/new starts the run. A later one is a follow-up, the

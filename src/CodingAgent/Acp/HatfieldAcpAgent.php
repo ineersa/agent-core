@@ -23,8 +23,14 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\NewSessionResponse;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionResponse;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -39,6 +45,10 @@ use Psr\Log\LoggerInterface;
  * client are not part of this agent yet and are ignored with a warning. What the client said it can
  * show when it initialized is what every session of the connection goes by, and what the options of
  * the process said is what every session it creates starts with.
+ *
+ * Every session carries two session config options, its model and its reasoning effort, which
+ * session/set_config_option changes for that session alone: through the row the controller resolves at
+ * every model request, so a change holds from the next one, and never through the user's defaults.
  */
 final class HatfieldAcpAgent extends Agent
 {
@@ -55,6 +65,8 @@ final class HatfieldAcpAgent extends Agent
         private readonly ToolFilterRuntimeConfig $toolFilterConfig,
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly AcpPromptRequestMapper $promptRequestMapper,
+        private readonly AcpConfigOptionMapper $configOptions,
+        private readonly ModelSelectionService $modelSelection,
         private readonly LoggerInterface $logger,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
@@ -97,7 +109,7 @@ final class HatfieldAcpAgent extends Agent
         $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options);
         $this->sessions->add($session);
 
-        return new NewSessionResponse(sessionId: $session->sessionId());
+        return new NewSessionResponse(sessionId: $session->sessionId(), configOptions: $this->configOptions->for($session->sessionId()));
     }
 
     public function loadSession(LoadSessionRequest $request, Cancellation $cancellation): LoadSessionResponse
@@ -137,7 +149,37 @@ final class HatfieldAcpAgent extends Agent
             throw $e;
         }
 
-        return new LoadSessionResponse();
+        return new LoadSessionResponse(configOptions: $this->configOptions->for($request->sessionId));
+    }
+
+    /**
+     * Changes the model or the reasoning effort of a session and answers every option as it is now. The answer
+     * is the whole list: a model takes levels with it that the effort did not have, and the effort is clamped to
+     * the model's, so a client shows what the response says. Nothing is notified.
+     *
+     * Accepted while the session is a new draft, idle, or running a turn; refused for one that failed, with its
+     * error, or is loading. A value that is refused changed nothing.
+     */
+    public function setSessionConfigOption(SetSessionConfigOptionRequest $request): SetSessionConfigOptionResponse
+    {
+        if (!$request instanceof Boolean && !$request instanceof ValueId) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}.'));
+        }
+        $sessionId = $request->sessionId;
+        $session = $this->sessions->find($sessionId) ?? throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('Session not found: "%s".', $sessionId)));
+        $session->assertCanChangeConfiguration();
+
+        if ($request instanceof Boolean) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('The option "%s" of session "%s" takes a value, not true or false.', $request->configId, $sessionId)));
+        }
+
+        match ($request->configId) {
+            AcpConfigOptionMapper::MODEL => $this->setModel($sessionId, $request->value),
+            AcpConfigOptionMapper::EFFORT => $this->setEffort($sessionId, $request->value),
+            default => throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Unknown session config option "%s": this agent has "%s" and "%s".', $request->configId, AcpConfigOptionMapper::MODEL, AcpConfigOptionMapper::EFFORT))),
+        };
+
+        return new SetSessionConfigOptionResponse(configOptions: $this->configOptions->for($sessionId));
     }
 
     public function prompt(PromptRequest $request, Cancellation $cancellation): PromptResponse
@@ -150,6 +192,37 @@ final class HatfieldAcpAgent extends Agent
     public function cancel(CancelNotification $notification): void
     {
         $this->sessions->find($notification->sessionId)?->cancel();
+    }
+
+    /** @throws JsonRpcException when the selection does not offer the model, with the reason it gives */
+    private function setModel(string $sessionId, string $value): void
+    {
+        $model = AiModelReference::tryParse($value) ?? throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Invalid value "%s" for the option "%s": a model is "provider/model".', $value, AcpConfigOptionMapper::MODEL)));
+
+        try {
+            $this->modelSelection->changeModel($model, $sessionId, writeDefaults: false);
+        } catch (\RuntimeException $e) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, $e->getMessage()));
+        }
+    }
+
+    /** @throws JsonRpcException when the level is none the selection knows or the model of the session offers */
+    private function setEffort(string $sessionId, string $value): void
+    {
+        try {
+            $this->modelSelection->validateExplicitSelection(null, $value);
+        } catch (\InvalidArgumentException $e) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, $e->getMessage()));
+        }
+
+        // A model switch clamps the effort to the model's levels; an effort set does not: what the option
+        // offers is what it takes.
+        $offered = $this->modelSelection->getSupportedReasoningLevels($sessionId);
+        if (!\in_array($value, $offered, true)) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Value "%s" is not one the option "%s" offers for the model of session "%s": %s.', $value, AcpConfigOptionMapper::EFFORT, $sessionId, implode(', ', $offered))));
+        }
+
+        $this->modelSelection->changeReasoning($value, $sessionId, writeDefaults: false);
     }
 
     /** @throws JsonRpcException when the client's working directory is not the project directory of this process */

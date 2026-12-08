@@ -112,9 +112,13 @@ final class ModelSelectionService
      * supported levels so that a stale xhigh from a previous model
      * does not survive the switch for a high-only model.
      *
+     * With $writeDefaults false the session alone changes: the user's defaults are not
+     * written and AppConfig keeps what it holds of them, which is what a client that
+     * changes one session from outside needs. The TUI writes both, as before.
+     *
      * @throws \RuntimeException If the model is not available
      */
-    public function changeModel(AiModelReference $model, string $sessionId): void
+    public function changeModel(AiModelReference $model, string $sessionId, bool $writeDefaults = true): void
     {
         $catalog = $this->appConfig->catalog;
         if (null === $catalog) {
@@ -124,7 +128,7 @@ final class ModelSelectionService
             throw new \RuntimeException(\sprintf('Model "%s" is not available.', $model->toString()));
         }
 
-        $this->persistModel($model->toString(), $model->providerId, $model->modelName, $sessionId);
+        $this->persistModel($model->toString(), $model->providerId, $model->modelName, $sessionId, $writeDefaults);
 
         // Clamp reasoning to the new model's supported levels.
         // Without this, a previously-persisted xhigh survives for a model
@@ -133,7 +137,11 @@ final class ModelSelectionService
         $currentReasoning = $this->getCurrentReasoning($sessionId);
         $clamped = $this->effectiveDisplayReasoning($currentReasoning, $model);
         if ($clamped !== $currentReasoning) {
-            $this->changeReasoning($clamped, $sessionId);
+            $this->changeReasoning($clamped, $sessionId, $writeDefaults);
+        }
+
+        if (!$writeDefaults) {
+            return;
         }
 
         // Sync in-memory AppConfig (and its catalog) so current-process
@@ -154,11 +162,17 @@ final class ModelSelectionService
      *
      * Validates against the Hatfield thinking levels before any write.
      *
+     * With $writeDefaults false the session alone changes; see {@see changeModel()}.
+     *
      * @throws \InvalidArgumentException If the level is not a valid reasoning level
      */
-    public function changeReasoning(string $level, string $sessionId): void
+    public function changeReasoning(string $level, string $sessionId, bool $writeDefaults = true): void
     {
-        $this->persistReasoning($level, $sessionId);
+        $this->persistReasoning($level, $sessionId, $writeDefaults);
+
+        if (!$writeDefaults) {
+            return;
+        }
 
         // Sync in-memory AppConfig (and its catalog) so current-process
         // consumers see the updated reasoning default immediately.
@@ -397,15 +411,17 @@ final class ModelSelectionService
     // ──────────────────────────────────────────────
 
     /**
-     * Persist the model to home settings and session metadata.
+     * Persist the model to the session metadata and, unless the change is the session's alone, to home settings.
      *
      * YAML is written before session metadata so disk state is durable
      * first. User-layer path ignores $cwd; pass empty string.
      */
-    private function persistModel(string $modelString, string $providerId, string $modelName, string $sessionId): void
+    private function persistModel(string $modelString, string $providerId, string $modelName, string $sessionId, bool $writeDefaults): void
     {
-        // User-layer path ignores $cwd; pass empty string.
-        $this->settingsWriter->set(SettingsLayerEnum::User, '', 'ai.default_model', $modelString);
+        if ($writeDefaults) {
+            // User-layer path ignores $cwd; pass empty string.
+            $this->settingsWriter->set(SettingsLayerEnum::User, '', 'ai.default_model', $modelString);
+        }
         $this->sessionMetaStore->updateMetadata($sessionId, [
             'model' => $modelString,
             'model_provider' => $providerId,
@@ -414,21 +430,23 @@ final class ModelSelectionService
     }
 
     /**
-     * Persist the reasoning level to home settings and session metadata.
+     * Persist the reasoning level to the session metadata and, unless the change is the session's alone, to home settings.
      *
      * Validates against the Hatfield thinking levels before any write.
      * YAML is written before session metadata.
      *
      * @throws \InvalidArgumentException If the level is not a valid reasoning level
      */
-    private function persistReasoning(string $level, string $sessionId): void
+    private function persistReasoning(string $level, string $sessionId, bool $writeDefaults): void
     {
         if (null === ThinkingLevelEnum::tryFrom($level)) {
             throw new \InvalidArgumentException(\sprintf('Invalid reasoning level "%s". Valid levels: %s.', $level, implode(', ', ThinkingLevelEnum::values())));
         }
 
-        // User-layer path ignores $cwd; pass empty string.
-        $this->settingsWriter->set(SettingsLayerEnum::User, '', 'ai.default_reasoning', $level);
+        if ($writeDefaults) {
+            // User-layer path ignores $cwd; pass empty string.
+            $this->settingsWriter->set(SettingsLayerEnum::User, '', 'ai.default_reasoning', $level);
+        }
         $this->sessionMetaStore->updateMetadata($sessionId, [
             'reasoning' => $level,
         ]);
