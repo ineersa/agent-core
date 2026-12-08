@@ -79,7 +79,7 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
         $requests = $this->providerRequests();
         $this->assertNotNull(
             self::callMade($requests[\count($requests) - 1], 'bash', ['command' => 'rm -f probe.txt']),
-            'The model did not ask for the command the prompt named.',
+            'The model did not ask for the command the prompt named. '.$this->whatTheAgentReported(),
         );
     }
 
@@ -158,7 +158,7 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
             $this->assertSame('end_turn', $this->stopReason($response));
             $updates = $client->updatesFor($sessionId);
             $calls = self::announcedCalls($updates);
-            $this->assertNotEmpty($calls, 'The turn announced no tool call. '.self::reported($updates));
+            $this->assertNotEmpty($calls, 'The turn announced no tool call.');
             $capped = self::toolContent(self::lastUpdateOf($updates, $calls[0]->toolCallId));
             // The command printed 30000 characters; the client got the bound and where the whole output is.
             $this->assertStringContainsString('[Bash output truncated: 300', $capped);
@@ -189,7 +189,7 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
 
             // Every call of the turn, the one told to go to the background and the one the turn waited for, ended.
             $calls = self::announcedCalls($updates);
-            $this->assertGreaterThanOrEqual(2, \count($calls), self::reported($updates));
+            $this->assertGreaterThanOrEqual(2, \count($calls), 'The turn announced fewer than two calls.');
             foreach ($calls as $call) {
                 $this->assertSame(ToolCallStatus::Completed, self::lastUpdateOf($updates, $call->toolCallId)->status, "The call {$call->toolCallId} did not end as completed.");
             }
@@ -198,10 +198,10 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
         // The turn was still at work when the background command ended: its completion is in what the model was
         // asked next, inside this turn, before the answer that ended it. The first request has nothing of it.
         $requests = $this->providerRequests();
-        $this->assertGreaterThan(1, \count($requests), 'The turn made one request only: the model called nothing.');
+        $this->assertGreaterThan(1, \count($requests), 'The turn made one request only: the model called nothing. '.$this->whatTheAgentReported());
         $last = $requests[\count($requests) - 1];
-        $this->assertNotNull(self::callMade($last, 'bash', ['command' => 'sleep 8', 'backgrounded' => true]), 'The model did not background the first command.');
-        $this->assertNotNull(self::callMade($last, 'bash', ['command' => 'sleep 20']), 'The model did not run the second command in the foreground.');
+        $this->assertNotNull(self::callMade($last, 'bash', ['command' => 'sleep 8', 'backgrounded' => true]), 'The model did not background the first command. '.$this->whatTheAgentReported());
+        $this->assertNotNull(self::callMade($last, 'bash', ['command' => 'sleep 20']), 'The model did not run the second command in the foreground. '.$this->whatTheAgentReported());
         $this->assertSame([], self::userMessagesStartingWith($requests[0], '[BG_PROCESS_DONE]'));
         $notices = self::userMessagesStartingWith($last, '[BG_PROCESS_DONE]');
         $this->assertCount(1, $notices);
@@ -267,13 +267,13 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
     {
         foreach ($updates as $update) {
             if ($update instanceof ToolCallUpdate && $update->toolCallId === $callId) {
-                $this->fail("An update of the call {$callId} came before the call was announced: ".self::reported($updates));
+                $this->fail("An update of the call {$callId} came before the call was announced.");
             }
             if ($update instanceof ToolCall && $update->toolCallId === $callId) {
                 return $update;
             }
         }
 
-        $this->fail("No call {$callId} was announced: ".self::reported($updates));
+        $this->fail("No call {$callId} was announced.");
     }
 }

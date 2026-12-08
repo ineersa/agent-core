@@ -141,7 +141,8 @@ takes a few minutes.
 - The scenarios assert what the protocol reports and what the controllers asked the model, never
   what the model answered. A scenario that needs a tool call names the tool and its exact
   arguments in its prompt; when the model does not make that call, the scenario fails and says so.
-  Nothing is retried.
+  Nothing is retried. The message of a failure says what the session reported for that turn: its
+  updates, how the turn ended and what the assistant answered.
 - The task runs under `pi-bwrap` when the wrapper is available, and its output says whether it
   did.
 - The model's answer reaches the controller whole, so the suite does not exercise the timing of

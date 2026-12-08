@@ -85,7 +85,7 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
 
         // The turn reached the model the agent was started with, and it asked what the client asked.
         $requests = $this->providerRequests();
-        $this->assertNotEmpty($requests, 'The turn made no request to the model.');
+        $this->assertNotEmpty($requests, 'The turn made no request to the model. '.$this->whatTheAgentReported());
         $this->assertSame(['flash'], array_values(array_unique(array_column($requests, 'model'))));
         $questions = self::userMessages($requests[0]);
         $this->assertSame(self::ANSWER_PROMPT, $questions[\count($questions) - 1]);
@@ -217,7 +217,7 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
 
         // The replay asked the model nothing: every request made since the load is one of the turn that followed it.
         $sinceTheLoad = \array_slice($this->providerRequests(), $beforeTheLoad);
-        $this->assertNotEmpty($sinceTheLoad, 'The turn after the load asked the model nothing.');
+        $this->assertNotEmpty($sinceTheLoad, 'The turn after the load asked the model nothing. '.$this->whatTheAgentReported());
         foreach ($sinceTheLoad as $request) {
             $this->assertContains(self::THIRD_PROMPT, self::userMessages($request));
         }
@@ -255,7 +255,7 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
                 $updates = $client->updatesFor($sessionId);
                 $called = self::commandsCalled($updates);
                 $seen = json_encode($called, \JSON_UNESCAPED_SLASHES);
-                $this->assertContains($commands[$i], $called, "The session {$sessionId} was reported no call with its own command; its commands were {$seen}. ".self::reported($updates));
+                $this->assertContains($commands[$i], $called, "The session {$sessionId} was reported no call with its own command; its commands were {$seen}.");
                 $this->assertNotContains($commands[1 - $i], $called, "The session {$sessionId} was reported the call of the other session; its commands were {$seen}.");
             }
         });

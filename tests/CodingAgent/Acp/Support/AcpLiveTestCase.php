@@ -8,8 +8,10 @@ use Amp\Future;
 use Ineersa\AcpSdk\Client\ClientConnection;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\CreateElicitationRequest;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\AcpSdk\Schema\RequestPermissionRequest;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
@@ -47,9 +49,23 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
      */
     private const string WAIT_PROMPT = 'Call the bash tool with the command `sleep 12` and wait for it to finish. Do not run it in the background. When it has finished, reply with the single word: done.';
 
+    /** How much of a text the report of a failure quotes. */
+    private const int EXCERPT_LENGTH = 300;
+
+    /**
+     * How the turns of the agents ended, in the order the scenarios read them. {@see stopReason()} is static, as the
+     * scenarios use it, so this is too; {@see startAgent()} empties it for each agent.
+     *
+     * @var list<string>
+     */
+    protected static array $turnEnds = [];
+
     /** Whether the model was asked in this process, and what it said: null once it answered. */
     private static bool $modelAsked = false;
     private static ?string $modelBlocker = null;
+
+    /** The client of the agent last started: it holds what the agent reported, for the report of a failure. */
+    private ?AcpTestClient $clientOfTheAgent = null;
 
     /**
      * Before any scenario, once per run: the model answers. A run that cannot reach its model proves nothing, so no
@@ -155,10 +171,71 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         );
     }
 
+    /**
+     * The scenario runs against an agent started on the model the suite is about, as `hatfield acp
+     * --model=llama_cpp/flash` starts one. An assertion that fails while the agent is started says what the agent
+     * reported, whichever assertion it is: {@see whatTheAgentReported()} is added to its message here.
+     */
     protected function startAgent(callable $scenario, ?ClientCapabilities $capabilities = null, array $arguments = []): mixed
     {
-        // Every agent starts on the model the suite is about, as `hatfield acp --model=llama_cpp/flash` starts one.
-        return parent::startAgent($scenario, $capabilities, ['--model='.self::MODEL, ...$arguments]);
+        self::$turnEnds = [];
+        $this->clientOfTheAgent = null;
+
+        try {
+            return parent::startAgent(
+                function (ClientConnection $connection, AcpTestClient $client) use ($scenario): mixed {
+                    $this->clientOfTheAgent = $client;
+
+                    return $scenario($connection, $client);
+                },
+                $capabilities,
+                ['--model='.self::MODEL, ...$arguments],
+            );
+        } catch (AssertionFailedError $failure) {
+            throw $this->withWhatTheAgentReported($failure);
+        }
+    }
+
+    /** The failure, with what the agent reported said after its message. */
+    protected function withWhatTheAgentReported(AssertionFailedError $failure, ?AcpTestClient $client = null): AssertionFailedError
+    {
+        return new AssertionFailedError($failure->getMessage()."\n".$this->whatTheAgentReported($client), 0, $failure);
+    }
+
+    /**
+     * How the turn ended. Every scenario reads the end of its turn through here, so that the report of a failure
+     * says how it ended without a scenario telling.
+     */
+    protected static function stopReason(PromptResponse $response): string
+    {
+        $reason = parent::stopReason($response);
+        self::$turnEnds[] = $reason;
+
+        return $reason;
+    }
+
+    /**
+     * What the agent reported, for the message of an assertion that failed: how the turns ended, and session by
+     * session what it told the client, what it asked of it and what the assistant said. An assertion that fails
+     * while the agent is started gets it by itself; one that fails after the agent is gone, on the recording of what
+     * it asked the model, asks for it.
+     */
+    protected function whatTheAgentReported(?AcpTestClient $client = null): string
+    {
+        $lines = ['How the turns ended: '.([] === self::$turnEnds ? 'no turn was read to its end' : implode(', ', self::$turnEnds)).'.'];
+
+        $client ??= $this->clientOfTheAgent;
+        if (null !== $client) {
+            foreach (array_values(array_unique($client->reportedSessionIds())) as $sessionId) {
+                $lines[] = "Session {$sessionId}, ".self::reported($client->updatesFor($sessionId));
+            }
+
+            $approvals = array_map(static fn (RequestPermissionRequest $request): string => (string) $request->toolCall->title, $client->permissionRequests);
+            $questions = array_map(static fn (CreateElicitationRequest $request): string => $request::class, $client->elicitationRequests);
+            $lines[] = 'Approvals asked: '.([] === $approvals ? 'none' : implode(', ', $approvals)).'; questions asked: '.([] === $questions ? 'none' : implode(', ', $questions));
+        }
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -239,19 +316,6 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         }
 
         return $texts;
-    }
-
-    /**
-     * What a session reported, for a failure message: the short class name of every update, in order.
-     *
-     * @param list<SessionUpdate> $updates
-     */
-    protected static function reported(array $updates): string
-    {
-        return 'The session reported: '.implode(', ', array_map(
-            static fn (object $update): string => basename(str_replace('\\', '/', $update::class)),
-            $updates,
-        ));
     }
 
     /** @return list<ToolCall> The calls a session announced, in the order it announced them */
@@ -377,6 +441,39 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         }
 
         return $text;
+    }
+
+    /**
+     * What a session reported, for a failure message: its reports in order, each call with how it ended and what it
+     * returned, and what the assistant said.
+     *
+     * @param list<SessionUpdate> $updates
+     */
+    private static function reported(array $updates): string
+    {
+        $text = 'the session reported '.([] === $updates ? 'nothing' : implode(', ', array_map(
+            static fn (object $update): string => basename(str_replace('\\', '/', $update::class)),
+            $updates,
+        ))).'.';
+
+        foreach ($updates as $update) {
+            if ($update instanceof ToolCall) {
+                $text .= "\n    call {$update->toolCallId} announced: \"".self::excerpt($update->title).'"';
+            } elseif ($update instanceof ToolCallUpdate && null !== $update->status) {
+                $status = $update->status instanceof ToolCallStatus ? $update->status->value : (string) $update->status;
+                $text .= "\n    call {$update->toolCallId} {$status}: \"".self::excerpt(self::toolContent($update)).'"';
+            }
+        }
+
+        return $text."\n    the assistant said: \"".self::excerpt(implode('', self::agentMessages($updates))).'"';
+    }
+
+    /** The first characters of a text, on one line: enough to know what it says. */
+    private static function excerpt(string $text): string
+    {
+        $line = trim((string) preg_replace('/\s+/', ' ', $text));
+
+        return mb_strlen($line) > self::EXCERPT_LENGTH ? mb_substr($line, 0, self::EXCERPT_LENGTH).'...' : $line;
     }
 
     /**
