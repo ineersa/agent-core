@@ -22,13 +22,16 @@ require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/shared.php';
 
 /**
- * Transport DSNs and broker ownership env vars exported by a live session controller
- * (JsonlProcessAgentSessionClient) into every bash command the session runs.
+ * Transport DSNs, broker ownership and tool filter env vars exported by a live
+ * session controller (JsonlProcessAgentSessionClient) into every bash command
+ * the session runs.
  *
  * QA lanes must not inherit them: config/packages/test/messenger.yaml falls
  * back to the in-memory:// transport only when the var is UNSET, so a
  * poisoned env would build a broker transport where unit tests expect
- * InMemoryTransport, or mark standalone brokers as supervised. E2E lanes set
+ * InMemoryTransport, or mark standalone brokers as supervised. Inherited
+ * HATFIELD_TOOLS* filters would restrict the registry of every test that
+ * hydrates tool filters from the environment. E2E lanes set
  * their own DSNs explicitly at subprocess spawn time, so stripping these
  * vars from the shell prefix does not affect them.
  */
@@ -42,6 +45,8 @@ const QA_SESSION_TRANSPORT_DSN_VARS = [
     'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
     'HATFIELD_SQLITE_QUEUE_DATABASE',
     'HATFIELD_SQLITE_QUEUE_ENDPOINT',
+    'HATFIELD_TOOLS',
+    'HATFIELD_TOOLS_EXCLUDED',
 ];
 
 /**
