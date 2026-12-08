@@ -265,7 +265,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $seed($batches, $runId, 1, 'older');
         $seed($batches, $runId, 2, 'current');
         $inputs = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $inputs->publish('subagent', $runId, 2, 'current', 'call', 'test-model', 'context');
+        $reference = $inputs->publish($runId, 2, 'current', 'call', 'test-model', 'context');
         $this->assertNotNull($batches->load($runId, 1, 'older'));
         $this->assertSame($runId, $inputs->read($reference)->producingRunId);
         $subscriber = self::getContainer()->get(WorkerFailedEventSubscriber::class);
@@ -438,7 +438,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
             actionValidator: new CoordinationActionValidator(),
         );
         $subscriber = new WorkerFailedEventSubscriber($active, $commit, $container->get(RunLockManager::class), new NullLogger());
-        $subscriber->onWorkerMessageFailed(new WorkerMessageFailedEvent(new Envelope(new StartRun($run, 0, 'failed-start', 1, 'failed-start', new StartRunPayload('', [], new RunMetadata(model: 'test-model')))), 'run_control', new \RuntimeException('permanent failure')));
+        $subscriber->onWorkerMessageFailed(new WorkerMessageFailedEvent(new Envelope(new StartRun($run, 0, 'failed-start', 1, 'failed-start', new StartRunPayload([], new RunMetadata(model: 'test-model')))), 'run_control', new \RuntimeException('permanent failure')));
         $this->assertSame(RunStatus::Failed, $active->requireLoaded($run)->status);
         $this->assertSame([], $bus->messages);
         // Positive control uses the same usage and partition with successful completion.
@@ -479,7 +479,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
             stepId: 'step-1',
             attempt: 1,
             idempotencyKey: 'ik-test-123',
-            payload: new StartRunPayload(systemPrompt: 'test prompt', metadata: new RunMetadata(model: 'test-model')),
+            payload: new StartRunPayload(metadata: new RunMetadata(model: 'test-model')),
         );
     }
 }

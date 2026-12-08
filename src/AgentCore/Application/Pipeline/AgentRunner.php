@@ -44,7 +44,6 @@ final readonly class AgentRunner implements AgentRunnerInterface
                 attempt: 1,
                 idempotencyKey: $idempotencyKey,
                 payload: new StartRunPayload(
-                    systemPrompt: $input->systemPrompt,
                     messages: $input->messages,
                     metadata: $input->metadata ?? new RunMetadata(),
                 ),

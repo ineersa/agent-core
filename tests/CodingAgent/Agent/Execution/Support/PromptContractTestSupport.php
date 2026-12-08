@@ -176,11 +176,14 @@ final class PromptContractTestSupport
         return $messages;
     }
 
+    /**
+     * The system text lives in the leading system message, as production builds it.
+     */
     public static function systemPromptFromRunStartedPayload(array $payload): string
     {
-        $nested = $payload['payload'] ?? [];
+        $first = self::messagesFromRunStartedPayload($payload)[0] ?? null;
 
-        return (string) ($nested['system_prompt'] ?? $nested['systemPrompt'] ?? '');
+        return null !== $first && 'system' === $first->role ? self::messageText($first) : '';
     }
 
     /**

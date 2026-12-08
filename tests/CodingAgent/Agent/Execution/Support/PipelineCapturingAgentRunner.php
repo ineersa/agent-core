@@ -109,7 +109,6 @@ final class PipelineCapturingAgentRunner implements AgentRunnerInterface
             attempt: 1,
             idempotencyKey: hash('sha256', $runId.'|'.$stepId),
             payload: new StartRunPayload(
-                systemPrompt: $input->systemPrompt,
                 messages: $input->messages,
                 metadata: $input->metadata,
             ),

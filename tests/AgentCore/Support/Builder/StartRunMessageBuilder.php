@@ -27,7 +27,6 @@ final class StartRunMessageBuilder
 
     /** @var MessagesList */
     private array $payloadMessages = [];
-    private string $systemPrompt = '';
     private ?RunMetadata $metadata = null;
 
     public static function create(string $runId = 'run-test'): self
@@ -86,7 +85,6 @@ final class StartRunMessageBuilder
             attempt: $this->attempt,
             idempotencyKey: $idempotencyKey,
             payload: new StartRunPayload(
-                systemPrompt: $this->systemPrompt,
                 messages: $this->payloadMessages,
                 metadata: $this->metadata ?? new RunMetadata(model: 'test-model'),
             ),

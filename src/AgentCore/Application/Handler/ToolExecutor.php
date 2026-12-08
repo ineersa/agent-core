@@ -682,8 +682,8 @@ final class ToolExecutor implements ToolExecutorInterface
         ?string $parentModel,
         ToolLaunchContextDTO $launchContext,
     ): void {
-        if (ChildLaunchToolName::SUBAGENT !== $toolName || ToolLaunchContextDTO::KIND_SUBAGENT !== $launchContext->kind) {
-            throw new ToolCallException(\sprintf('Tool "%s" launch context kind %s is invalid for this invocation.', $toolName, $launchContext->kind), retryable: false);
+        if (ChildLaunchToolName::SUBAGENT !== $toolName) {
+            throw new ToolCallException(\sprintf('Tool "%s" does not accept a launch context.', $toolName), retryable: false);
         }
         if ($launchContext->producingRunId !== $runId) {
             throw new ToolCallException(\sprintf('Launch context producing run %s does not match tool envelope run %s.', $launchContext->producingRunId, $runId), retryable: false);

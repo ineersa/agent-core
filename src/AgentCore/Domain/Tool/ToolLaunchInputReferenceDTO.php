@@ -8,7 +8,6 @@ namespace Ineersa\AgentCore\Domain\Tool;
 final readonly class ToolLaunchInputReferenceDTO
 {
     public function __construct(
-        public string $kind,
         public string $producingRunId,
         public int $producingTurnNo,
         public string $producingStepId,

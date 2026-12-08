@@ -85,7 +85,6 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             mcp: [],
             parentModel: 'deepseek/deepseek-v4-flash',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: $parentRunId,
                 producingTurnNo: 1,
                 producingModel: 'deepseek/deepseek-v4-flash',
@@ -118,7 +117,6 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             mcp: [],
             parentModel: 'deepseek/deepseek-v4-flash',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: 'other-parent',
                 producingTurnNo: 1,
                 producingModel: 'deepseek/deepseek-v4-flash',
