@@ -11,7 +11,6 @@ use function CastorTasks\check_lane_paratest_processes;
 use function CastorTasks\ensure_standalone_tui_qa_run_id;
 use function CastorTasks\finalize_qa_run_tui_tmux_sessions;
 use function CastorTasks\phar_ensure;
-use function CastorTasks\qa_test_home_shell_prefix;
 use function CastorTasks\report_path;
 
 require_once __DIR__.'/../vendor/autoload.php';
@@ -86,7 +85,7 @@ function test_tui(?string $filter = null): void
     if (null !== $filter || !class_exists(ParaTestCommand::class)) {
         @mkdir('var/test', 0755, true);
         $migrate = run_test_db_migrate_bounded(
-            qa_test_home_shell_prefix().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
+            qa_observability_env_command().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
         );
         if (0 !== $migrate['exitCode']) {
             $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];
@@ -172,8 +171,8 @@ function test_controller_replay(): void
     @mkdir('var/test', 0755, true);
     // Prewarm both the fixture kernel and debug controller/broker before timing tests.
     $migrate = run_test_db_migrate_bounded(
-        qa_test_home_shell_prefix().' APP_ENV=test APP_DEBUG=0 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
-        .' && '.qa_test_home_shell_prefix().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console cache:warmup --no-interaction'
+        qa_observability_env_command().' APP_ENV=test APP_DEBUG=0 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
+        .' && '.qa_observability_env_command().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console cache:warmup --no-interaction'
     );
     if (0 !== $migrate['exitCode']) {
         $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];
