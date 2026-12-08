@@ -144,6 +144,8 @@ takes a few minutes.
 - The model's answer reaches the controller whole, so the suite does not exercise the timing of
   chunk-by-chunk streaming. The cassette-backed process tests cover that:
   `castor test --filter=Acp`.
+- The agent under test is launched from source in the test environment, as the other tests launch
+  it (`php bin/console acp`). The suite does not exercise the built PHAR.
 
 A run leaves nothing behind, whether it passes or fails: the connection is written only to a
 disposable directory that is removed with the run, and no process of an agent outlives its
