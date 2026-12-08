@@ -8,7 +8,6 @@ use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
@@ -68,9 +67,8 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId)]);
         }
         $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive as a follow-up.';
-        $fork = ChildLaunchToolName::FORK === $correlation->toolName;
         $identity = \sprintf('%s (agent_id: %s, run_id: %s)', $child->agentName, $child->artifactId, $child->childRunId);
-        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => $message."\n".$identity]], ['backgrounded' => true], structuredContent: $fork ? null : [
+        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => $message."\n".$identity]], ['backgrounded' => true], structuredContent: [
             'artifact_id' => $child->artifactId,
             'agent_run_id' => $child->childRunId,
             'status' => 'backgrounded',

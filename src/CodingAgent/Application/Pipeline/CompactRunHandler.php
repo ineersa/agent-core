@@ -97,10 +97,9 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             return new HandlerResult();
         }
 
-        // Defensive gate: fork/subagent children never compact. Silent no-op
+        // Defensive gate: subagent children never compact. Silent no-op
         // (no lifecycle events, no preparation, no worker) so manual/API
         // CompactRun and any leak past scheduling paths produce no noise.
-        // Parent-side fork snapshot compaction does not use CompactRun.
         // Missing operational identity fails closed as a logged no-op.
         try {
             if ($this->relationshipReader->isAgentChild($runId)) {
@@ -224,9 +223,8 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             thinkingLevel: $thinkingLevel,
         );
 
-        // Public extension hooks are CompactRun-only and receive the session-global
-        // required coverage watermark 1..RunState.lastSeq captured under this lock.
-        // Snapshot/fork CompactionService keeps internal hooks only (no lastSeq).
+        // Public extension hooks receive the session-global required coverage
+        // watermark 1..RunState.lastSeq captured under this lock.
         $hookResult = $this->extensionHookDispatcher->dispatchForCompactRun(
             internalContext: $hookContext,
             requiredStartSeq: 1,

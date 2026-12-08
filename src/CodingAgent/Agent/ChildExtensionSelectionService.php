@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Runtime\Contract\LoadedExtensionItemDTO;
  * Resolves effective child-run extension allowlists and validates availability.
  *
  * Subagent effective = agents.extensions.always_on ∪ frontmatter.extensions
- * Fork effective     = forks.extensions.enabled
  * Stable first-seen dedup. Never inherits global extensions.enabled optionals.
  *
  * @internal
@@ -37,16 +36,6 @@ final readonly class ChildExtensionSelectionService
             $this->appConfig->agents->extensions->alwaysOn,
             $optional,
         );
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function resolveForFork(): array
-    {
-        $forks = $this->appConfig->forks->extensions;
-
-        return $this->unionStable([], $forks->enabled);
     }
 
     /**

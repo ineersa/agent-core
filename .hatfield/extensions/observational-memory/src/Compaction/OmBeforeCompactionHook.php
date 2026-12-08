@@ -13,8 +13,7 @@ use Psr\Log\LoggerInterface;
 /**
  * Bounded retrieval of the current durable Librarian memory projection.
  *
- * Serves CompactRun (paired coverage watermark present) and snapshot/fork
- * compaction (watermark null/null) via the same public before-compaction hook.
+ * Serves CompactRun through the public before-compaction hook.
  * Pi-style: no Observer catch-up, Reflector, extension_agent job, poll, fingerprint,
  * or request/result row. Consolidation finishing later affects a later compaction.
  */
@@ -30,7 +29,7 @@ final readonly class OmBeforeCompactionHook implements BeforeCompactionHookInter
     {
         try {
             // The shared query enforces exclusions and caches only project policy,
-            // never projection content. Parent snapshots retain the parent's identity.
+            // never projection content.
             $text = $this->query->projection($context->runId);
             if (null === $text || '' === trim($text)) {
                 return BeforeCompactionHookResultDTO::continue();
@@ -40,7 +39,6 @@ final readonly class OmBeforeCompactionHook implements BeforeCompactionHookInter
             $dto->metadata = [
                 'om_source' => 'observational_memory',
                 'om_projection' => 'active_durable_memory',
-                'om_has_coverage_watermark' => $context->hasCoverageWatermark(),
             ];
 
             return $dto;

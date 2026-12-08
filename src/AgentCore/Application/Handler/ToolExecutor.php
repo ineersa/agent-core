@@ -670,12 +670,7 @@ final class ToolExecutor implements ToolExecutorInterface
         ?string $parentModel,
         ToolLaunchContextDTO $launchContext,
     ): void {
-        $expectedKind = match ($toolName) {
-            ChildLaunchToolName::FORK => ToolLaunchContextDTO::KIND_FORK,
-            ChildLaunchToolName::SUBAGENT => ToolLaunchContextDTO::KIND_SUBAGENT,
-            default => null,
-        };
-        if (null === $expectedKind || $launchContext->kind !== $expectedKind) {
+        if (ChildLaunchToolName::SUBAGENT !== $toolName || ToolLaunchContextDTO::KIND_SUBAGENT !== $launchContext->kind) {
             throw new ToolCallException(\sprintf('Tool "%s" launch context kind %s is invalid for this invocation.', $toolName, $launchContext->kind), retryable: false);
         }
         if ($launchContext->producingRunId !== $runId) {

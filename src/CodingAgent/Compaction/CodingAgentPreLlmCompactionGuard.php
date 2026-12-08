@@ -58,7 +58,7 @@ final class CodingAgentPreLlmCompactionGuard implements PreLlmCompactionGuardInt
         ?string $activeStepId,
         ?string $activeModel = null,
     ): bool {
-        // Fork/subagent children never compact — do not schedule pre-LLM CompactRun.
+        // Subagent children never compact — do not schedule pre-LLM CompactRun.
         // Missing operational identity fails closed (do not schedule CompactRun).
         try {
             if ($this->relationshipReader->isAgentChild($runId)) {

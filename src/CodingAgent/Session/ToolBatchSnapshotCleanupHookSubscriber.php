@@ -46,7 +46,7 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
                 // LlmStepResultHandler publishes launch input only for these
                 // tools. Terminal results include synchronous launch failures;
                 // approval suspension has no terminal event and retains input.
-                if (\in_array($event->payload['tool_result']['result']['tool_name'] ?? null, [ChildLaunchToolName::FORK, ChildLaunchToolName::SUBAGENT], true)) {
+                if (ChildLaunchToolName::SUBAGENT === ($event->payload['tool_result']['result']['tool_name'] ?? null)) {
                     $launchInputIds[] = $event->payload['tool_result']['tool_call_id'];
                 }
                 // Direct shell outcomes have no SQL batch to trigger cleanup,

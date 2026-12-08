@@ -208,14 +208,9 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
 
     private function remindersDisabledForRun(?RunStartedMetadataDTO $metadata): bool
     {
-        if (true !== $metadata?->isAgentChild()) {
-            return $this->config->disableForMain;
-        }
-
-        // Fork launches set child_kind; named subagent launches omit it.
-        return 'fork' === $metadata->session->childKind
-            ? $this->config->disableForForks
-            : $this->config->disableForSubagents;
+        return true === $metadata?->isAgentChild()
+            ? $this->config->disableForSubagents
+            : $this->config->disableForMain;
     }
 
     private function resolveContextWindow(AfterTurnCommitHookContext $context, ?RunStartedMetadataDTO $runStarted): ?int

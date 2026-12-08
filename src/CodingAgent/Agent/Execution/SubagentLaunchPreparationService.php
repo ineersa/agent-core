@@ -10,12 +10,8 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Preparation\DeferredSubagentSingleChildLaunchProfileDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentLaunchDefinitionPolicyService;
-use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkLaunchTaskDTO;
-use Ineersa\CodingAgent\Agent\Fork\ForkToolPolicyResolver;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -27,8 +23,6 @@ final class SubagentLaunchPreparationService
         private readonly SubagentLaunchDefinitionPolicyService $definitionPolicy,
         private readonly ChildRunArtifactLifecycleService $artifactLifecycle,
         private readonly SubagentChildLaunchInputFactory $launchInputFactory,
-        private readonly ForkChildLaunchInputBuilder $forkLaunchInputBuilder,
-        private readonly ForkToolPolicyResolver $forkToolPolicyResolver,
     ) {
     }
 
@@ -91,54 +85,6 @@ final class SubagentLaunchPreparationService
         return $prepared;
     }
 
-    /**
-     * Explicit fork child preparation from a required profile (no catalog/name fallback).
-     */
-    public function prepareForkFromProfile(
-        string $parentRunId,
-        DeferredSubagentSingleChildLaunchProfileDTO $profile,
-        string $task,
-        ?string $artifactId = null,
-        ?string $childRunId = null,
-        bool $skipReservation = false,
-        ?ChildRunIdentityDTO $identityTemplate = null,
-        ?string $parentModel = null,
-    ): PreparedAgentChildRunDTO {
-        if (AgentArtifactKindEnum::Fork !== $profile->artifactKind) {
-            throw new \InvalidArgumentException('prepareForkFromProfile requires artifact kind Fork.');
-        }
-
-        $artifactId ??= 'agent_'.bin2hex(random_bytes(8));
-        $childRunId ??= Uuid::v4()->toRfc4122();
-
-        $identity = $identityTemplate ?? $this->newForkIdentity(
-            $parentRunId,
-            $childRunId,
-            $artifactId,
-            $profile,
-            $task,
-            $parentModel,
-        );
-
-        $prepared = $this->forkLaunchInputBuilder->buildPrepared(
-            $identity,
-            new ForkLaunchTaskDTO(
-                task: $task,
-                inheritedMessages: $profile->inheritedMessages,
-                modelOverride: $profile->definition->model,
-                reasoningOverride: $profile->reasoningOverride,
-            ),
-            $this->forkToolPolicyResolver->resolve($parentRunId),
-            parentModel: $parentModel,
-        );
-
-        if (!$skipReservation) {
-            $this->artifactLifecycle->reservePending($prepared->identity);
-        }
-
-        return $prepared;
-    }
-
     private function newSubagentIdentity(
         string $parentRunId,
         string $childRunId,
@@ -157,31 +103,6 @@ final class SubagentLaunchPreparationService
             displayName: $agentName,
             taskSummary: $task,
             artifactKind: AgentArtifactKindEnum::Subagent,
-        );
-    }
-
-    private function newForkIdentity(
-        string $parentRunId,
-        string $childRunId,
-        string $artifactId,
-        DeferredSubagentSingleChildLaunchProfileDTO $profile,
-        string $task,
-        ?string $parentModel,
-    ): ChildRunIdentityDTO {
-        $launch = $this->forkLaunchInputBuilder->resolveLaunchIdentity(
-            $parentRunId,
-            $profile->definition->model,
-            $profile->reasoningOverride,
-            $parentModel,
-        );
-
-        return new ChildRunIdentityDTO(
-            parentRunId: $parentRunId,
-            childRunId: $childRunId,
-            artifactId: $artifactId,
-            displayName: $profile->displayAgentName,
-            taskSummary: $task,
-            artifactKind: $profile->artifactKind,
         );
     }
 }

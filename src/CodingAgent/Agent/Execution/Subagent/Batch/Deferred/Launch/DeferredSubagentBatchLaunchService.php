@@ -9,7 +9,6 @@ use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Preparation\DeferredSubagentSingleChildLaunchProfileDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Config\AgentsConfig;
@@ -68,58 +67,6 @@ final class DeferredSubagentBatchLaunchService
                 $plan,
             ),
         );
-    }
-
-    /**
-     * Explicit required single-child profiled launch used by fork.
-     *
-     * Parallelism across multiple fork tool calls is handled by ToolBatchCollector;
-     * each call still launches exactly one deferred child through this path.
-     */
-    public function launchSingleChildProfile(
-        string $parentRunId,
-        string $task,
-        DeferredSubagentSingleChildLaunchProfileDTO $profile,
-    ): DeferredToolCompletionOutcome {
-        $task = trim($task);
-        if ('' === $task) {
-            throw new ToolCallException('Profiled single-child launch requires a non-empty task.', retryable: false);
-        }
-
-        $toolContext = $this->contextAccessor->requireCurrent();
-        if ($parentRunId !== $toolContext->runId()) {
-            throw new ToolCallException('Subagent parent run id does not match active tool context.', retryable: false);
-        }
-
-        $toolCallId = $toolContext->toolCallId();
-        $plan = $this->batchPreparation->buildSingleChildProfiledLaunchPlan(
-            $parentRunId,
-            $toolCallId,
-            $task,
-            $profile,
-            parentModel: $toolContext->parentModel(),
-            launchContext: $toolContext->launchContext(),
-        );
-        $projection = $this->reserveInvocation($parentRunId, $toolCallId, $plan);
-        $this->assertPlanMatchesPreparedChild($plan, $this->requirePreparedChild($projection));
-
-        return $this->launchWithPlan(
-            parentRunId: $parentRunId,
-            toolCallId: $toolCallId,
-            plan: $plan,
-            projection: $projection,
-            prepare: fn (DeferredSubagentBatchProjectionDTO $reserved): ?PreparedAgentChildRunDTO => $this->batchPreparation->preparePendingProfiledChild(
-                $parentRunId,
-                $reserved,
-                $plan,
-                $profile,
-            ),
-        );
-    }
-
-    public function findInvocation(string $parentRunId, string $toolCallId): ?DeferredSubagentBatchProjectionDTO
-    {
-        return $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
     }
 
     private function reserveInvocation(string $parentRunId, string $toolCallId, DeferredSubagentBatchLaunchPlanDTO $plan): DeferredSubagentBatchProjectionDTO

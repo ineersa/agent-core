@@ -175,9 +175,8 @@ interface ExtensionApiInterface
     /**
      * Register a public before-compaction hook.
      *
-     * Invoked synchronously after safe partition preparation for both run
-     * compaction (paired coverage watermark 1..last committed seq) and
-     * snapshot/fork compaction (watermark null/null). Hooks may cancel,
+     * Invoked synchronously after safe partition preparation for run
+     * compaction (coverage watermark 1..last committed seq). Hooks may cancel,
      * replace the summary, append instructions, or attach JSON-safe metadata.
      * Empty/continue leaves the ordinary model compaction path intact.
      */

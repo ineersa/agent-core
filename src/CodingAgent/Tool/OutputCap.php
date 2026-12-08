@@ -44,7 +44,7 @@ final class OutputCap
      *
      * @var list<string>
      */
-    private const array DOCUMENT_REPORT_TOOL_NAMES = [ChildLaunchToolName::FORK, ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME, AgentRetrieveTool::NAME, CodeModeTool::NAME];
+    private const array DOCUMENT_REPORT_TOOL_NAMES = [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME, AgentRetrieveTool::NAME, CodeModeTool::NAME];
 
     private bool $cleanedUp = false;
 

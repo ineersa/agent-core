@@ -95,6 +95,6 @@ final class OmBeforeCompactionHookTest extends OmTestCase
 
     private function context(): BeforeCompactionHookContextDTO
     {
-        return new BeforeCompactionHookContextDTO(runId: 'parent/id', turnNo: 1, trigger: 'fork', requiredStartSeq: null, requiredEndSeq: null, tokenEstimateBefore: 1000, messagesCompacted: 10, messagesRetained: 5, firstRetainedIndex: 10, priorSummaryPresent: false, customInstructions: null, resolvedModel: null, thinkingLevel: null);
+        return new BeforeCompactionHookContextDTO(runId: 'parent/id', turnNo: 1, trigger: 'manual', requiredStartSeq: 1, requiredEndSeq: 20, tokenEstimateBefore: 1000, messagesCompacted: 10, messagesRetained: 5, firstRetainedIndex: 10, priorSummaryPresent: false, customInstructions: null, resolvedModel: null, thinkingLevel: null);
     }
 }

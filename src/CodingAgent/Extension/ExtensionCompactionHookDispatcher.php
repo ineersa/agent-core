@@ -12,15 +12,12 @@ use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
 use Psr\Log\LoggerInterface;
 
 /**
- * Aggregates public ExtensionApi before-compaction hooks for CompactRun and snapshots.
+ * Aggregates public ExtensionApi before-compaction hooks for CompactRun.
  *
  * Internal tagged hooks stay on {@see CompactionHookDispatcher} and continue
  * best-effort isolation. Public extension hooks fail closed: an exception is
- * converted to an actionable cancel so CompactRun/snapshot never silently falls
+ * converted to an actionable cancel so CompactRun never silently falls
  * through to summary-mode LLM compaction after an extension failure.
- *
- * One public hook set serves both paths; only the optional coverage watermark
- * differs (present for CompactRun, null/null for snapshot).
  */
 final readonly class ExtensionCompactionHookDispatcher
 {
@@ -43,33 +40,6 @@ final readonly class ExtensionCompactionHookDispatcher
         CompactionHookContextDTO $internalContext,
         int $requiredStartSeq,
         int $requiredEndSeq,
-    ): CompactionHookResultDTO {
-        return $this->dispatchPublic(
-            $internalContext,
-            requiredStartSeq: $requiredStartSeq,
-            requiredEndSeq: $requiredEndSeq,
-        );
-    }
-
-    /**
-     * Dispatch internal tagged hooks, then public snapshot extension hooks.
-     *
-     * Used by CompactionService::compactMessages (fork/parent snapshots). Same
-     * public hook set and aggregation rules as CompactRun; coverage watermark is null.
-     */
-    public function dispatchForSnapshot(CompactionHookContextDTO $internalContext): CompactionHookResultDTO
-    {
-        return $this->dispatchPublic(
-            $internalContext,
-            requiredStartSeq: null,
-            requiredEndSeq: null,
-        );
-    }
-
-    private function dispatchPublic(
-        CompactionHookContextDTO $internalContext,
-        ?int $requiredStartSeq,
-        ?int $requiredEndSeq,
     ): CompactionHookResultDTO {
         $merged = $this->internalHookDispatcher->dispatch($internalContext);
         if ($merged->cancels()) {
@@ -109,7 +79,6 @@ final readonly class ExtensionCompactionHookDispatcher
                     'turn_no' => $internalContext->turnNo,
                     'hook_class' => $hook::class,
                     'exception_class' => $e::class,
-                    'has_coverage_watermark' => $publicContext->hasCoverageWatermark(),
                 ]);
 
                 $merged->cancelReason = 'extension_hook_failed: '.$hook::class;

@@ -171,8 +171,8 @@ A listener exception is logged and does not stop delivery of that event to other
 `beforeCompaction(BeforeCompactionHookContextDTO): BeforeCompactionHookResultDTO` runs
 synchronously before summarization. The context is scalar only: `runId`, `turnNo`, `trigger`,
 token and message counts, prior-summary flag, custom instructions, model, thinking level and
-a paired `requiredStartSeq`/`requiredEndSeq` coverage watermark (both `null` for snapshot or
-fork compaction; see `hasCoverageWatermark()`). Return `continue()`, `cancel($reason)`,
+a `requiredStartSeq`/`requiredEndSeq` coverage watermark (1 to the last committed
+sequence). Return `continue()`, `cancel($reason)`,
 `replaceSummary($text)`, or construct the DTO with `additionalInstructions` and JSON-safe
 `metadata`. Do not reach into compaction internals.
 
