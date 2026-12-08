@@ -33,7 +33,7 @@ final readonly class AgentPromptBuilder
      * @param list<string>      $allowedTools
      * @param list<string>|null $allowedExtensions null keeps parent-global contributors
      *
-     * @return array{systemPrompt: string, messages: list<AgentMessage>}
+     * @return list<AgentMessage>
      */
     public function build(
         AgentDefinitionDTO $definition,
@@ -51,7 +51,7 @@ final readonly class AgentPromptBuilder
             allowedExtensions: $allowedExtensions,
         );
 
-        $messages = $this->buildMessages(
+        return $this->buildMessages(
             task: $task,
             artifactId: $artifactId,
             systemPrompt: $systemPrompt,
@@ -59,11 +59,6 @@ final readonly class AgentPromptBuilder
             skillsContext: $skillsContext,
             mcpContext: $mcpContext,
         );
-
-        return [
-            'systemPrompt' => $systemPrompt,
-            'messages' => $messages,
-        ];
     }
 
     /**

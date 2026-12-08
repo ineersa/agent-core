@@ -150,7 +150,6 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $this->assertNotNull($this->pipelineRunner->lastStartInput);
         $canonical = $this->pipelineRunner->lastStartInput->messages;
         $this->assertNotEmpty($canonical);
-        $this->assertSame('', $this->pipelineRunner->lastStartInput->systemPrompt, 'Frozen parent StartRunInput.systemPrompt is empty; system text lives in messages[0].');
         $this->assertSame('system', $canonical[0]->role);
 
         $runStarted = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $sessionId);
@@ -309,7 +308,6 @@ final class ParentRegressionCapturingRunner implements AgentRunnerInterface
             attempt: 1,
             idempotencyKey: hash('sha256', $runId.'|'.$stepId),
             payload: new StartRunPayload(
-                systemPrompt: $input->systemPrompt,
                 messages: $input->messages,
                 metadata: $input->metadata,
             ),

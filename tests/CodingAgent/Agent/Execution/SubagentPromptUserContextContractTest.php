@@ -141,14 +141,14 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
 
         $this->assertNotNull($pipelineRunner->lastStartInput);
         $canonical = $pipelineRunner->lastStartInput->messages;
-        $this->assertSame($pipelineRunner->lastStartInput->systemPrompt, PromptContractTestSupport::messageText($canonical[0]));
+        $this->assertSame('system', $canonical[0]->role);
 
         $runStarted = PromptContractTestSupport::findRunStartedEvent($eventStore, $pipelineRunner->lastStartInput->runId ?? '');
         $this->assertNotNull($runStarted, 'Child run must emit canonical run_started through real StartRun pipeline.');
         $runStartedMessages = PromptContractTestSupport::messagesFromRunStartedPayload($runStarted->payload);
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, $runStartedMessages);
         $this->assertSame(
-            $pipelineRunner->lastStartInput->systemPrompt,
+            PromptContractTestSupport::messageText($canonical[0]),
             PromptContractTestSupport::systemPromptFromRunStartedPayload($runStarted->payload),
         );
 

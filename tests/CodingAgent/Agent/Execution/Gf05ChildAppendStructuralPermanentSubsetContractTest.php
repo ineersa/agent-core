@@ -102,9 +102,9 @@ final class Gf05ChildAppendStructuralPermanentSubsetContractTest extends TestCas
             systemPromptMode: SystemPromptModeEnum::Append,
         );
 
-        $result = $builder->build($def, 'task', 'agent_x', ['read'], agentsMd: '');
+        $messages = $builder->build($def, 'task', 'agent_x', ['read'], agentsMd: '');
 
-        $systemText = $result['systemPrompt'];
+        $systemText = (string) $messages[0]->content[0]['text'];
         $this->assertStringContainsString('ALLOWED_READ_PROMPT_LINE', $systemText);
         $this->assertStringContainsString($benignContributor, $systemText);
         $this->assertStringContainsString($opaqueContributorCatalog, $systemText, 'Opaque contributor markdown must pass through unchanged.');

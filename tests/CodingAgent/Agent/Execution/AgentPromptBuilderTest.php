@@ -40,28 +40,29 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read', 'bash']);
         $def = $this->definition();
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 'Run task',
             artifactId: 'agent_abc',
             allowedTools: ['read', 'bash'],
             agentsMd: '',
         );
+        $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringContainsString('<available_tools>', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_BASH_LINE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('<guidelines>', $result['systemPrompt']);
-        $this->assertStringContainsString('<tool name="read">', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('<tool name="bash">', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_BASH_GUIDE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('Current date:', $result['systemPrompt']);
-        $this->assertStringContainsString('Current working directory: '.$this->tmpDir, $result['systemPrompt']);
-        $this->assertStringNotContainsString('<available_agents>', $result['systemPrompt']);
-        $this->assertStringNotContainsString('PARENT_ONLY_TOOL', $result['systemPrompt']);
-        $this->assertStringNotContainsString('PARENT_SYSTEM_UNIQUE', $result['systemPrompt']);
-        $task = $result['messages'][array_key_last($result['messages'])];
+        $this->assertStringContainsString('<available_tools>', $systemPrompt);
+        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('CHILD_BASH_LINE_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('<guidelines>', $systemPrompt);
+        $this->assertStringContainsString('<tool name="read">', $systemPrompt);
+        $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('<tool name="bash">', $systemPrompt);
+        $this->assertStringContainsString('CHILD_BASH_GUIDE_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('Current date:', $systemPrompt);
+        $this->assertStringContainsString('Current working directory: '.$this->tmpDir, $systemPrompt);
+        $this->assertStringNotContainsString('<available_agents>', $systemPrompt);
+        $this->assertStringNotContainsString('PARENT_ONLY_TOOL', $systemPrompt);
+        $this->assertStringNotContainsString('PARENT_SYSTEM_UNIQUE', $systemPrompt);
+        $task = $messages[array_key_last($messages)];
         $this->assertSame('user', $task->role);
         $this->assertSame('Run task', $task->content[0]['text']);
         $this->assertSame(['agent_task' => ['artifact_id' => 'agent_abc']], $task->metadata);
@@ -72,23 +73,24 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read']);
         $def = $this->definition();
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 't',
             artifactId: 'agent_x',
             allowedTools: ['read'],
             agentsMd: '',
         );
+        $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('<tool name="read">', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringNotContainsString('CHILD_BASH_LINE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringNotContainsString('<tool name="bash">', $result['systemPrompt']);
-        $this->assertStringNotContainsString('CHILD_BASH_GUIDE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringNotContainsString('- subagent:', $result['systemPrompt']);
+        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('<tool name="read">', $systemPrompt);
+        $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $systemPrompt);
+        $this->assertStringNotContainsString('CHILD_BASH_LINE_UNIQUE', $systemPrompt);
+        $this->assertStringNotContainsString('<tool name="bash">', $systemPrompt);
+        $this->assertStringNotContainsString('CHILD_BASH_GUIDE_UNIQUE', $systemPrompt);
+        $this->assertStringNotContainsString('- subagent:', $systemPrompt);
 
-        $contract = (string) $result['messages'][1]->content[0]['text'];
+        $contract = (string) $messages[1]->content[0]['text'];
         $this->assertStringContainsString('Artifact ID: agent_x', $contract);
         $this->assertStringContainsString('When notify_parent is available', $contract);
         $this->assertStringContainsString('Use ask_human only when it is available', $contract);
@@ -101,7 +103,7 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read']);
         $def = $this->definition();
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 'Run task',
             artifactId: 'agent_abc',
@@ -110,12 +112,12 @@ final class AgentPromptBuilderTest extends TestCase
             skillsContext: '<skill name="testing" location="/x">SKILL_BODY_UNIQUE</skill>',
         );
 
-        $roles = array_map(static fn ($m) => $m->role, $result['messages']);
+        $roles = array_map(static fn ($m) => $m->role, $messages);
         $this->assertSame(['system', 'user-context', 'user-context', 'user'], $roles);
 
-        $this->assertSame('skills_context', $result['messages'][1]->metadata['source'] ?? null);
-        $this->assertStringContainsString('SKILL_BODY_UNIQUE', (string) $result['messages'][1]->content[0]['text']);
-        $this->assertSame('agent_child_contract', $result['messages'][2]->metadata['source'] ?? null);
+        $this->assertSame('skills_context', $messages[1]->metadata['source'] ?? null);
+        $this->assertStringContainsString('SKILL_BODY_UNIQUE', (string) $messages[1]->content[0]['text']);
+        $this->assertSame('agent_child_contract', $messages[2]->metadata['source'] ?? null);
     }
 
     public function testBuildIncludesAgentsMdAsUserContextMessage(): void
@@ -123,18 +125,19 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read']);
         $def = $this->definition(instructions: 'Child instructions.');
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 't',
             artifactId: 'agent_x',
             allowedTools: ['read'],
             agentsMd: '<project_context>AGENTS_MD_UNIQUE</project_context>',
         );
+        $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringNotContainsString('AGENTS_MD_UNIQUE', $result['systemPrompt']);
-        $this->assertStringContainsString('Child instructions.', $result['systemPrompt']);
-        $this->assertSame('agents_context', $result['messages'][1]->metadata['source'] ?? null);
-        $this->assertStringContainsString('AGENTS_MD_UNIQUE', (string) $result['messages'][1]->content[0]['text']);
+        $this->assertStringNotContainsString('AGENTS_MD_UNIQUE', $systemPrompt);
+        $this->assertStringContainsString('Child instructions.', $systemPrompt);
+        $this->assertSame('agents_context', $messages[1]->metadata['source'] ?? null);
+        $this->assertStringContainsString('AGENTS_MD_UNIQUE', (string) $messages[1]->content[0]['text']);
     }
 
     public function testAppendModeIncludesAppendSystemWithChildPlaceholders(): void
@@ -148,18 +151,19 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read']);
         $def = $this->definition(systemPromptMode: SystemPromptModeEnum::Append);
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 't',
             artifactId: 'agent_append',
             allowedTools: ['read'],
             agentsMd: '',
         );
+        $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringContainsString('APPEND_MARKER', $result['systemPrompt']);
-        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $result['systemPrompt']);
-        $this->assertStringNotContainsString('PARENT_SYSTEM_UNIQUE', $result['systemPrompt']);
-        $this->assertStringNotContainsString('{available_tools_list}', $result['systemPrompt']);
+        $this->assertStringContainsString('APPEND_MARKER', $systemPrompt);
+        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
+        $this->assertStringNotContainsString('PARENT_SYSTEM_UNIQUE', $systemPrompt);
+        $this->assertStringNotContainsString('{available_tools_list}', $systemPrompt);
     }
 
     public function testReplaceModeDoesNotIncludeAppendSystem(): void
@@ -173,15 +177,16 @@ final class AgentPromptBuilderTest extends TestCase
         $builder = $this->createPromptBuilder(['read']);
         $def = $this->definition(systemPromptMode: SystemPromptModeEnum::Replace);
 
-        $result = $builder->build(
+        $messages = $builder->build(
             definition: $def,
             task: 't',
             artifactId: 'agent_replace',
             allowedTools: ['read'],
             agentsMd: '',
         );
+        $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringNotContainsString('APPEND_MARKER_SHOULD_NOT_APPEAR', $result['systemPrompt']);
+        $this->assertStringNotContainsString('APPEND_MARKER_SHOULD_NOT_APPEAR', $systemPrompt);
     }
 
     /**

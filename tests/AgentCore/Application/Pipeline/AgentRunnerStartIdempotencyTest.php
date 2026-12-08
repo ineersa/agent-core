@@ -26,7 +26,6 @@ final class AgentRunnerStartIdempotencyTest extends TestCase
 
         $runId = '11111111-1111-4111-8111-111111111111';
         $input = new StartRunInput(
-            systemPrompt: 'sys',
             messages: [],
             runId: $runId,
             metadata: new RunMetadata(model: 'test-model'),
@@ -52,7 +51,7 @@ final class AgentRunnerStartIdempotencyTest extends TestCase
         $bus = new TestMessageBus();
         $runner = new AgentRunner($bus, new Serializer([new ObjectNormalizer(classMetadataFactory: ($cmf = new ClassMetadataFactory(new AttributeLoader())), nameConverter: new MetadataAwareNameConverter($cmf, new CamelCaseToSnakeCaseNameConverter()))]));
 
-        $input = new StartRunInput(systemPrompt: 'sys', messages: [], metadata: new RunMetadata(model: 'test-model'));
+        $input = new StartRunInput(messages: [], metadata: new RunMetadata(model: 'test-model'));
         $runner->start($input);
         $runner->start($input);
 

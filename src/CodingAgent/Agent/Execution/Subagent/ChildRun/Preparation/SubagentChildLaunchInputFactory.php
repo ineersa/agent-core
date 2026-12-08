@@ -74,7 +74,7 @@ final class SubagentChildLaunchInputFactory
         $resolvedLaunchContext = $this->resolveChildLaunchContext($identity, $definition, $launchContext);
         /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
         $mcpTools = $mcp['tools'] ?? [];
-        $prompt = $this->promptBuilder->build(
+        $messages = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
@@ -119,8 +119,7 @@ final class SubagentChildLaunchInputFactory
         return new PreparedAgentChildRunDTO(
             identity: $launchIdentity,
             startRunInput: new StartRunInput(
-                systemPrompt: $prompt['systemPrompt'],
-                messages: $prompt['messages'],
+                messages: $messages,
                 runId: $identity->childRunId,
                 metadata: $childMetadata,
             ),

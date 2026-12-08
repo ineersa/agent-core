@@ -1,9 +1,2 @@
 parameters:
-	ignoreErrors:
-		-
-			# Never read in production; the only reads were in deleted fork tests (#983).
-			# Removing it changes an AgentCore Messenger message; tracked in #1010.
-			message: '#^Property Ineersa\\AgentCore\\Domain\\Message\\StartRunPayload\:\:\$systemPrompt is never read$#'
-			identifier: shipmonk.deadProperty.neverRead
-			count: 1
-			path: src/AgentCore/Domain/Message/StartRunPayload.php
+	ignoreErrors: []
