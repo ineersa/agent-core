@@ -20,7 +20,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
     ) {
     }
 
-    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO
+    public function publish(string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO
     {
         $path = $this->path($runId, $toolCallId);
         $lock = $this->lockFactory->createLock('tool-launch-input.'.hash('sha256', $runId.'|'.$toolCallId));
@@ -29,7 +29,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
             $this->filesystem->mkdir(\dirname($path), 0700);
             $staging = $this->filesystem->tempnam(\dirname($path), '.staging-');
             try {
-                $header = compact('kind', 'runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
+                $header = compact('runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
                 $this->filesystem->appendToFile($staging, json_encode($header, \JSON_THROW_ON_ERROR)."\n");
                 $bytes = filesize($staging);
                 $sha256 = hash_file('sha256', $staging);
@@ -56,7 +56,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                     }
                 }
 
-                return new ToolLaunchInputReferenceDTO($kind, $runId, $turnNo, $stepId, $toolCallId, $model, $sha256, $bytes);
+                return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, $sha256, $bytes);
             } finally {
                 $this->filesystem->remove($staging);
             }
@@ -115,8 +115,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
             }
             $line = fgets($stream);
             $header = false !== $line ? json_decode($line, true, flags: \JSON_THROW_ON_ERROR) : null;
-            if (!\is_array($header) || ($header['kind'] ?? null) !== $reference->kind
-                || ($header['runId'] ?? null) !== $reference->producingRunId
+            if (!\is_array($header) || ($header['runId'] ?? null) !== $reference->producingRunId
                 || ($header['turnNo'] ?? null) !== $reference->producingTurnNo
                 || ($header['stepId'] ?? null) !== $reference->producingStepId
                 || ($header['toolCallId'] ?? null) !== $reference->toolCallId
@@ -124,7 +123,7 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 throw new \RuntimeException('Tool launch input ownership mismatch.');
             }
 
-            return new ToolLaunchContextDTO($reference->kind, $reference->producingRunId, $reference->producingTurnNo, $reference->producingModel, $header['agentsContext']);
+            return new ToolLaunchContextDTO($reference->producingRunId, $reference->producingTurnNo, $reference->producingModel, $header['agentsContext']);
         } finally {
             fclose($stream);
         }

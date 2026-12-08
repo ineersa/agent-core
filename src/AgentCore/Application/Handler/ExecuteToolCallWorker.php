@@ -127,8 +127,7 @@ final readonly class ExecuteToolCallWorker
                     || $reference->producingTurnNo !== $message->turnNo()
                     || $reference->producingStepId !== $message->stepId()
                     || $reference->toolCallId !== $message->toolCallId
-                    || $reference->producingModel !== $message->parentModel
-                    || $reference->kind !== $message->toolName) {
+                    || $reference->producingModel !== $message->parentModel) {
                     throw new \RuntimeException('Tool launch input reference does not match execution envelope.');
                 }
                 $launchContext = $this->launchInputStore->read($reference);

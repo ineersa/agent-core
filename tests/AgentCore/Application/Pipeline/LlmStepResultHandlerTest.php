@@ -846,10 +846,10 @@ final class LlmStepResultHandlerTest extends TestCase
         };
         $inputStore = $this->createMock(ToolLaunchInputStoreInterface::class);
         $inputStore->expects($this->once())->method('publish')->willReturnCallback(
-            function (string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO {
+            function (string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO {
                 $this->assertSame('OWNED_AGENTS', $agentsContext);
 
-                return new ToolLaunchInputReferenceDTO($kind, $runId, $turnNo, $stepId, $toolCallId, $model, str_repeat('a', 64), 100);
+                return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, str_repeat('a', 64), 100);
             },
         );
         $coordinationBatches = new TestToolBatchStore();
@@ -912,7 +912,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $sub = $executionBus->messages[0];
         $this->assertInstanceOf(ExecuteToolCall::class, $sub);
         $this->assertNotNull($sub->launchContext);
-        $this->assertSame('subagent', $sub->launchContext->kind);
         $this->assertSame('run-launch-ctx', $sub->launchContext->producingRunId);
         $this->assertSame(7, $sub->launchContext->producingTurnNo);
         $this->assertSame('openai-codex/gpt-5.6-sol', $sub->launchContext->producingModel);

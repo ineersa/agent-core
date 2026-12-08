@@ -98,7 +98,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         foreach ([1, 600] as $count) {
             $callId = 'subagent-'.$count;
             $agentsContext = str_repeat('PRIVATE_LAUNCH_BODY'.str_repeat('x', 2048), $count);
-            $reference = $store->publish('subagent', $runId, 1, 'step-'.$count, $callId, 'model', $agentsContext);
+            $reference = $store->publish($runId, 1, 'step-'.$count, $callId, 'model', $agentsContext);
             $call = $this->call($reference);
             $body = $serializer->encode(new Envelope($call))['body'];
             $this->assertStringNotContainsString('PRIVATE_LAUNCH_BODY', $body);
@@ -150,7 +150,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('rich-input');
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $store->publish('subagent', $runId, 1, 'step', 'subagent-call', 'model', 'AGENTS BODY');
+        $reference = $store->publish($runId, 1, 'step', 'subagent-call', 'model', 'AGENTS BODY');
         $serializer = new MessengerSerializer(self::getContainer()->get(SerializerInterface::class), 'json');
         $call = $serializer->decode($serializer->encode(new Envelope($this->call($reference))))->getMessage();
         $call = $call->withHumanInputAnswer(new ToolCallHumanInputAnswerDTO('question', ['approved' => true], [], []));
@@ -175,11 +175,11 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('immutable-input');
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $store->publish('subagent', $runId, 1, 'step', 'call', 'model', 'original');
-        $retry = $store->publish('subagent', $runId, 1, 'step', 'call', 'model', 'original');
+        $reference = $store->publish($runId, 1, 'step', 'call', 'model', 'original');
+        $retry = $store->publish($runId, 1, 'step', 'call', 'model', 'original');
         $this->assertEquals($reference, $retry);
         try {
-            $store->publish('subagent', $runId, 2, 'other-step', 'call', 'model', '');
+            $store->publish($runId, 2, 'other-step', 'call', 'model', '');
             $this->fail('Conflicting retry must not overwrite input.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Conflicting immutable tool launch input.', $exception->getMessage());
@@ -192,12 +192,36 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $store->read($reference);
     }
 
+    public function testInputWrittenWithFormerKindHeaderStillReads(): void
+    {
+        $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('legacy-kind-input');
+        $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
+        $store->publish($runId, 1, 'step', 'call', 'model', 'legacy agents');
+        // Earlier builds wrote a single-valued "kind" first in the header.
+        $legacy = json_encode(['kind' => 'subagent', 'runId' => $runId, 'turnNo' => 1, 'stepId' => 'step', 'toolCallId' => 'call', 'model' => 'model', 'agentsContext' => 'legacy agents'], \JSON_THROW_ON_ERROR)."\n";
+        file_put_contents($this->payloadPath($runId, 'call'), $legacy);
+
+        $context = $store->read(new ToolLaunchInputReferenceDTO($runId, 1, 'step', 'call', 'model', hash('sha256', $legacy), \strlen($legacy)));
+
+        $this->assertSame('legacy agents', $context->agentsContext);
+        $this->assertSame($runId, $context->producingRunId);
+
+        // Sealed ExecuteToolCall bodies from those builds carry the same key in their reference.
+        $normalizer = self::getContainer()->get(NormalizerInterface::class);
+        $reference = new ToolLaunchInputReferenceDTO($runId, 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
+        $body = $normalizer->normalize(new ExecuteToolCall($runId, 1, 'step', 1, 'key', 'call', 'subagent', [], 0, parentModel: 'model', launchContext: $reference));
+        $this->assertIsArray($body);
+        $body['launch_context']['kind'] = 'subagent';
+        $call = self::getContainer()->get(SerializerInterface::class)->denormalize($body, ExecuteToolCall::class);
+        $this->assertEquals($reference, $call->launchContext);
+    }
+
     public function testForgedIdentityAndCorruptionFailClosed(): void
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('input-tamper');
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $store->publish('subagent', $runId, 1, 'step', 'call', 'model', '');
-        $forged = new ToolLaunchInputReferenceDTO('subagent', $runId, 2, 'step', 'call', 'model', $reference->sha256, $reference->bytes);
+        $reference = $store->publish($runId, 1, 'step', 'call', 'model', '');
+        $forged = new ToolLaunchInputReferenceDTO($runId, 2, 'step', 'call', 'model', $reference->sha256, $reference->bytes);
         try {
             $store->read($forged);
             $this->fail('Forged producing identity must fail.');
@@ -213,7 +237,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
     {
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $this->expectException(\InvalidArgumentException::class);
-        $store->read(new ToolLaunchInputReferenceDTO('subagent', '../other-session', 1, 'step', 'call', 'model', str_repeat('a', 64), 1));
+        $store->read(new ToolLaunchInputReferenceDTO('../other-session', 1, 'step', 'call', 'model', str_repeat('a', 64), 1));
     }
 
     public function testChildInputUsesArtifactRuntimeDirectoryNotChildTopLevelSession(): void
@@ -225,7 +249,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $lifecycle = self::getContainer()->get(ChildRunArtifactLifecycleService::class);
         $lifecycle->ensureReservedPending(new ChildRunIdentityDTO($parent, $child, $artifact, 'worker', 'task'));
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $store->publish('subagent', $child, 1, 'step', 'call', 'model', 'agents-text');
+        $reference = $store->publish($child, 1, 'step', 'call', 'model', 'agents-text');
         $resolver = self::getContainer()->get(SessionAgentArtifactPathResolver::class);
         $this->assertFileExists($resolver->resolveArtifactDir($parent, $artifact).'/runtime/tool-launch-inputs/'.hash('sha256', 'call').'.jsonl');
         $this->assertDirectoryDoesNotExist($hatfield->resolveSessionsBasePath().'/'.$child);
@@ -238,7 +262,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $executor->expects($this->never())->method('execute');
         $inputStore = $this->createMock(ToolLaunchInputStoreInterface::class);
         $inputStore->expects($this->never())->method('read');
-        $reference = new ToolLaunchInputReferenceDTO('subagent', 'owner', 2, 'step', 'call', 'model', str_repeat('a', 64), 1);
+        $reference = new ToolLaunchInputReferenceDTO('owner', 2, 'step', 'call', 'model', str_repeat('a', 64), 1);
         $call = new ExecuteToolCall('owner', 1, 'step', 1, 'key', 'call', 'subagent', [], 0, parentModel: 'model', launchContext: $reference);
         $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
         $this->assertOwnerVisibleInputFailure($worker($call), 'Tool launch input reference does not match execution envelope.');
@@ -249,7 +273,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $executor = $this->createMock(ToolExecutorInterface::class);
         $executor->expects($this->never())->method('execute');
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = new ToolLaunchInputReferenceDTO('subagent', 'missing-owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
+        $reference = new ToolLaunchInputReferenceDTO('missing-owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
         $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
         $this->assertOwnerVisibleInputFailure($worker($this->call($reference)), 'Missing or corrupt tool launch input.');
     }
@@ -258,7 +282,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('corrupt-input-disposition');
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $inputStore->publish('subagent', $runId, 1, 'step', 'call', 'model', '');
+        $reference = $inputStore->publish($runId, 1, 'step', 'call', 'model', '');
         file_put_contents($this->payloadPath($runId, 'call'), 'corrupt');
         $executor = $this->createMock(ToolExecutorInterface::class);
         $executor->expects($this->never())->method('execute');
@@ -272,7 +296,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $inputStore->expects($this->once())->method('read')->willThrowException(new \RuntimeException('Cannot open tool launch input.'));
         $executor = $this->createMock(ToolExecutorInterface::class);
         $executor->expects($this->never())->method('execute');
-        $reference = new ToolLaunchInputReferenceDTO('subagent', 'owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
+        $reference = new ToolLaunchInputReferenceDTO('owner', 1, 'step', 'call', 'model', str_repeat('a', 64), 1);
         $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(), $executor, $this->createStub(DeferredToolCompletionRepositoryInterface::class), new ToolExecutionResultStore(), $this->createStub(RunOperationalStatusReaderInterface::class), tracer: new RunTracer(new NullLogger()), eventDispatcher: new EventDispatcher(), launchInputStore: $inputStore);
         $this->assertOwnerVisibleInputFailure($worker($this->call($reference)), 'Cannot open tool launch input.');
     }
@@ -287,7 +311,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
 
     private function call(ToolLaunchInputReferenceDTO $reference): ExecuteToolCall
     {
-        return new ExecuteToolCall($reference->producingRunId, $reference->producingTurnNo, $reference->producingStepId, 1, 'key', $reference->toolCallId, $reference->kind, [], 0, parentModel: $reference->producingModel, launchContext: $reference);
+        return new ExecuteToolCall($reference->producingRunId, $reference->producingTurnNo, $reference->producingStepId, 1, 'key', $reference->toolCallId, 'subagent', [], 0, parentModel: $reference->producingModel, launchContext: $reference);
     }
 
     private function payloadPath(string $runId, string $callId): string

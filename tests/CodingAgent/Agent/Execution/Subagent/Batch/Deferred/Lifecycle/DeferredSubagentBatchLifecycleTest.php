@@ -299,7 +299,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $tool = 'tool-batch-single-nat-'.$scenario;
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $inputStore->publish('subagent', $parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', 'frozen launch');
+        $inputStore->publish($parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', 'frozen launch');
         $paths = self::getContainer()->get(ToolBatchRunStoragePathsInterface::class);
         $inputPath = \dirname($paths->resolveToolBatchesDirectory($parent)).'/tool-launch-inputs/'.hash('sha256', $tool).'.jsonl';
         $this->assertFileExists($inputPath);
@@ -968,7 +968,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $c1 = $factory->childIdentity($parent, $tool, 1);
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $inputStore->publish('subagent', $parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', '');
+        $reference = $inputStore->publish($parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', '');
         $original = new ExecuteToolCall($parent, 2, 'turn-2-tools-1', 1, 'idem-child-once', $tool, 'subagent', ['agent' => 'scout', 'task' => 'Child task'], 0, parentModel: 'deepseek/deepseek-v4-flash', launchContext: $reference);
         $batchStore = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(new ToolBatchCollector($batchStore), $batchStore, $parent, 2, 'turn-2-tools-1', [$original]);
@@ -1243,7 +1243,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $lifecycle, $parent, 2, 'step', 1, 'idempotency', $tool, 'subagent', [], 0,
         ));
         $inputs = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $inputs->publish('subagent', $parent, 2, 'step', $tool, 'model', '', []);
+        $inputs->publish($parent, 2, 'step', $tool, 'model', '', []);
         $paths = self::getContainer()->get(ToolBatchRunStoragePathsInterface::class);
         $inputPath = \dirname($paths->resolveToolBatchesDirectory($parent)).'/tool-launch-inputs/'.hash('sha256', $tool).'.jsonl';
         $queued = new TestMessageBus();

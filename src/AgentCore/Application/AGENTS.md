@@ -87,7 +87,7 @@ subprocess start; duration remains on the later result metadata.
 `LlmStepResultHandler` writes child input from the owner's current agents text through `ToolLaunchInputStoreInterface`. It attaches only `ToolLaunchInputReferenceDTO` to subagent `ExecuteToolCall` effects. Ordinary tools keep `launchContext=null`.
 
 - The private immutable file lives beside tool batches in `runtime/tool-launch-inputs`, using the same parent/child path resolver. It is not an output-cap or temporary-cleanup file.
-- The reference fixes producing run/turn/step/call/model, kind, SHA-256, and byte length. Neither Messenger nor SQL batch rows contain the body.
+- The reference fixes producing run/turn/step/call/model, SHA-256, and byte length. Neither Messenger nor SQL batch rows contain the body.
 - Files contain the producing agents text only, never conversation messages.
 - `ExecuteToolCallWorker` checks durable deferred registration before reading input. Ready pending and completed execution redelivery skip tool invocation; completed execution does not read removed bodies. Unregistered work validates and resolves input before external execution. Missing, corrupt, unreadable, or mismatched input posts an error `ToolCallResult` without archive replay.
 - `ExecuteToolCallWorker` skips completed or ready pending deferred rows. Tools register execution locally; after a tool returns a deferred outcome, the worker registers its correlation through `registerPending`. Code-mode marks readiness after accepting its private script socket. Readiness is not proof of host liveness after worker loss; the ready-row skip does not provide crash-safe script replay.

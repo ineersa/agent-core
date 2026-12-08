@@ -131,7 +131,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: $parentRunId,
                 producingTurnNo: 1,
                 producingModel: 'test-model',
@@ -257,7 +256,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: 'parent-mcp',
                 producingTurnNo: 1,
                 producingModel: 'test-model',
@@ -358,7 +356,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: 'parent-no-agents-def',
                 producingTurnNo: 1,
                 producingModel: 'test-model',

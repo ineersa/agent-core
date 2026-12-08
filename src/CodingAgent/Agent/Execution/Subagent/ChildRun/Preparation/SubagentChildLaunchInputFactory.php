@@ -230,7 +230,7 @@ final class SubagentChildLaunchInputFactory
     ): AgentChildLaunchContextDTO {
         $agentsMd = '';
         if ($definition->inheritProjectContext) {
-            if (null === $launchContext || !$launchContext->isSubagent()) {
+            if (null === $launchContext) {
                 throw new \RuntimeException('Cannot launch subagent with inherited project context: owner-prepared immutable launch context is required.');
             }
             if ($launchContext->producingRunId !== $identity->parentRunId) {
