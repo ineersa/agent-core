@@ -22,8 +22,8 @@ use Ineersa\AcpSdk\Schema\SessionUpdate;
  * The ACP client of the process tests: keeps what the agent reported and answers its questions from a script.
  *
  * A permission request is answered with the next option id of the script, then with the standing answer when one
- * is set, or cancelled when there is neither; an elicitation with the next response of its script, or cancelled
- * likewise.
+ * is set, or cancelled when there is neither, unless the scenario holds the request to answer it itself while the
+ * turn waits; an elicitation with the next response of its script, or cancelled likewise.
  */
 final class AcpTestClient extends Client
 {
@@ -42,8 +42,17 @@ final class AcpTestClient extends Client
     /** The option every permission request is answered with once the script is used up; null cancels the request then. */
     public ?string $standingPermissionAnswer = null;
 
+    /** When true, a permission request is not answered by the script: it waits for answerHeldPermission(). */
+    public bool $holdPermissionRequests = false;
+
     /** @var list<CreateElicitationResponse> Answers, in the order the elicitations arrive */
     public array $elicitationAnswers = [];
+
+    /** @var list<array{RequestPermissionRequest, DeferredFuture<RequestPermissionResponse>}> Held for the scenario to answer */
+    private array $heldPermissions = [];
+
+    /** Completed when a permission request is held: what a scenario waits on to act while the turn waits */
+    private ?DeferredFuture $permissionHeld = null;
 
     /** @var list<SessionNotification> In arrival order */
     private array $notifications = [];
@@ -66,9 +75,38 @@ final class AcpTestClient extends Client
     public function requestPermission(RequestPermissionRequest $request, Cancellation $cancellation): RequestPermissionResponse
     {
         $this->permissionRequests[] = $request;
+
+        if ($this->holdPermissionRequests) {
+            // The connection runs this handler in its own fiber: waiting here holds the turn until the scenario answers.
+            $held = new DeferredFuture();
+            $this->heldPermissions[] = [$request, $held];
+            $this->permissionHeld?->complete();
+            $this->permissionHeld = null;
+
+            return $held->getFuture()->await($cancellation);
+        }
+
         $optionId = array_shift($this->permissionAnswers) ?? $this->standingPermissionAnswer;
 
         return new RequestPermissionResponse(null === $optionId ? new Cancelled() : new Selected($optionId));
+    }
+
+    /** @return RequestPermissionRequest The request held the longest, once there is one: the turn is waiting on it then */
+    public function awaitHeldPermission(): RequestPermissionRequest
+    {
+        if ([] === $this->heldPermissions) {
+            // Safety cap only: the request itself completes the wait.
+            ($this->permissionHeld ??= new DeferredFuture())->getFuture()->await(new TimeoutCancellation(self::REPORT_TIMEOUT));
+        }
+
+        return $this->heldPermissions[0][0];
+    }
+
+    /** Answers the permission request held the longest with the option a script would have selected. */
+    public function answerHeldPermission(string $optionId): void
+    {
+        [, $held] = array_shift($this->heldPermissions) ?? throw new \LogicException('No permission request is held.');
+        $held->complete(new RequestPermissionResponse(new Selected($optionId)));
     }
 
     public function createElicitation(CreateElicitationRequest $request, Cancellation $cancellation): CreateElicitationResponse

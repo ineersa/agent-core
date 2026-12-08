@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp;
 
+use Ineersa\AcpSdk\Client\ClientConnection;
 use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ContentBlock\Image;
@@ -19,6 +20,7 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\PermissionOption;
 use Ineersa\AcpSdk\Schema\PermissionOptionKind;
 use Ineersa\AcpSdk\Schema\PromptRequest;
+use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
@@ -26,8 +28,10 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
+use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
 use PHPUnit\Framework\Attributes\Group;
@@ -386,6 +390,12 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertRpcError(static fn () => $connection->prompt($prompt())->await(), ErrorCode::InternalError, $refusal);
                 // The session failed: it refuses the prompt itself, and the runtime is not asked.
                 self::assertRpcError(static fn () => $connection->prompt($prompt())->await(), ErrorCode::InternalError, $refusal);
+                // A change of its options too, with the same error.
+                self::assertRpcError(
+                    static fn () => $connection->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: 'model', value: 'llama_cpp_test/test'))->await(),
+                    ErrorCode::InternalError,
+                    $refusal,
+                );
 
                 // Loaded again, the session has a runtime again: its next prompt starts a turn that reaches the
                 // provider, and is cancelled like any other instead of waiting out its retries.
@@ -594,20 +604,8 @@ final class AcpCommandTest extends AcpProcessTestCase
 
     public function testTheModelAndReasoningOptionsAreWhatTheFirstTurnRunsOn(): void
     {
-        // A second model of the provider, one with thinking levels low and high.
-        $this->extraSettings = ['ai' => ['providers' => ['llama_cpp_test' => [
-            'supports_thinking_levels' => true,
-            'models' => ['thinking' => [
-                'name' => 'thinking',
-                'context_window' => 32768,
-                'max_tokens' => 256,
-                'input' => ['text'],
-                'tool_calling' => true,
-                'reasoning' => true,
-                'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
-                'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
-            ]],
-        ]]]];
+        $this->offerModelsWithThinkingLevels();
+
         // One agent started with the given options, whose first session runs one turn.
         $firstTurn = function (array $arguments): void {
             $this->startAgent(
@@ -647,5 +645,210 @@ final class AcpCommandTest extends AcpProcessTestCase
         $settings = Yaml::parseFile($this->tempDir.'/.hatfield/settings.yaml');
         $this->assertSame('llama_cpp_test/test', $settings['ai']['default_model']);
         $this->assertSame('off', $settings['ai']['default_reasoning']);
+    }
+
+    public function testASessionAnswersItsModelAndEffortAndASetIsWhatTheTurnRunsOn(): void
+    {
+        $this->offerModelsWithThinkingLevels();
+        $models = ['llama_cpp_test/test', 'llama_cpp_test/thinking', 'llama_cpp_test/small'];
+        $thinkingEfforts = ['off', 'low', 'high'];
+        $effort = static fn (string $current, array $values): array => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => $current, 'values' => $values];
+
+        // One agent whose session is changed as $change says, then one turn of that session; with $otherToo, one turn
+        // of a second session of the agent as well.
+        $turnAfter = function (callable $change, bool $otherToo = false) use ($models): void {
+            $this->startAgent(function ($connection) use ($change, $otherToo, $models): void {
+                $created = $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await();
+                // Every model the picker offers, and the levels of the one the session starts with.
+                self::assertSame([
+                    'model' => ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/test', 'values' => $models],
+                    'effort' => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off']],
+                ], AcpConfigOptions::of($created->configOptions));
+                $other = $otherToo ? $this->newSession($connection) : null;
+
+                $change($connection, $created->sessionId);
+
+                $response = $connection->prompt(new PromptRequest($created->sessionId, [new Text(self::READ_PROMPT)]))->await();
+                self::assertSame('end_turn', self::stopReason($response));
+                if (null !== $other) {
+                    // The other session of the same agent runs on what it has.
+                    $otherTurn = $connection->prompt(new PromptRequest($other, [new Text(self::READ_PROMPT)]))->await();
+                    self::assertSame('end_turn', self::stopReason($otherTurn));
+                }
+            });
+        };
+
+        $this->withCompletions('acp-read-then-answer.json', function () use ($turnAfter, $effort, $thinkingEfforts): void {
+            // A model with thinking levels: the answer says the effort has them from now on.
+            $turnAfter(function ($connection, string $sessionId) use ($effort, $thinkingEfforts): void {
+                self::assertSame($effort('off', $thinkingEfforts), $this->set($connection, $sessionId, 'model', 'llama_cpp_test/thinking')['effort']);
+            }, otherToo: true);
+            // Then an effort of that model.
+            $turnAfter(function ($connection, string $sessionId) use ($effort, $thinkingEfforts): void {
+                $this->set($connection, $sessionId, 'model', 'llama_cpp_test/thinking');
+                self::assertSame($effort('high', $thinkingEfforts), $this->set($connection, $sessionId, 'effort', 'high')['effort']);
+            });
+            // A model with low alone: the effort is clamped to the nearest level it has, and the answer says so.
+            $turnAfter(function ($connection, string $sessionId) use ($effort): void {
+                $this->set($connection, $sessionId, 'model', 'llama_cpp_test/thinking');
+                $this->set($connection, $sessionId, 'effort', 'high');
+                self::assertSame($effort('low', ['off', 'low']), $this->set($connection, $sessionId, 'model', 'llama_cpp_test/small')['effort']);
+            });
+        });
+
+        // Each turn asked the model twice: for the user's message, then for the tool's result.
+        $requests = $this->completionRequests();
+        $this->assertSame(
+            ['thinking', 'thinking', 'test', 'test', 'thinking', 'thinking', 'small', 'small'],
+            array_column($requests, 'model'),
+        );
+        $this->assertSame(
+            [null, null, null, null, 'high', 'high', 'low', 'low'],
+            array_column($requests, 'reasoning_effort'),
+        );
+
+        // A set is for that session: the defaults of the user are as they were. The home of the agent is its
+        // project, so those settings are this file.
+        $settings = Yaml::parseFile($this->tempDir.'/.hatfield/settings.yaml');
+        $this->assertSame('llama_cpp_test/test', $settings['ai']['default_model']);
+        $this->assertSame('off', $settings['ai']['default_reasoning']);
+    }
+
+    public function testASessionIsLoadedOnWhatItWasSetTo(): void
+    {
+        $this->offerModelsWithThinkingLevels();
+
+        $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
+            function ($connection): string {
+                $sessionId = $this->newSession($connection);
+                $this->set($connection, $sessionId, 'model', 'llama_cpp_test/thinking');
+                $this->set($connection, $sessionId, 'effort', 'high');
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+                self::assertSame('end_turn', self::stopReason($response));
+
+                return $sessionId;
+            },
+        ));
+
+        // A second process answers the options of the session as it was left.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $this->startAgent(function ($connection) use ($sessionId): void {
+                $loaded = $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+
+                self::assertSame([
+                    'model' => ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/thinking', 'values' => ['llama_cpp_test/test', 'llama_cpp_test/thinking', 'llama_cpp_test/small']],
+                    'effort' => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'high', 'values' => ['off', 'low', 'high']],
+                ], AcpConfigOptions::of($loaded->configOptions));
+            });
+        });
+    }
+
+    public function testASetWhileATurnWaitsForAnApprovalIsWhatTheRequestAfterTheToolResultRunsOn(): void
+    {
+        $this->extraSettings['extensions']['settings']['safe_guard']['dangerous_command_patterns'] = ['rm -rf'];
+        $this->offerModelsWithThinkingLevels();
+
+        $this->withCompletions('acp-bash-approval.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $client->holdPermissionRequests = true;
+                $sessionId = $this->newSession($connection);
+
+                $turn = $connection->prompt(new PromptRequest($sessionId, [new Text('Remove the scratch directory.')]));
+                // The turn waits for the approval: the session is changed meanwhile.
+                $request = $client->awaitHeldPermission();
+                self::assertSame('call_acp_bash', $request->toolCall->toolCallId);
+                $this->set($connection, $sessionId, 'model', 'llama_cpp_test/thinking');
+                $answered = $this->set($connection, $sessionId, 'effort', 'high');
+                $client->answerHeldPermission('❌ Deny');
+
+                self::assertSame('llama_cpp_test/thinking', $answered['model']['current']);
+                self::assertSame('high', $answered['effort']['current']);
+                self::assertSame('end_turn', self::stopReason($turn->await()));
+            });
+        });
+
+        // The request that asked for the tool was made with what the session had; the one after the tool's result
+        // with what it was given while the tool waited.
+        $requests = $this->completionRequests();
+        $this->assertSame(['test', 'thinking'], array_column($requests, 'model'));
+        $this->assertSame([null, 'high'], array_column($requests, 'reasoning_effort'));
+    }
+
+    public function testASetThatIsRefusedChangesNothingAndTheTurnRunsOnWhatTheSessionHad(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection): void {
+                $sessionId = $this->newSession($connection);
+                $refused = [
+                    // An effort the model of the session does not offer.
+                    ['effort', 'high', 'Value "high" is not one the option "effort" offers for the model of session'],
+                    // A level there is none of.
+                    ['effort', 'sideways', 'Invalid reasoning level "sideways". Valid levels: off, minimal, low, medium, high, xhigh, max.'],
+                    // A model the selection does not offer, and one that is not "provider/model".
+                    ['model', 'llama_cpp_test/missing', 'Model "llama_cpp_test/missing" is not available.'],
+                    ['model', 'nope', 'Invalid value "nope" for the option "model": a model is "provider/model".'],
+                    // An option there is none of.
+                    ['temperature', '1', 'Unknown session config option "temperature": this agent has "model" and "effort".'],
+                ];
+
+                foreach ($refused as [$configId, $value, $message]) {
+                    self::assertRpcError(
+                        static fn () => $connection->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: $configId, value: $value))->await(),
+                        ErrorCode::InvalidParams,
+                        $message,
+                    );
+                }
+
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                self::assertSame('end_turn', self::stopReason($response));
+            });
+        });
+
+        $requests = $this->completionRequests();
+        $this->assertSame(['test', 'test'], array_column($requests, 'model'));
+        $this->assertSame([null, null], array_column($requests, 'reasoning_effort'));
+    }
+
+    public function testASetForAnUnknownSessionIsNotFound(): void
+    {
+        $this->startAgent(static function ($connection): void {
+            self::assertRpcError(
+                static fn () => $connection->setSessionConfigOption(new ValueId(sessionId: '424242', configId: 'model', value: 'llama_cpp_test/test'))->await(),
+                ErrorCode::ResourceNotFound,
+                'Session not found: "424242".',
+            );
+        });
+    }
+
+    /**
+     * Two more models of the test provider, one with the thinking levels low and high and one with low alone.
+     */
+    private function offerModelsWithThinkingLevels(): void
+    {
+        $definition = static fn (array $levels): array => [
+            'context_window' => 32768,
+            'max_tokens' => 256,
+            'input' => ['text'],
+            'tool_calling' => true,
+            'reasoning' => true,
+            'thinking_level_map' => $levels,
+            'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
+        ];
+        $this->extraSettings = ['ai' => ['providers' => ['llama_cpp_test' => [
+            'supports_thinking_levels' => true,
+            'models' => [
+                'thinking' => ['name' => 'thinking', ...$definition(['low' => 'low', 'high' => 'high'])],
+                'small' => ['name' => 'small', ...$definition(['low' => 'low'])],
+            ],
+        ]]]];
+    }
+
+    /**
+     * @return array<string, array{category: SessionConfigOptionCategory|string|null, current: string, values: list<string>}> The options as the set left them
+     */
+    private function set(ClientConnection $connection, string $sessionId, string $configId, string $value): array
+    {
+        return AcpConfigOptions::of($connection->setSessionConfigOption(new ValueId(sessionId: $sessionId, configId: $configId, value: $value))->await()->configOptions);
     }
 }
