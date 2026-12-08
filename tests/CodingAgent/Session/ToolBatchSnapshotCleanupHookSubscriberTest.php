@@ -130,12 +130,12 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
     public function testCanonicalToolResultDeletesFailedLaunchInputWithoutWaitingForSiblings(): void
     {
         $inputStore = $this->createMock(ToolLaunchInputStoreInterface::class);
-        $inputStore->expects($this->once())->method('delete')->with('run-1', 'fork-call');
+        $inputStore->expects($this->once())->method('delete')->with('run-1', 'subagent-call');
         $inputStore->expects($this->never())->method('deleteAllForRun');
         $subscriber = $this->subscriber($this->createStore(), $inputStore);
         $subscriber->handleAfterTurnCommit(new AfterTurnCommitHookContext(
             runId: 'run-1', turnNo: 1, status: RunStatus::Running->value,
-            events: [new AfterTurnCommitEventSummary(1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'fork-call', 'result' => ['tool_name' => 'fork']]])],
+            events: [new AfterTurnCommitEventSummary(1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'subagent-call', 'result' => ['tool_name' => 'subagent']]])],
             effectsCount: 0, runState: new RunState('run-1', RunStatus::Running, turnNo: 1),
         ));
     }
@@ -159,14 +159,14 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
     public function testDuplicateTerminalEventsResolveLaunchOwnersOnceAndDeleteBatchWithoutPreflight(): void
     {
         $store = $this->createMock(ToolBatchStoreInterface::class);
-        $store->expects($this->once())->method('findUnresolvedToolCallIds')->with('run-1', ['failed-fork', 'pending-child'])->willReturn(['pending-child']);
+        $store->expects($this->once())->method('findUnresolvedToolCallIds')->with('run-1', ['failed-subagent', 'pending-child'])->willReturn(['pending-child']);
         $store->expects($this->never())->method('hasUnresolvedExecution');
         $store->expects($this->never())->method('loadSchedule');
         $store->expects($this->once())->method('delete')->with('run-1', 1, 'tools');
         $input = $this->createMock(ToolLaunchInputStoreInterface::class);
-        $input->expects($this->once())->method('delete')->with('run-1', 'failed-fork');
+        $input->expects($this->once())->method('delete')->with('run-1', 'failed-subagent');
         $events = [];
-        foreach (['failed-fork' => 'fork', 'pending-child' => 'subagent'] as $id => $name) {
+        foreach (['failed-subagent' => 'subagent', 'pending-child' => 'subagent'] as $id => $name) {
             $events[] = new AfterTurnCommitEventSummary(1, RunEventTypeEnum::ToolExecutionEnd->value,
                 ['tool_result' => ['tool_call_id' => $id, 'result' => ['tool_name' => $name]]],
             );
@@ -180,7 +180,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
     {
         $store = $this->createStore();
         foreach (['unfinished', 'human', 'queued', 'inflight'] as $step) {
-            $call = new ExecuteToolCall('run-1', 1, $step, 1, $step, $step, 'fork', [], 0);
+            $call = new ExecuteToolCall('run-1', 1, $step, 1, $step, $step, 'subagent', [], 0);
             $this->seedBatch($store, 'run-1', 1, $step, new ToolBatchStateDTO(
                 [$step => 0], [$step => $call], 'queued' === $step ? [$step] : [],
                 'inflight' === $step ? [$step => true] : [], [], 'unfinished' !== $step,
@@ -228,7 +228,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
             actionValidator: new CoordinationActionValidator(),
         );
         $this->expectExceptionMessage('append failed');
-        $commit->commit($previous, new RunState('run-1', RunStatus::Running, version: 1, turnNo: 1, model: 'test-model'), [new RunEvent('run-1', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'fork-call', 'result' => ['tool_name' => 'fork']]])]);
+        $commit->commit($previous, new RunState('run-1', RunStatus::Running, version: 1, turnNo: 1, model: 'test-model'), [new RunEvent('run-1', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'subagent-call', 'result' => ['tool_name' => 'subagent']]])]);
     }
 
     /** @param list<AfterTurnCommitEventSummary> $events */

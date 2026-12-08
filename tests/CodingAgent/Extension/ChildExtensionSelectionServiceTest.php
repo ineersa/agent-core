@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ChildExtensionsConfigDTO;
 use Ineersa\CodingAgent\Config\ExtensionsConfig;
-use Ineersa\CodingAgent\Config\ForksConfigDTO;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
@@ -57,7 +56,6 @@ final class ChildExtensionSelectionServiceTest extends TestCase
 
         $service = $this->service(
             agentsAlwaysOn: [$always, $optional],
-            forksEnabled: [],
             globallyEnabled: [$always, $optional, $globalOnly],
         );
 
@@ -71,27 +69,11 @@ final class ChildExtensionSelectionServiceTest extends TestCase
         $this->assertSame([$always, $optional], $omitted);
     }
 
-    public function testForkUnionUsesEnabledNotGlobal(): void
-    {
-        $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension';
-        $workflow = 'Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension';
-        $globalOnly = 'Ineersa\\HatfieldExt\\ObservationalMemory\\ObservationalMemoryExtension';
-
-        $service = $this->service(
-            agentsAlwaysOn: [$always],
-            forksEnabled: [$always, $workflow, $always],
-            globallyEnabled: [$always, $workflow, $globalOnly],
-        );
-
-        $this->assertSame([$always, $workflow], $service->resolveForFork());
-    }
-
     public function testAssertSelectedAvailableFailsWhenNotGloballyEnabled(): void
     {
         $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension';
         $service = $this->service(
             agentsAlwaysOn: [$always],
-            forksEnabled: [],
             globallyEnabled: [],
         );
 
@@ -105,7 +87,6 @@ final class ChildExtensionSelectionServiceTest extends TestCase
         $failing = ChildExtensionSelectionFailingExtension::class;
         $service = $this->service(
             agentsAlwaysOn: [$failing],
-            forksEnabled: [],
             globallyEnabled: [$failing],
         );
 
@@ -119,7 +100,6 @@ final class ChildExtensionSelectionServiceTest extends TestCase
         $ok = ChildExtensionSelectionOkExtension::class;
         $service = $this->service(
             agentsAlwaysOn: [$ok],
-            forksEnabled: [],
             globallyEnabled: [$ok],
         );
 
@@ -129,19 +109,16 @@ final class ChildExtensionSelectionServiceTest extends TestCase
 
     /**
      * @param list<string> $agentsAlwaysOn
-     * @param list<string> $forksEnabled
      * @param list<string> $globallyEnabled
      */
     private function service(
         array $agentsAlwaysOn,
-        array $forksEnabled,
         array $globallyEnabled,
     ): ChildExtensionSelectionService {
         $appConfig = new AppConfig(
             tui: new TuiConfig(theme: 'default'),
             logging: new LoggingConfig(),
             extensions: new ExtensionsConfig(enabled: $globallyEnabled),
-            forks: new ForksConfigDTO(extensions: new ChildExtensionsConfigDTO(enabled: $forksEnabled)),
             agents: new AgentsConfig(
                 extensions: new ChildExtensionsConfigDTO(alwaysOn: $agentsAlwaysOn),
             ),

@@ -265,8 +265,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $seed($batches, $runId, 1, 'older');
         $seed($batches, $runId, 2, 'current');
         $inputs = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
-        $reference = $inputs->publish('fork', $runId, 2, 'current', 'call', 'test-model', '',
-            [new AgentMessage('user', [['type' => 'text', 'text' => 'context']])]);
+        $reference = $inputs->publish('subagent', $runId, 2, 'current', 'call', 'test-model', 'context');
         $this->assertNotNull($batches->load($runId, 1, 'older'));
         $this->assertSame($runId, $inputs->read($reference)->producingRunId);
         $subscriber = self::getContainer()->get(WorkerFailedEventSubscriber::class);

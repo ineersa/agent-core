@@ -9,8 +9,8 @@ use Symfony\Component\Validator\Constraints as Assert;
 /**
  * Immutable metadata for one parent-scoped agent artifact / child run.
  *
- * Holds the canonical artifact identity, kind discriminator, lifecycle
- * status, agent provenance, timestamps, and relative filesystem paths.
+ * Holds the canonical artifact identity, lifecycle status, agent provenance,
+ * timestamps, and relative filesystem paths.
  *
  * Built by {@see AgentArtifactRegistry} during create/update operations.
  *
@@ -30,7 +30,6 @@ final readonly class AgentArtifactEntryDTO
         public string $agentRunId,
         #[Assert\NotBlank(normalizer: 'trim', message: 'agent_name must not be blank')]
         public string $agentName,
-        public AgentArtifactKindEnum $kind,
         public AgentArtifactStatusEnum $status,
         #[Assert\Valid]
         public AgentArtifactPathsDTO $paths,

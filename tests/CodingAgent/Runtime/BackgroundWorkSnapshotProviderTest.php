@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -36,7 +35,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $root = $sessions->createSession('inventory');
         $foreign = $sessions->createSession('foreign');
         $child = Uuid::v7()->toRfc4122();
-        ChildRunFixture::create($container, $root, 'owned', $child, 'scout', AgentArtifactKindEnum::Subagent);
+        ChildRunFixture::create($container, $root, 'owned', $child, 'scout');
         // A running child publishes persisted ownership before executing tools;
         // registry files are not needed to discover an active invocation.
         $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Running, parentRunId: $root));
@@ -73,7 +72,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $child = $this->reserveChild($root, 'tool');
         $container->get(DeferredSubagentBatchRepository::class)->markBackgrounded((new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($root, 'tool'), new \DateTimeImmutable());
         $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'tool', 1);
-        $container->get(AgentArtifactRegistry::class)->create($root, $identity['artifactId'], $child, 'scout', AgentArtifactKindEnum::Subagent);
+        $container->get(AgentArtifactRegistry::class)->create($root, $identity['artifactId'], $child, 'scout');
         $correlation = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $child, 1, 'step', 1, 'key', 'host', 'code_mode', [], 0);
         TestToolBatchRegistration::registerDeferredInvocation($container->get(ToolBatchStoreInterface::class), $correlation);
         $repository = $container->get(DeferredToolCompletionRepository::class);
@@ -97,7 +96,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $root = $container->get(HatfieldSessionStore::class)->createSession('history');
         $registry = $container->get(AgentArtifactRegistry::class);
-        $registry->create($root, 'history', 'historical-run', 'fork', AgentArtifactKindEnum::Fork);
+        $registry->create($root, 'history', 'historical-run', 'fork');
         $path = $container->get(SessionAgentArtifactPathResolver::class)->registryPath($root);
         $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
         $this->assertFalse(is_link($path));

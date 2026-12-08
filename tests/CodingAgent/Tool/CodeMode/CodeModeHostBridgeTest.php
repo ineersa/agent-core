@@ -25,7 +25,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
@@ -370,7 +369,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $payloads, $container->get(DenormalizerInterface::class),
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
-            $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture', AgentArtifactKindEnum::Subagent);
+            $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture');
             $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
             $standaloneScript .= <<<'PHP'
                 $errors = [];

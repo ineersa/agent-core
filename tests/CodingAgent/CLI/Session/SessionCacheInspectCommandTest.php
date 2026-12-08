@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparedEvent;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
@@ -87,7 +86,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $this->dispatchPreparedRequest($dispatcher, $sessionId, 1, 'parent-step', 'openai-codex/gpt-5.6', 'openai-codex', 'system', 'secret', 'read', null);
         $childRunId = '0194eeee-aaaa-7bbb-8ccc-dddddddddddd';
         $artifactId = 'disabled-child';
-        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout');
         $childDirectory->register($entry);
         $this->dispatchPreparedRequest($dispatcher, $childRunId, 1, 'child-step', 'deepseek/deepseek-v4-flash', 'deepseek', 'system', 'secret', 'read', null);
 
@@ -178,7 +177,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
         $childRunId = '0194ffff-aaaa-7bbb-8ccc-dddddddddddd';
         $artifactId = 'scout-1';
-        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout');
         $childDirectory->register($entry);
         $this->dispatchPreparedRequest($dispatcher, $childRunId, 1, 'child-step-1', 'deepseek/deepseek-v4-flash', 'deepseek', 'child system', 'child-secret-SHOULD-NOT-PRINT', 'read', null);
         $childRecords = $diagStore->readForRun($childRunId);
@@ -302,7 +301,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
         $childRunId = '0194aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee';
         $artifactId = 'corrupt-child';
-        $registry->create($sessionId, $artifactId, $childRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $registry->create($sessionId, $artifactId, $childRunId, 'scout');
         file_put_contents($pathResolver->eventsPath($sessionId, $artifactId), "{not-json\n");
 
         $logger = new TestLogger();

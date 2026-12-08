@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
@@ -65,7 +64,6 @@ final class DeferredSubagentBatchPreparationService
             artifactId: $ids['artifactId'],
             displayName: $agentName,
             taskSummary: $taskText,
-            artifactKind: AgentArtifactKindEnum::Subagent,
             batchIndex: 1,
         );
 

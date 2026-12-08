@@ -138,7 +138,7 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
         }
 
         // Apply the same path/category decision as the primary processor so
-        // document-style tools (read .md, hatfield_docs read, fork/subagent/
+        // document-style tools (read .md, hatfield_docs read, subagent/
         // agent_retrieve) are not recapped at the lower defaultCap.
         $arguments = \is_array($message->details['arguments'] ?? null)
             ? $message->details['arguments']

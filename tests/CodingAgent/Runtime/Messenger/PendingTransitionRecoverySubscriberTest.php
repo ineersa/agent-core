@@ -9,7 +9,6 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Messenger\PendingTransitionRecoverySubscriber;
@@ -146,7 +145,7 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
 
     private function registerChild(string $runId): void
     {
-        ChildRunFixture::create(self::getContainer(), 'a-owner', 'artifact-'.$runId, $runId, 'test', AgentArtifactKindEnum::Fork);
+        ChildRunFixture::create(self::getContainer(), 'a-owner', 'artifact-'.$runId, $runId, 'test');
     }
 
     private function createSubscriber(PreparedTransitionEventStoreInterface $transitions, TestLogger $logger): PendingTransitionRecoverySubscriber

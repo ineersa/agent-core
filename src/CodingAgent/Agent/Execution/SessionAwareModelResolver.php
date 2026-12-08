@@ -64,7 +64,7 @@ final class SessionAwareModelResolver implements ModelResolverInterface
             ? $options->values['thinking_level']
             : null;
 
-        // Agent child runs (fork/subagent) keep their RunStarted definition
+        // Agent child runs (subagents) keep their RunStarted definition
         // model/reasoning; ordinary sessions (numeric ids) resolve mutable
         // session metadata so a picked model wins over historical run_started.
         if (null === $explicitModel && null !== $this->childMetadataReader && !ctype_digit($sessionId)) {

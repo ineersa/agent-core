@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tests\Application\Pipeline;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
-use Ineersa\AgentCore\Contract\Compaction\MessageSnapshotCompactionResult;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
@@ -1328,17 +1327,6 @@ final class CompactionStepResultHandlerTest extends TestCase
                     firstRetainedIndex: 0,
                 );
             }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
-            }
         };
     }
 
@@ -1358,17 +1346,6 @@ final class CompactionStepResultHandlerTest extends TestCase
             public function buildCompactedMessages(string $summaryText, CompactionPrepareResult $result): CompactResult
             {
                 throw new \LogicException('Not expected in this test path.');
-            }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
             }
         };
     }
@@ -1414,17 +1391,6 @@ final class CompactionStepResultHandlerTest extends TestCase
                     messagesRetained: \count($this->compacted) - 1,
                     firstRetainedIndex: 0,
                 );
-            }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
             }
         };
     }

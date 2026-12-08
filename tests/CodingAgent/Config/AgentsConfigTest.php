@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Config;
 
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
-use Ineersa\CodingAgent\Config\ForksConfigDTO;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -232,36 +231,6 @@ final class AgentsConfigTest extends TestCase
             'extensions' => [
                 'always_on' => ['Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension'],
                 'enabled' => ['Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension'],
-            ],
-        ]);
-    }
-
-    public function testForksFromRawParsesExtensionsLists(): void
-    {
-        $forks = ForksConfigDTO::fromRaw([
-            'extensions' => [
-                'enabled' => ['B\\Castor'],
-            ],
-        ]);
-
-        $this->assertSame(['B\\Castor'], $forks->extensions->enabled);
-    }
-
-    public function testForksRejectsRemovedAlwaysOnSelection(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('always_on');
-        ForksConfigDTO::fromRaw(['extensions' => ['always_on' => ['A\\Safe']]]);
-    }
-
-    public function testForksFromRawRejectsNonListEnabled(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('forks.extensions.enabled');
-
-        ForksConfigDTO::fromRaw([
-            'extensions' => [
-                'enabled' => ['x' => 'B\\Castor'],
             ],
         ]);
     }

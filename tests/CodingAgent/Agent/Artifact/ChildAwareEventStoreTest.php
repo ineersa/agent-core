@@ -14,7 +14,6 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
@@ -38,7 +37,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         for ($i = 0; $i < 3; ++$i) {
             $parent = $sessions->createSession('synthetic catalog');
             for ($j = 0; $j < 3; ++$j) {
-                $artifacts->create($parent, 'agent_'.$j, 'child-'.$i.'-'.$j, 'scout', AgentArtifactKindEnum::Subagent);
+                $artifacts->create($parent, 'agent_'.$j, 'child-'.$i.'-'.$j, 'scout');
             }
         }
         $run = $sessions->createSession('synthetic owner');
@@ -129,7 +128,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
 
         // The producer reserves the child in its batch, then writes the artifact,
         // without registering it with the already-running reader's directory.
-        ChildRunFixture::create($container, $parent, 'agent_late', $child, 'scout', AgentArtifactKindEnum::Subagent);
+        ChildRunFixture::create($container, $parent, 'agent_late', $child, 'scout');
         PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 0, 'run_started', []));
         $this->assertSame($child, $store->firstFor($child)?->runId, 'The earlier miss must not suppress a later reservation.');
         $this->assertSame([], $store->allFor($parent));

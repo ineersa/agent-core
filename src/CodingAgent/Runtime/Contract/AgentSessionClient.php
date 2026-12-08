@@ -42,7 +42,7 @@ interface AgentSessionClient
     /** @return list<BashBackgroundCandidateDTO> Read-only native candidates for the visible run. */
     public function foregroundBash(string $runId): array;
 
-    /** @return list<ChildBackgroundCandidateDTO> One candidate per registered fork/subagent invocation. */
+    /** @return list<ChildBackgroundCandidateDTO> One candidate per registered subagent or agent_resume invocation. */
     public function foregroundChildren(string $runId): array;
 
     /**

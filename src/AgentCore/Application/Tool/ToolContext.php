@@ -111,7 +111,7 @@ final readonly class ToolContext
     }
 
     /**
-     * Owner-prepared immutable launch input for fork/subagent tools.
+     * Owner-prepared immutable launch input for the subagent tool.
      * Null for ordinary tools so their execution context stays lean.
      */
     public function launchContext(): ?ToolLaunchContextDTO

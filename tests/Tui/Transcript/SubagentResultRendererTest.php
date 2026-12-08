@@ -63,8 +63,9 @@ final class SubagentResultRendererTest extends TestCase
         $this->assertSame(1, substr_count($plain, 'Inspect lifecycle'));
     }
 
-    public function testBackgroundSubagentAndForkStayCompactWithStructuredProgressAndKeepDetails(): void
+    public function testBackgroundSubagentAndHistoricalForkStayCompactWithStructuredProgressAndKeepDetails(): void
     {
+        // A stored fork result has no fork-specific renderer; its recorded progress drives the generic card.
         $blocks = [];
         foreach (['subagent', 'fork'] as $index => $tool) {
             $blocks[] = new TranscriptBlock(

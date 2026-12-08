@@ -380,11 +380,11 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
 
     /** @param array<string, mixed> $session */
     #[DataProvider('childReminderCases')]
-    public function testChildReminderSettings(array $session, bool $disableForks, bool $disableSubagents, int $inputTokens, bool $suppressed, bool $disableMain): void
+    public function testChildReminderSettings(array $session, bool $disableSubagents, int $inputTokens, bool $suppressed, bool $disableMain): void
     {
         $subscriber = new ContextBudgetReminderHookSubscriber(
             $this->eventStore,
-            new ContextBudgetReminderConfig(disableForMain: $disableMain, disableForForks: $disableForks, disableForSubagents: $disableSubagents),
+            new ContextBudgetReminderConfig(disableForMain: $disableMain, disableForSubagents: $disableSubagents),
             $this->appConfigWithCatalogWindow(272000),
             $this->metadataReader(),
         );
@@ -405,19 +405,17 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         ], $this->runState()->with(['parentRunId' => 'agent_child' === ($session['kind'] ?? null) ? 'parent' : null])));
     }
 
-    /** @return iterable<string, array{array<string, mixed>, bool, bool, int, bool, bool}> */
+    /** @return iterable<string, array{array<string, mixed>, bool, int, bool, bool}> */
     public static function childReminderCases(): iterable
     {
-        $fork = ['kind' => 'agent_child', 'child_kind' => 'fork'];
+        // A child recorded by the removed fork tool still carries child_kind; it is a plain child now.
+        $historicalFork = ['kind' => 'agent_child', 'child_kind' => 'fork'];
         $subagent = ['kind' => 'agent_child'];
         foreach (['early' => 200000, 'urgent' => 260000] as $level => $tokens) {
-            yield 'fork defaults '.$level => [$fork, false, false, $tokens, false, true];
-            yield 'subagent defaults '.$level => [$subagent, false, false, $tokens, false, true];
-            yield 'fork disabled '.$level => [$fork, true, false, $tokens, true, true];
-            yield 'subagent disabled '.$level => [$subagent, false, true, $tokens, true, true];
-            yield 'fork ignores subagent flag '.$level => [$fork, false, true, $tokens, false, true];
-            yield 'subagent ignores fork flag '.$level => [$subagent, true, false, $tokens, false, true];
-            yield 'parent ignores both flags '.$level => [[], true, true, $tokens, false, false];
+            yield 'subagent defaults '.$level => [$subagent, false, $tokens, false, true];
+            yield 'subagent disabled '.$level => [$subagent, true, $tokens, true, true];
+            yield 'historical fork child follows subagent flag '.$level => [$historicalFork, true, $tokens, true, true];
+            yield 'parent ignores subagent flag '.$level => [[], true, $tokens, false, false];
         }
     }
 

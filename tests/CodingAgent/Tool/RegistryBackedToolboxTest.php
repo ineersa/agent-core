@@ -849,7 +849,7 @@ final class RegistryBackedToolboxTest extends TestCase
 
     /* ───────── Visibility filtering (excluded/allowlist) ───────── */
 
-    public function testCliExcludedToolIsHiddenAndNotCallableWithoutDisablingSubagents(): void
+    public function testSettingsDisabledToolIsHiddenAndNotCallableEvenWhenAllowlisted(): void
     {
         $registry = new ToolRegistry();
         $handler = $this->countingHandler('should not run');
@@ -865,14 +865,15 @@ final class RegistryBackedToolboxTest extends TestCase
         }
 
         $filters = new ToolFilterRuntimeConfig();
-        $filters->applyFromCli('bash,subagent,agent_resume', '', $registry);
+        // Code mode is disabled by default settings, so the allowlist cannot reveal it.
+        $filters->applyFromCli('code_mode,subagent,agent_resume', '', $registry);
 
         $this->assertSame(['subagent', 'agent_resume'], $registry->activeToolNames());
         $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLines());
         $this->assertSame(['subagent', 'agent_resume'], array_keys($registry->permanentGuidelinesByTool()));
 
         try {
-            $this->createToolbox($registry)->execute(new ToolCall('call-bash', 'bash', []));
+            $this->createToolbox($registry)->execute(new ToolCall('call-code-mode', 'code_mode', []));
             $this->fail('Expected ToolNotFoundException.');
         } catch (ToolNotFoundException) {
             $this->assertSame(0, $handler->calls);
