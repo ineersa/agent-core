@@ -96,7 +96,11 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 - A tool approval is asked with `session/request_permission`. Each option is the approval's own
   wording, for example `✅ Allow` or `❌ Deny`, and the chosen one is returned to the agent unchanged.
-  Cancelling the request refuses the tool call. See [approvals](approvals.md).
+  Denying or cancelling the request refuses the tool call: it ends with the status `failed` and its
+  content is the refusal, with its reason and message. A call that a hook blocks, as SafeGuard does
+  for `sudo`, ends the same way. The status comes from the decision of the hook, which the runtime
+  reports with the result and never from its text; a session recorded before the runtime kept that
+  report replays its refused calls as completed. See [approvals](approvals.md).
 - An `ask_human` question is asked with an `elicitation/create` form whose single `answer` property
   takes a confirmation (boolean), a choice (string with an enum) or free text (string, at least one
   character). Declining, cancelling or accepting the form with an empty text cancels the question. When
@@ -110,6 +114,8 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 - Session-scoped MCP servers sent with `session/new` or `session/load` are ignored with a logged
   warning. Configure MCP servers in the [settings](mcp.md) instead.
+- Hatfield's own MCP tools may be missing from the model's first request of a new session: their
+  discovery starts with the first prompt and is not ordered before it.
 - A prompt is plain text: terminal slash commands have no effect over ACP.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
   a controller that crashed and while the runtime of a failed session stops, the agent answers
@@ -118,3 +124,35 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
   client cancels it.
 - No ACP session publishes the `SessionClosingEvent` extension event when the connection
   closes. A temporary session is deleted without it.
+
+## Acceptance tests
+
+`castor test:acp-live` runs the ACP acceptance scenarios against a live `hatfield acp` process and
+the model `llama_cpp/flash`: a real client, the process, its controllers, their consumers and the
+model. It is not part of `castor test` or `castor check`, because it needs the model to run and
+takes a few minutes.
+
+- Prerequisite: your settings configure the provider `llama_cpp` with the model `flash`, and its
+  endpoint is running. The task reads that connection before it enters its isolated environment
+  and never writes your settings.
+- Before the first scenario the model is asked for one token. When it does not answer, the run
+  fails with the URL and the error and no scenario runs. It never passes or skips on an
+  unreachable model.
+- The scenarios assert what the protocol reports and what the controllers asked the model, never
+  what the model answered. A scenario that needs a tool call names the tool and its exact
+  arguments in its prompt; when the model does not make that call, the scenario fails and says so.
+  Nothing is retried. The message of a failure says what the session reported for that turn: its
+  updates, how the turn ended and what the assistant answered.
+- The task runs under `pi-bwrap` when the wrapper is available, and its output says whether it
+  did.
+- The model's answer reaches the controller whole, so the suite does not exercise the timing of
+  chunk-by-chunk streaming. The cassette-backed process tests cover that:
+  `castor test --filter=Acp`.
+- The agent under test is launched from source in the test environment, as the other tests launch
+  it (`php bin/console acp`). The suite does not exercise the built PHAR.
+
+A run leaves nothing behind, whether it passes or fails: the connection is written only to a
+disposable directory that is removed with the run, and no process of an agent outlives its
+scenario. With `HATFIELD_KEEP_TMP=1` the directories of the scenarios are kept under
+`var/reports/<run-id>/diagnostics/` for diagnosis; their settings then hold your connection, so
+remove them before you share a run.

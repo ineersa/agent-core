@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp;
 
-use Ineersa\AcpSdk\Client\ClientConnection;
-use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ContentBlock\Image;
@@ -21,7 +19,6 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\PermissionOption;
 use Ineersa\AcpSdk\Schema\PermissionOptionKind;
 use Ineersa\AcpSdk\Schema\PromptRequest;
-use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
@@ -29,18 +26,12 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
-use Ineersa\AcpSdk\Schema\StopReason;
-use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
-use Ineersa\CodingAgent\Entity\HatfieldSession;
-use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
-use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFixtureKernel;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
-use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Yaml\Yaml;
 
 use function Amp\Future\await;
@@ -276,6 +267,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame(ToolKind::Execute, $call->kind);
                 // The refusal is the tool call's result, and the command did not run.
                 self::assertStringContainsString('was denied by SafeGuard: the human denied the operation.', self::toolContent(self::lastToolUpdate($updates)));
+                self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
                 self::assertDirectoryExists($this->tempDir.'/scratch');
                 self::assertSame(['Understood, ', 'the directory stays.'], self::agentMessages($updates));
             });
@@ -655,112 +647,5 @@ final class AcpCommandTest extends AcpProcessTestCase
         $settings = Yaml::parseFile($this->tempDir.'/.hatfield/settings.yaml');
         $this->assertSame('llama_cpp_test/test', $settings['ai']['default_model']);
         $this->assertSame('off', $settings['ai']['default_reasoning']);
-    }
-
-    /**
-     * The stored rows of the sessions, read by a kernel of this test against the database of the agent.
-     *
-     * @param list<string> $sessionIds
-     *
-     * @return array<string, HatfieldSession|null> By session id
-     */
-    private function storedSessions(array $sessionIds): array
-    {
-        return $this->withAgentDatabase(static function (ContainerInterface $container) use ($sessionIds): array {
-            $store = $container->get(HatfieldSessionStore::class);
-            $rows = [];
-            foreach ($sessionIds as $sessionId) {
-                $rows[$sessionId] = $store->findSession($sessionId);
-            }
-
-            return $rows;
-        });
-    }
-
-    /** @return list<string> The ids of the sessions a listing keeps */
-    private function storedListing(): array
-    {
-        return $this->withAgentDatabase(static fn (ContainerInterface $container): array => array_column(
-            $container->get(HatfieldSessionStore::class)->listSessions(),
-            'sessionId',
-        ));
-    }
-
-    /** @return list<string> The session directories of the project, by path */
-    private function sessionDirectories(): array
-    {
-        $directories = glob($this->tempDir.'/.hatfield/sessions/*', \GLOB_ONLYDIR) ?: [];
-        sort($directories);
-
-        return $directories;
-    }
-
-    /**
-     * @template T
-     *
-     * @param callable(ContainerInterface): T $callback
-     *
-     * @return T
-     */
-    private function withAgentDatabase(callable $callback): mixed
-    {
-        return ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-acp-'.$this->sessionId.'.sqlite', $callback);
-    }
-
-    private function newSession(ClientConnection $connection): string
-    {
-        return $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await()->sessionId;
-    }
-
-    /** @param callable(): mixed $call */
-    private static function assertRpcError(callable $call, ErrorCode $code, string $messageContains): void
-    {
-        try {
-            $call();
-            self::fail('The call was answered where the error "'.$messageContains.'" was expected.');
-        } catch (JsonRpcException $e) {
-            $actual = $e->error->code;
-            self::assertSame($code->value, $actual instanceof ErrorCode ? $actual->value : $actual, $e->error->message);
-            self::assertStringContainsString($messageContains, $e->error->message);
-        }
-    }
-
-    private static function stopReason(PromptResponse $response): string
-    {
-        return $response->stopReason instanceof StopReason ? $response->stopReason->value : $response->stopReason;
-    }
-
-    /** @return list<string> */
-    private static function agentMessages(array $updates): array
-    {
-        return array_values(array_map(
-            static fn (AgentMessageChunk $chunk): string => $chunk->content->text,
-            array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof AgentMessageChunk),
-        ));
-    }
-
-    /** @return list<ToolCallUpdate> */
-    private static function toolUpdates(array $updates): array
-    {
-        return array_values(array_filter($updates, static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate));
-    }
-
-    /** The last update of the last tool call of the turn: how its execution ended. */
-    private static function lastToolUpdate(array $updates): ToolCallUpdate
-    {
-        $toolUpdates = self::toolUpdates($updates);
-        self::assertNotEmpty($toolUpdates, 'The turn reported no tool call.');
-
-        return $toolUpdates[\count($toolUpdates) - 1];
-    }
-
-    private static function toolContent(ToolCallUpdate $update): string
-    {
-        $text = '';
-        foreach ($update->content ?? [] as $content) {
-            $text .= $content instanceof Content ? $content->content->text : '';
-        }
-
-        return $text;
     }
 }

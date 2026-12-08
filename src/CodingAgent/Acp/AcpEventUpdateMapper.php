@@ -211,17 +211,23 @@ final class AcpEventUpdateMapper
     /**
      * A tool call that ended by asking the user is reported as still running: its question goes to the client
      * as a human_input.requested event, and the answer that follows (human_input.answered) is its result.
+     * One that a hook or the client refused is reported as failed: the runtime completed it with the refusal
+     * as its result and says so in `refused`: what a call that ran answers may be the very same text.
      *
      * @param array<string, mixed> $payload
      */
     private function completed(AcpToolCallTracker $toolCalls, array $payload): AcpEventMappingResult
     {
-        $question = json_decode(self::text($payload, 'result'), true);
+        $result = self::text($payload, 'result');
+        $question = json_decode($result, true);
         if (\is_array($question) && 'interrupt' === ($question['kind'] ?? null) && \is_string($question['question_id'] ?? null)) {
             $toolCallId = self::text($payload, 'tool_call_id');
             $toolCalls->asked($toolCallId, $question['question_id']);
 
             return $this->toolUpdate($toolCalls, $payload, new ToolCallUpdate(toolCallId: $toolCallId, status: ToolCallStatus::InProgress));
+        }
+        if (true === ($payload['refused'] ?? false)) {
+            return $this->ended($toolCalls, $payload, ToolCallStatus::Failed);
         }
 
         return $this->ended($toolCalls, $payload, ToolCallStatus::Completed);

@@ -1339,6 +1339,25 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(42, $block->meta['duration_ms']);
     }
 
+    /** The refusal of a hook is stored with the result it answers; the result of a call that ran stores no mark. */
+    public function testTheRefusalOfAHookIsStoredWithTheResultItAnswers(): void
+    {
+        $this->accept('tool_execution.completed', [
+            'tool_call_id' => 'tc_01', 'tool_name' => 'bash', 'result' => 'denied: true', 'refused' => true,
+        ]);
+        $this->accept('tool_execution.completed', [
+            'tool_call_id' => 'tc_02', 'tool_name' => 'read', 'result' => '{"denied": true, "reason": "safeguard_denied"}',
+        ]);
+
+        [$refused, $ran] = $this->projector->blocks();
+        $this->assertSame('tool_result_tc_01', $refused->id);
+        $this->assertSame('denied: true', $refused->meta['result']);
+        $this->assertTrue($refused->meta['refused']);
+        $this->assertFalse($refused->meta['is_error']);
+        $this->assertSame('tool_result_tc_02', $ran->id);
+        $this->assertArrayNotHasKey('refused', $ran->meta);
+    }
+
     public function testToolExecutionCompletedWithoutStartCreatesBlock(): void
     {
         $this->accept('tool_execution.completed', [

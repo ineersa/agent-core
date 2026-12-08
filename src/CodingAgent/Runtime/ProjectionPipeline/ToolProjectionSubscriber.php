@@ -279,6 +279,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             'backgrounded' => true === ($p['backgrounded'] ?? false),
             ...$this->terminalTimingMeta($p, $existing),
         ];
+        if (true === ($p['refused'] ?? false)) {
+            $meta['refused'] = true;
+        }
         if (isset($p['details'])) {
             $meta['details'] = $p['details'];
         }
