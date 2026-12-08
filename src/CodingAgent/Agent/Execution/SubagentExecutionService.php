@@ -29,11 +29,15 @@ final class SubagentExecutionService
         string $parentRunId,
         string $agentName,
         string $task,
+        ?string $model = null,
+        ?string $reasoning = null,
     ): DeferredToolCompletionOutcome {
         return $this->deferredBatchLaunch->launch(
             $parentRunId,
             $agentName,
             $task,
+            $model,
+            $reasoning,
         );
     }
 }

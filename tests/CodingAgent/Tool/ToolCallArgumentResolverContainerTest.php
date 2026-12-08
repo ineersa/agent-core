@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -123,6 +124,26 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
         $message = (string) $result->getResult();
         $this->assertStringContainsString('does not exist', $message);
         $this->assertStringContainsString('Check the file path and try again.', $message);
+    }
+
+    /**
+     * The subagent's model and reasoning are refused at the argument boundary,
+     * before the handler runs: no child can be prepared from them.
+     *
+     * @param array<string, string> $override
+     */
+    #[TestWith([['model' => 'nowhere/missing'], 'Model "nowhere/missing" is not an enabled model.'])]
+    #[TestWith([['model' => 'zai/glm-5.3-flash'], 'Model "zai/glm-5.3-flash" is not an enabled model.'])]
+    #[TestWith([['reasoning' => 'extreme'], 'Reasoning "extreme" is not a reasoning level. Use one of: "off", "minimal", "low", "medium", "high", "xhigh", "max".'])]
+    public function testContainerValidatorRefusesSubagentModelAndReasoningOverrides(array $override, string $expected): void
+    {
+        $toolbox = new FaultTolerantToolbox(self::getContainer()->get(ToolboxInterface::class));
+
+        $result = $toolbox->execute(new ToolCall('call-subagent-override', 'subagent', ['agent' => 'scout', 'task' => 'look'] + $override));
+
+        $message = (string) $result->getResult();
+        $this->assertStringContainsString($expected, $message);
+        $this->assertStringNotContainsString('active parent run context', $message);
     }
 
     /**

@@ -858,7 +858,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         foreach ($batchIds as $tcId) {
             if (true === ($pendingToolCalls[$tcId] ?? null)) {
-                if ($this->toolMessageProjector->stateContainsToolMessageForId($messages, $tcId)) {
+                if ($this->toolMessageProjector->activeBatchContainsToolMessageForId($messages, $tcId)) {
                     continue;
                 }
 

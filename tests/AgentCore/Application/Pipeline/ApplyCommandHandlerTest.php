@@ -40,6 +40,7 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
@@ -1763,6 +1764,63 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertCount(3, $toolMessages);
         $this->assertSame(['call-done', 'call-a', 'call-b'], array_map(static fn (AgentMessage $message): ?string => $message->toolCallId, $toolMessages));
         $this->assertContains('agent_end', array_map(static fn ($event) => $event->type, $result->events));
+    }
+
+    public function testCancelProjectsACompletedSiblingWhoseCallIdAnEarlierTurnAlreadyAnswered(): void
+    {
+        $collector = new ToolBatchCollector($batchStore = new TestToolBatchStore());
+        TestToolBatchRegistration::register($collector, $batchStore, 'run-reused-d', 2, 'step-2', [
+            new ExecuteToolCall('run-reused-d', 2, 'step-2', 1, 'idemp-a', 'call-a', 'bash', [], 0),
+            new ExecuteToolCall('run-reused-d', 2, 'step-2', 1, 'idemp-b', 'call-b', 'ask_human', [], 1),
+        ]);
+        $completedA = new ToolCallResult('run-reused-d', 2, 'step-2', 1, 'result-a', 'call-a', 0, [
+            'tool_name' => 'bash',
+            'content' => [['type' => 'text', 'text' => 'turn 2 A']],
+        ]);
+        $this->assertFalse(TestToolBatchCoordination::collect($collector, $batchStore, $completedA)->complete);
+        TestToolBatchCoordination::suspend($collector, $batchStore, 'run-reused-d', 2, 'step-2', 'call-b', 'q-b');
+        $handler = new ApplyCommandHandler(
+            commandStore: new InMemoryCommandStore(),
+            eventFactory: new EventFactory(),
+            messageNormalizer: new AgentMessageNormalizer(),
+            toolBatchCollector: $collector,
+            logger: new NullLogger(),
+            serializer: AttributeSerializerValidatorTestFactory::serializer(),
+            maxPendingCommands: 10,
+        );
+        $toolCalls = [
+            ['id' => 'call-a', 'name' => 'bash', 'arguments' => [], 'order_index' => 0],
+            ['id' => 'call-b', 'name' => 'ask_human', 'arguments' => [], 'order_index' => 1],
+        ];
+        $state = new RunState(
+            runId: 'run-reused-d',
+            status: RunStatus::WaitingHuman,
+            version: 5,
+            turnNo: 2,
+            lastSeq: 11,
+            pendingToolCalls: ['call-a' => true, 'call-b' => false],
+            messages: [
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [$toolCalls[0]]]),
+                new AgentMessage('tool', [['type' => 'text', 'text' => 'turn 1 A']], toolCallId: 'call-a', metadata: ['order_index' => 0]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => $toolCalls]),
+            ],
+            activeStepId: 'step-2',
+            pendingHumanInputRequests: [
+                PendingHumanInputRequestDTO::toolCallFromPayload(
+                    ['question_id' => 'q-b', 'prompt' => 'B?'],
+                    ['run_id' => 'run-reused-d', 'turn_no' => 2, 'step_id' => 'step-2', 'tool_call_id' => 'call-b'],
+                ),
+            ],
+            model: 'test-model',
+        );
+
+        $result = $handler->handle(new ApplyCommand('run-reused-d', 2, 'cancel-reused', 1, 'cancel-reused-1', CoreCommandKind::Cancel, ['reason' => 'cancelled']), $state);
+
+        $this->assertSame(RunStatus::Cancelled, $result->nextState?->status);
+        $messages = $result->nextState->messages;
+        $this->assertSame(['call-a', 'call-b'], array_map(static fn (AgentMessage $message): ?string => $message->toolCallId, \array_slice($messages, 3)));
+        $this->assertSame('turn 2 A', $messages[3]->content[0]['text'] ?? null);
+        new AgentMessageToolCallSequenceValidator()->validate($messages);
     }
 
     public function testCancelPreservesCompletedUnprojectedSiblingAndSynthesizesOnlyDeferredWait(): void

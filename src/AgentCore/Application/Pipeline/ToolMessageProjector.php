@@ -39,10 +39,19 @@ final readonly class ToolMessageProjector
         return $toolCallInfoMap;
     }
 
-    /** @param list<AgentMessage> $messages */
-    public function stateContainsToolMessageForId(array $messages, string $toolCallId): bool
+    /**
+     * Whether the latest assistant tool-call request already has a tool message for this call id. Call ids are unique
+     * within one batch only: an earlier turn or step may have answered the same id, so the search stops at that request.
+     *
+     * @param list<AgentMessage> $messages
+     */
+    public function activeBatchContainsToolMessageForId(array $messages, string $toolCallId): bool
     {
-        foreach ($messages as $message) {
+        foreach (array_reverse($messages) as $message) {
+            if ('assistant' === $message->role && \is_array($message->metadata['tool_calls'] ?? null)) {
+                return false;
+            }
+
             if ('tool' === $message->role && $message->toolCallId === $toolCallId) {
                 return true;
             }

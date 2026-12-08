@@ -21,13 +21,14 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
     public function testInlineHandoffLimitCountsCharactersIncludingTheEnvelope(): void
     {
         $renderer = new SubagentChildRunHandoffRenderer();
-        $prefix = "Subagent scout completed.\nArtifact: agent_123\n\nHandoff:\n\n";
+        $prefix = "Subagent scout completed.\nArtifact: agent_123\nModel: zai/glm-5.3-flash (reasoning: high)\n\nHandoff:\n\n";
         $handoff = str_repeat('é', 50000 - \strlen($prefix));
 
-        $this->assertSame($prefix.$handoff, $renderer->formatCompletedResult('scout', 'agent_123', $handoff));
-        $short = $renderer->formatCompletedResult('scout', 'agent_123', $handoff.'x');
+        $this->assertSame($prefix.$handoff, $renderer->formatCompletedResult('scout', 'agent_123', 'zai/glm-5.3-flash', 'high', $handoff));
+        $short = $renderer->formatCompletedResult('scout', 'agent_123', 'zai/glm-5.3-flash', 'high', $handoff.'x');
         $this->assertStringContainsString('exceeds 50,000 characters', $short);
         $this->assertStringContainsString('Artifact: agent_123', $short);
+        $this->assertStringContainsString("Model: zai/glm-5.3-flash (reasoning: high)\n", $short);
         $this->assertStringContainsString('agent_retrieve', $short);
         $this->assertStringNotContainsString('é', $short);
         $this->assertLessThan(50000, \strlen($short));
@@ -42,7 +43,7 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
         $renderer = new SubagentChildRunHandoffRenderer();
         $large = str_repeat('x', 50001);
         foreach ([
-            $renderer->formatFailedResult('scout', 'agent_failed', $large),
+            $renderer->formatFailedResult('scout', 'agent_failed', 'zai/glm-5.3-flash', 'high', $large),
             $renderer->formatTimeoutResult('scout', 60, $large, 'agent_timeout'),
         ] as $text) {
             $this->assertStringContainsString('Inline handoff omitted', $text);

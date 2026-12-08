@@ -36,6 +36,9 @@ final class DeferredSubagentBatchPreparationService
         string $task,
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
+        ?string $modelOverride = null,
+        ?string $reasoningOverride = null,
+        ?DeferredSubagentChildProjectionDTO $reservedChild = null,
     ): DeferredSubagentBatchLaunchPlanDTO {
         $this->launchPreparation->assertDepthAllowed($parentRunId);
 
@@ -44,11 +47,17 @@ final class DeferredSubagentBatchPreparationService
         $agentName = trim($agentName);
         $definition = $this->launchPreparation->requireForegroundDefinition($agentName);
         $ids = $this->identityFactory->childIdentity($parentRunId, $toolCallId, 1);
-        $launch = $this->subagentLaunchInputFactory->resolveLaunchIdentity(
-            $definition,
-            $parentRunId,
-            $parentModel,
-        );
+        // A redelivered invocation keeps the identity it reserved: resolving again
+        // could clamp against a catalog that changed since.
+        $launch = null !== $reservedChild
+            ? ['model' => $reservedChild->launchModel, 'reasoning' => $reservedChild->launchReasoning]
+            : $this->subagentLaunchInputFactory->resolveLaunchIdentity(
+                $definition,
+                $parentRunId,
+                $parentModel,
+                $modelOverride,
+                $reasoningOverride,
+            );
         $childIntent = new DeferredSubagentBatchChildIntentDTO(
             batchIndex: 1,
             childRunId: $ids['childRunId'],
@@ -114,6 +123,7 @@ final class DeferredSubagentBatchPreparationService
                 identityTemplate: $identity,
                 parentModel: $plan->parentModel,
                 launchContext: $plan->launchContext,
+                launch: ['model' => $intent->launchModel, 'reasoning' => $intent->launchReasoning],
             );
             $this->artifactLifecycle->ensureReservedPending($identity);
 

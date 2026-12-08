@@ -23,7 +23,7 @@ bypass approvals or sandbox it.
 | `session_store` | Keep small JSON working values for this conversation and its subagents. |
 | `code_mode` | Opt-in PHP scripts calling tools through `tool(name, arguments)`. |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
-| `subagent` | Launch one discovered named role. |
+| `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |
 | `agent_retrieve` | Read existing handoff/metadata/history, not launch work. |
 | `agent_steer` / `notify_parent` | Native active-child guidance/notices; not human input. |
