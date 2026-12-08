@@ -242,6 +242,40 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
     }
 
+    public function testHistoricalGoalToolCallsAndFollowUpsReplayAndRender(): void
+    {
+        // Recorded before goals were removed: a /goal prompt, goal tool calls and a goal follow-up reminder.
+        $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message("Pursue this session goal:\nShip it")]]]);
+        $codec = static::getContainer()->get(ToolExecutionEndPayloadCodec::class);
+        foreach (['get_goal' => [], 'clear_goal' => ['objective' => 'Ship it']] as $tool => $arguments) {
+            $call = $tool.'-call';
+            $this->write(\count(file($this->path)) + 1, 0, 'tool_execution_start', ['tool_call_id' => $call, 'tool_name' => $tool, 'arguments' => $arguments]);
+            $result = new ToolCallResult(
+                runId: 'coordinated', turnNo: 0, stepId: 'step', attempt: 1, idempotencyKey: $call,
+                toolCallId: $call, orderIndex: 0,
+                result: ['tool_name' => $tool, 'content' => [['type' => 'text', 'text' => '{"goal":"Ship it"}']]],
+            );
+            $this->write(\count(file($this->path)) + 1, 0, 'tool_execution_end', $codec->toEventPayload($result));
+            $this->write(\count(file($this->path)) + 1, 0, 'tool_batch_committed', []);
+        }
+        $this->write(\count(file($this->path)) + 1, 0, 'agent_command_applied', ['kind' => 'follow_up', 'message' => [
+            'role' => 'user',
+            'content' => [['type' => 'text', 'text' => 'A session goal remains. Call get_goal first.']],
+            'metadata' => ['system_reminder' => true],
+        ]]);
+
+        $view = $this->coordinator->reconstruct(RunState::queued('coordinated'), withTranscript: true);
+
+        $this->assertNotNull($view);
+        $this->assertSame([], $view->state->pendingToolCalls);
+        $this->assertCount(4, $view->state->messages);
+        $ids = array_column($view->blocks, 'id');
+        $this->assertContains('tool_result_get_goal-call', $ids);
+        $this->assertContains('tool_call_clear_goal-call', $ids);
+        $this->assertContains('tool_result_clear_goal-call', $ids);
+        $this->assertStringContainsString('A session goal remains.', json_encode($view->state->messages, \JSON_THROW_ON_ERROR));
+    }
+
     public function testUnsupportedSchemaDoesNotReplacePromptOrAdmitAnEmptyRecoveredState(): void
     {
         $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('supported')]]]);

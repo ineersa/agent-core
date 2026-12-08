@@ -310,7 +310,7 @@ final class AcpSession
 
     private function start(string $text): void
     {
-        $this->sessionStore->promoteDraft($this->sessionId, $text, null);
+        $this->sessionStore->promoteDraft($this->sessionId, $text);
         $this->client->start(
             new StartRunRequest(prompt: $text, runId: $this->sessionId, localPromptText: $text),
         );

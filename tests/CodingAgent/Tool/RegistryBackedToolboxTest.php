@@ -111,14 +111,14 @@ final class RegistryBackedToolboxTest extends TestCase
         $handler = new class {
             public function __invoke(): array
             {
-                return ['goal' => null];
+                return ['status' => null];
             }
         };
         $registry = new ToolRegistry();
-        $registry->registerTool(name: 'get_goal', description: 'Read goal', handler: $handler, promptLine: 'get_goal');
+        $registry->registerTool(name: 'get_status', description: 'Read status', handler: $handler, promptLine: 'get_status');
         $toolbox = $this->createToolbox($registry);
         $this->assertNull($toolbox->getTools()[0]->getParameters());
-        $this->assertSame(['goal' => null], $toolbox->execute(new ToolCall('goal-call', 'get_goal', []))->getResult());
+        $this->assertSame(['status' => null], $toolbox->execute(new ToolCall('status-call', 'get_status', []))->getResult());
     }
 
     public function testGetToolsReturnsEmptyForEmptyRegistry(): void

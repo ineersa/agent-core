@@ -41,7 +41,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
             $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $state, new DefaultTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
             $container->get(FooterStateInitializer::class)->initialize($state);
             $reasoning = $store->findSession($state->sessionId)?->reasoning;
-            $store->promoteDraft($state->sessionId, 'Check selection.', null);
+            $store->promoteDraft($state->sessionId, 'Check selection.');
 
             return ['id' => $state->sessionId, 'items' => array_column($items, 'label'), 'model' => $store->findSession($state->sessionId)?->model, 'reasoning' => $reasoning, 'footerReasoning' => $state->footerReasoning];
         });

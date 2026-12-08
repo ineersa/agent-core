@@ -136,12 +136,6 @@ final class BuiltInSlashCommands
                 usage: '/export [path]',
                 acceptsArguments: true,
             ),
-            new CommandMetadata(
-                name: 'goal',
-                description: 'Show, set, edit, pause, resume or clear the session goal',
-                usage: '/goal [objective | edit | pause | resume | clear | cancel]',
-                acceptsArguments: true,
-            ),
         ];
     }
 }
