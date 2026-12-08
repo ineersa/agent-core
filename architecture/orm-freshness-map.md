@@ -11,7 +11,7 @@ EntityManager before every query.
 
 | Area | Read/write boundary |
 |---|---|
-| Session catalog | `HatfieldSessionRepository::findForCatalog()` uses scalar DBAL rows; existence (`existsById()`), goal and relationship reads use dedicated SQL queries. |
+| Session catalog | `HatfieldSessionRepository::findForCatalog()` uses scalar DBAL rows; existence (`existsById()`) and relationship reads use dedicated SQL queries. |
 | Run operational projection | `RunOperationalProjectionRepository::replace()` rewrites the disposable, payload-free projection from canonical `RunState` inside `wrapInTransaction()`; cross-process status and relationship reads are scalar DBAL rows. |
 | Deferred completion | `DeferredToolCompletionRepository` reads mutable entities through `findFreshOneBy()` with `Query::HINT_REFRESH`; conditional SQL completion detaches a matching managed entity. |
 | Deferred batches and children | Repositories use targeted fresh entity reads (`findFreshOneBy()`, `HINT_REFRESH` header queries), scalar candidate queries and version/status-checked writes. `DeferredSubagentBatchRepository` clears the whole EntityManager after committing child-lifecycle projection, launch-failure preparation and launch-success transactions. |

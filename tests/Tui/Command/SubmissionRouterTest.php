@@ -163,6 +163,17 @@ final class SubmissionRouterTest extends TestCase
     }
 
     #[Test]
+    public function goalIsNotACommand(): void
+    {
+        $this->assertNull((new SlashCommandCatalog())->resolveName('goal'));
+
+        $result = $this->router->route('/goal Ship the release');
+
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertStringContainsString('Unknown command: /goal.', $result->text);
+    }
+
+    #[Test]
     public function slashCommandWithArgsIsRouted(): void
     {
         // /exit --force → still routes to exit handler
