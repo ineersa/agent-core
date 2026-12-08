@@ -158,10 +158,13 @@ final class ToolExecutor implements ToolExecutorInterface
                 // FaultTolerantToolbox erases failure status by returning plain
                 // text. Prefer a sanitized previous cause when available so
                 // model/TUI results stay actionable without stack/arg dumps.
+                // Argument validation messages are correction instructions for
+                // the model, so they are only redacted; the tool output cap bounds them.
+                $truncate = !$exception instanceof InvalidToolCallArgumentsException;
                 $previous = $exception->getPrevious();
                 $message = null !== $previous && '' !== trim($previous->getMessage())
-                    ? DiagnosticMessageSanitizer::sanitize($previous->getMessage())
-                    : $this->failureDiagnostic($exception->getToolCallResult());
+                    ? ($truncate ? DiagnosticMessageSanitizer::sanitize($previous->getMessage()) : DiagnosticMessageSanitizer::redact($previous->getMessage()))
+                    : $this->failureDiagnostic($exception->getToolCallResult(), $truncate);
                 $details = ['error_type' => $exception::class];
                 // Both resolution and validation failures require corrected arguments.
                 if ($exception instanceof InvalidToolCallArgumentsException
@@ -721,7 +724,7 @@ final class ToolExecutor implements ToolExecutorInterface
         );
     }
 
-    private function failureDiagnostic(mixed $result): string
+    private function failureDiagnostic(mixed $result, bool $truncate): string
     {
         try {
             if ($result instanceof \BackedEnum) {
@@ -737,7 +740,8 @@ final class ToolExecutor implements ToolExecutorInterface
             }
             $text = $this->normalizeResultText($result);
 
-            return ToolResultText::failureMessage($text) ?? DiagnosticMessageSanitizer::sanitize($text);
+            return ToolResultText::failureMessage($text)
+                ?? ($truncate ? DiagnosticMessageSanitizer::sanitize($text) : DiagnosticMessageSanitizer::redact($text));
         } catch (\Throwable $exception) {
             // Preserve this as a failed tool outcome, not a thrown conversion
             // failure that would retry execution from inside the error handler.
