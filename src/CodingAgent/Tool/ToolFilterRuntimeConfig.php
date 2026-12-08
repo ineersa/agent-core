@@ -74,13 +74,11 @@ final class ToolFilterRuntimeConfig
 
     public function applyToRegistry(ToolRegistryInterface $toolRegistry): void
     {
-        if ('' !== $this->tools) {
-            $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
-        }
-
-        // Always apply, even when empty: an earlier pass (for example an
-        // inherited HATFIELD_TOOLS_EXCLUDED applied during extension loading)
-        // may have hidden tools that the current filters no longer exclude.
+        // Always apply both lists, even when empty: an earlier pass (for example
+        // an inherited HATFIELD_TOOLS or HATFIELD_TOOLS_EXCLUDED applied during
+        // extension loading) may have restricted or hidden tools that the
+        // current filters no longer do. An empty allowlist clears it.
+        $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         $toolRegistry->setExcludedToolNames($this->effectiveExcludedToolNames());
     }
 
@@ -111,17 +109,13 @@ final class ToolFilterRuntimeConfig
      */
     public function processEnv(): array
     {
-        $env = [];
-        if ('' !== $this->tools) {
-            $env['HATFIELD_TOOLS'] = $this->tools;
-        }
-
-        // Always set: the controller env starts from getenv(), so an omitted key
-        // would inherit an enclosing Hatfield's exclusions. An empty value
+        // Always set both: the controller env starts from getenv(), so an omitted
+        // key would inherit an enclosing Hatfield's filters. An empty value
         // replaces the inherited one and proc_open then leaves it unset.
-        $env['HATFIELD_TOOLS_EXCLUDED'] = implode(',', $this->effectiveExcludedToolNames());
-
-        return $env;
+        return [
+            'HATFIELD_TOOLS' => $this->tools,
+            'HATFIELD_TOOLS_EXCLUDED' => implode(',', $this->effectiveExcludedToolNames()),
+        ];
     }
 
     /**
