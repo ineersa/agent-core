@@ -30,7 +30,9 @@ parameters:
         - bin/console
         - src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc
     scanFiles:
-        - .castor.stub.php
+        # Castor-only copy of .castor.stub.php, written by `castor dead-code`;
+        # the full stub's Symfony classes would shadow vendor/.
+        - var/phpstan-dead-code/castor-stub.php
         - .castor/helpers.php
         - .castor/qa_tmux.php
         - bin/console
