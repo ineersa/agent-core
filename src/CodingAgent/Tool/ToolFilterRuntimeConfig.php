@@ -74,15 +74,14 @@ final class ToolFilterRuntimeConfig
 
     public function applyToRegistry(ToolRegistryInterface $toolRegistry): void
     {
-        $excluded = $this->effectiveExcludedToolNames();
-
         if ('' !== $this->tools) {
             $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         }
 
-        if ([] !== $excluded) {
-            $toolRegistry->setExcludedToolNames($excluded);
-        }
+        // Always apply, even when empty: an earlier pass (for example an
+        // inherited HATFIELD_TOOLS_EXCLUDED applied during extension loading)
+        // may have hidden tools that the current filters no longer exclude.
+        $toolRegistry->setExcludedToolNames($this->effectiveExcludedToolNames());
     }
 
     /**
