@@ -24,6 +24,7 @@ use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
+use Ineersa\AcpSdk\Schema\SessionUpdate\ConfigOptionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
@@ -684,7 +685,7 @@ final class AcpCommandTest extends AcpProcessTestCase
         // One agent whose session is changed as $change says, then one turn of that session; with $otherToo, one turn
         // of a second session of the agent as well.
         $turnAfter = function (callable $change, bool $otherToo = false) use ($models): void {
-            $this->startAgent(function ($connection) use ($change, $otherToo, $models): void {
+            $this->startAgent(function ($connection, AcpTestClient $client) use ($change, $otherToo, $models): void {
                 $created = $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: []))->await();
                 // Every model the picker offers, and the levels of the one the session starts with.
                 self::assertSame([
@@ -694,6 +695,11 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $other = $otherToo ? $this->newSession($connection) : null;
 
                 $change($connection, $created->sessionId);
+                // A set is answered, and the client is told nothing beside the answer.
+                self::assertSame([], array_values(array_filter(
+                    $client->updatesFor($created->sessionId),
+                    static fn (SessionUpdate $update): bool => $update instanceof ConfigOptionUpdate,
+                )), 'A set sent a config_option_update.');
 
                 $response = $connection->prompt(new PromptRequest($created->sessionId, [new Text(self::READ_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
@@ -862,13 +868,14 @@ final class AcpCommandTest extends AcpProcessTestCase
             'thinking_level_map' => $levels,
             'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
         ];
-        $this->extraSettings = ['ai' => ['providers' => ['llama_cpp_test' => [
+        // Into what the test may have set before: the provider is the test's, the rest of the settings are not touched.
+        $this->extraSettings['ai']['providers']['llama_cpp_test'] = [
             'supports_thinking_levels' => true,
             'models' => [
                 'thinking' => ['name' => 'thinking', ...$definition(['low' => 'low', 'high' => 'high'])],
                 'small' => ['name' => 'small', ...$definition(['low' => 'low'])],
             ],
-        ]]]];
+        ];
     }
 
     /**

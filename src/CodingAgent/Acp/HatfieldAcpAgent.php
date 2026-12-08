@@ -25,6 +25,7 @@ use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionResponse;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
@@ -162,9 +163,7 @@ final class HatfieldAcpAgent extends Agent
      */
     public function setSessionConfigOption(SetSessionConfigOptionRequest $request): SetSessionConfigOptionResponse
     {
-        if (!$request instanceof Boolean && !$request instanceof ValueId) {
-            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}.'));
-        }
+        $request = $request instanceof Boolean ? $request : $this->valueIdOf($request);
         $sessionId = $request->sessionId;
         $session = $this->sessions->find($sessionId) ?? throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('Session not found: "%s".', $sessionId)));
         $session->assertCanChangeConfiguration();
@@ -194,6 +193,29 @@ final class HatfieldAcpAgent extends Agent
         $this->sessions->find($notification->sessionId)?->cancel();
     }
 
+    /**
+     * @throws JsonRpcException with the reader's reason when the request names no session, no option and no string
+     *                          value, and for a variant of the request this agent does not know
+     */
+    private function valueIdOf(SetSessionConfigOptionRequest $request): ValueId
+    {
+        if ($request instanceof ValueId) {
+            return $request;
+        }
+
+        // The SDK's reader names its boolean variant alone and hands a request typed any other way over as it came:
+        // a string value is a value id whatever type it was given, as the schema says of that variant.
+        if (!$request instanceof UnknownSetSessionConfigOptionRequest) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}.'));
+        }
+
+        try {
+            return ValueId::fromArray($request->data);
+        } catch (\InvalidArgumentException $e) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}: '.$e->getMessage()));
+        }
+    }
+
     /** @throws JsonRpcException when the selection does not offer the model, with the reason it gives */
     private function setModel(string $sessionId, string $value): void
     {
@@ -206,7 +228,7 @@ final class HatfieldAcpAgent extends Agent
         }
     }
 
-    /** @throws JsonRpcException when the level is none the selection knows or the model of the session offers */
+    /** @throws JsonRpcException when the level is none the selection knows or the option offers for the session */
     private function setEffort(string $sessionId, string $value): void
     {
         try {
@@ -217,7 +239,7 @@ final class HatfieldAcpAgent extends Agent
 
         // A model switch clamps the effort to the model's levels; an effort set does not: what the option
         // offers is what it takes.
-        $offered = $this->modelSelection->getSupportedReasoningLevels($sessionId);
+        $offered = $this->modelSelection->getOfferedReasoningLevels($sessionId);
         if (!\in_array($value, $offered, true)) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Value "%s" is not one the option "%s" offers for the model of session "%s": %s.', $value, AcpConfigOptionMapper::EFFORT, $sessionId, implode(', ', $offered))));
         }

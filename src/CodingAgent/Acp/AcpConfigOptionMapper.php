@@ -16,9 +16,9 @@ use Ineersa\CodingAgent\Config\ModelSelectionService;
  * with what else it could be.
  *
  * Both are read for the session every time, from its row through the selection the TUI goes by. The models are
- * those of the TUI's picker, favorites first. The efforts are those of the session's model, and the current one
- * is the level the model runs at rather than the level the row names when the model does not have it. So the
- * list is right after a change, and after a model the session stored became unavailable.
+ * those of the TUI's picker, favorites first. The efforts are those a client can set the session to, and the
+ * current one is the level the model runs at when it is one of them, else the first: a select names one of its
+ * values. So the list is right after a change, and after a model the session stored became unavailable.
  */
 final class AcpConfigOptionMapper
 {
@@ -37,6 +37,8 @@ final class AcpConfigOptionMapper
     public function for(string $sessionId): array
     {
         $model = $this->selection->getCurrentModel($sessionId);
+        $efforts = $this->selection->getOfferedReasoningLevels($sessionId);
+        $effort = $this->selection->getDisplayReasoning($sessionId);
 
         return [
             new Select(
@@ -52,10 +54,10 @@ final class AcpConfigOptionMapper
             new Select(
                 id: self::EFFORT,
                 name: 'Reasoning effort',
-                currentValue: $this->selection->getDisplayReasoning($sessionId),
+                currentValue: \in_array($effort, $efforts, true) ? $effort : $efforts[0],
                 options: array_map(
                     static fn (string $level): SessionConfigSelectOption => new SessionConfigSelectOption(value: $level, name: $level),
-                    $this->selection->getSupportedReasoningLevels($sessionId),
+                    $efforts,
                 ),
                 category: SessionConfigOptionCategory::ThoughtLevel,
             ),

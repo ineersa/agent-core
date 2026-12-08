@@ -125,6 +125,37 @@ final class AcpConfigOptionMapperTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('low', $this->select($effort)->currentValue);
     }
 
+    public function testAModelThatThinksWithoutDeclaredLevelsIsOfferedOffAloneHoweverItsLevelIsStored(): void
+    {
+        // The row names a level the model has no map of: the selection shows that level, but none can be set.
+        $aiData = $this->aiData();
+        $aiData['providers']['deepseek']['models']['deepseek-v4-bare'] = ['name' => 'DeepSeek V4 Bare', 'input' => ['text'], 'reasoning' => true];
+        $sessionId = $this->store()->createSession(draft: true, model: new AiModelReference('deepseek', 'deepseek-v4-bare'), reasoning: 'medium');
+
+        [, $effort] = $this->mapper($aiData)->for($sessionId);
+
+        $this->assertSame(['off'], $this->values($this->select($effort)));
+        $this->assertSame('off', $this->select($effort)->currentValue);
+    }
+
+    public function testAModelThatDeclaresLevelsButDoesNotThinkIsOfferedOffAlone(): void
+    {
+        // A map of levels under a definition that says the model does not think: none of them can be set.
+        $aiData = $this->aiData();
+        $aiData['providers']['deepseek']['models']['deepseek-v4-silent'] = [
+            'name' => 'DeepSeek V4 Silent',
+            'input' => ['text'],
+            'reasoning' => false,
+            'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
+        ];
+        $sessionId = $this->store()->createSession(draft: true, model: new AiModelReference('deepseek', 'deepseek-v4-silent'), reasoning: 'high');
+
+        [, $effort] = $this->mapper($aiData)->for($sessionId);
+
+        $this->assertSame(['off'], $this->values($this->select($effort)));
+        $this->assertSame('off', $this->select($effort)->currentValue);
+    }
+
     private function select(mixed $option): Select
     {
         $this->assertInstanceOf(Select::class, $option);

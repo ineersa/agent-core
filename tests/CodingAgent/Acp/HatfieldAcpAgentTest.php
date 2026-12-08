@@ -42,7 +42,6 @@ use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
-use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -305,13 +304,10 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
     {
         $this->offerAModelWithThinkingLevels();
         $store = self::getContainer()->get(HatfieldSessionStore::class);
-        $settings = self::getContainer()->get(SettingsPathResolver::class)->getHomeDir().'/.hatfield/settings.yaml';
-        $this->assertFileExists($settings);
         $agent = $this->agent();
         $agent->bind($this->connection(), '9.9.9');
         $changed = $this->newSession($agent);
         $other = $this->newSession($agent);
-        $settingsBefore = file_get_contents($settings);
 
         $effort = [AcpConfigOptionMapper::EFFORT => ['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off', 'low', 'high']]];
 
@@ -325,16 +321,49 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // An effort of that model.
         $effort[AcpConfigOptionMapper::EFFORT]['current'] = 'high';
         $this->assertSame($effort, self::effortOf($this->set($agent, $changed, AcpConfigOptionMapper::EFFORT, 'high')));
+        // The other session of the same agent still runs on what it started with.
+        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $other));
         // Back to a model without thinking levels: the effort is clamped to the one it has, and the list says so.
         $effort[AcpConfigOptionMapper::EFFORT]['current'] = 'off';
         $effort[AcpConfigOptionMapper::EFFORT]['values'] = ['off'];
         $this->assertSame($effort, self::effortOf($this->set($agent, $changed, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test')));
 
-        // The row of the session says what its options said.
+        // The row of the session says what its options said. That no default is written is
+        // ModelSelectionServiceTest's to prove, over a home of its own.
         $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $changed));
-        // The other session kept what it started with, and the user's defaults were not written.
-        $this->assertSame(['llama_cpp_test/test', 'off'], $this->rowOf($store, $other));
-        $this->assertSame($settingsBefore, file_get_contents($settings));
+    }
+
+    public function testAnEffortIsRefusedForAModelThatDoesNotThinkHoweverItsDefinitionDeclaresLevels(): void
+    {
+        $this->offerTestProviderModel('silent', ['reasoning' => false, 'thinking_level_map' => ['low' => 'low', 'high' => 'high']]);
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+
+        // Onto the model: it declares levels it does not think at, so the effort is "off" alone.
+        $options = AcpConfigOptions::of(self::set($agent, $sessionId, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/silent'));
+        $this->assertSame(['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => ['off']], $options[AcpConfigOptionMapper::EFFORT]);
+
+        $refused = $this->refused(static fn () => self::set($agent, $sessionId, AcpConfigOptionMapper::EFFORT, 'high'));
+
+        $this->assertSame(ErrorCode::InvalidParams, $refused->error->code);
+        $this->assertSame(\sprintf('Value "high" is not one the option "effort" offers for the model of session "%s": off.', $sessionId), $refused->error->message);
+        $this->assertSame(['llama_cpp_test/silent', 'off'], $this->rowOf($store, $sessionId));
+    }
+
+    public function testASetTypedAsAValueIsReadAsOneWhateverTypeTheClientGaveIt(): void
+    {
+        $this->offerAModelWithThinkingLevels();
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+
+        // The SDK's reader names its boolean variant alone and hands a request typed any other way over as it came.
+        $typed = $agent->setSessionConfigOption(new UnknownSetSessionConfigOptionRequest(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => 'llama_cpp_test/thinking', 'type' => 'id']));
+
+        $this->assertSame('llama_cpp_test/thinking', AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::MODEL]['current']);
+        $this->assertSame(['low', 'high'], \array_slice(AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::EFFORT]['values'], 1));
     }
 
     public function testAnEffortTheModelDoesNotOfferIsRefusedAndChangesNothing(): void
@@ -388,7 +417,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // A request that names no value.
         $shapeless = $this->refused(static fn () => $agent->setSessionConfigOption(new UnknownSetSessionConfigOptionRequest(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL])));
         $this->assertSame(ErrorCode::InvalidParams, $shapeless->error->code);
-        $this->assertSame('session/set_config_option takes {sessionId, configId, value}.', $shapeless->error->message);
+        // With the reader's reason beside the shape the method takes.
+        $this->assertSame('session/set_config_option takes {sessionId, configId, value}: SetSessionConfigOptionRequest.value is required.', $shapeless->error->message);
         // A session this agent does not serve.
         $missing = $this->refused(static fn () => self::set($agent, '424242', AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test'));
         $this->assertSame(ErrorCode::ResourceNotFound, $missing->error->code);
@@ -481,6 +511,12 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
     /** Offers, for this test only, a second model of the test provider, with the thinking levels low and high. */
     private function offerAModelWithThinkingLevels(): void
     {
+        $this->offerTestProviderModel('thinking', ['reasoning' => true, 'thinking_level_map' => ['low' => 'low', 'high' => 'high']]);
+    }
+
+    /** Offers, for this test only, one more model of the test provider, which then supports thinking levels. */
+    private function offerTestProviderModel(string $name, array $definition): void
+    {
         $appConfig = self::getContainer()->get(AppConfig::class);
         $ai = $appConfig->ai;
         $provider = $ai->providers['llama_cpp_test'];
@@ -497,16 +533,15 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             supportsEmbeddings: $provider->supportsEmbeddings,
             supportsThinkingLevels: true,
             compatibility: $provider->compatibility,
-            models: [...$provider->models, 'thinking' => AiModelDefinition::fromArray([
-                'name' => 'thinking',
+            models: [...$provider->models, $name => AiModelDefinition::fromArray([
+                'name' => $name,
                 'context_window' => 32768,
                 'max_tokens' => 256,
                 'input' => ['text'],
                 'tool_calling' => true,
-                'reasoning' => true,
-                'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
                 'cost' => ['input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0],
-            ], 'thinking')],
+                ...$definition,
+            ], $name)],
         );
         // What the service does after a write of the defaults: the process sees the new catalogue at once.
         $appConfig->ai = new AiConfig(defaultModel: $ai->defaultModel, defaultReasoning: $ai->defaultReasoning, providers: $providers, favoriteModels: $ai->favoriteModels);

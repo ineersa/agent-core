@@ -204,16 +204,23 @@ a second `session/load` attaches a new session to the stored one.
 `session/new` and `session/load` answer the session's `configOptions` from
 `AcpConfigOptionMapper`: one select for the model, one for the reasoning effort.
 Both are read for the session each time through `ModelSelectionService`. The models
-are those of the TUI's picker (`getOrderedModels()`, favorites first), the efforts
-those of the session's model (`getSupportedReasoningLevels()`), and the current
-values are what the session's row holds, the effort shown as the level the model
-runs at. The option ids are `model` and `effort`: Hatfield 360 reads them by name.
+are those of the TUI's picker (`getOrderedModels()`, favorites first) and the efforts
+those a client can set (`getOfferedReasoningLevels()`: the levels of the session's
+model when it runs with thinking levels, `off` alone otherwise, as the TUI's cycling
+offers them). The current model is the one the session runs on: its stored model
+while the catalog still offers it, otherwise the user's default. The current effort
+is the level the model runs at when it is one of the offered levels, else the first
+of them, because a select names one of its values. The option ids are `model` and
+`effort`: Hatfield 360 reads them by name.
 
 `HatfieldAcpAgent::setSessionConfigOption()` finds the session in the
 `AcpSessionRegistry` and calls `AcpSession::assertCanChangeConfiguration()`
 first, so a failed session answers with its own error and a loading one is
 refused. The model is validated as the TUI validates it, and the effort must be
-one the session's model offers; a refused value changes nothing. An accepted
+one the `effort` option offers; a refused value changes nothing. The SDK's reader
+names the boolean variant of the request alone and hands one typed any other way
+over as it came, so the handler reads such a request as a value id when it names a
+string value, as the schema says of that variant. An accepted
 value goes through `ModelSelectionService::changeModel()` or `changeReasoning()`
 with `writeDefaults` false: they write the session row alone, and skip the
 user's settings and the `AppConfig` sync, which the TUI's callers keep. No

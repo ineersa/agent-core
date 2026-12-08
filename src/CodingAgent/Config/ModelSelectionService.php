@@ -406,6 +406,17 @@ final class ModelSelectionService
         return $this->resolver->getSupportedReasoningLevels($sessionId);
     }
 
+    /**
+     * The reasoning levels a client can set the session to: those of its model when the model runs with thinking
+     * levels, and "off" alone otherwise, which is what the TUI's cycling offers ({@see nextReasoningLevel()}).
+     *
+     * @return list<string>
+     */
+    public function getOfferedReasoningLevels(string $sessionId): array
+    {
+        return $this->supportsThinkingLevelsForSession($sessionId) ? $this->getSupportedReasoningLevels($sessionId) : ['off'];
+    }
+
     // ──────────────────────────────────────────────
     //  Persistence helpers
     // ──────────────────────────────────────────────
