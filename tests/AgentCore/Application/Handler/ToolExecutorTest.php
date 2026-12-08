@@ -61,6 +61,8 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Validator\ConstraintViolation;
+use Symfony\Component\Validator\ConstraintViolationList;
 use Symfony\Component\Validator\ValidatorBuilder;
 
 final class ToolExecutorTest extends TestCase
@@ -891,9 +893,9 @@ final class ToolExecutorTest extends TestCase
     }
 
     #[DataProvider('toolExecutionFailureMessageBounds')]
-    public function testOnlyArgumentValidationMessagesReachTheModelUntruncated(\Closure $exception, bool $untruncated): void
+    public function testOnlyArgumentValidationViolationsReachTheModelUntruncated(\Closure $exception, bool $untruncated): void
     {
-        // Validation messages are model-facing correction instructions (e.g. every enabled model);
+        // Validation violations are model-facing correction instructions (e.g. every enabled model);
         // other failure causes stay bounded diagnostics. Both stay redacted.
         $long = 'Use one of: '.implode(', ', array_map(static fn (int $i): string => 'provider/model-'.$i, range(1, 60))).' (Bearer sk-secret-token) END-OF-LIST';
         $toolbox = $this->createStub(ToolboxInterface::class);
@@ -917,8 +919,10 @@ final class ToolExecutorTest extends TestCase
     /** @return iterable<string, array{\Closure(string): \Throwable, bool}> */
     public static function toolExecutionFailureMessageBounds(): iterable
     {
+        yield 'validation violations' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException('Invalid arguments provided for "subagent" tool.', 0, null, new ConstraintViolationList([new ConstraintViolation($message, null, [], null, 'model', 'runpod/fake')])), true];
         yield 'validation result' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException($message), true];
-        yield 'validation cause' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException('Invalid value.', previous: new \InvalidArgumentException($message)), true];
+        // A wrapped serializer error may echo model input: it stays a bounded diagnostic.
+        yield 'validation cause' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException('Invalid value.', previous: new \InvalidArgumentException($message)), false];
         yield 'execution cause' => [static fn (string $message): \Throwable => ToolExecutionException::executionFailed(new SymfonyToolCall('call-long-failure', 'subagent'), new \RuntimeException($message)), false];
     }
 

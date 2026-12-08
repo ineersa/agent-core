@@ -31,7 +31,7 @@ final class DiagnosticMessageSanitizer
         ['/\bsk-[A-Za-z0-9_-]+\b/', '<redacted>'],
     ];
 
-    private const int MAX_LENGTH = 500;
+    public const int MAX_LENGTH = 500;
 
     public static function sanitize(string $message, int $maxLength = self::MAX_LENGTH): string
     {
