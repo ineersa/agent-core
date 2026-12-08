@@ -39,3 +39,4 @@ import(__DIR__.'/.castor/run.php');
 import(__DIR__.'/.castor/cleanup.php');
 import(__DIR__.'/.castor/env.php');
 import(__DIR__.'/.castor/llm-cassette.php');
+import(__DIR__.'/.castor/acp-live.php');

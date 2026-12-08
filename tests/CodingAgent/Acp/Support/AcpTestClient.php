@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Acp\Support;
 
 use Amp\Cancellation;
 use Amp\DeferredFuture;
+use Amp\Future;
 use Amp\TimeoutCancellation;
 use Ineersa\AcpSdk\Client\Client;
 use Ineersa\AcpSdk\Schema\CreateElicitationRequest;
@@ -78,6 +79,12 @@ final class AcpTestClient extends Client
         return \count($this->notifications);
     }
 
+    /** @return list<string> The session every report names, in arrival order: what says whether one reached another session */
+    public function reportedSessionIds(): array
+    {
+        return array_map(static fn (SessionNotification $notification): string => $notification->sessionId, $this->notifications);
+    }
+
     /** @return list<SessionUpdate> What the agent reported for the session, in arrival order */
     public function updatesFor(string $sessionId): array
     {
@@ -98,16 +105,28 @@ final class AcpTestClient extends Client
      */
     public function awaitUpdate(string $sessionId, callable $predicate): SessionUpdate
     {
+        return $this->whenUpdate($sessionId, $predicate)->await(new TimeoutCancellation(self::REPORT_TIMEOUT));
+    }
+
+    /**
+     * The first report of the session that satisfies the predicate, as a future: the one already at hand completes
+     * at once, the next to arrive completes when it does. Lets a scenario wait for a report and for the end of the
+     * turn at once.
+     *
+     * @param callable(SessionUpdate): bool $predicate
+     */
+    public function whenUpdate(string $sessionId, callable $predicate): Future
+    {
         foreach ($this->notifications as $notification) {
             if ($sessionId === $notification->sessionId && $predicate($notification->update)) {
-                return $notification->update;
+                return Future::value($notification->update);
             }
         }
 
         $deferred = new DeferredFuture();
         $this->waits[] = [$sessionId, $predicate, $deferred];
 
-        return $deferred->getFuture()->await(new TimeoutCancellation(self::REPORT_TIMEOUT));
+        return $deferred->getFuture();
     }
 
     public function forgetUpdates(): void
