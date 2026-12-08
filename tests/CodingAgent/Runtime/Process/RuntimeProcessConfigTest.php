@@ -78,7 +78,7 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
     public function testEverySessionAddedVariableIsRemovedOrKept(): void
     {
         $this->assertSame([], array_intersect(self::KEPT, RuntimeProcessConfig::SESSION_INTERNAL_ENV));
-        $added = $this->addedByKernelBoot();
+        $added = [...$this->addedByKernelBoot(), ...$this->addedByConsoleApplication()];
         // Give every inherited Hatfield and Symfony variable a value no source
         // sets, so whatever the spawned fixtures receive from a source shows up
         // as an addition without relying on the list under test. The QA run
@@ -137,6 +137,36 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
                 $_SERVER['HATFIELD_CWD'] = $server;
             }
         }
+    }
+
+    /**
+     * Every Hatfield process runs a Symfony Console Application. Run one in a
+     * child with only PATH and report what its command sees beyond that.
+     *
+     * @return list<string>
+     */
+    private function addedByConsoleApplication(): array
+    {
+        $script = $this->tmpDir.'/console.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+require $argv[1];
+$app = new Symfony\Component\Console\Application();
+$app->setAutoExit(false);
+$app->register('dump')->setCode(static function () use ($argv): int {
+    file_put_contents($argv[2], json_encode(getenv()));
+
+    return 0;
+});
+exit($app->run(new Symfony\Component\Console\Input\ArrayInput(['command' => 'dump']), new Symfony\Component\Console\Output\NullOutput()));
+PHP);
+        $dump = $this->tmpDir.'/console.json';
+        $base = ['PATH' => (string) getenv('PATH')];
+        $process = proc_open([\PHP_BINARY, $script, \dirname(__DIR__, 4).'/vendor/autoload.php', $dump], [], $pipes, $this->tmpDir, $base);
+        $this->assertIsResource($process);
+        $this->assertSame(0, proc_close($process));
+
+        return self::added($base, self::readDump($dump));
     }
 
     /** @return list<string> */

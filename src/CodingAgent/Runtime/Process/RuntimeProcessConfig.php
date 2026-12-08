@@ -23,7 +23,8 @@ final class RuntimeProcessConfig
 {
     /**
      * Variables a session sets for its own controller, broker and workers
-     * (JsonlProcessAgentSessionClient, controller boot, ConsumerSupervisor).
+     * (JsonlProcessAgentSessionClient, controller boot, ConsumerSupervisor,
+     * Symfony Console).
      *
      * Every user-facing launch (bash, code mode, MCP stdio servers, extension
      * exec) removes them, so a command run from the session cannot reach its
@@ -53,6 +54,12 @@ final class RuntimeProcessConfig
         'HATFIELD_AGENT_TRANSPORT_DSN',
         'HATFIELD_MCP_TRANSPORT_DSN',
         'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
+        // Symfony Console's Application::run() exports these in the TUI,
+        // controller and every worker: Hatfield's verbosity and terminal size,
+        // not the user's.
+        'SHELL_VERBOSITY',
+        'LINES',
+        'COLUMNS',
     ];
 
     public function __construct(
