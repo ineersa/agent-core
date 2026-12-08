@@ -14,6 +14,8 @@ use function Symfony\Component\String\u;
  */
 final class DiagnosticMessageSanitizer
 {
+    public const int MAX_LENGTH = 500;
+
     /**
      * @var list<array{string, string}>
      */
@@ -30,8 +32,6 @@ final class DiagnosticMessageSanitizer
         ['/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/', '<redacted>'],
         ['/\bsk-[A-Za-z0-9_-]+\b/', '<redacted>'],
     ];
-
-    private const int MAX_LENGTH = 500;
 
     public static function sanitize(string $message, int $maxLength = self::MAX_LENGTH): string
     {

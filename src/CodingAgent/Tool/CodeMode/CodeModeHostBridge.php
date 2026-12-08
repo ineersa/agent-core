@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
@@ -47,6 +48,7 @@ final readonly class CodeModeHostBridge
         private CodeModeRuntimeMaterializer $runtime,
         private ToolBatchRunStoragePathsInterface $paths,
         private CodeModeStandaloneRepliesService $standaloneReplies,
+        private SessionScratchDirectory $scratch,
         private Filesystem $filesystem = new Filesystem(),
         private LoggerInterface $logger = new NullLogger(),
     ) {
@@ -234,6 +236,7 @@ final readonly class CodeModeHostBridge
             'HATFIELD_CODE_MODE_RUN' => $runId,
             'HATFIELD_CODE_MODE_BATCH_DIR' => $this->paths->resolveToolBatchesDirectory($runId),
             'HATFIELD_CODE_MODE_MEMORY_LIMIT' => $memoryLimit,
+            ...$this->scratch->environment($runId),
         ];
         $environment['HATFIELD_SQLITE_QUEUE_ENDPOINT'] = $endpoint;
         $environment['HATFIELD_CODE_MODE_INVOCATION'] = $invocationId;

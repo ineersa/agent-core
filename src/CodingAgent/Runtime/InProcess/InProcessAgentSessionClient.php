@@ -39,6 +39,7 @@ use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
@@ -92,6 +93,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
+        private readonly SessionScratchDirectory $scratch,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
@@ -105,7 +107,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             ? new RunMetadata(reasoning: $request->reasoning)
             : null;
 
-        $messages = $this->buildContextMessages();
+        $messages = $this->buildContextMessages(trim($request->runId));
 
         return $this->startWithContext($request, $metadata, $messages);
     }
@@ -149,7 +151,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $this->bootstrapDescriptor = null;
         $this->bootstrapStream = null;
         $this->bootstrapEnded = false;
-        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages(), $this->bootstrapRequestId));
+        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
         // but agent_resume must not continue children launched before /resume.
@@ -370,7 +372,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     }
 
     /** @return list<AgentMessage> */
-    private function buildContextMessages(): array
+    private function buildContextMessages(string $runId): array
     {
         $messages = [];
 
@@ -428,6 +430,12 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $mcpContext = $this->mcpContext->build();
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
+        }
+
+        // Generated context, so it is rebuilt on attach (recreating a directory
+        // a reboot removed) and stays constant between turns.
+        if ('' !== $runId) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($runId)]], metadata: ['source' => 'scratch_directory']);
         }
 
         return $messages;

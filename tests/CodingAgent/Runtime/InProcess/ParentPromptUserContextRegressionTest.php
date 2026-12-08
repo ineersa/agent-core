@@ -104,7 +104,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
             return;
         }
-        $context = $canonical[\count($canonical) - 2];
+        // The scratch directory message sits between MCP context and the user message.
+        $this->assertSame('scratch_directory', $canonical[\count($canonical) - 2]->metadata['source']);
+        $context = $canonical[\count($canonical) - 3];
         $this->assertSame('mcp_servers', $context->metadata['source']);
         $this->assertSame('user-context', $context->role);
         $this->assertSame('user', $canonical[array_key_last($canonical)]->role);
@@ -113,7 +115,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $capture = ProviderBoundaryCaptureSupport::create($container->get(ToolboxInterface::class));
         $capture->captureForRun($run, $canonical);
         $provider = $capture->capturedProviderMessages();
-        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - 2]['text']);
+        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - 3]['text']);
         $started = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $run);
         $this->assertNotNull($started);
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
@@ -161,10 +163,11 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user:'],
+            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → user.',
+            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → scratch_directory → user.',
         );
+        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[3]));
 
         $skillsText = PromptContractTestSupport::messageText($canonical[1]);
         $this->assertStringContainsString('gf05-test-skill', $skillsText);
@@ -211,9 +214,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → user.',
+            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → scratch_directory → user.',
         );
 
         $capture = ProviderBoundaryCaptureSupport::create(self::getContainer()->get(ToolboxInterface::class));

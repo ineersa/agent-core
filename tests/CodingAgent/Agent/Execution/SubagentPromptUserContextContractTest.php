@@ -38,6 +38,8 @@ use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PipelineCapturingAgentRunner;
@@ -54,6 +56,7 @@ use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * GF-05 immutable RED specification for child subagent prompt/message contract.
@@ -153,10 +156,14 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:agent_child_contract', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:agent_child_contract', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Reviewed child layout: system, agents_context user-context, contract, task user.',
+            'Reviewed child layout: system, agents_context user-context, contract, scratch directory, task user.',
         );
+        // The child shares its parent's scratch directory.
+        $parentScratch = self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($parentRunId);
+        $this->assertStringContainsString($parentScratch, PromptContractTestSupport::messageText($canonical[3]));
+        (new Filesystem())->remove($parentScratch);
 
         $systemText = PromptContractTestSupport::messageText($canonical[0]);
         $this->assertStringNotContainsString($marker, $systemText, 'AGENTS.md body must not live in child system text.');
@@ -166,13 +173,14 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('Allowed tools:', $contractText);
 
         $provider = PromptContractTestSupport::providerVisibleSummaries($canonical);
-        $this->assertCount(4, $provider);
+        $this->assertCount(5, $provider);
         $this->assertSame('system', $provider[0]['role']);
         $this->assertSame('user', $provider[1]['role']);
         $this->assertStringStartsWith('[user-context] ', $provider[1]['text']);
         $this->assertStringContainsString($agentsContext, $provider[1]['text']);
         $this->assertStringStartsWith('[user-context] ', $provider[2]['text']);
-        $this->assertSame('user', $provider[3]['role']);
+        $this->assertStringStartsWith('[user-context] <scratch_directory>', $provider[3]['text']);
+        $this->assertSame('user', $provider[4]['role']);
     }
 
     public function testChildSystemTextOmitsSynthesizedDynamicMcpDescriptionButProviderSchemaKeepsTool(): void
@@ -402,6 +410,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
+            'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),

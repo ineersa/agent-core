@@ -45,6 +45,7 @@ use Symfony\AI\Agent\Toolbox\Event\ToolCallArgumentsResolved;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
 use Symfony\AI\Agent\Toolbox\EventListener\ValidateToolCallArgumentsListener;
 use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
+use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\MapToolArgumentsDescriber;
 use Symfony\AI\Agent\Toolbox\Toolbox;
@@ -60,6 +61,8 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Validator\ConstraintViolation;
+use Symfony\Component\Validator\ConstraintViolationList;
 use Symfony\Component\Validator\ValidatorBuilder;
 
 final class ToolExecutorTest extends TestCase
@@ -887,6 +890,40 @@ final class ToolExecutorTest extends TestCase
         $this->assertFalse($result->details['retryable']);
         $this->assertStringContainsString('label', $result->content[0]['text']);
         $this->assertStringContainsString('too short', $result->content[0]['text']);
+    }
+
+    #[DataProvider('toolExecutionFailureMessageBounds')]
+    public function testOnlyArgumentValidationViolationsReachTheModelUntruncated(\Closure $exception, bool $untruncated): void
+    {
+        // Validation violations are model-facing correction instructions (e.g. every enabled model);
+        // other failure causes stay bounded diagnostics. Both stay redacted.
+        $long = 'Use one of: '.implode(', ', array_map(static fn (int $i): string => 'provider/model-'.$i, range(1, 60))).' (Bearer sk-secret-token) END-OF-LIST';
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('execute')->willThrowException($exception($long));
+        $executor = new ToolExecutor(new ToolExecutionResultStore(), $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+
+        $result = $executor->execute(ToolCallBuilder::create('call-long-failure')->withToolName('subagent')->build());
+
+        $text = $result->content[0]['text'];
+        $this->assertTrue($result->isError);
+        $this->assertStringNotContainsString('sk-secret-token', $text);
+        $this->assertStringContainsString('provider/model-1,', $text);
+        if ($untruncated) {
+            $this->assertStringContainsString('provider/model-60 (bearer <redacted> END-OF-LIST', $text);
+        } else {
+            $this->assertStringNotContainsString('END-OF-LIST', $text);
+            $this->assertLessThanOrEqual(500, mb_strlen($text));
+        }
+    }
+
+    /** @return iterable<string, array{\Closure(string): \Throwable, bool}> */
+    public static function toolExecutionFailureMessageBounds(): iterable
+    {
+        yield 'validation violations' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException('Invalid arguments provided for "subagent" tool.', 0, null, new ConstraintViolationList([new ConstraintViolation($message, null, [], null, 'model', 'runpod/fake')])), true];
+        yield 'validation result' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException($message), true];
+        // A wrapped serializer error may echo model input: it stays a bounded diagnostic.
+        yield 'validation cause' => [static fn (string $message): \Throwable => new InvalidToolCallArgumentsException('Invalid value.', previous: new \InvalidArgumentException($message)), false];
+        yield 'execution cause' => [static fn (string $message): \Throwable => ToolExecutionException::executionFailed(new SymfonyToolCall('call-long-failure', 'subagent'), new \RuntimeException($message)), false];
     }
 
     public function testRegistryHandlerRuntimeExceptionSurfacesSanitizedCauseInErrorResult(): void

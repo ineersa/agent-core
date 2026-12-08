@@ -153,13 +153,14 @@ final class BackgroundProcessManager
      * method throws rather than falling back to single-PID mode that
      * cannot safely propagate TERM to child workloads.
      *
-     * @param string      $command   shell command to run in background.
-     *                               Must already be escaped if it contains
-     *                               user-controlled tokens.
-     * @param string|null $sessionId optional session/run identifier for
-     *                               ownership scoping. When provided, the
-     *                               process is bound to this session.
-     *                               Pass null for unscoped operation.
+     * @param string                $command     shell command to run in background.
+     *                                           Must already be escaped if it contains
+     *                                           user-controlled tokens.
+     * @param string|null           $sessionId   optional session/run identifier for
+     *                                           ownership scoping. When provided, the
+     *                                           process is bound to this session.
+     *                                           Pass null for unscoped operation.
+     * @param array<string, string> $environment variables added to the command's environment
      *
      * @warning This method accepts raw shell commands and executes them via
      *          bash -c. Callers MUST escape all user-controlled tokens with
@@ -176,6 +177,7 @@ final class BackgroundProcessManager
         bool $backgroundRequested = false,
         ?string $invocationKey = null,
         ?int $foregroundDeadlineNanoseconds = null,
+        array $environment = [],
     ): StartResult {
         $runId = $sessionId ?? '';
         $scoped = '' !== $runId && null !== $toolCallId && '' !== $toolCallId;
@@ -188,7 +190,7 @@ final class BackgroundProcessManager
 
         $ownsInvocation = false;
         try {
-            return $this->lifecycle->withSidecarLock($statusFile, function () use ($command, $runId, $toolCallId, $deadlineNanoseconds, $foregroundDeadlineNanoseconds, $backgroundRequested, $scoped, $pidFile, $statusFile, $logFile, &$ownsInvocation): StartResult {
+            return $this->lifecycle->withSidecarLock($statusFile, function () use ($command, $environment, $runId, $toolCallId, $deadlineNanoseconds, $foregroundDeadlineNanoseconds, $backgroundRequested, $scoped, $pidFile, $statusFile, $logFile, &$ownsInvocation): StartResult {
                 if (!$this->lifecycle->ownsSidecarPaths($logFile, $statusFile)) {
                     throw new \RuntimeException('Bash native paths are not owned sidecars.');
                 }
@@ -213,7 +215,7 @@ final class BackgroundProcessManager
                         }
                     }
                 } else {
-                    $launched = $this->lifecycle->launchProcess($command, $pidFile, $logFile, $statusFile, boundBashOutput: true);
+                    $launched = $this->lifecycle->launchProcess($command, $pidFile, $logFile, $statusFile, boundBashOutput: true, environment: $environment);
                     $pid = $launched['pid'];
                     $pgid = $launched['pgid'];
                 }

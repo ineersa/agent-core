@@ -191,7 +191,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $this->assertSame(1, stream_select($read, $write, $except, 3), 'Waiting for '.$phase);
                 $this->assertSame($phase, fread($signals, 1));
             };
-            $script = '$match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
+            $scratch = $container->get(HatfieldSessionStore::class)->resolveScratchDirectory($runId);
+            $script = 'if (getenv("HATFIELD_SCRATCH_DIR") !== '.var_export($scratch, true).' || !is_dir(getenv("HATFIELD_SCRATCH_DIR"))) { throw new LogicException("Missing session scratch directory"); }'
+                .' $match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
                 .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 3) { throw new LogicException("Incorrect MCP metadata"); }'
                 .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
                 .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
@@ -570,6 +572,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $owner->cleanup($runId);
             $supervisor->shutdownUntil(microtime(true) + 5.0);
             $tasks->workspace->close();
+            (new Filesystem())->remove($container->get(HatfieldSessionStore::class)->resolveScratchDirectory($runId));
         }
     }
 

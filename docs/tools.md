@@ -91,7 +91,9 @@ paths and transport DSNs, tool filters, `HATFIELD_CWD`,
 `COLUMNS` Hatfield's console sets, and the `APP_ENV`/`APP_DEBUG` Hatfield runs
 with. `APP_ENV` and `APP_DEBUG` stay unset; set them in the
 command when it needs them. `HATFIELD_SESSION_ID` stays and marks the process as
-the session's.
+the session's. An inherited `HATFIELD_SCRATCH_DIR` is removed too; bash commands
+and code-mode scripts receive the current session's
+[scratch directory](#scratch-directory) in it instead.
 
 ## Session working values
 
@@ -105,7 +107,30 @@ values together can use up to 1,048,576 bytes. Failed saves preserve the previou
 value; nothing is evicted. The store is shared with subagents and survives
 compaction and resume. Updates take effect immediately, even if the script later
 fails, and are not rewound with history. Deleting the owning session removes its
-store. Use files for large data; storing a path does not keep that file alive.
+store. Use files in the scratch directory for large data; storing a path does
+not keep that file alive.
+
+## Scratch directory
+
+Each session has one scratch directory for working files: large intermediate
+results, generated helper scripts and data handed between steps. The model is
+told its path at the start of the session, and `bash` commands and `code_mode`
+scripts receive it as `$HATFIELD_SCRATCH_DIR`. Subagents use their session's
+directory, so a child can hand a large result to its parent as a file.
+
+The directory is under the system temp directory, outside the project, so its
+files never show in `git status`. Its name combines the session ID with a hash
+of the project's session store, so sessions of different projects or worktrees
+never share one. Hatfield creates it readable only by you. If the path already
+exists as a symbolic link, as something other than a directory, or owned by
+another user, Hatfield refuses it: the model is told the reason, commands get no
+variable, and the session continues without a scratch directory.
+
+The files are temporary. Ending or resuming an ordinary session keeps them;
+the system's own clearing of its temp directory, usually at reboot, removes
+them. A session resumed after that gets a new, empty directory. A temporary
+session removes its directory when it is deleted. Nothing restricts commands to
+this directory; it is a convention.
 
 ## code_mode
 
@@ -161,6 +186,11 @@ A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files.
 Even `return tool('view_image', ...)` returns metadata without attaching the image;
 call `view_image` directly when the model needs to see it.
+
+Scripts are stateless between calls. To carry a large value to a later script,
+write it to a file under `getenv('HATFIELD_SCRATCH_DIR')` and return only its
+path or a summary; the later script reads just the part it needs. See
+[Scratch directory](#scratch-directory).
 
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
 accepts a PHP **function body** in `script`, not a file path. It is useful for
