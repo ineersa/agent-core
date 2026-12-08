@@ -2131,7 +2131,11 @@ function phar_smoke(string $pharPath): void
         if (!mkdir($cacheRoot, 0755, true) && !is_dir($cacheRoot)) {
             throw new \RuntimeException('PHAR smoke: could not create isolated cache root');
         }
-        $envPrefix = 'HOME='.escapeshellarg($homeDir)
+        // The smoke proves the artifact, not the session that builds it: a Hatfield
+        // session exports its tool filters and transports to every child, and a
+        // filter naming a tool this build no longer has stops the PHAR at boot.
+        $envPrefix = 'env '.qa_unset_session_transport_dsn_env_flags()
+            .' HOME='.escapeshellarg($homeDir)
             .' APP_ENV='.escapeshellarg($smokeEnv)
             .' HATFIELD_CACHE_DIR='.escapeshellarg($cacheRoot)
             .' ';
