@@ -65,20 +65,30 @@ final class BashTool implements HatfieldToolProviderInterface
             $backgroundTimeout = $arguments->timeout ?? $this->config->maxTimeoutSeconds;
             $backgroundDeadline = null === $backgroundTimeout ? null : $this->deadline($now, $backgroundTimeout);
 
-            $outerInvocation = 1 === $this->contextAccessor->depth();
-            $topLevelModel = null !== $context?->stepId() && $outerInvocation;
+            $depth = $this->contextAccessor->depth();
+            $outerInvocation = 1 === $depth;
+            // Only code mode pushes a nested context, marked programmatic. Its
+            // call ID is deterministic per script invocation and call.
+            $scriptInvocation = 2 === $depth && true === $context?->programmaticOutput();
             $toolCallId = $context?->toolCallId();
-            if ($arguments->backgrounded && (!$topLevelModel || null === $sessionId || '' === $sessionId || null === $toolCallId || '' === $toolCallId)) {
-                throw new ToolCallException('Background launch requires a top-level Bash tool invocation.', retryable: false);
+            if ($arguments->backgrounded) {
+                if ($scriptInvocation && null === $context?->stepId()) {
+                    throw new ToolCallException('Background Bash requires a model turn; scheduled or standalone code mode scripts cannot start background jobs.', retryable: false);
+                }
+                if (!($outerInvocation || $scriptInvocation) || null === $context?->stepId() || null === $sessionId || '' === $sessionId || null === $toolCallId || '' === $toolCallId) {
+                    throw new ToolCallException('Background launch requires a top-level Bash tool invocation or a code mode script.', retryable: false);
+                }
             }
             $startResult = $this->manager->start(
                 $command,
                 $sessionId,
-                $outerInvocation ? $toolCallId : null,
+                // A background request from a script is scoped to its run, so the
+                // session owns its record and completion. Foreground nested calls
+                // stay unscoped: their caller retains output, and release removes
+                // their native sidecars.
+                $outerInvocation || $arguments->backgrounded ? $toolCallId : null,
                 $backgroundDeadline,
                 backgroundRequested: $arguments->backgrounded,
-                // Nested code-mode calls have random IDs and are not replayed.
-                // Their caller retains output, but owns native-sidecar cleanup.
                 invocationKey: $outerInvocation && null !== $context ? json_encode([$context->turnNo(), $context->stepId(), $toolCallId], \JSON_THROW_ON_ERROR) : null,
                 foregroundDeadlineNanoseconds: $deadline,
             );
@@ -200,7 +210,7 @@ final class BashTool implements HatfieldToolProviderInterface
                     null === $this->config->maxTimeoutSeconds ? '' : \sprintf(', up to the %d-second maximum', $this->config->maxTimeoutSeconds),
                 ),
                 'For file operations such as reading, writing, editing, or viewing files, prefer the dedicated read/write/edit/view_image tools instead of bash cat/echo/editor pipelines.',
-                'Set backgrounded=true when you can continue other work without the command\'s result. The default, false, waits for completion. Background commands notify you when they finish; do not poll for completion. Use bg_status with the returned PID to inspect output or stop the command. Background launch is supported for direct bash calls, not calls inside code_mode.',
+                'Set backgrounded=true when you can continue other work without the command\'s result. The default, false, waits for completion. Background commands notify you when they finish; do not poll for completion. Use bg_status with the returned PID to inspect output or stop the command. Inside code_mode scripts, use tool(\'bash\', [..., \'backgrounded\' => true]) for long-running commands, never nohup or & (not in scheduled or standalone scripts).',
                 'If you only need to know when one operation finishes, run its native wait or watch command once in the background. Only completion notifies you, not intermediate output or status changes. After acceptance, the explicit timeout applies from launch. If omitted, the configured maximum applies from launch, or there is no deadline if no maximum is configured.',
                 'Output is capped to prevent excessively large responses. Very large output may be truncated and saved to a file for inspection.',
             ],

@@ -183,9 +183,13 @@ Values stay as returned; strings are not implicitly decoded. Nested `read`
 returns text. Nested `bash` returns the completed map described above; check
 `$result['exit_code']` and read `$result['output']`, even for a nonzero exit.
 Nested Bash uses the 8 MiB serialized reply limit rather than the model's
-presentation cap, and retains a command log when the output cannot fit. You
-cannot request background Bash from inside a script; background the script
-itself if necessary. Use `json_decode()`,
+presentation cap, and retains a command log when the output cannot fit.
+`tool('bash', ['command' => ..., 'backgrounded' => true])` starts a tracked
+background job and returns `['state' => 'backgrounded', 'pid' => N]` (or the
+completed map if the command finished first). The job belongs to the session,
+outlives the script, appears in `bg_status` and `/bg`, and sends one completion
+notice. Use it instead of `nohup` or `&`. Scheduled scripts cannot start
+background Bash. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
 throw `RuntimeException`; catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
@@ -258,8 +262,7 @@ bubblewrap; it does not create one. Checkout/PHAR use their launching PHP CLI;
 fused native builds require `php` on PATH.
 
 `code_mode`, `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`,
-`notify_parent` and `ask_human` are unsupported inside code mode. Call them directly. Nested
-Bash calls cannot detach; use a direct `backgrounded: true` call for background work.
+`notify_parent` and `ask_human` are unsupported inside code mode. Call them directly.
 Canonical PHP scripts in the session runtime use the broker for nested tool
 calls and do not depend on the worker that launched them. A script that loses
 its PHP process cannot resume, and an interrupted tool call may have an unknown

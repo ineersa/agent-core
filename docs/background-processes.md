@@ -23,7 +23,12 @@ diagnosis or requested progress check. For Bash and code mode, acceptance (inclu
 and inherited launch budget. Only an explicitly supplied timeout continues,
 measured from the original launch. Without one there is no wall deadline after
 acceptance. Stop controls and session shutdown still apply.
-Nested `tool()` calls inside code mode cannot background Bash or another script.
+A code mode script can start background Bash with
+`tool('bash', [..., 'backgrounded' => true])`; use it instead of `nohup` or `&`.
+The job belongs to the session, not the script: it keeps running after the
+script returns, is cancelled or times out, and is listed, stopped and reported
+like a direct background call. Scheduled scripts cannot start background Bash,
+and a script cannot background another script.
 
 ## Inspect and stop
 
