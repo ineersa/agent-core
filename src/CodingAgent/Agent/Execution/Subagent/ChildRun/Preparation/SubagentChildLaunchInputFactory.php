@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation;
 
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
@@ -18,6 +19,7 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -33,6 +35,7 @@ final class SubagentChildLaunchInputFactory
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
+        private readonly SessionScratchDirectory $scratch,
     ) {
     }
 
@@ -97,6 +100,8 @@ final class SubagentChildLaunchInputFactory
             allowedExtensions: $effectiveExtensions,
             mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
+        // Children share their parent's scratch directory; say so before the task message.
+        array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($identity->parentRunId)]], metadata: ['source' => 'scratch_directory'])]);
 
         // The run starts on exactly the reserved launch identity. Without one,
         // pin the definition model, else the exact parent execution model that

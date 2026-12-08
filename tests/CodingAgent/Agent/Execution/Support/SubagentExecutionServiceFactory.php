@@ -87,6 +87,7 @@ final class SubagentExecutionServiceFactory
                 $args['metadataReader'],
                 $args['modelResolver'],
                 $args['mcpContext'],
+                $args['scratch'],
             );
         $launchPreparation = new SubagentLaunchPreparationService(
             $definitionPolicy,

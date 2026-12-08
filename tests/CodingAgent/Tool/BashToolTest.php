@@ -55,6 +55,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -91,6 +92,7 @@ use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Messenger\Envelope;
@@ -286,6 +288,22 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertTrue($result->isError);
         $this->assertSame(127, $result->structuredContent['exit_code']);
         $this->assertStringContainsString('command not found', $result->structuredContent['output']);
+    }
+
+    public function testCommandReceivesTheSessionScratchDirectory(): void
+    {
+        $this->createManager();
+        $scratch = self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($this->sessionId);
+        try {
+            $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: 'printf %s "$HATFIELD_SCRATCH_DIR"')));
+
+            $this->assertSame($scratch, $result->structuredContent['output']);
+            $this->assertDirectoryExists($scratch);
+            // An inherited value is stripped; only the session's own value is set.
+            $this->assertContains(SessionScratchDirectory::ENV, RuntimeProcessConfig::SESSION_INTERNAL_ENV);
+        } finally {
+            (new Filesystem())->remove($scratch);
+        }
     }
 
     /* ── Timeout ── */
@@ -1381,6 +1399,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             logger: $this->logger,
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
             outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
+            scratch: self::getContainer()->get(SessionScratchDirectory::class),
             config: $this->bashConfig,
         );
     }

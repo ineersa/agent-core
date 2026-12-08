@@ -54,6 +54,9 @@ final class RuntimeProcessConfig
         'HATFIELD_AGENT_TRANSPORT_DSN',
         'HATFIELD_MCP_TRANSPORT_DSN',
         'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
+        // Set again by bash and code mode for their own session only, so a value
+        // inherited from an outer session never reaches commands of this one.
+        'HATFIELD_SCRATCH_DIR',
         // Symfony Console's Application::run() exports these in the TUI,
         // controller and every worker: Hatfield's verbosity and terminal size,
         // not the user's.
