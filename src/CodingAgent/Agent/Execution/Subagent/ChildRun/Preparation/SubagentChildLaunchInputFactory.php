@@ -113,7 +113,6 @@ final class SubagentChildLaunchInputFactory
             artifactId: $identity->artifactId,
             displayName: $identity->displayName,
             taskSummary: $identity->taskSummary,
-            artifactKind: $identity->artifactKind,
             batchIndex: $identity->batchIndex,
         );
 

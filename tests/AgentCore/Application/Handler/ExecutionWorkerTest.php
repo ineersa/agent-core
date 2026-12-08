@@ -230,12 +230,12 @@ final class ExecutionWorkerTest extends TestCase
         $store = new ToolExecutionResultStore();
         $marker = new ToolResult(
             toolCallId: 'call-deferred-1',
-            toolName: 'fork',
+            toolName: 'subagent',
             content: [],
             details: ['raw_result' => new DeferredToolCompletionOutcome('deferred-1')],
             isError: false,
         );
-        $store->remember('run-deferred-1', 'call-deferred-1', 'fork', 'tool-deferred-1', $marker);
+        $store->remember('run-deferred-1', 'call-deferred-1', 'subagent', 'tool-deferred-1', $marker);
         $executor = new class($marker) implements ToolExecutorInterface {
             public function __construct(private ToolResult $result)
             {
@@ -255,12 +255,12 @@ final class ExecutionWorkerTest extends TestCase
         );
         $worker(new ExecuteToolCall(
             runId: 'run-deferred-1', turnNo: 1, stepId: 'step-1', attempt: 1,
-            idempotencyKey: 'idempotency-1', toolCallId: 'call-deferred-1', toolName: 'fork',
+            idempotencyKey: 'idempotency-1', toolCallId: 'call-deferred-1', toolName: 'subagent',
             args: [], orderIndex: 0, toolIdempotencyKey: 'tool-deferred-1',
         ));
 
         $this->assertNull($store->findByRunToolCall('run-deferred-1', 'call-deferred-1'));
-        $this->assertNull($store->findByToolAndIdempotencyKey('fork', 'tool-deferred-1'));
+        $this->assertNull($store->findByToolAndIdempotencyKey('subagent', 'tool-deferred-1'));
     }
 
     /**

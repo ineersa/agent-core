@@ -19,7 +19,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
@@ -119,13 +118,13 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
     public function testOwnedIdsKeepParentFirstAndDeduplicateChildrenAcrossSnapshots(): void
     {
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create('owned-parent', 'agent_parent_alias', 'owned-parent', 'scout', AgentArtifactKindEnum::Subagent);
-        $registry->create('owned-parent', 'agent_first', 'child', 'scout', AgentArtifactKindEnum::Subagent);
-        $registry->create('owned-parent', 'agent_duplicate', 'child', 'scout', AgentArtifactKindEnum::Subagent);
+        $registry->create('owned-parent', 'agent_parent_alias', 'owned-parent', 'scout');
+        $registry->create('owned-parent', 'agent_first', 'child', 'scout');
+        $registry->create('owned-parent', 'agent_duplicate', 'child', 'scout');
         $poller = $this->createPoller(self::getContainer()->get(ProcessStore::class), self::getContainer()->get(BackgroundProcessManager::class), 'different-configured-parent');
         $this->assertSame(['owned-parent', 'child'], $poller->resolveOwnedSessionIds('owned-parent'));
         $this->assertSame(['owned-parent', 'child'], $poller->resolveOwnedSessionIds('owned-parent'));
-        $registry->create('owned-parent', 'agent_new', 'new-child', 'scout', AgentArtifactKindEnum::Subagent);
+        $registry->create('owned-parent', 'agent_new', 'new-child', 'scout');
         $this->assertSame(['owned-parent', 'child', 'new-child'], $poller->resolveOwnedSessionIds('owned-parent'));
     }
 
@@ -569,7 +568,6 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
             artifactId: 'agent_child_bg',
             agentRunId: 'child-run-bg',
             agentName: 'scout',
-            kind: AgentArtifactKindEnum::Subagent,
         );
 
         $logPath = $this->tmpDir.'/child-bg.log';
@@ -757,7 +755,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
     {
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         for ($index = 0; $index < $children; ++$index) {
-            $registry->create('test-poller-run', 'historical-'.$index, 'child-'.$index, 'test', AgentArtifactKindEnum::Fork);
+            $registry->create('test-poller-run', 'historical-'.$index, 'child-'.$index, 'test');
         }
         $this->persistProcess(900001, $this->tmpDir.'/foreign.log', 'foreign', new \DateTimeImmutable(), new \DateTimeImmutable(), 0, BackgroundProcessStatusEnum::Finished, 'foreign');
         $logger = self::getContainer()->get('test.sql_logger');
@@ -917,7 +915,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
     public function testArtifactOwnershipSurvivesProjectionResetAndDiscoversIndependentChild(): void
     {
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create('test-poller-run', 'retained-artifact', 'retained-child', 'test', AgentArtifactKindEnum::Fork);
+        $registry->create('test-poller-run', 'retained-artifact', 'retained-child', 'test');
         $repository = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $repository->replace(new RunState('test-poller-run', RunStatus::Completed));
         $repository->replace(new RunState('retained-child', RunStatus::Completed, parentRunId: 'test-poller-run'));
@@ -932,7 +930,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $poll->invoke($poller);
         $this->assertSame([], $this->sentCommands);
         // This independently registered child has never had an operational projection.
-        $registry->create('test-poller-run', 'independent-artifact', 'independent-child', 'test', AgentArtifactKindEnum::Subagent);
+        $registry->create('test-poller-run', 'independent-artifact', 'independent-child', 'test');
         foreach (['test-poller-run', 'retained-child', 'independent-child', 'foreign'] as $index => $runId) {
             $logPath = $this->tmpDir.'/ownership-'.$index.'.log';
             file_put_contents($logPath, 'owned completion '.$index);
@@ -953,7 +951,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
 
     public function testCandidateOrderingPreservesScopePrecedenceForDuplicatePid(): void
     {
-        ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'child-artifact', 'child-run', 'test', AgentArtifactKindEnum::Fork);
+        ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'child-artifact', 'child-run', 'test');
         $childLog = $this->tmpDir.'/child-identity.log';
         $parentLog = $this->tmpDir.'/parent-identity.log';
         file_put_contents($childLog, 'child immutable record output');

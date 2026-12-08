@@ -5,24 +5,21 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Config;
 
 /**
- * Nested child-run extension selection under agents.extensions / forks.extensions.
+ * Nested child-run extension selection under agents.extensions.
  *
  * @param list<string> $alwaysOn Always-on extension class names (stable order)
- * @param list<string> $enabled  Optional extension class names (forks only; agents ignore)
  */
 final readonly class ChildExtensionsConfigDTO
 {
     /**
      * @param list<string> $alwaysOn
-     * @param list<string> $enabled
      */
     public function __construct(
         public array $alwaysOn = [],
-        public array $enabled = [],
     ) {
     }
 
-    public static function fromRaw(mixed $raw, string $path, bool $acceptEnabled = true): self
+    public static function fromRaw(mixed $raw, string $path): self
     {
         if (null === $raw) {
             throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected mapping, got null.', $path));
@@ -36,25 +33,16 @@ final readonly class ChildExtensionsConfigDTO
             throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected mapping, got list.', $path));
         }
 
-        if (!$acceptEnabled && \array_key_exists('enabled', $raw)) {
+        if (\array_key_exists('enabled', $raw)) {
             throw new \InvalidArgumentException(\sprintf('Invalid key for %s: "enabled" is not supported (use frontmatter extensions or always_on).', $path));
         }
 
-        $allowed = $acceptEnabled ? ['enabled'] : ['always_on'];
-        $unknown = array_diff(array_keys($raw), $allowed);
+        $unknown = array_diff(array_keys($raw), ['always_on']);
         if ([] !== $unknown) {
             throw new \InvalidArgumentException(\sprintf('Invalid key for %s: "%s" is not supported.', $path, reset($unknown)));
         }
 
-        if (!$acceptEnabled) {
-            return new self(alwaysOn: self::parseClassList($raw, 'always_on', $path.'.always_on'));
-        }
-
-        $enabled = \array_key_exists('enabled', $raw)
-            ? self::parseClassList($raw, 'enabled', $path.'.enabled')
-            : [];
-
-        return new self(enabled: $enabled);
+        return new self(alwaysOn: self::parseClassList($raw, 'always_on', $path.'.always_on'));
     }
 
     /**

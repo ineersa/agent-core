@@ -38,7 +38,7 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
     {
         return new ToolDefinitionDTO(
             name: self::NAME,
-            description: 'Send short guidance to one current active direct subagent or fork, including its current agent_resume activity. Requires exactly one child handle. Returns a persisted source receipt, not confirmation of delivery or attention. Never resumes a terminal child.',
+            description: 'Send short guidance to one current active direct subagent, including its current agent_resume activity. Requires exactly one child handle. Returns a persisted source receipt, not confirmation of delivery or attention. Never resumes a terminal child.',
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
             promptLine: 'agent_steer text=<text> artifact_id=<id>|agent_run_id=<uuid> — guide one active direct child',

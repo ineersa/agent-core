@@ -29,7 +29,7 @@ overlay:
            <  <project>/.hatfield/settings.yaml
         │
         ▼
-effective AiConfig → model picker / forks
+effective AiConfig → model picker
 
 models.dev ── only via `hatfield providers:update` ──▶
   • metadata deltas on EXISTING catalog model ids

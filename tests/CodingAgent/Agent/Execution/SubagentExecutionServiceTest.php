@@ -29,8 +29,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchL
 use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkToolPolicyResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -180,8 +178,6 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
             'clock' => new NativeClock(),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
-            'forkLaunchInputBuilder' => self::getContainer()->get(ForkChildLaunchInputBuilder::class),
-            'forkToolPolicyResolver' => self::getContainer()->get(ForkToolPolicyResolver::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
             'toolRegistry' => self::getContainer()->get(ToolRegistryInterface::class),
         ];

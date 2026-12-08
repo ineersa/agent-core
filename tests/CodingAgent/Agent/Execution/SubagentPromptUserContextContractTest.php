@@ -32,8 +32,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchL
 use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
-use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
-use Ineersa\CodingAgent\Agent\Fork\ForkToolPolicyResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -210,11 +208,11 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             handler: $this->dummyHandler(),
         );
         $registry->registerTool(
-            name: 'fork',
-            description: 'PARENT_ONLY_FORK_DESCRIPTION',
+            name: 'parent_only',
+            description: 'PARENT_ONLY_TOOL_DESCRIPTION',
             parametersJsonSchema: ['type' => 'object'],
             handler: $this->dummyHandler(),
-            promptLine: 'fork — parent only',
+            promptLine: 'parent_only — parent only',
         );
 
         $eventStore = new InMemoryEventStore();
@@ -271,13 +269,13 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('read path', $systemText);
         $this->assertStringNotContainsString($mcpDescription, $systemText);
         $this->assertStringNotContainsString('browser__search: '.$mcpDescription, $systemText);
-        $this->assertStringNotContainsString('PARENT_ONLY_FORK_DESCRIPTION', $systemText);
+        $this->assertStringNotContainsString('PARENT_ONLY_TOOL_DESCRIPTION', $systemText);
 
         $childRunId = $pipelineRunner->lastStartInput->runId;
         $this->assertNotNull($childRunId);
 
         $resolver = new SubagentToolSetResolver(
-            $this->innerToolboxResolver($registry, ['read', 'browser__search', 'fork']),
+            $this->innerToolboxResolver($registry, ['read', 'browser__search', 'parent_only']),
             new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
             $registry,
         );
@@ -290,7 +288,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $schemas = $capture->capturedProviderToolSchemas();
         $names = array_column($schemas, 'name');
         $this->assertContains('browser__search', $names);
-        $this->assertNotContains('fork', $names);
+        $this->assertNotContains('parent_only', $names);
         $byName = [];
         foreach ($schemas as $schema) {
             $byName[$schema['name']] = $schema['description'];
@@ -409,8 +407,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
-            'forkLaunchInputBuilder' => self::getContainer()->get(ForkChildLaunchInputBuilder::class),
-            'forkToolPolicyResolver' => self::getContainer()->get(ForkToolPolicyResolver::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
             'toolRegistry' => self::getContainer()->get(ToolRegistryInterface::class),
         ], $prepare);

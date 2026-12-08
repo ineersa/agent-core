@@ -115,7 +115,7 @@ compaction:
 # Context-budget wrap-up reminders (transient system guidance)
 # ---------------------------------------------------------------------------
 #
-# One-shot wrap-up reminders after committed llm_step_completed (parent/fork/subagent).
+# One-shot wrap-up reminders after committed llm_step_completed (parent/subagent).
 # CodingAgent after-turn hook queues a user append_message wrapped in
 # <system-reminder>...</system-reminder> via AgentRunner::appendMessage.
 #
@@ -133,8 +133,6 @@ context_budget_reminders:
 
     # Suppress reminders in the main session.
     disable_for_main: true
-    # Suppress reminders in forked sessions.
-    disable_for_forks: false
     # Suppress reminders in named subagent sessions.
     disable_for_subagents: false
 
@@ -386,18 +384,3 @@ agents:
 # Custom/local providers (llama.cpp, RunPod, …) remain full definitions under
 # ai.providers in settings — they are not gated by the catalog.
 #
-
-forks:
-    # Retained setting; fork launches are currently unavailable regardless of its value.
-    enabled: true
-    # Model used for forks, or null to inherit the parent model.
-    model: null
-    # Reasoning effort for forks, or null to inherit from the parent.
-    thinking_level: null
-    # Child-run extension selection for forks.
-    # One allowlist for this kind of child session.
-    # Does not inherit optional entries from global extensions.enabled.
-    extensions:
-        # Extension classes available to forks.
-        enabled:
-            - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension

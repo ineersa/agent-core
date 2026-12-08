@@ -69,13 +69,12 @@ final class AgentArtifactRegistry
      * status; caller should transition to Running when the child run
      * actually begins.
      *
-     * @param string                $parentRunId parent session run ID
-     * @param string                $artifactId  Unique artifact identifier within the
-     *                                           parent session.  Must be a simple
-     *                                           filename-safe string.
-     * @param string                $agentRunId  agentCore run ID assigned to the child run
-     * @param string                $agentName   Agent definition name (e.g. "scout").
-     * @param AgentArtifactKindEnum $kind        Kind discriminator (e.g. Subagent, Fork)
+     * @param string $parentRunId parent session run ID
+     * @param string $artifactId  Unique artifact identifier within the
+     *                            parent session.  Must be a simple
+     *                            filename-safe string.
+     * @param string $agentRunId  agentCore run ID assigned to the child run
+     * @param string $agentName   Agent definition name (e.g. "scout").
      *
      * @return AgentArtifactEntryDTO the newly created entry
      *
@@ -88,7 +87,6 @@ final class AgentArtifactRegistry
         string $artifactId,
         string $agentRunId,
         string $agentName,
-        AgentArtifactKindEnum $kind,
     ): AgentArtifactEntryDTO {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
@@ -109,7 +107,7 @@ final class AgentArtifactRegistry
                 }
             }
 
-            $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName, $kind);
+            $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
             $entries[] = $entry;
             $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
             $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
@@ -123,16 +121,15 @@ final class AgentArtifactRegistry
     /**
      * Idempotently reserve an artifact for an exact immutable child identity.
      *
-     * When the artifact already exists with the same agentRunId, agentName, and kind,
+     * When the artifact already exists with the same agentRunId and agentName,
      * returns the existing entry without mutating status (Pending, Running, or terminal).
-     * Conflicting identity fields throw so retries cannot fork a second child.
+     * Conflicting identity fields throw so retries cannot create a second child.
      */
     public function ensureReserved(
         string $parentRunId,
         string $artifactId,
         string $agentRunId,
         string $agentName,
-        AgentArtifactKindEnum $kind,
     ): AgentArtifactEntryDTO {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
@@ -152,15 +149,14 @@ final class AgentArtifactRegistry
                 }
 
                 if ($existing->agentRunId !== $agentRunId
-                    || $existing->agentName !== $agentName
-                    || $existing->kind !== $kind) {
-                    throw new \RuntimeException(\sprintf('Agent artifact "%s" already exists for parent run "%s" with conflicting identity (agentRunId/agentName/kind).', $artifactId, $parentRunId));
+                    || $existing->agentName !== $agentName) {
+                    throw new \RuntimeException(\sprintf('Agent artifact "%s" already exists for parent run "%s" with conflicting identity (agentRunId/agentName).', $artifactId, $parentRunId));
                 }
 
                 return $existing;
             }
 
-            $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName, $kind);
+            $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
             $entries[] = $entry;
             $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
             $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
@@ -247,7 +243,6 @@ final class AgentArtifactRegistry
                     parentRunId: $entry->parentRunId,
                     agentRunId: $entry->agentRunId,
                     agentName: $entry->agentName,
-                    kind: $entry->kind,
                     status: $status ?? $entry->status,
                     paths: $entry->paths,
                     createdAt: $entry->createdAt,
@@ -339,7 +334,6 @@ final class AgentArtifactRegistry
                     parentRunId: $entry->parentRunId,
                     agentRunId: $entry->agentRunId,
                     agentName: $entry->agentName,
-                    kind: $entry->kind,
                     status: AgentArtifactStatusEnum::Running,
                     paths: $entry->paths,
                     createdAt: $entry->createdAt,
@@ -613,7 +607,6 @@ final class AgentArtifactRegistry
         string $artifactId,
         string $agentRunId,
         string $agentName,
-        AgentArtifactKindEnum $kind,
     ): AgentArtifactEntryDTO {
         $now = new \DateTimeImmutable();
         $paths = AgentArtifactPathsDTO::forArtifactId($artifactId);
@@ -623,7 +616,6 @@ final class AgentArtifactRegistry
             parentRunId: $parentRunId,
             agentRunId: $agentRunId,
             agentName: $agentName,
-            kind: $kind,
             status: AgentArtifactStatusEnum::Pending,
             paths: $paths,
             createdAt: $now,

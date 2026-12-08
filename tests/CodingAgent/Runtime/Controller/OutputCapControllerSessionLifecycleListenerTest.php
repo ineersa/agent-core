@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
 use Ineersa\CodingAgent\Runtime\Controller\OutputCapControllerSessionLifecycleListener;
@@ -65,7 +64,6 @@ final class OutputCapControllerSessionLifecycleListenerTest extends IsolatedKern
             'child-artifact',
             'child-run',
             'scout',
-            AgentArtifactKindEnum::Subagent,
         );
         $parent = $this->outputCap->persist('parent', 'parent-run');
         $child = $this->outputCap->persist('child', 'child-run');

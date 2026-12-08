@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 
@@ -22,7 +21,6 @@ final class CodeModeUnsupportedTools
 {
     private const array NAMES = [
         SubagentToolHandler::NAME,
-        ForkToolHandler::NAME,
         AgentResumeToolHandler::NAME,
         AskHumanTool::NAME,
     ];

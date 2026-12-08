@@ -40,17 +40,10 @@ extensions:
                     timeout_seconds: 300
         safe_guard:
             allow_write_outside_cwd: [/home/ineersa/projects/agent-core-worktrees, /tmp, /home/ineersa/projects/symfony, /home/ineersa/projects/ai]
-forks:
-    enabled: true
-    model: openai-codex/gpt-6.2-sol
-    thinking_level: low
-    extensions:
-        enabled: {}
 context_budget_reminders:
     early_input_tokens: 200000
     urgent_remaining_tokens: 20000
     disable_for_main: true
-    disable_for_forks: false
     disable_for_subagents: false
 agents:
     extensions:

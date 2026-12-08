@@ -16,7 +16,6 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
@@ -184,7 +183,6 @@ final readonly class CodeModeHostBridge
             }
             $this->filesystem->dumpFile($target, str_replace('/* @unsupported-tools@ */ []', var_export([
                 SubagentToolHandler::NAME,
-                ForkToolHandler::NAME,
                 AgentResumeToolHandler::NAME,
                 AgentCancelTool::NAME,
                 AgentSteerTool::NAME,

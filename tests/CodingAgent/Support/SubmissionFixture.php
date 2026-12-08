@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
@@ -39,13 +38,12 @@ final class SubmissionFixture
     public function __construct(
         private readonly ContainerInterface $container,
         array $childTools = ['notify_parent'],
-        AgentArtifactKindEnum $kind = AgentArtifactKindEnum::Subagent,
     ) {
         $this->parent = $container->get(HatfieldSessionStore::class)->createSession();
         $this->child = 'child-'.Uuid::v7();
         $this->artifact = 'artifact-'.Uuid::v7();
         $this->lifecycle = 'batch-'.Uuid::v7();
-        $entry = $container->get(AgentArtifactRegistry::class)->create($this->parent, $this->artifact, $this->child, 'scout', $kind);
+        $entry = $container->get(AgentArtifactRegistry::class)->create($this->parent, $this->artifact, $this->child, 'scout');
         $container->get(AgentChildRunDirectory::class)->register($entry);
         $container->get(DeferredSubagentBatchRepository::class)->reserveBatch($this->lifecycle, $this->parent, 1, 'spawn', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $this->child, $this->artifact, 'scout', 'task', 'model', 'medium'));
         $this->parentState = RunStateBuilder::running($this->parent)->withTurnNo(1)->withLastSeq(3)->withActiveStepId('step')->withPendingToolCalls(['spawn' => false, 'steer' => false])->build();

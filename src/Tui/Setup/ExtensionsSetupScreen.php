@@ -160,7 +160,6 @@ final class ExtensionsSetupScreen
     {
         $items = [
             new SettingItem('parent', $this->flow->parentLabel, $this->flow->members['parent'], values: ['true', 'false']),
-            new SettingItem('forks', 'Enabled for forks', $this->flow->members['forks'], values: ['off', 'enabled']),
             new SettingItem('agents', 'Always on for agents', $this->flow->members['agents'], values: ['true', 'false']),
         ];
         if (isset($this->flow->members['addition'])) {
@@ -244,7 +243,6 @@ final class ExtensionsSetupScreen
                     $this->flow->members[$path] = $value;
                     if (\in_array($path, ['parent', 'addition'], true) && 'false' === $this->flow->members['parent'] && 'true' !== ($this->flow->members['addition'] ?? null)) {
                         // Child-selected extensions must also be available in the parent.
-                        $this->flow->members['forks'] = 'off';
                         $this->flow->members['agents'] = 'false';
                     }
                 } else {

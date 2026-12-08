@@ -15,7 +15,6 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
@@ -85,7 +84,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-a';
         $artifactId = 'agent_done';
         $childRun = 'child-run-1';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
         $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Completed, summary: 'ok', handoffContent: "## Result\n\nFound routing config.");
 
         $service = $this->makeService();
@@ -101,7 +100,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-b';
         $artifactId = 'agent_fail';
         $childRun = 'child-run-2';
-        $this->registry->create($parent, $artifactId, $childRun, 'reviewer', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'reviewer');
         $this->registry->update(
             $parent,
             $artifactId,
@@ -121,7 +120,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-c';
         $artifactId = 'agent_nc';
         $childRun = 'child-run-3';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
         $this->registry->update(
             $parent,
             $artifactId,
@@ -141,7 +140,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-d';
         $artifactId = 'agent_by_run';
         $childRun = 'uuid-child-99';
-        $this->registry->create($parent, $artifactId, $childRun, 'worker', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'worker');
         $this->registry->update($parent, $artifactId, handoffContent: 'handoff-by-run');
 
         $service = $this->makeService();
@@ -182,7 +181,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $otherParent = 'parent-other';
         $artifactId = 'agent_foreign';
         $childRun = 'foreign-child';
-        $this->registry->create($otherParent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($otherParent, $artifactId, $childRun, 'scout');
         $this->directory->register($this->registry->get($otherParent, $artifactId));
 
         $service = $this->makeService();
@@ -210,8 +209,8 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
     public function testRejectsMismatchedArtifactIdAndAgentRunId(): void
     {
         $parent = 'parent-e';
-        $this->registry->create($parent, 'artifact-one', 'run-one', 'scout', AgentArtifactKindEnum::Subagent);
-        $this->registry->create($parent, 'artifact-two', 'run-two', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, 'artifact-one', 'run-one', 'scout');
+        $this->registry->create($parent, 'artifact-two', 'run-two', 'scout');
 
         $service = $this->makeService();
 
@@ -228,7 +227,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('event summaries');
         $artifactId = 'agent_events';
         $childRun = 'child-events';
-        $entry = $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $entry = $this->registry->create($parent, $artifactId, $childRun, 'scout');
         self::getContainer()->get(AgentChildRunDirectory::class)->register($entry);
         $eventStore = self::getContainer()->get(PreparedTransitionEventStoreInterface::class);
 
@@ -282,7 +281,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('history summaries');
         $artifactId = 'agent_hist';
         $childRun = 'child-hist';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
 
         $secret = 'FULL_PROMPT_SECRET_XYZ';
         $toolSecret = 'RAW_TOOL_OUTPUT_HISTORY_SECRET_999';
@@ -314,7 +313,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-debug';
         $artifactId = 'agent_debug_paths';
         $childRun = 'child-debug-run';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
 
         $isolatedRoot = (string) getcwd();
         $this->assertNotSame('', $isolatedRoot);
@@ -335,7 +334,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-cancel-retrieve';
         $artifactId = 'agent_cancel_handoff';
         $childRun = 'child-cancel-retrieve';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
         $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Cancelled, summary: 'Cancelled by parent run.', handoffContent: "# Subagent handoff\n\nStatus: cancelled\nArtifact: {$artifactId}\n\n## Partial context\n\n- turn_no: 2\n\n## Retrieval\n\nUse agent_retrieve");
 
         $service = $this->makeService();
@@ -351,7 +350,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('cancel metadata');
         $artifactId = 'agent_cancel_meta';
         $childRun = 'child-cancel-meta';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
         $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Cancelled, summary: 'Child run was cancelled.');
 
         $this->directory->register($this->registry->get($parent, $artifactId));
@@ -371,7 +370,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-handoff-history';
         $artifactId = 'agent_hist_retrieve';
         $childRun = 'child-hist-retrieve';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parent, $artifactId, $childRun, 'scout');
         $this->registry->update(
             $parent,
             $artifactId,

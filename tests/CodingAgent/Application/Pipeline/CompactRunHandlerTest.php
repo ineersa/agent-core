@@ -10,55 +10,36 @@ use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
-use Ineersa\AgentCore\Contract\Compaction\MessageSnapshotCompactionResult;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
-use Ineersa\AgentCore\Contract\Model\PlatformInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
-use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
-use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Compaction\BeforeCompactionHookInterface;
-use Ineersa\CodingAgent\Compaction\CompactionBoundarySelector;
 use Ineersa\CodingAgent\Compaction\CompactionHookContextDTO;
 use Ineersa\CodingAgent\Compaction\CompactionHookDispatcher;
 use Ineersa\CodingAgent\Compaction\CompactionHookResultDTO;
-use Ineersa\CodingAgent\Compaction\CompactionPromptBuilder;
-use Ineersa\CodingAgent\Compaction\CompactionService;
-use Ineersa\CodingAgent\Compaction\CompactionTokenEstimator;
-use Ineersa\CodingAgent\Compaction\SessionCompactor;
-use Ineersa\CodingAgent\Compaction\ToolResultDigestService;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CompactionConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
-use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
-use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
-use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
-use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
-use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
-use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 
 /**
  * Contract tests for {@see CompactRunHandler}.
@@ -92,7 +73,6 @@ final class CompactRunHandlerTest extends TestCase
         $service->expects($this->never())->method('prepare');
         $service->expects($this->never())->method('buildSummarizationMessages');
         $service->expects($this->never())->method('buildCompactedMessages');
-        $service->expects($this->never())->method('compactMessages');
 
         $handler = new CompactRunHandler(
             $service,
@@ -673,205 +653,6 @@ final class CompactRunHandlerTest extends TestCase
     }
 
     /**
-     * Thesis: synchronous compactMessages matches CompactRunHandler replacement-summary
-     * parity — a hook-provided replacement is applied even when the resulting token
-     * estimate would fail ordinary ineffective-compaction rejection after model summary.
-     */
-    public function testCompactMessagesAcceptsHookReplacementWithoutIneffectiveRejection(): void
-    {
-        $projectDir = TestDirectoryIsolation::createOsTempDir('compact-msg');
-        $homeDir = TestDirectoryIsolation::createOsTempDir('compact-msg-home');
-        TestDirectoryIsolation::ensureDirectory($projectDir.'/config');
-        file_put_contents($projectDir.'/config/COMPACTION.md', "Test compaction prompt.\n\n{date}\n{cwd}{custom_instructions_part}");
-
-        try {
-            $appConfig = new AppConfig(
-                tui: new TuiConfig(theme: 'test'),
-                logging: new LoggingConfig(),
-                cwd: $projectDir,
-                compaction: new CompactionConfig(
-                    autoEnabled: true,
-                    keepRecentTokens: 50,
-                ),
-            );
-
-            $pathResolver = new SettingsPathResolver($projectDir, $homeDir);
-            $promptBuilder = new CompactionPromptBuilder(
-                $pathResolver,
-                new StringTemplateRenderer(),
-                $appConfig,
-                $projectDir,
-            );
-            $tokenEstimator = new CompactionTokenEstimator();
-            $sessionCompactor = new SessionCompactor(
-                $tokenEstimator,
-                new ToolResultDigestService($tokenEstimator),
-                new CompactionBoundarySelector(
-                    $tokenEstimator,
-                    new AgentMessageToolCallSequenceValidator(),
-                ),
-                $promptBuilder,
-            );
-
-            $replacementText = 'hook replacement that intentionally does not reduce tokens';
-            $hook = new class($replacementText) implements BeforeCompactionHookInterface {
-                public function __construct(private string $text)
-                {
-                }
-
-                public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
-                {
-                    return new CompactionHookResultDTO(replacementSummary: $this->text);
-                }
-            };
-
-            $platform = new class implements PlatformInterface {
-                public function invoke(ModelInvocationRequest $request): PlatformInvocationResult
-                {
-                    throw new \LogicException('Model invocation must not run for hook replacement summaries.');
-                }
-            };
-
-            $service = new CompactionService(
-                $sessionCompactor,
-                $appConfig,
-                $this->createModelSelectionStub(),
-                $platform,
-                new ExtensionCompactionHookDispatcher(new ExtensionHookRegistry(), new CompactionHookDispatcher([$hook]), new NullLogger()),
-            );
-
-            // Enough body text for prepare() to be ready under keepRecentTokens=50.
-            $messages = [];
-            for ($i = 0; $i < 12; ++$i) {
-                $messages[] = $this->userMsg(str_repeat('token-heavy body message '.$i.' ', 20));
-            }
-
-            $result = $service->compactMessages(
-                runId: 'run-replacement-parity',
-                turnNo: 1,
-                messages: $messages,
-                trigger: 'fork',
-            );
-
-            $this->assertFalse($result->isFailure(), $result->failureReason ?? $result->failureMessage ?? 'expected success');
-            $this->assertNotEmpty($result->messages);
-            $found = false;
-            foreach ($result->messages as $message) {
-                if (true !== ($message->metadata['compact_summary'] ?? false)) {
-                    continue;
-                }
-                foreach ($message->content as $block) {
-                    if (('text' === ($block['type'] ?? '')) && str_contains((string) ($block['text'] ?? ''), $replacementText)) {
-                        $found = true;
-                    }
-                }
-            }
-            $this->assertTrue($found, 'hook replacement summary text must be present in compacted messages');
-        } finally {
-            TestDirectoryIsolation::removeDirectory($projectDir);
-            TestDirectoryIsolation::removeDirectory($homeDir);
-        }
-    }
-
-    /**
-     * Thesis: when a model-produced snapshot summary is not smaller than the
-     * input, compactMessages rejects the larger summary as a structural no-op
-     * with reason ineffective_compaction and returns the exact original message
-     * objects/order/content unchanged (isFailure=false). Snapshot callers such
-     * as fork must then continue with ordinary launch rather than hard-failing.
-     */
-    public function testCompactMessagesIneffectiveModelSummaryIsStructuralNoOpWithOriginalMessages(): void
-    {
-        $projectDir = TestDirectoryIsolation::createOsTempDir('compact-msg-ineffective');
-        $homeDir = TestDirectoryIsolation::createOsTempDir('compact-msg-ineffective-home');
-        TestDirectoryIsolation::ensureDirectory($projectDir.'/config');
-        file_put_contents($projectDir.'/config/COMPACTION.md', "Test compaction prompt.\n\n{date}\n{cwd}{custom_instructions_part}");
-
-        try {
-            $appConfig = new AppConfig(
-                tui: new TuiConfig(theme: 'test'),
-                logging: new LoggingConfig(),
-                cwd: $projectDir,
-                compaction: new CompactionConfig(
-                    autoEnabled: true,
-                    keepRecentTokens: 50,
-                ),
-            );
-
-            $pathResolver = new SettingsPathResolver($projectDir, $homeDir);
-            $promptBuilder = new CompactionPromptBuilder(
-                $pathResolver,
-                new StringTemplateRenderer(),
-                $appConfig,
-                $projectDir,
-            );
-            $tokenEstimator = new CompactionTokenEstimator();
-            $sessionCompactor = new SessionCompactor(
-                $tokenEstimator,
-                new ToolResultDigestService($tokenEstimator),
-                new CompactionBoundarySelector(
-                    $tokenEstimator,
-                    new AgentMessageToolCallSequenceValidator(),
-                ),
-                $promptBuilder,
-            );
-
-            // Intentionally oversized model summary: after SUMMARY_PREFIX/SUFFIX wrapping
-            // the token estimate will not decrease, so finalizeFromSummary must
-            // reject the summary and return the original messages as a no-op.
-            $ineffectiveSummary = str_repeat('INEFFECTIVE SUMMARY PAD ', 400);
-            $platform = new class($ineffectiveSummary) implements PlatformInterface {
-                public function __construct(private string $summaryText)
-                {
-                }
-
-                public function invoke(ModelInvocationRequest $request): PlatformInvocationResult
-                {
-                    return new PlatformInvocationResult(
-                        assistantMessage: new AssistantMessage(
-                            new Text($this->summaryText),
-                        ),
-                    );
-                }
-            };
-
-            $service = new CompactionService(
-                $sessionCompactor,
-                $appConfig,
-                $this->createModelSelectionStub(),
-                $platform,
-                new ExtensionCompactionHookDispatcher(new ExtensionHookRegistry(), new CompactionHookDispatcher([]), new NullLogger()),
-            );
-
-            // Enough body text for prepare() to be ready under keepRecentTokens=50.
-            $messages = [];
-            for ($i = 0; $i < 12; ++$i) {
-                $messages[] = $this->userMsg(str_repeat('token-heavy body message '.$i.' ', 20));
-            }
-
-            $result = $service->compactMessages(
-                runId: 'run-ineffective-snapshot',
-                turnNo: 1,
-                messages: $messages,
-                trigger: 'fork',
-            );
-
-            $this->assertFalse($result->isFailure(), 'ineffective snapshot compaction must not be a hard failure');
-            $this->assertNull($result->failureReason);
-            $this->assertNull($result->failureMessage);
-            $this->assertSame($messages, $result->messages, 'original message objects/order must be returned unchanged');
-            $this->assertSame(
-                array_map(static fn (AgentMessage $m): array => $m->toArray(), $messages),
-                array_map(static fn (AgentMessage $m): array => $m->toArray(), $result->messages),
-                'original message content must be byte-stable',
-            );
-        } finally {
-            TestDirectoryIsolation::removeDirectory($projectDir);
-            TestDirectoryIsolation::removeDirectory($homeDir);
-        }
-    }
-
-    /**
      * Thesis: when a hook appends additional instructions, they reach
      * buildSummarizationMessages alongside the original custom instructions.
      */
@@ -911,17 +692,6 @@ final class CompactRunHandlerTest extends TestCase
             public function buildCompactedMessages(string $summaryText, CompactionPrepareResult $result): CompactResult
             {
                 throw new \LogicException('Not expected in this test.');
-            }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
             }
         };
 
@@ -1444,17 +1214,6 @@ final class CompactRunHandlerTest extends TestCase
             {
                 throw new \LogicException('Not expected in this test.');
             }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
-            }
         };
     }
 
@@ -1478,17 +1237,6 @@ final class CompactRunHandlerTest extends TestCase
             public function buildCompactedMessages(string $summaryText, CompactionPrepareResult $result): CompactResult
             {
                 throw new \LogicException('Not expected in this test.');
-            }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
             }
         };
     }
@@ -1553,17 +1301,6 @@ final class CompactRunHandlerTest extends TestCase
                 // For test simplicity: count summarize messages as the offset.
                 return \count($this->summarizeMessages);
             }
-
-            public function compactMessages(
-                string $runId,
-                int $turnNo,
-                array $messages,
-                string $trigger = 'manual',
-                ?string $customInstructions = null,
-                ?string $activeModel = null,
-            ): MessageSnapshotCompactionResult {
-                throw new \LogicException('compactMessages not expected in this test path.');
-            }
         };
     }
 
@@ -1578,39 +1315,6 @@ final class CompactRunHandlerTest extends TestCase
                 model: $compactionModel,
             ),
         );
-    }
-
-    /**
-     * Stub ModelSelectionService that returns null for getCurrentModel().
-     *
-     * ModelSelectionService is final and cannot be mocked with PHPUnit.
-     * We construct it with a real AppConfig (no AI section → null catalog)
-     * and a Reflection-built ModelResolver stub.  Because the catalog is
-     * null, getCurrentModel() returns null without touching the DB, so the
-     * fake HatfieldSessionStore is never accessed.
-     *
-     * This stub lets us test the handler's structural event/effect
-     * emissions without a full test kernel.  The real model resolution
-     * chain is tested separately in SessionAwareModelResolverTest.
-     */
-    private function createModelSelectionStub(): ModelSelectionService
-    {
-        $appConfig = new AppConfig(
-            tui: new TuiConfig(theme: 'default'),
-            logging: new LoggingConfig(),
-            cwd: '/',
-        );
-
-        // HatfieldSessionStore is never accessed (catalog null → early return).
-        $sessionMetaRc = new \ReflectionClass(HatfieldSessionStore::class);
-        $sessionMetaStore = $sessionMetaRc->newInstanceWithoutConstructor();
-
-        $modelResolver = new ModelResolver($appConfig, $sessionMetaStore, new NullLogger());
-
-        // Persistence deps are never accessed by getCurrentModel().
-        $settingsWriter = (new \ReflectionClass(SettingsOverrideWriter::class))->newInstanceWithoutConstructor();
-
-        return new ModelSelectionService($appConfig, $modelResolver, $settingsWriter, $sessionMetaStore);
     }
 
     private function userMsg(string $text): AgentMessage

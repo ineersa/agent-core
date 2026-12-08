@@ -47,7 +47,7 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
             $this->assertStringContainsString('resume a relevant child', $prompt);
             $this->assertStringNotContainsString('implementation fork', $prompt);
             $definition = 'Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.';
-            $restriction = "Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.";
+            $restriction = "Only that session's own subagents are barred from task tools, transitions, commits, reviews and PRs.";
             $this->assertStringContainsString($definition, $prompt);
             $this->assertStringContainsString($restriction, $prompt);
             $this->assertStringContainsString('one writer per checkout', $prompt);

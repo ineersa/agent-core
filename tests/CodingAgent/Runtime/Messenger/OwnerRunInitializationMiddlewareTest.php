@@ -25,7 +25,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
@@ -170,12 +169,11 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         }
     }
 
-    #[DataProvider('launchKinds')]
-    public function testEnqueuedChildStartIsAcceptedByFreshOwnerDirectory(AgentArtifactKindEnum $kind): void
+    public function testEnqueuedChildStartIsAcceptedByFreshOwnerDirectory(): void
     {
         $container = self::getContainer();
         $parent = $this->reserve();
-        $identity = new ChildRunIdentityDTO($parent, $this->childId(), 'agent_fresh', 'scout', 'task', $kind);
+        $identity = new ChildRunIdentityDTO($parent, $this->childId(), 'agent_fresh', 'scout', 'task');
         ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
         $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
         $lifecycle->reservePending($identity);
@@ -201,11 +199,6 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertSame(AgentArtifactStatusEnum::Running, $artifacts->get($parent, $identity->artifactId)->status);
         $container->get('agent.command.bus')->dispatch($queued->with(new ReceivedStamp('run_control')));
         $this->assertSame(1, $events->latestSequenceFor($identity->childRunId), 'Launch redelivery must not append a second StartRun.');
-    }
-
-    public static function launchKinds(): iterable
-    {
-        yield 'profiled fork shared runtime start' => [AgentArtifactKindEnum::Fork];
     }
 
     public function testExplicitReservedStartCreatesQueuedStateOnlyAtOwnerEntry(): void
@@ -333,7 +326,6 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             'agent_terminal_'.$kind,
             'scout',
             'task',
-            AgentArtifactKindEnum::Subagent,
         );
         ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
         $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);

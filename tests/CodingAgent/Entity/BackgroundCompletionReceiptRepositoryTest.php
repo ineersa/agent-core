@@ -134,7 +134,7 @@ final class BackgroundCompletionReceiptRepositoryTest extends IsolatedKernelTest
 
     public static function sources(): iterable
     {
-        yield 'fork or subagent batch' => ['child', 'main'];
+        yield 'subagent batch' => ['child', 'main'];
         foreach (['main', 'operational', 'reservation'] as $ownership) {
             yield 'bash '.$ownership => ['bash', $ownership];
             yield 'code mode '.$ownership => ['code_mode', $ownership];

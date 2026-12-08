@@ -15,16 +15,16 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
 #[CoversClass(AgentResumeToolDefinitionProvider::class)]
 final class AgentResumeToolDefinitionProviderTest extends TestCase
 {
-    public function testDefinitionMentionsForkResumeWithoutWorkflowRequirements(): void
+    public function testDefinitionMentionsSubagentResumeWithoutWorkflowRequirements(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
         $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), new ServiceLocator([]));
         $definition = (new AgentResumeToolDefinitionProvider($handler))->definition();
 
         $this->assertSame(AgentResumeToolHandler::NAME, $definition->name);
-        $this->assertStringContainsString('subagent or fork', $definition->description);
+        $this->assertStringContainsString('terminal subagent', $definition->description);
         $this->assertStringContainsString('you will be notified when it finishes. Do not poll for completion.', $definition->description);
-        $this->assertStringContainsString('subagent or fork', $definition->promptLine);
+        $this->assertStringContainsString('terminal subagent', $definition->promptLine);
         $guidelines = implode("\n", $definition->promptGuidelines);
         $this->assertStringNotContainsString('checkout ownership', $guidelines);
         $this->assertStringNotContainsString('update_task', $guidelines);

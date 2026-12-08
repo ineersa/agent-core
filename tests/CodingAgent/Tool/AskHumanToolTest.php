@@ -93,8 +93,8 @@ final class AskHumanToolTest extends IsolatedKernelTestCase
             $parent = 'intermediate-child';
             $projection->replace(new RunState($parent, RunStatus::Running, parentRunId: $root));
         }
-        $child = 'persisted-fork' === $kind ? $store->createSession() : $kind.'-child';
-        if ('persisted-fork' === $kind) {
+        $child = 'persisted-child' === $kind ? $store->createSession() : $kind.'-child';
+        if ('persisted-child' === $kind) {
             $store->updateMetadata($child, ['parent_id' => $root, 'root_id' => $root]);
         }
         $projection->replace(new RunState($child, RunStatus::Running, parentRunId: $parent));
@@ -118,8 +118,7 @@ final class AskHumanToolTest extends IsolatedKernelTestCase
     public static function goalChildKinds(): iterable
     {
         yield 'subagent' => ['subagent'];
-        yield 'native fork' => ['fork'];
-        yield 'persisted fork' => ['persisted-fork'];
+        yield 'persisted child session' => ['persisted-child'];
         yield 'descendant' => ['descendant'];
     }
 

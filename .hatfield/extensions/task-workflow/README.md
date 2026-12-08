@@ -3,8 +3,8 @@
 GitHub issues hold specifications, plans, decisions, tests and QA results.
 The single-select **Workflow** field is authoritative: `TODO`,
 `IN-PROGRESS`, `CODE-REVIEW`, `DONE`, `CANCELLED`. Open/closed state does not prove
-local cleanup. There is no separate task repository, owner record, work log, fork
-history, reviewer form, mandatory artifact or ARCHIVE status.
+local cleanup. There is no separate task repository, owner record, work log,
+reviewer form, mandatory artifact or ARCHIVE status.
 
 Authenticated `gh` handles GitHub operations; linked branches/PRs identify work
 independently of mutable titles. Local ownership/recovery checkpoints in the Git
@@ -249,7 +249,7 @@ accept an optional page. Native closure with active Workflow is displayed as
 awaiting finalization. `/tasks-init` is deliberate project initialization.
 The skill covers planning through completion; no separate task prompts needed.
 Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
-Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.
+Only that session's own subagents are barred from task tools, transitions, commits, reviews and PRs.
 One writer per checkout. Hooks own the validation gate; honor the requested
 endpoint and project review. Never infer merge authorization.
 

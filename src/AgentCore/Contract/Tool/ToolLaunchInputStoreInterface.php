@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Contract\Tool;
 
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
 
 interface ToolLaunchInputStoreInterface
 {
-    /** @param iterable<AgentMessage> $messages */
-    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext, iterable $messages): ToolLaunchInputReferenceDTO;
+    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO;
 
     public function read(ToolLaunchInputReferenceDTO $reference): ToolLaunchContextDTO;
 

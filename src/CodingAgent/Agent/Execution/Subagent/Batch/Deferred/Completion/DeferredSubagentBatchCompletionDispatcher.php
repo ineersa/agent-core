@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion;
 
 use Doctrine\ORM\OptimisticLockException;
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
@@ -164,9 +163,8 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             return;
         }
 
-        $fork = ChildLaunchToolName::FORK === $this->deferredToolCompletionRepository->findByDeferredId($lifecycleId)?->toolName;
         $details = $errorEnvelope['details'] ?? [];
-        if (!$fork && \is_string($map['handoff'])) {
+        if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
             if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
                 $details['handoff_summary'] = \sprintf("Subagent %s completed.\nArtifact: %s", $identity->displayName, $identity->artifactId);
@@ -179,7 +177,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                 details: [] === $details ? null : $details,
                 isError: $isError,
                 error: $errorEnvelope['error'] ?? null,
-                structuredContent: $fork ? null : $map,
+                structuredContent: $map,
             ));
         } catch (ExceptionInterface $exception) {
             throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);

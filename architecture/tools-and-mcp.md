@@ -27,7 +27,7 @@ flowchart TD
     Batch -->|"Dispatch eligible calls with ordering barriers"| Route{"Routing middleware"}
     Route -->|"subagent, agent_resume"| AgentQ[("agent")]
     Route -->|"MCP-backed"| McpQ[("mcp")]
-    Route -->|"Other tools, including fork"| ToolQ[("tool")]
+    Route -->|"Other tools"| ToolQ[("tool")]
     AgentQ --> Worker["ExecuteToolCallWorker + ToolExecutor"]
     ToolQ --> Worker
     McpQ --> Worker
@@ -51,7 +51,7 @@ flowchart TD
 Neither parallel tool batches nor the shared tool worker have a numeric admission
 cap. Registered Sequential and Interrupt calls remain exclusive ordering barriers.
 `SubagentExecuteToolCallRoutingMiddleware`
-stamps `subagent` / `agent_resume` for the `agent` transport; fork stays on `tool`.
+stamps `subagent` / `agent_resume` for the `agent` transport.
 There is no separate agent consumer: the one shared tool consumer reads `tool`,
 `agent` and `code_mode_requests`. `McpExecuteToolCallRoutingMiddleware` stamps
 calls whose name is in the session MCP catalog for `mcp`, consumed by a single
@@ -190,7 +190,7 @@ an explicit allowlist must contain an active MCP-owned tool for the server. With
 an allowlist, a denylist touching a server namespace conservatively suppresses its
 introduction: config alone cannot prove that another permitted tool remains. No
 catalog is loaded or connection initiated to make this decision.
-Children/forks use their final MCP scope and code-mode permission. Shared runtime
+Children use their final MCP scope and code-mode permission. Shared runtime
 name mapping avoids inventing a second namespace format. Ambiguous scoped names
 cannot establish a server grant and are omitted rather than guessed.
 

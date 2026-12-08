@@ -188,7 +188,7 @@ configured `off` runs at the lowest one.
 
 `ai.default_reasoning` supplies the session default; TUI `/model` flows may persist sparse overrides.
 
-ChatGPT sends the selected reasoning level as request-level `reasoning.effort` on every request, including resumed sessions and forks. Changing the effort can reduce prompt-cache reuse. Native inline configuration updates are unsupported.
+ChatGPT sends the selected reasoning level as request-level `reasoning.effort` on every request, including resumed sessions and subagents. Changing the effort can reduce prompt-cache reuse. Native inline configuration updates are unsupported.
 
 `gpt-6.1-sol` supports `low`, `medium`, `high`, `xhigh`, and `max` reasoning
 efforts. Selecting `off` or `minimal` sends no effort value; neither disables

@@ -85,7 +85,7 @@ flowchart TD
     Stamp -->|No| ToolQ["Stamp tool"]
 ```
 
-Fork and direct shell (`ExecuteShellToolCall`) use the ordinary tool route.
+Direct shell (`ExecuteShellToolCall`) uses the ordinary tool route.
 `ToolPayloadMiddleware` replaces large bodies with validated immutable file
 references while retaining routing. Scheduler-generated extension jobs are
 redispatched to the `tool` transport; `ExtensionAgentJobDispatcher` sends

@@ -278,8 +278,8 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse(is_link($user));
         $this->assertSame($cwd.'/.hatfield', realpath(\dirname($project)));
         $this->assertFalse(is_link($project));
-        $writer->set(SettingsLayerEnum::User, $cwd, 'forks.enabled', true);
-        $writer->set(SettingsLayerEnum::Project, $cwd, 'forks.enabled', false);
+        $writer->set(SettingsLayerEnum::User, $cwd, 'agents.enabled', true);
+        $writer->set(SettingsLayerEnum::Project, $cwd, 'agents.enabled', false);
         $terminal = new VirtualTerminal(columns: 120, rows: 30);
         $tui = new Tui(terminal: $terminal);
         $pane = new ContainerWidget();
@@ -289,17 +289,17 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $container->get(CoreSettingsScreen::class)->mount($tui, $pane, SettingsLayerEnum::User, $flow, $tui->stop(...), static fn (string $text) => new TextWidget($text), $theme, static fn () => null);
         $tui->start();
         try {
-            $this->select($tui, 'forks');
+            $this->select($tui, 'agents');
             $this->assertStringContainsString('Project override masks this value', $this->render($tui, $terminal));
-            $this->field($tui, 'forks.enabled');
-            $this->assertFalse(Yaml::parseFile($user)['forks']['enabled']);
-            $this->field($tui, 'forks.enabled');
-            $this->assertTrue(Yaml::parseFile($user)['forks']['enabled']);
-            $this->assertFalse(Yaml::parseFile($project)['forks']['enabled']);
+            $this->field($tui, 'agents.enabled');
+            $this->assertFalse(Yaml::parseFile($user)['agents']['enabled']);
+            $this->field($tui, 'agents.enabled');
+            $this->assertTrue(Yaml::parseFile($user)['agents']['enabled']);
+            $this->assertFalse(Yaml::parseFile($project)['agents']['enabled']);
         } finally {
             $tui->stop();
-            $writer->remove(SettingsLayerEnum::User, $cwd, 'forks.enabled');
-            $writer->remove(SettingsLayerEnum::Project, $cwd, 'forks.enabled');
+            $writer->remove(SettingsLayerEnum::User, $cwd, 'agents.enabled');
+            $writer->remove(SettingsLayerEnum::Project, $cwd, 'agents.enabled');
         }
     }
 
@@ -329,7 +329,7 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
     public function testInventoryCoversSettingsNotPersonallyConfigured(): void
     {
         $inventory = self::getContainer()->get(SetupSettingsService::class)->inventory();
-        foreach (['sessions.path', 'agents.subagent_tool_timeout_seconds', 'compaction.model_overrides', 'forks.extensions.enabled', 'extensions.auto_update', 'prompts'] as $key) {
+        foreach (['sessions.path', 'agents.subagent_tool_timeout_seconds', 'compaction.model_overrides', 'agents.extensions.always_on', 'extensions.auto_update', 'prompts'] as $key) {
             $this->assertArrayHasKey($key, $inventory[explode('.', $key)[0]]);
         }
         $this->assertSame(['extensions.auto_update'], array_keys($inventory['extensions']));
@@ -369,7 +369,6 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
     public static function extensionScopes(): iterable
     {
         foreach ([SettingsLayerEnum::User, SettingsLayerEnum::Project] as $scope) {
-            yield $scope->value.' forks' => [$scope, 'forks', 'enabled'];
             yield $scope->value.' agents' => [$scope, 'agents', 'always_on'];
         }
     }

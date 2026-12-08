@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -106,7 +105,7 @@ final class AgentArtifactRegistryTest extends TestCase
     {
         foreach ([1, 32] as $size) {
             for ($i = 1 === $size ? 0 : 1; $i < $size; ++$i) {
-                $this->registry->create('snapshot', 'agent_'.$i, 'child-'.$i, 'scout', AgentArtifactKindEnum::Subagent);
+                $this->registry->create('snapshot', 'agent_'.$i, 'child-'.$i, 'scout');
             }
             $this->entryValidations = 0;
             $this->assertCount($size, $this->registry->childRunIds('snapshot'));
@@ -123,7 +122,7 @@ final class AgentArtifactRegistryTest extends TestCase
 
     public function testSnapshotInvalidatesOnSameTimestampAtomicReplacementAndParentChanges(): void
     {
-        $this->registry->create('snapshot', 'agent_first', 'child-first', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('snapshot', 'agent_first', 'child-first', 'scout');
         $this->assertSame(['child-first'], $this->registry->childRunIds('snapshot'));
         $path = $this->pathResolver->registryPath('snapshot');
         $timestamp = filemtime($path);
@@ -138,7 +137,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->entryValidations = 0;
         $this->assertSame(['child-other'], $this->registry->childRunIds('snapshot'));
         $this->assertSame(1, $this->entryValidations);
-        $this->registry->create('another', 'agent_second', 'second-child', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('another', 'agent_second', 'second-child', 'scout');
         $this->assertSame(['second-child'], $this->registry->childRunIds('another'));
         $this->entryValidations = 0;
         $this->assertSame(['child-other'], $this->registry->childRunIds('snapshot'));
@@ -151,7 +150,7 @@ final class AgentArtifactRegistryTest extends TestCase
 
     public function testCorruptReplacementDoesNotServeStaleChildIdentities(): void
     {
-        $this->registry->create('snapshot', 'agent_first', 'child-first', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('snapshot', 'agent_first', 'child-first', 'scout');
         $this->assertSame(['child-first'], $this->registry->childRunIds('snapshot'));
         AtomicFileWriter::write($this->pathResolver->registryPath('snapshot'), '{broken');
         for ($poll = 0; $poll < 2; ++$poll) {
@@ -172,7 +171,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $artifactId = 'agent_01HX';
         $agentRunId = 'child-'.bin2hex(random_bytes(4));
 
-        $entry = $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $entry = $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout');
 
         $this->assertSame($artifactId, $entry->artifactId);
         $this->assertSame($parentRunId, $entry->parentRunId);
@@ -199,7 +198,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $artifactId = 'agent_01HX';
         $agentRunId = 'child-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout');
         $this->registry->update($parentRunId, $artifactId, status: AgentArtifactStatusEnum::Completed, completedAt: new \DateTimeImmutable());
 
         $promoted = $this->registry->promoteToRunningForwardOnly($parentRunId, $artifactId, new \DateTimeImmutable());
@@ -213,12 +212,12 @@ final class AgentArtifactRegistryTest extends TestCase
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('already exists');
 
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-b', 'reviewer', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-b', 'reviewer');
     }
 
     public function testCreateRejectsEmptyParentRunId(): void
@@ -226,7 +225,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('must not be empty');
 
-        $this->registry->create('', 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('', 'agent_01HX', 'child-a', 'scout');
     }
 
     public function testCreateRejectsPathSeparatorsInIds(): void
@@ -234,7 +233,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('path separators');
 
-        $this->registry->create('parent', 'a/b', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('parent', 'a/b', 'child-a', 'scout');
     }
 
     public function testCreateRejectsDotInArtifactId(): void
@@ -242,7 +241,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('must not be "."');
 
-        $this->registry->create('parent', '.', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('parent', '.', 'child-a', 'scout');
     }
 
     public function testCreateRejectsDotDotInArtifactId(): void
@@ -250,7 +249,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('must not be ".."');
 
-        $this->registry->create('parent', '..', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('parent', '..', 'child-a', 'scout');
     }
 
     public function testCreateRejectsBackslashInArtifactId(): void
@@ -258,7 +257,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('path separators');
 
-        $this->registry->create('parent', 'a\\b', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('parent', 'a\\b', 'child-a', 'scout');
     }
 
     public function testCreateRejectsNulByteInArtifactId(): void
@@ -266,13 +265,13 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('NUL bytes');
 
-        $this->registry->create('parent', "bad\0id", 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create('parent', "bad\0id", 'child-a', 'scout');
     }
 
     public function testRegistryJsonIsValid(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $path = $this->projectDir.'/.hatfield/sessions/'.$parentRunId.'/artifacts/agents/registry.json';
         $data = json_decode(file_get_contents($path), true, 512, \JSON_THROW_ON_ERROR);
@@ -293,7 +292,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testGetReturnsExistingEntry(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'scout-001', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'scout-001', 'child-a', 'scout');
 
         $entry = $this->registry->get($parentRunId, 'scout-001');
 
@@ -313,7 +312,7 @@ final class AgentArtifactRegistryTest extends TestCase
     {
         $parentA = 'parent-a-'.bin2hex(random_bytes(4));
         $parentB = 'parent-b-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentA, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentA, 'agent_01HX', 'child-a', 'scout');
 
         $this->assertNull($this->registry->get($parentB, 'agent_01HX'));
     }
@@ -345,8 +344,8 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testFindByAgentRunId(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-run-abc', 'scout', AgentArtifactKindEnum::Subagent);
-        $this->registry->create($parentRunId, 'agent_02HX', 'child-run-xyz', 'reviewer', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-run-abc', 'scout');
+        $this->registry->create($parentRunId, 'agent_02HX', 'child-run-xyz', 'reviewer');
 
         // Find by agentRunId
         $entry = $this->registry->findByAgentRunId($parentRunId, 'child-run-abc');
@@ -363,7 +362,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testUpdateTransitionsStatusToRunning(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $updated = $this->registry->update(
             parentRunId: $parentRunId,
@@ -385,7 +384,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testUpdateTransitionsToCompleted(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $updated = $this->registry->update(
             parentRunId: $parentRunId,
@@ -409,7 +408,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testUpdateTransitionsToFailed(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $updated = $this->registry->update(
             parentRunId: $parentRunId,
@@ -427,7 +426,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testUpdateTransitionsToNeedsClarification(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $updated = $this->registry->update(
             parentRunId: $parentRunId,
@@ -445,7 +444,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testUpdatePreservesIdentityFields(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $updated = $this->registry->update(
             parentRunId: $parentRunId,
@@ -502,8 +501,8 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testListReturnsAllEntriesForParent(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'scout-001', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
-        $this->registry->create($parentRunId, 'reviewer-001', 'child-b', 'reviewer', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'scout-001', 'child-a', 'scout');
+        $this->registry->create($parentRunId, 'reviewer-001', 'child-b', 'reviewer');
 
         $entries = $this->registry->list($parentRunId);
         $this->assertCount(2, $entries);
@@ -568,7 +567,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testSequentialUpdatesDoNotCorruptRegistry(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         // Simulate multiple sequential updates (pending → running → completed)
         $this->registry->update(
@@ -600,8 +599,8 @@ final class AgentArtifactRegistryTest extends TestCase
         $parentA = 'parent-a-'.bin2hex(random_bytes(4));
         $parentB = 'parent-b-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentA, 'agent_a', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
-        $this->registry->create($parentB, 'agent_b', 'child-b', 'reviewer', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentA, 'agent_a', 'child-a', 'scout');
+        $this->registry->create($parentB, 'agent_b', 'child-b', 'reviewer');
 
         // Update only parent A
         $this->registry->update($parentA, 'agent_a', status: AgentArtifactStatusEnum::Completed);
@@ -617,7 +616,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testMetadataJsonContainsRequiredFields(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $metadataPath = $this->projectDir.'/.hatfield/sessions/'.$parentRunId.'/artifacts/agents/agent_01HX/metadata.json';
         $this->assertFileExists($metadataPath);
@@ -636,7 +635,7 @@ final class AgentArtifactRegistryTest extends TestCase
     public function testHandoffsIndexIsCreatedEmpty(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
 
         $indexPath = $this->projectDir.'/.hatfield/sessions/'.$parentRunId.'/artifacts/agents/agent_01HX/handoffs/index.json';
         $this->assertFileExists($indexPath);
@@ -659,7 +658,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Corrupt registry.json');
 
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
     }
 
     public function testCorruptRegistryJsonThrowsOnGet(): void
@@ -857,7 +856,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $artifactId = 'agent_read_01';
         $agentRunId = 'child-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout');
         $this->registry->update($parentRunId, $artifactId, handoffContent: '# Handoff
 
 Done.');
@@ -873,7 +872,7 @@ Done.', $this->registry->readHandoff($parentRunId, $artifactId));
         $artifactId = 'agent_hist_01';
         $agentRunId = 'child-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout');
         $this->registry->update(
             $parentRunId,
             $artifactId,
@@ -915,7 +914,7 @@ Done.', $this->registry->readHandoff($parentRunId, $artifactId));
         $artifactId = 'agent_path_01';
         $agentRunId = 'child-'.bin2hex(random_bytes(4));
 
-        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout', AgentArtifactKindEnum::Subagent);
+        $this->registry->create($parentRunId, $artifactId, $agentRunId, 'scout');
         $this->registry->update(
             $parentRunId,
             $artifactId,

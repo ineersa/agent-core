@@ -97,6 +97,31 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertTrue($foundSentinel, 'Persisted file must contain the full sentinel');
     }
 
+    public function testHistoricalForkHandoffIsCappedToReadableArtifact(): void
+    {
+        // The removed fork tool no longer uses the document cap; a stored handoff
+        // over the default cap stays reachable through the saved artifact.
+        $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
+        $hook = new OutputCapLlmTransformHook($this->outputCap($cfg), AttributeSerializerValidatorTestFactory::denormalizer());
+        $sentinel = 'HISTORICAL_FORK_HANDOFF_'.bin2hex(random_bytes(8));
+        $handoff = str_repeat('H', 15000)."\n".$sentinel."\n".str_repeat('T', 15000);
+
+        $transformed = $hook->transformContext([new AgentMessage(
+            role: 'tool',
+            content: [['type' => 'text', 'text' => $handoff]],
+            toolCallId: 'call-fork-1',
+            toolName: 'fork',
+        )], null, 'historical-run');
+        $text = $transformed[0]->content[0]['text'] ?? '';
+
+        $this->assertStringContainsString('Output capped', $text);
+        $this->assertStringNotContainsString($sentinel, $text);
+        $files = glob($cfg->storageDir.'/run-'.hash('sha256', 'historical-run').'/*.txt') ?: [];
+        $this->assertCount(1, $files);
+        $this->assertStringContainsString(basename($files[0]), $text);
+        $this->assertSame($handoff, file_get_contents($files[0]));
+    }
+
     public function testStructuredOnlyToolMessageIsCappedWithoutLeakingTheMap(): void
     {
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));

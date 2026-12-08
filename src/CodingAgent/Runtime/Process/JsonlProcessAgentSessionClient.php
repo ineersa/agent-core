@@ -235,7 +235,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
      * before /new drafts or /resume attach: the SIGTERM → grace → SIGKILL
      * sequence in {@see stopProcess()} releases session resources (queue
      * leases, locks), and {@see resetSessionBoundaryState()} drops client-
-     * local buffers so old fork/subagent progress cannot survive the boundary.
+     * local buffers so old subagent progress cannot survive the boundary.
      */
     public function shutdown(): void
     {

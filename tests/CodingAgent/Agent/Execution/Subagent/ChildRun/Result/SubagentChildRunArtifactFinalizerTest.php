@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\ChildRun\Result;
 
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
@@ -159,9 +158,9 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
 
     private function reserve(AgentArtifactStatusEnum $status): ChildRunTerminalOutcomeDTO
     {
-        ChildRunFixture::create(self::getContainer(), 'parent', 'artifact', 'child', 'worker', AgentArtifactKindEnum::Subagent);
+        ChildRunFixture::create(self::getContainer(), 'parent', 'artifact', 'child', 'worker');
 
-        return new ChildRunTerminalOutcomeDTO(new ChildRunIdentityDTO('parent', 'child', 'artifact', 'worker', 'task', AgentArtifactKindEnum::Subagent), $status, 'summary', terminalEventCursor: 1);
+        return new ChildRunTerminalOutcomeDTO(new ChildRunIdentityDTO('parent', 'child', 'artifact', 'worker', 'task'), $status, 'summary', terminalEventCursor: 1);
     }
 
     private function root(): string

@@ -26,9 +26,8 @@ use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
  *  - ai         AiConfig (provider and model configuration)
  *  - prompts    PromptsConfig (custom system/user prompt overrides)
  *  - compaction CompactionConfig (auto_enabled, compact_after_tokens, keep_recent_tokens, model, thinking_level, provider_overrides, model_overrides)
- *  - context_budget_reminders ContextBudgetReminderConfig (early_input_tokens, urgent_remaining_tokens, disable_for_main, disable_for_forks, disable_for_subagents)
+ *  - context_budget_reminders ContextBudgetReminderConfig (early_input_tokens, urgent_remaining_tokens, disable_for_main, disable_for_subagents)
  *  - agents     AgentsConfig (enabled, paths)
- *  - forks      ForksConfigDTO (enabled, model, thinking_level, extensions)
  *
  * The raw array is kept for forward compatibility with config keys
  * that do not yet have a typed DTO. Production consumers must use
@@ -47,7 +46,6 @@ final class AppConfig
         public PromptsConfig $prompts = new PromptsConfig(),
         public CompactionConfig $compaction = new CompactionConfig(),
         public ContextBudgetReminderConfig $contextBudgetReminders = new ContextBudgetReminderConfig(),
-        public ForksConfigDTO $forks = new ForksConfigDTO(),
         public AgentsConfig $agents = new AgentsConfig(),
         /** @var array<string, mixed> Raw merged data for forward compatibility */
         public array $raw = [],
@@ -126,9 +124,6 @@ final class AppConfig
                 (array) ($data['context_budget_reminders'] ?? []),
                 ContextBudgetReminderConfig::class,
             ),
-            forks: \array_key_exists('forks', $data)
-                ? ForksConfigDTO::fromRaw($data['forks'])
-                : new ForksConfigDTO(),
             agents: \array_key_exists('agents', $data)
                 ? AgentsConfig::fromRaw($data['agents'])
                 : new AgentsConfig(),

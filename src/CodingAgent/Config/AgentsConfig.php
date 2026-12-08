@@ -100,7 +100,7 @@ final readonly class AgentsConfig
         $subagentToolTimeoutSeconds = self::resolveSubagentToolTimeoutSeconds($raw);
         $subagentExcludedTools = self::resolveSubagentExcludedTools($raw);
         $extensions = \array_key_exists('extensions', $raw)
-            ? ChildExtensionsConfigDTO::fromRaw($raw['extensions'], 'agents.extensions', acceptEnabled: false)
+            ? ChildExtensionsConfigDTO::fromRaw($raw['extensions'], 'agents.extensions')
             : new ChildExtensionsConfigDTO();
 
         return new self(

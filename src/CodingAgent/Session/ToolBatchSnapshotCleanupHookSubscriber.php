@@ -43,10 +43,10 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
         foreach ($context->events as $event) {
             if (RunEventTypeEnum::ToolExecutionEnd->value === $event->type
                 && \is_string($event->payload['tool_result']['tool_call_id'] ?? null)) {
-                // LlmStepResultHandler publishes launch input only for these
-                // tools. Terminal results include synchronous launch failures;
+                // LlmStepResultHandler publishes launch input only for this
+                // tool. Terminal results include synchronous launch failures;
                 // approval suspension has no terminal event and retains input.
-                if (\in_array($event->payload['tool_result']['result']['tool_name'] ?? null, [ChildLaunchToolName::FORK, ChildLaunchToolName::SUBAGENT], true)) {
+                if (ChildLaunchToolName::SUBAGENT === ($event->payload['tool_result']['result']['tool_name'] ?? null)) {
                     $launchInputIds[] = $event->payload['tool_result']['tool_call_id'];
                 }
                 // Direct shell outcomes have no SQL batch to trigger cleanup,

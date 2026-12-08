@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Utility\CommaSeparatedListParser;
 use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
@@ -15,7 +14,7 @@ use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
  * Populated by AgentCommand from CLI options, forwarded to controller argv + env,
  * and reapplied after extension loading in controller/worker processes.
  *
- * Unavailable tools join the effective denylist even if explicitly allowlisted.
+ * Settings-disabled tools join the effective denylist even if explicitly allowlisted.
  *
  * @internal
  */
@@ -79,11 +78,14 @@ final class ToolFilterRuntimeConfig
             $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         }
 
+        // Always apply, even when empty: an earlier pass (for example an
+        // inherited HATFIELD_TOOLS_EXCLUDED applied during extension loading)
+        // may have hidden tools that the current filters no longer exclude.
         $toolRegistry->setExcludedToolNames($this->effectiveExcludedToolNames());
     }
 
     /**
-     * Dedicated controller argv fragments, including mandatory exclusions.
+     * Dedicated controller argv fragments. Empty filters omit their options.
      *
      * @return list<string>
      */
@@ -94,7 +96,10 @@ final class ToolFilterRuntimeConfig
             $args[] = '--tools='.$this->tools;
         }
 
-        $args[] = '--tools-excluded='.implode(',', $this->effectiveExcludedToolNames());
+        $excluded = $this->effectiveExcludedToolNames();
+        if ([] !== $excluded) {
+            $args[] = '--tools-excluded='.implode(',', $excluded);
+        }
 
         return $args;
     }
@@ -111,6 +116,9 @@ final class ToolFilterRuntimeConfig
             $env['HATFIELD_TOOLS'] = $this->tools;
         }
 
+        // Always set: the controller env starts from getenv(), so an omitted key
+        // would inherit an enclosing Hatfield's exclusions. An empty value
+        // replaces the inherited one and proc_open then leaves it unset.
         $env['HATFIELD_TOOLS_EXCLUDED'] = implode(',', $this->effectiveExcludedToolNames());
 
         return $env;
@@ -138,8 +146,6 @@ final class ToolFilterRuntimeConfig
         if (!$this->codeModeConfig->enabled) {
             $excluded[] = CodeModeTool::NAME;
         }
-        // Fork launches are temporarily unavailable regardless of settings.
-        $excluded[] = ForkToolHandler::NAME;
 
         return array_values(array_unique($excluded));
     }

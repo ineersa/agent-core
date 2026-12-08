@@ -523,11 +523,11 @@ final class ToolRegistryTest extends TestCase
     public function testPermanentSubsetOmitsExcludedPermanentTools(): void
     {
         $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read', promptGuidelines: ['G1']);
-        $this->registry->registerTool(name: 'fork', description: 'Fork', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'fork: Fork', promptGuidelines: ['G-fork']);
-        $this->registry->setExcludedToolNames(['fork']);
+        $this->registry->registerTool(name: 'blocked', description: 'Blocked', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'blocked: Blocked', promptGuidelines: ['G-blocked']);
+        $this->registry->setExcludedToolNames(['blocked']);
 
-        $this->assertSame(['read: Read'], $this->registry->permanentToolLinesForNames(['read', 'fork']));
-        $this->assertSame(['G1'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool(['read', 'fork'])));
+        $this->assertSame(['read: Read'], $this->registry->permanentToolLinesForNames(['read', 'blocked']));
+        $this->assertSame(['G1'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool(['read', 'blocked'])));
     }
 
     public function testPermanentSubsetIgnoresDynamicAndUnknownNames(): void
@@ -583,8 +583,8 @@ final class ToolRegistryTest extends TestCase
     {
         $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read', promptGuidelines: ['G-read']);
         $this->registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'bash: Bash', promptGuidelines: ['G-bash']);
-        $this->registry->registerTool(name: 'fork', description: 'Fork', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'fork: Fork', promptGuidelines: ['G-fork']);
-        $this->registry->setExcludedToolNames(['fork']);
+        $this->registry->registerTool(name: 'blocked', description: 'Blocked', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'blocked: Blocked', promptGuidelines: ['G-blocked']);
+        $this->registry->setExcludedToolNames(['blocked']);
         $this->registry->addDynamicTool(name: 'mcp_tool', description: 'Dynamic', parametersJsonSchema: [], handler: $this->dummyHandler());
 
         $this->assertSame(
@@ -592,7 +592,7 @@ final class ToolRegistryTest extends TestCase
                 'read' => ['G-read'],
                 'bash' => ['G-bash'],
             ],
-            $this->registry->permanentGuidelinesByTool(['bash', 'read', 'fork', 'mcp_tool', 'unknown']),
+            $this->registry->permanentGuidelinesByTool(['bash', 'read', 'blocked', 'mcp_tool', 'unknown']),
         );
         $this->assertSame([], $this->registry->permanentGuidelinesByTool([]));
     }

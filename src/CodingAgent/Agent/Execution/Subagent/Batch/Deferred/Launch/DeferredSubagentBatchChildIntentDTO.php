@@ -8,7 +8,7 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
  * Ordered durable child reservation intent for deferred batch launch (Piece 4A).
  *
  * Launch model/reasoning are concrete values from prepare-time resolvers
- * (subagent/fork resolveLaunchIdentity); not an external trust boundary.
+ * (subagent resolveLaunchIdentity); not an external trust boundary.
  */
 final readonly class DeferredSubagentBatchChildIntentDTO
 {

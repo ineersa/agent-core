@@ -81,7 +81,7 @@ final class ObserveBoundaryJobHandlerTest extends OmTestCase
     public static function excluded(): iterable
     {
         $payload = ['run_id' => 'session', 'terminal_end_seq' => 148, 'terminal_status' => 'completed'];
-        yield 'child/fork' => [true, false, false, $payload];
+        yield 'child' => [true, false, false, $payload];
         yield 'worktree' => [false, true, false, $payload];
         yield 'temporary session' => [false, false, true, $payload];
         yield 'invalid' => [false, false, false, ['terminal_end_seq' => -1]];

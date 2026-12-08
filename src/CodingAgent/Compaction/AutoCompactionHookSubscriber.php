@@ -32,7 +32,7 @@ use Psr\Log\NullLogger;
  * Failed delivery retains the journal for recovery.
  *
  * Guards:
- *  - Agent child runs (fork/subagent; session.kind=agent_child) via
+ *  - Agent child runs (subagent; session.kind=agent_child) via
  *    RunRelationshipReader — children never auto-compact
  *  - Auto disabled via compaction.auto_enabled (per-provider/per-model overrides)
  *  - In-flight compaction (activeStepId starts with compact-)
@@ -66,8 +66,7 @@ final class AutoCompactionHookSubscriber implements EssentialAfterTurnHookInterf
         }
         $runId = $context->runId;
 
-        // Guard: fork/subagent child runs never compact (auto or manual).
-        // Parent-side fork snapshot compaction is separate and unchanged.
+        // Guard: subagent child runs never compact (auto or manual).
         // Missing operational identity fails closed (skip auto-compaction).
         try {
             if ($this->relationshipReader->isAgentChild($runId)) {

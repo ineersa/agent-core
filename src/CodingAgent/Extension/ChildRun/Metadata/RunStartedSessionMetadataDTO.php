@@ -7,9 +7,7 @@ namespace Ineersa\CodingAgent\Extension\ChildRun\Metadata;
 /**
  * Typed session block from RunStarted metadata (payload.metadata.session).
  *
- * Child launches set kind=agent_child; forks also set child_kind=fork.
- * childKind stays a string so AppExtension can own this DTO without depending
- * on AppAgent enums (AgentArtifactKindEnum lives under Agent/).
+ * Child launches set kind=agent_child.
  *
  * For agent_child sessions, parent_run_id / agent_name / artifact_id are required
  * nonblank and interactive defaults to true when omitted.
@@ -28,7 +26,6 @@ final readonly class RunStartedSessionMetadataDTO
 
     public function __construct(
         public ?string $kind = null,
-        public ?string $childKind = null,
         ?string $parentRunId = null,
         ?string $agentName = null,
         ?string $artifactId = null,

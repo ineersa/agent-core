@@ -49,8 +49,6 @@ final class SubagentExecutionServiceFactory
             'modelResolver' => null,
             'batchRepository' => null,
             'lifecycleListener' => null,
-            'forkLaunchInputBuilder' => null,
-            'forkToolPolicyResolver' => null,
             // Prefer container services for selection validation + owner-tagged tools.
             'childExtensionSelection' => null,
             'toolRegistry' => null,
@@ -59,7 +57,7 @@ final class SubagentExecutionServiceFactory
 
         $args = array_merge($defaults, $overrides);
 
-        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'childRunDirectory', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'lifecycleListener', 'forkLaunchInputBuilder', 'forkToolPolicyResolver', 'childExtensionSelection', 'toolRegistry'] as $required) {
+        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'childRunDirectory', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'lifecycleListener', 'childExtensionSelection', 'toolRegistry'] as $required) {
             if (null === $args[$required]) {
                 throw new \InvalidArgumentException(\sprintf('SubagentExecutionServiceFactory requires override "%s".', $required));
             }
@@ -94,8 +92,6 @@ final class SubagentExecutionServiceFactory
             $definitionPolicy,
             $artifactLifecycle,
             $launchInputFactory,
-            $args['forkLaunchInputBuilder'],
-            $args['forkToolPolicyResolver'],
         );
         $lifecyclePolicy = new ChildRunBatchLifecyclePolicyDTO(
             parentCancelSingleReason: 'Parent run cancelled subagent tool.',
@@ -124,7 +120,6 @@ final class SubagentExecutionServiceFactory
             $identityFactory,
             $artifactLifecycle,
             $launchInputFactory,
-            $args['forkLaunchInputBuilder'],
         );
 
         $deferredBatchLaunch = new DeferredSubagentBatchLaunchService(

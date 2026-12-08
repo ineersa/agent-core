@@ -7,7 +7,7 @@ description: Background Bash, PHP scripts and child calls; inspect or stop work;
 
 ## Start background work
 
-Direct `bash`, `code_mode`, `subagent`, `fork` and `agent_resume` calls accept
+Direct `bash`, `code_mode`, `subagent` and `agent_resume` calls accept
 `backgrounded: true`. Default `false` waits for their result. Background launch
 returns an acknowledgement after startup; fast completion can win that race.
 There is no `bg_start` tool.
@@ -33,7 +33,7 @@ Nested `tool()` calls inside code mode cannot background Bash or another script.
 | `bg_status list` | Accepted Bash jobs for the calling session only |
 | `bg_status log` with `pid` | Bounded Bash log tail and retained-log reference |
 | `bg_status stop` with `pid` | Stop that accepted Bash process group |
-| `/agents-live` or Ctrl+backslash | Child status/live view; agents and forks are not `/bg` entries |
+| `/agents-live` or Ctrl+backslash | Child status/live view; agents are not `/bg` entries |
 
 Bash retains at most **100 MiB** of combined stdout and stderr per command.
 When output exceeds the retention budget, the log keeps the beginning and the

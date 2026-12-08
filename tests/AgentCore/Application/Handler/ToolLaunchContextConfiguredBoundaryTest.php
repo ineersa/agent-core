@@ -14,7 +14,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
@@ -40,13 +39,13 @@ use Symfony\Component\Serializer\SerializerInterface;
 /**
  * Configured Messenger + durable SessionToolBatchStore boundary for ToolLaunchContextDTO.
  *
- * Proves fork nested AgentMessage fields, mixed ordinary-null batches, and HITL
+ * Proves the subagent launch reference, mixed ordinary-null batches, and HITL
  * answer copies survive the real container serializer and filesystem store.
  */
 #[Group('db')]
 final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCase
 {
-    public function testConfiguredMessengerAndDurableStorePreserveForkNestedMessagesAndOrdinaryNull(): void
+    public function testConfiguredMessengerAndDurableStorePreserveLaunchReferenceAndOrdinaryNull(): void
     {
         $hatfield = self::getContainer()->get(HatfieldSessionStore::class);
         \assert($hatfield instanceof HatfieldSessionStore);
@@ -54,52 +53,41 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
 
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $launchContext = $inputStore->publish(
-            kind: ToolLaunchContextDTO::KIND_FORK,
+            kind: ToolLaunchContextDTO::KIND_SUBAGENT,
             runId: $runId,
             turnNo: 4,
-            stepId: 'step-fork',
-            toolCallId: 'fork-1',
+            stepId: 'step-subagent',
+            toolCallId: 'subagent-1',
             model: 'openai-codex/gpt-5.6-sol',
             agentsContext: 'AGENTS.md body',
-            messages: [
-                new AgentMessage(
-                    role: 'user-context',
-                    content: [['type' => 'text', 'text' => 'AGENTS.md body']],
-                    metadata: ['source' => 'agents_context'],
-                ),
-                new AgentMessage(
-                    role: 'user',
-                    content: [['type' => 'text', 'text' => 'do the work']],
-                ),
-            ],
         );
-        $forkCall = new ExecuteToolCall(
+        $subagentCall = new ExecuteToolCall(
             runId: $runId,
             turnNo: 4,
-            stepId: 'step-fork',
+            stepId: 'step-subagent',
             attempt: 1,
-            idempotencyKey: 'fork-ik',
-            toolCallId: 'fork-1',
-            toolName: 'fork',
-            args: ['task' => 'delegated'],
+            idempotencyKey: 'subagent-ik',
+            toolCallId: 'subagent-1',
+            toolName: 'subagent',
+            args: ['agent' => 'scout', 'task' => 'delegated'],
             orderIndex: 0,
             parentModel: 'openai-codex/gpt-5.6-sol',
             launchContext: $launchContext,
         )->withHumanInputAnswer(new ToolCallHumanInputAnswerDTO(
-            questionId: 'q-fork',
+            questionId: 'q-subagent',
             answer: ['approved' => true],
             continuationRef: [
                 'run_id' => $runId,
                 'turn_no' => 4,
-                'step_id' => 'step-fork',
-                'tool_call_id' => 'fork-1',
+                'step_id' => 'step-subagent',
+                'tool_call_id' => 'subagent-1',
             ],
             requestPayload: ['hook' => 'safe_guard'],
         ));
         $ordinary = new ExecuteToolCall(
             runId: $runId,
             turnNo: 4,
-            stepId: 'step-fork',
+            stepId: 'step-subagent',
             attempt: 1,
             idempotencyKey: 'bash-ik',
             toolCallId: 'bash-1',
@@ -109,13 +97,13 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
             parentModel: 'openai-codex/gpt-5.6-sol',
         );
         $batch = new ToolBatchStateDTO(
-            expectedOrder: ['fork-1' => 0, 'bash-1' => 1],
-            calls: ['fork-1' => $forkCall, 'bash-1' => $ordinary],
-            pendingQueue: ['fork-1'],
+            expectedOrder: ['subagent-1' => 0, 'bash-1' => 1],
+            calls: ['subagent-1' => $subagentCall, 'bash-1' => $ordinary],
+            pendingQueue: ['subagent-1'],
             inFlight: [],
             results: [],
             finalized: false,
-            awaitingHumanInput: ['fork-1' => 'q-fork'],
+            awaitingHumanInput: ['subagent-1' => 'q-subagent'],
         );
 
         /** @var SerializerInterface $serializer */
@@ -123,19 +111,17 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
         // llm/tool transports use FrameworkBundle's Symfony Messenger serializer
         // backed by the same configured SerializerInterface as SessionToolBatchStore.
         $messengerSerializer = new MessengerSerializer($serializer, 'json');
-        $encoded = $messengerSerializer->encode(new Envelope($forkCall));
+        $encoded = $messengerSerializer->encode(new Envelope($subagentCall));
         $decoded = $messengerSerializer->decode($encoded)->getMessage();
         $this->assertInstanceOf(ExecuteToolCall::class, $decoded);
         $this->assertNotNull($decoded->launchContext);
-        $this->assertSame('fork', $decoded->launchContext->kind);
+        $this->assertSame('subagent', $decoded->launchContext->kind);
         $this->assertSame($runId, $decoded->launchContext->producingRunId);
         $this->assertSame(4, $decoded->launchContext->producingTurnNo);
         $this->assertSame('openai-codex/gpt-5.6-sol', $decoded->launchContext->producingModel);
         $resolved = $inputStore->read($decoded->launchContext);
-        $this->assertCount(2, $resolved->forkMessages);
-        $this->assertSame('AGENTS.md body', $resolved->forkMessages[0]->content[0]['text']);
-        $this->assertSame('do the work', $resolved->forkMessages[1]->content[0]['text']);
-        $this->assertSame('q-fork', $decoded->humanInputAnswer?->questionId);
+        $this->assertSame('AGENTS.md body', $resolved->agentsContext);
+        $this->assertSame('q-subagent', $decoded->humanInputAnswer?->questionId);
 
         /** @var ToolBatchStoreInterface $store */
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
@@ -145,8 +131,8 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
             $store,
             $runId,
             4,
-            'step-fork',
-            [$forkCall, $ordinary],
+            'step-subagent',
+            [$subagentCall, $ordinary],
         );
         // Preserve the HITL wait marker on the durable schedule for this boundary.
         TestToolBatchCoordination::suspend(
@@ -154,24 +140,23 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
             $store,
             $runId,
             4,
-            'step-fork',
-            'fork-1',
-            'q-fork',
+            'step-subagent',
+            'subagent-1',
+            'q-subagent',
         );
-        $loaded = $store->load($runId, 4, 'step-fork');
+        $loaded = $store->load($runId, 4, 'step-subagent');
         $this->assertNotNull($loaded);
-        $restoredFork = $loaded->calls['fork-1'];
-        $this->assertNotNull($restoredFork->launchContext);
-        $this->assertSame('fork', $restoredFork->launchContext->kind);
-        $this->assertSame($runId, $restoredFork->launchContext->producingRunId);
-        $this->assertSame(4, $restoredFork->launchContext->producingTurnNo);
-        $this->assertSame('openai-codex/gpt-5.6-sol', $restoredFork->launchContext->producingModel);
-        $restoredInput = $inputStore->read($restoredFork->launchContext);
-        $this->assertCount(2, $restoredInput->forkMessages);
-        $this->assertSame('AGENTS.md body', $restoredInput->forkMessages[0]->content[0]['text']);
-        $this->assertNull($restoredFork->humanInputAnswer, 'A renewed suspension clears the previous approval.');
+        $restoredSubagent = $loaded->calls['subagent-1'];
+        $this->assertNotNull($restoredSubagent->launchContext);
+        $this->assertSame('subagent', $restoredSubagent->launchContext->kind);
+        $this->assertSame($runId, $restoredSubagent->launchContext->producingRunId);
+        $this->assertSame(4, $restoredSubagent->launchContext->producingTurnNo);
+        $this->assertSame('openai-codex/gpt-5.6-sol', $restoredSubagent->launchContext->producingModel);
+        $restoredInput = $inputStore->read($restoredSubagent->launchContext);
+        $this->assertSame('AGENTS.md body', $restoredInput->agentsContext);
+        $this->assertNull($restoredSubagent->humanInputAnswer, 'A renewed suspension clears the previous approval.');
         $this->assertNull($loaded->calls['bash-1']->launchContext);
-        $this->assertSame(['fork-1' => 'q-fork'], $loaded->awaitingHumanInput);
+        $this->assertSame(['subagent-1' => 'q-subagent'], $loaded->awaitingHumanInput);
     }
 
     public function testMismatchedLaunchContextFailsClosedBeforeToolboxExecution(): void
@@ -204,8 +189,8 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
             toolResultProcessors: [$processor],
         );
 
-        $result = $executor->execute(ToolCallBuilder::create('fork-mismatch')
-            ->withToolName('fork')
+        $result = $executor->execute(ToolCallBuilder::create('subagent-mismatch')
+            ->withToolName('subagent')
             ->withArguments(['task' => 'x'])
             ->withOrderIndex(0)
             ->withRunId('run-a')
@@ -219,7 +204,7 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
                     }
                 },
                 'launch_context' => new ToolLaunchContextDTO(
-                    kind: ToolLaunchContextDTO::KIND_FORK,
+                    kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                     producingRunId: 'run-b',
                     producingTurnNo: 2,
                     producingModel: 'model-a',

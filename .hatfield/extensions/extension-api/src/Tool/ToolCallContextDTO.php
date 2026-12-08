@@ -20,7 +20,7 @@ final readonly class ToolCallContextDTO
      * @param array<string, mixed> $arguments Provider-visible tool call arguments — the flat
      *                                        provider/rewrite map for both typed built-in tools
      *                                        (read, write, edit, bash, bg_status, view_image,
-     *                                        ask_human, subagent, fork, agent_retrieve,
+     *                                        ask_human, subagent, agent_retrieve,
      *                                        hatfield_docs) and raw dynamic tools (MCP,
      *                                        extension-registered, settings), e.g.
      *                                        ['path' => './file.txt']. Typed built-ins receive

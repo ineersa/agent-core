@@ -60,7 +60,6 @@ use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactKindEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
@@ -468,6 +467,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $bus = $container->get('agent.command.bus');
         $llm = $container->get('messenger.transport.llm');
         $tools = $container->get('messenger.transport.tool');
+        $agents = $container->get('messenger.transport.agent');
         $registry = $container->get(ActiveRunContextInterface::class);
         $store = $container->get(EventStoreInterface::class);
         $before = [];
@@ -480,7 +480,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $preview = $bus->dispatch(new RepairSession($run, false, 'deferred-preview'));
         $bus->dispatch($preview->with(new ReceivedStamp('run_control')));
         $this->assertCount(0, $llm->getSent());
-        $this->assertCount($children + ($completedOrdinaryTool ? 1 : 0), $tools->getSent(), 'Preview must not requeue the parent fork invocation.');
+        $this->assertCount($completedOrdinaryTool ? 1 : 0, $tools->getSent());
+        $this->assertCount($children, $agents->getSent(), 'Preview must not requeue the parent subagent invocation.');
         foreach ($before as $id => $events) {
             $this->assertEquals($events, $store->allFor((string) $id));
             $registry->release((string) $id);
@@ -492,7 +493,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertCount(0, $llm->getSent(), 'Repair must cancel unfinished children without retrying their provider requests.');
         $this->assertSame($completedSibling ? 'Deferred child result delivery requested.' : 'Deferred children cancelled by session repair.', $result->message);
         $this->assertNull($result->refusalReason);
-        $this->assertCount($children + ($completedOrdinaryTool ? 1 : 0), $tools->getSent(), 'Do not launch or requeue another fork.');
+        $this->assertCount($completedOrdinaryTool ? 1 : 0, $tools->getSent());
+        $this->assertCount($children, $agents->getSent(), 'Do not launch or requeue another child.');
         foreach ($expected as $childId) {
             $this->assertSame(RunStatus::Cancelled, $container->get(RunOperationalStatusReaderInterface::class)->findOperationalStatus($childId)->status);
             $cold = $container->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($childId), $childId)->rebuiltState;
@@ -522,10 +524,11 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             RunEvent::forAppend($run, 0, 'agent_end', ['reason' => $parentReason]),
         ]);
         $factory = new DeferredSubagentBatchIdentityFactory();
+        // A child recorded by the removed fork tool is repaired and listed as a plain agent child.
         $batchId = $factory->batchLifecycleId($run, 'old-fork');
         $identity = $factory->childIdentity($run, 'old-fork', 1);
         $child = $identity['childRunId'];
-        $c->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'fork', AgentArtifactKindEnum::Fork);
+        $c->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'fork');
         $batches = $c->get(DeferredSubagentBatchRepository::class);
         $children = $c->get(DeferredSubagentChildRepository::class);
         $batches->reserveBatch($batchId, $run, 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $child, $identity['artifactId'], 'fork', 'STALE_FORK', 'llama_cpp_test/test', 'medium'));
@@ -563,7 +566,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             return $harness->plainScreenText();
         };
         $this->assertFalse($c->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT status FROM run_operational_state WHERE run_id = ?', [$child]), 'No operational status may mask the lifecycle projection.');
-        $this->assertStringContainsString('fork [running]', $render());
+        $this->assertStringContainsString('agent [running] fork', $render());
         $bus = $c->get('agent.command.bus');
         $preview = $bus->dispatch(new RepairSession($run, false, 'settled-preview'));
         $previewResult = $bus->dispatch($preview->with(new ReceivedStamp('run_control')))->last(HandledStamp::class)->getResult();
@@ -597,7 +600,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             if ($childEnded) {
                 $this->assertStringNotContainsString('STALE_FORK', $render());
             } else {
-                $this->assertStringContainsString('fork [cancelling]', $render());
+                $this->assertStringContainsString('agent [cancelling] fork', $render());
             }
         }
         $this->assertSame([], $c->get('messenger.transport.llm')->getSent());
@@ -691,7 +694,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $handled = $bus->dispatch($repair->with(new ReceivedStamp('run_control')));
         $this->assertSame(SessionRepairRefusalReasonEnum::ActiveStreaming, $handled->last(HandledStamp::class)->getResult()->refusalReason);
         $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
-        $this->assertCount(1, $container->get('messenger.transport.tool')->getSent(), 'Refusal must not requeue the fork.');
+        $this->assertCount(1, $container->get('messenger.transport.agent')->getSent(), 'Refusal must not requeue the child.');
     }
 
     /** @return iterable<string, array{string}> */
@@ -1193,7 +1196,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $bus = $container->get('agent.command.bus');
         $calls = [];
         for ($i = 0; $i < $children; ++$i) {
-            $calls[] = ['id' => 0 === $i ? 'fork-current' : 'fork-current-'.$i, 'name' => 'fork', 'arguments' => ['task' => 'Finish existing work.']];
+            $calls[] = ['id' => 0 === $i ? 'subagent-current' : 'subagent-current-'.$i, 'name' => 'subagent', 'arguments' => ['agent' => 'scout', 'task' => 'Finish existing work.']];
         }
         if ($completedOrdinaryTool) {
             array_unshift($calls, ['id' => 'read-done', 'name' => 'read', 'arguments' => ['path' => './notes.txt']]);
@@ -1217,25 +1220,25 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             ));
         }
         $factory = new DeferredSubagentBatchIdentityFactory();
-        $batchId = $factory->batchLifecycleId($run, 'fork-current');
+        $batchId = $factory->batchLifecycleId($run, 'subagent-current');
         $childIds = [];
         for ($i = 0; $i < $children; ++$i) {
-            $toolId = 0 === $i ? 'fork-current' : 'fork-current-'.$i;
+            $toolId = 0 === $i ? 'subagent-current' : 'subagent-current-'.$i;
             $lifecycle = $factory->batchLifecycleId($run, $toolId);
-            $call = $this->executionMessage($container->get('messenger.transport.tool')->getSent()[$i + ($completedOrdinaryTool ? 1 : 0)]);
+            $call = $this->executionMessage($container->get('messenger.transport.agent')->getSent()[$i]);
             $container->get(DeferredToolCompletionRepositoryInterface::class)->registerPending(new DeferredToolCompletionCorrelation(
                 $lifecycle, $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->toolName, $call->args, $call->orderIndex,
                 $call->toolIdempotencyKey, $call->mode, $call->timeoutSeconds, argSchema: $call->argSchema, toolsRef: $call->toolsRef,
             ));
             $identity = $factory->childIdentity($run, $toolId, 1);
             $childIds[] = $child = $identity['childRunId'];
-            $container->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'fork', AgentArtifactKindEnum::Fork);
-            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $identity['artifactId'], 'fork', 'Finish existing work.', 'llama_cpp_test/test', 'medium');
+            $container->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'scout');
+            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $identity['artifactId'], 'scout', 'Finish existing work.', 'llama_cpp_test/test', 'medium');
             $batches = $container->get(DeferredSubagentBatchRepository::class);
             $batches->reserveBatch($lifecycle, $run, 1, $toolId, $call->orderIndex, Clock::get()->now()->modify('+1 hour'), $intent);
             $batches->applyLaunchSuccessState($run, $toolId, $lifecycle, Clock::get()->now());
             PreparedEventStoreSeeder::appendMany($store, [
-                RunEvent::forAppend($child, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'reasoning' => 'medium', 'tools_scope' => ['allowed_tools' => []], 'session' => ['kind' => 'agent_child', 'child_kind' => 'fork', 'parent_run_id' => $run, 'agent_name' => 'fork', 'artifact_id' => $identity['artifactId']]], 'messages' => [
+                RunEvent::forAppend($child, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'reasoning' => 'medium', 'tools_scope' => ['allowed_tools' => []], 'session' => ['kind' => 'agent_child', 'parent_run_id' => $run, 'agent_name' => 'scout', 'artifact_id' => $identity['artifactId']]], 'messages' => [
                     ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Finish child work.']]],
                 ]]]),
                 RunEvent::forAppend($child, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'child-step-'.$i, 'operation_attempt' => 1, 'operation_idempotency_key' => 'child-key-'.$i]),

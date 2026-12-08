@@ -27,6 +27,7 @@ use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
@@ -90,6 +91,34 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertNull($this->toolRegistry()->toolDefinition(AskHumanTool::NAME));
         $this->assertContains(AskHumanTool::NAME, $this->excludedTools());
         $this->assertSame(implode(',', $this->excludedTools()), $this->toolFilter()->processEnv()['HATFIELD_TOOLS_EXCLUDED']);
+    }
+
+    public function testAnInheritedExclusionClearedByEmptyCliFiltersStillHidesAskHumanFromAClientWithoutForms(): void
+    {
+        // With code mode enabled no tool is excluded by settings, so empty CLI filters leave an empty denylist.
+        $filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+        self::getContainer()->set(ToolFilterRuntimeConfig::class, $filter);
+
+        // Extension loading applies the exclusion inherited from an enclosing Hatfield.
+        $previous = getenv('HATFIELD_TOOLS_EXCLUDED');
+        putenv('HATFIELD_TOOLS_EXCLUDED='.AskHumanTool::NAME);
+        try {
+            $filter->hydrateFromEnvironment();
+            $filter->applyToRegistry($this->toolRegistry());
+        } finally {
+            putenv(false === $previous ? 'HATFIELD_TOOLS_EXCLUDED' : 'HATFIELD_TOOLS_EXCLUDED='.$previous);
+        }
+        $this->assertNull($this->toolRegistry()->toolDefinition(AskHumanTool::NAME));
+
+        // Startup then applies the empty CLI filters: the inherited exclusion is gone from the registry too.
+        $filter->applyFromCli('', '', $this->toolRegistry());
+        $this->assertNotNull($this->toolRegistry()->toolDefinition(AskHumanTool::NAME));
+
+        $this->agent()->initialize(new InitializeRequest(1, new ClientCapabilities()));
+
+        // So the capability decision sees ask_human and records its exclusion for every run of the connection.
+        $this->assertNull($this->toolRegistry()->toolDefinition(AskHumanTool::NAME));
+        $this->assertSame([AskHumanTool::NAME], $this->excludedTools());
     }
 
     public function testALoadTheRuntimeFailsIsAnsweredWithItsErrorAndTheSessionIsLoadedAgainAfterIt(): void

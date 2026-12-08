@@ -70,8 +70,8 @@ final class CoreSettingsScreen
             $choices = fn (): array => match ($key) {
                 'tui.theme' => $this->themes->getNames(),
                 'logging.level' => ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'],
-                'ai.default_model', 'compaction.model', 'forks.model' => [self::inherit($key), ...$providers->configuredModelRefs()],
-                'ai.default_reasoning', 'compaction.thinking_level', 'forks.thinking_level' => [self::inherit($key), ...ThinkingLevelEnum::values()],
+                'ai.default_model', 'compaction.model' => [self::inherit($key), ...$providers->configuredModelRefs()],
+                'ai.default_reasoning', 'compaction.thinking_level' => [self::inherit($key), ...ThinkingLevelEnum::values()],
                 default => [],
             };
             $submenu = \is_bool($sample) ? null : function (string $_, callable $done) use ($label, $help, $context, $choices, $key, $sample, $layer, $removeHint, $tui, $providers): SelectListWidget|SettingsTextInputWidget {
@@ -84,7 +84,7 @@ final class CoreSettingsScreen
                     .' ('.($effective->layer->value ?? 'merged layers').')'
                     .' · Editing '.$layer->value.': '.self::display($key, $edit)
                     ."\nEnter applies · Esc cancels");
-                if (\in_array($key, ['forks.extensions.enabled', 'agents.extensions.always_on', 'ai.favorite_models'], true)) {
+                if (\in_array($key, ['agents.extensions.always_on', 'ai.favorite_models'], true)) {
                     $selected = \is_array($edit->value) ? $edit->value : [];
                     $available = 'ai.favorite_models' === $key ? $providers->configuredModelRefs() : $this->settings->loadConfig($layer)->extensions->enabledClasses();
                     $items = [];
@@ -206,7 +206,6 @@ final class CoreSettingsScreen
     private static function inherit(string $key): string
     {
         return match ($key) {
-            'forks.model', 'forks.thinking_level' => 'Inherit from parent',
             'compaction.model', 'compaction.thinking_level' => 'Use session setting',
             'ai.default_model' => 'First enabled model',
             'ai.default_reasoning' => 'Use model default',
