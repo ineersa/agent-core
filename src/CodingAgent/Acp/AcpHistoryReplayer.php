@@ -90,7 +90,9 @@ final class AcpHistoryReplayer
             return [];
         }
         // A call that was refused reads as it did while it ran: failed, with the refusal as its content.
-        $failed = true === ($meta['is_error'] ?? false) || AcpRefusedResultDetector::isRefused($text);
+        // The stored result says so, never its text: a call that ran may answer with the very document of a
+        // refusal, and a result stored before the mark was kept is read by its error flag alone.
+        $failed = true === ($meta['is_error'] ?? false) || true === ($meta['refused'] ?? false);
 
         return [
             new ToolCallUpdate(

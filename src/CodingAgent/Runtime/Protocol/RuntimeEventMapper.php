@@ -359,6 +359,9 @@ final class RuntimeEventMapper
         if (true === ($details['backgrounded'] ?? false)) {
             $payload['backgrounded'] = true;
         }
+        if (true === ($details['refused'] ?? false)) {
+            $payload['refused'] = true;
+        }
 
         if (isset($p['duration_ms']) && \is_int($p['duration_ms'])) {
             $payload['duration_ms'] = $p['duration_ms'];

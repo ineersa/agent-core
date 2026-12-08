@@ -22,6 +22,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionPolicy;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
@@ -552,6 +553,14 @@ final class ToolExecutor implements ToolExecutorInterface
             );
         }
 
+        // A hook that stopped the call answers with its refusal wrapped. Unwrapped here, the answer goes through
+        // the same conversion as any other, so the refusal reads exactly as it would set bare; the mark tells it
+        // apart afterwards.
+        $refused = $rawResult instanceof ToolExecutionRefusal;
+        if ($refused) {
+            $rawResult = $rawResult->result;
+        }
+
         // Supported top-level values are converted once. The same concrete
         // data feeds display and raw_result; no opaque object reaches storage.
         if ($rawResult instanceof \BackedEnum) {
@@ -569,6 +578,9 @@ final class ToolExecutor implements ToolExecutorInterface
         $details = [
             'raw_result' => $rawResult,
         ];
+        if ($refused) {
+            $details['refused'] = true;
+        }
 
         $sources = $this->normalizeSources($toolboxResult->getSources());
         if ([] !== $sources) {

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
-use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
@@ -229,15 +229,10 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             $subscriber->onToolCallRequested($event);
         });
 
-        $result = $event->getResult();
-        $this->assertNotNull($result);
-        $raw = $result->getResult();
-        $this->assertIsString($raw);
-        $decoded = Toon::decode($raw);
-        $this->assertIsArray($decoded);
-        $this->assertTrue($decoded['denied'] ?? null);
-        $this->assertSame('safeguard_cancelled', $decoded['reason'] ?? null);
-        $this->assertSame('Tool "write" was cancelled by the user.', $decoded['message'] ?? null);
+        $refusal = $this->refusalOf($event);
+
+        // As it was written before it was marked, to the byte: TOON, which the transcript reads well.
+        $this->assertSame("denied: true\nreason: safeguard_cancelled\nmessage: \"Tool \\\"write\\\" was cancelled by the user.\"", $refusal->result);
     }
 
     public function testUnconsumedResumedAnswerFailsClosedWhenOriginHookUnavailable(): void
@@ -299,12 +294,14 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
 
         $result = $event->getResult();
         $this->assertNotNull($result, 'must deny when origin hook is unloaded');
-        $decoded = $result->getResult();
-        $this->assertIsArray($decoded);
-        $this->assertTrue($decoded['denied'] ?? null);
-        $this->assertSame('approval_origin_hook_unavailable', $decoded['reason'] ?? null);
-        $this->assertStringContainsString('originating approval hook is unavailable', (string) ($decoded['message'] ?? ''));
-        $this->assertStringNotContainsString('✅ Allow', (string) ($decoded['message'] ?? ''));
+        $refusal = $this->refusalOf($event);
+
+        // As it was written before it was marked, exactly; the answer that came back is not in it.
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'approval_origin_hook_unavailable',
+            'message' => 'Tool "write" was denied: the originating approval hook is unavailable.',
+        ], $refusal->result);
 
         // Real handler must not fall through: result is set, so toolbox stops.
         // The allow-only hook still ran (unrelated), but unconsumed answer forces denial after the loop.
@@ -348,11 +345,15 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             $subscriber->onToolCallRequested($event);
         });
 
-        $denial = $event->getResult()?->getResult();
-        $this->assertIsArray($denial);
-        $this->assertTrue($denial['denied']);
-        $this->assertSame('extension_tool_call_hook_failed', $denial['reason']);
-        $this->assertSame(\RuntimeException::class, $denial['error_type']);
+        $refusal = $this->refusalOf($event);
+
+        // As it was written before it was marked, exactly.
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'extension_tool_call_hook_failed',
+            'message' => 'Extension tool-call hook failed: private exception detail',
+            'error_type' => \RuntimeException::class,
+        ], $refusal->result);
 
         $this->assertCount(1, $logger->records);
         $record = $logger->records[0];
@@ -366,6 +367,97 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             'run_id' => 'run-throw',
             'error_type' => \RuntimeException::class,
         ], $record['context']);
+    }
+
+    /**
+     * The seven ways a hook stops a call leave the same mark on the answer, so that the executor renders it as
+     * written and reports the call as refused. Each is named by the reason it writes:
+     *
+     * - `approval_resume_failed`: the answer to an approval came back and the hook could not apply it;
+     * - `extension_tool_call_hook_failed`: the hook of the call threw;
+     * - the reason of the hook: it blocked the call;
+     * - `approval_handler_failed`: the approval it asked for could not be suspended;
+     * - `approval_origin_hook_unavailable`: the answer came back for a hook that is gone;
+     * - `approval_denied_noninteractive`: it asked for an approval where none can be asked;
+     * - and the reason it gives: the approval was answered and it blocked the call.
+     */
+    public function testACallAHookBlockedIsAnsweredWithItsBlockMarkedAsRefused(): void
+    {
+        $refusal = $this->answered([new class implements ToolCallHookInterface {
+            public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
+            {
+                return ToolCallDecisionDTO::block('write_outside_cwd');
+            }
+        }]);
+
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'write_outside_cwd',
+            'message' => 'Tool "write" was blocked by extension hook: write_outside_cwd',
+        ], $refusal->result);
+    }
+
+    public function testACallWhoseApprovalCannotBeAskedIsAnsweredAsRefused(): void
+    {
+        $refusal = $this->answered([$this->approvalHook()], allowsHumanInput: false);
+
+        // As it was written before it was marked, exactly: the details of the approval it asked for included.
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'approval_denied_noninteractive',
+            'message' => 'Tool "write" was denied: human approval is not available for this noninteractive execution.',
+            'auto_denied' => true,
+            'noninteractive_child_run' => false,
+            'noninteractive_execution' => true,
+            'prompt' => 'Allow write?',
+            'schema' => ['type' => 'string', 'enum' => ['✅ Allow', '❌ Deny']],
+            'question_id' => 'q-approval',
+        ], $refusal->result);
+    }
+
+    public function testACallWhoseApprovalCouldNotBeSuspendedIsAnsweredAsRefused(): void
+    {
+        // Without a step to resume at, the suspension of the approval cannot be made.
+        $refusal = $this->answered([$this->approvalHook()], stepId: null);
+
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'approval_handler_failed',
+            'message' => 'Tool "write" was denied: the approval handler failed.',
+            'error_type' => \LogicException::class,
+        ], $refusal->result);
+    }
+
+    public function testACallWhoseApprovalAnswerTheHookCouldNotApplyIsAnsweredAsRefused(): void
+    {
+        // The hook that asked is there, but it no longer resolves answers: a hook that does not implement them.
+        $hook = $this->approvalHook();
+        $answer = new ToolCallHumanInputAnswerDTO(
+            questionId: 'q-approval',
+            answer: '✅ Allow',
+            continuationRef: [
+                'run_id' => 'run-1',
+                'turn_no' => 1,
+                'step_id' => 'step-1',
+                'tool_call_id' => 'call-1',
+            ],
+            requestPayload: [
+                'question_id' => 'q-approval',
+                'hook_id' => hash('crc32b', $hook::class),
+                'hook_class' => $hook::class,
+                'approval_context' => [],
+            ],
+        );
+
+        $refusal = $this->answered([$hook], $answer);
+
+        // The answer that came back is not in the refusal.
+        $this->assertSame([
+            'denied' => true,
+            'reason' => 'approval_resume_failed',
+            'message' => 'Tool "write" was denied: approval resume failed.',
+            'error_type' => \LogicException::class,
+        ], $refusal->result);
     }
 
     public function testTypedFailureResultHookSeesOriginalFlatArguments(): void
@@ -557,6 +649,67 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame('extension.tool_result_hook_failed', $logger->records[0]['context']['event_type']);
         $this->assertSame('call-hook-fail', $logger->records[0]['context']['tool_call_id']);
         $this->assertSame('RuntimeException', $logger->records[0]['context']['error_type']);
+    }
+
+    /**
+     * The answer the hooks of a registry left to a call, which is a refusal: what the hook set, marked for the
+     * executor. The call runs under the context of its execution, as the toolbox gives it.
+     *
+     * @param list<ToolCallHookInterface> $hooks
+     */
+    private function answered(
+        array $hooks,
+        ?ToolCallHumanInputAnswerDTO $answer = null,
+        bool $allowsHumanInput = true,
+        ?string $stepId = 'step-1',
+    ): ToolExecutionRefusal {
+        $registry = new ExtensionHookRegistry();
+        foreach ($hooks as $hook) {
+            $registry->addToolCallHook($hook);
+        }
+        $accessor = new StackToolExecutionContextAccessor();
+        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor);
+        $event = $this->requested(new ToolCall('call-1', 'write', ['path' => '/tmp/x']));
+
+        $accessor->with(new ToolContext(
+            runId: 'run-1',
+            turnNo: 1,
+            toolCallId: 'call-1',
+            toolName: 'write',
+            cancellationToken: new NullCancellationToken(),
+            timeoutSeconds: 30,
+            humanInputAnswer: $answer,
+            stepId: $stepId,
+            allowsHumanInput: $allowsHumanInput,
+        ), static function () use ($subscriber, $event): void {
+            $subscriber->onToolCallRequested($event);
+        });
+
+        return $this->refusalOf($event);
+    }
+
+    /** A hook that asks for an approval of every call, and does not resolve answers. */
+    private function approvalHook(): ToolCallHookInterface
+    {
+        return new class implements ToolCallHookInterface {
+            public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
+            {
+                return ToolCallDecisionDTO::requireApproval(
+                    prompt: 'Allow write?',
+                    questionId: 'q-approval',
+                    schema: ['type' => 'string', 'enum' => ['✅ Allow', '❌ Deny']],
+                );
+            }
+        };
+    }
+
+    /** What a hook set for a call it stopped: a refusal, which is the only answer this reads. */
+    private function refusalOf(ToolCallRequested $event): ToolExecutionRefusal
+    {
+        $refusal = $event->getResult()?->getResult();
+        $this->assertInstanceOf(ToolExecutionRefusal::class, $refusal, 'The call a hook stopped was not answered as refused.');
+
+        return $refusal;
     }
 
     private function requested(ToolCall $toolCall): ToolCallRequested

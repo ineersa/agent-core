@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
@@ -35,6 +36,7 @@ use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Mcp\Client\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
@@ -294,6 +296,59 @@ final class ToolExecutorTest extends TestCase
         $this->assertFalse($result->isError);
         $this->assertSame('Blocked by policy listener.', $result->details['raw_result']);
         $this->assertSame('Blocked by policy listener.', $result->content[0]['text']);
+    }
+
+    /**
+     * A hook that stops a call wraps its answer in {@see ToolExecutionRefusal}. The executor renders that answer
+     * exactly as it renders the bare value, so the model, the transcript and every reader of the result see what they
+     * saw before the mark existed; the mark alone is what tells a refusal from what a call that ran answers.
+     */
+    #[TestWith([
+        "denied: true\nreason: safeguard_denied\nmessage: \"Tool \"bash\" was denied by SafeGuard: the human denied the operation.\"",
+        "denied: true\nreason: safeguard_denied\nmessage: \"Tool \"bash\" was denied by SafeGuard: the human denied the operation.\"",
+    ])]
+    #[TestWith([[
+        'denied' => true,
+        'reason' => 'approval_denied_noninteractive',
+        'message' => 'Tool "bash" was denied: human approval is not available for this noninteractive execution.',
+    ], '{"denied":true,"reason":"approval_denied_noninteractive","message":"Tool \"bash\" was denied: human approval is not available for this noninteractive execution."}'])]
+    public function testARefusalAHookSetIsRenderedAsSetBareAndMarkedRefused(array|string $refusal, string $rendered): void
+    {
+        // The answer of the same call with the refusal set bare, then wrapped: what a hook set before the mark, and after.
+        $answers = [];
+        foreach ([false, true] as $wrapped) {
+            $dispatcher = new EventDispatcher();
+            $dispatcher->addListener(ToolCallRequested::class, static function (ToolCallRequested $event) use ($refusal, $wrapped): void {
+                $event->setResult(new SymfonyToolResult($event->getToolCall(), $wrapped ? new ToolExecutionRefusal($refusal) : $refusal));
+            });
+
+            $executor = new ToolExecutor(
+                resultStore: new ToolExecutionResultStore(),
+                toolbox: new Toolbox([new SymfonySearchTool()], eventDispatcher: $dispatcher),
+                contextAccessor: new StackToolExecutionContextAccessor(),
+                toolSetResolver: PlatformCollaborators::toolSetResolver(),
+                clock: new MonotonicClock(),
+                tracer: new RunTracer(new NullLogger()),
+            );
+
+            $answers[] = $executor->execute(ToolCallBuilder::create('call-3')
+                ->withToolName('web_search')
+                ->withArguments(['query' => 'agent core'])
+                ->withOrderIndex(0)
+                ->build());
+        }
+        [$bare, $wrapped] = $answers;
+
+        // What the hook wrote reaches the model to the byte it did before the mark, and the call is no error.
+        $this->assertSame($rendered, $wrapped->content[0]['text']);
+        $this->assertSame($bare->content, $wrapped->content);
+        $this->assertSame($bare->isError, $wrapped->isError);
+        $this->assertFalse($wrapped->isError);
+        $this->assertSame($refusal, $wrapped->details['raw_result']);
+
+        // The one difference.
+        $this->assertTrue($wrapped->details['refused']);
+        $this->assertArrayNotHasKey('refused', $bare->details);
     }
 
     public function testContextAccessorWrapsToolboxExecution(): void

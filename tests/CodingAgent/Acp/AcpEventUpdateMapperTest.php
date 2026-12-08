@@ -37,6 +37,9 @@ final class AcpEventUpdateMapperTest extends TestCase
     /** What a hook that set the refusal as an array leaves: it reaches the client as JSON. */
     private const string REFUSAL_AS_JSON = '{"denied":true,"reason":"approval_denied_noninteractive","message":"Tool \\"bash\\" was denied: human approval is not available for this noninteractive execution."}';
 
+    /** The very document as a call that ran prints it: a file that was read, or the output of a command. */
+    private const string REFUSAL_AS_OUTPUT = '{"denied": true, "reason": "safeguard_denied", "message": "Tool \"bash\" was denied by SafeGuard: the human denied the operation."}';
+
     private AcpEventUpdateMapper $mapper;
     private AcpToolCallTracker $toolCalls;
     private AcpStreamTracker $stream;
@@ -318,12 +321,12 @@ final class AcpEventUpdateMapperTest extends TestCase
         ], $result->updates);
     }
 
-    /** The runtime completes a call a hook or the client refused; the refusal says so in one field of its result. */
+    /** The runtime completes a call a hook refused and says so in `refused`; the refusal is its result as the hook wrote it. */
     #[TestWith([self::REFUSAL_AS_TOON])]
     #[TestWith([self::REFUSAL_AS_JSON])]
     public function testACallThatWasRefusedEndsAsFailedWithTheRefusalAsItWasWritten(string $refusal): void
     {
-        $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $refusal]);
+        $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $refusal, 'refused' => true]);
 
         $this->assertEquals([
             new ToolCall('call-1', 'bash', kind: ToolKind::Execute, status: ToolCallStatus::Pending),
@@ -331,11 +334,15 @@ final class AcpEventUpdateMapperTest extends TestCase
         ], $result->updates);
     }
 
-    /** An answer is not a refusal because it speaks of one, nor because the output is a document that carries the field. */
+    /**
+     * What a call that ran answers is never a refusal because of what it says: a file that was read may hold the very
+     * document a hook writes. Only the mark of the runtime decides.
+     */
     #[TestWith(["ls: cannot open '/etc/shadow': Permission denied"])]
-    #[TestWith(['{"denied":true}'])]
-    #[TestWith(['denied: true'])]
-    public function testAResultThatIsNotARefusalEndsItsCallAsCompleted(string $output): void
+    #[TestWith([self::REFUSAL_AS_OUTPUT])]
+    #[TestWith([self::REFUSAL_AS_TOON])]
+    #[TestWith([self::REFUSAL_AS_JSON])]
+    public function testTheOutputOfACallThatRanEndsItsCallAsCompleted(string $output): void
     {
         $result = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'bash', 'result' => $output]);
 

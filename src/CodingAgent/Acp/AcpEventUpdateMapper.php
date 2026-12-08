@@ -212,7 +212,7 @@ final class AcpEventUpdateMapper
      * A tool call that ended by asking the user is reported as still running: its question goes to the client
      * as a human_input.requested event, and the answer that follows (human_input.answered) is its result.
      * One that a hook or the client refused is reported as failed: the runtime completed it with the refusal
-     * as its result, which {@see AcpRefusedResultDetector} tells apart from what a call that ran answers.
+     * as its result and says so in `refused`: what a call that ran answers may be the very same text.
      *
      * @param array<string, mixed> $payload
      */
@@ -226,7 +226,7 @@ final class AcpEventUpdateMapper
 
             return $this->toolUpdate($toolCalls, $payload, new ToolCallUpdate(toolCallId: $toolCallId, status: ToolCallStatus::InProgress));
         }
-        if (AcpRefusedResultDetector::isRefused($result)) {
+        if (true === ($payload['refused'] ?? false)) {
             return $this->ended($toolCalls, $payload, ToolCallStatus::Failed);
         }
 
