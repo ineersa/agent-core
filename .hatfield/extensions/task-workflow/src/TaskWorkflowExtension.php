@@ -97,6 +97,17 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             handler: new ListTasksHandler($store, $states, $settings, $projects),
             promptSummary: 'task_list [status] [page] [perPage] — list GitHub tasks and local pending work',
             promptGuidelines: ['List tasks only when choosing work or resolving its identity. Read a selected issue directly.'],
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * List GitHub tasks by Workflow status (default TODO, IN-PROGRESS and CODE-REVIEW) and unfinished local workspaces.
+                 *
+                 * List only to choose work or resolve a task's identity; read a selected task with read_task().
+                 * $status is one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. $project is an absolute checkout path for another project; null means this one.
+                 *
+                 * @return array{tasks: list<array{number: int, url: string, title: string, status: ?string, state: string, stateReason: ?string}>, page: int, per_status_page_size: int, local_workspaces: list<array{issue: int, worktree: ?string, pending_operation: mixed, setup_complete: bool, cleanup_complete: bool}>, note: string}
+                 */
+                function task_list(?string $project = null, ?string $status = null, ?int $page = null, ?int $perPage = null)
+                PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'create_task',
@@ -104,6 +115,14 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             parametersJsonSchema: $schema(['project' => $project, 'title' => ['type' => 'string', 'minLength' => 1], 'body' => ['type' => 'string', 'minLength' => 1]], ['title', 'body']),
             handler: new CreateTaskHandler($store, $projects),
             promptSummary: 'create_task title body — create a GitHub TODO issue',
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Create a GitHub issue with Workflow TODO from prepared Markdown (a project feature, bug or experiment template, no frontmatter).
+                 *
+                 * @return array{message: string, task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}}
+                 */
+                function create_task(string $title, string $body, ?string $project = null)
+                PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'read_task',
@@ -111,6 +130,16 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             parametersJsonSchema: $schema(['project' => $project, 'task' => $reference, 'artifact' => $text], ['task']),
             handler: new ReadTaskHandler($store, $states, $settings, $projects),
             promptSummary: 'read_task task [artifact] — read the selected GitHub task',
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Read a task's current issue specification, Workflow status, linked branches/PRs and local recovery state.
+                 *
+                 * $task is an issue number or canonical issue URL. $artifact optionally reads a numbered artifact document.
+                 *
+                 * @return array{task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, relationships: list<array<string, mixed>>, local_workspace: ?array<string, mixed>, artifact?: array<string, mixed>}
+                 */
+                function read_task(string $task, ?string $artifact = null, ?string $project = null)
+                PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'update_task',
@@ -125,6 +154,17 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             handler: new UpdateTaskHandler($store, $states, $settings),
             promptSummary: 'update_task task [title] [body] [artifact] [comment] — edit current task content',
             promptGuidelines: ['Keep the specification, decisions, test plan and actual QA current in the issue body. Do not append work logs or agent metadata.'],
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Edit the current issue title/body (or, with $artifact, that artifact document), or add a discussion comment.
+                 *
+                 * At least one edit or a comment is required. Does not change Workflow. Keep specification, decisions,
+                 * test plan and actual QA current in the body; no work logs or agent metadata.
+                 *
+                 * @return array{message: string, task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, comment?: array<string, mixed>}
+                 */
+                function update_task(string $task, ?string $title = null, ?string $body = null, ?string $artifact = null, ?string $comment = null)
+                PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'move_task',
@@ -140,6 +180,19 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             handler: new MoveTaskHandler($store, $git, $worktrees, $pr, new HookRunner($exec), $states, $primary, $settings),
             promptSummary: 'move_task task to [from] — run a recoverable GitHub task transition',
             promptGuidelines: ['Main (including a worker assigned the task) calls transitions, not its own subagents. Honor the requested delivery endpoint. Never infer merge authorization.', 'After a hook attempt, put its actual outcome into the current issue QA summary; unrun checks stay unrun.', 'If finalization fails, retain resources and use the reported state to retry the same operation.'],
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Run an ordered task transition: hooks, native branches/PRs and recoverable cleanup.
+                 *
+                 * $to and $from are one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. Merge only when authorized. A transition can run the project's full
+                 * validation hook and take many minutes: it counts against the script's time budget, so set the
+                 * script's timeout_seconds accordingly or call it on its own. A failed hook returns a result with the
+                 * hook outcome (Workflow unchanged) instead of throwing; repair, then retry the same transition.
+                 *
+                 * @return array{message: string, task?: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, branch?: string, worktree?: string, setup?: string, pr?: string, validated_sha?: string, cleanup?: string, pending?: bool, ...}
+                 */
+                function move_task(string $task, string $to, ?string $from = null, ?bool $adopt = null, ?string $pr = null, ?string $branch = null, ?string $acceptedHead = null, ?string $prTitle = null, ?string $prBody = null)
+                PHP,
         ));
         foreach ([['tasks', null], ['tasks-todo', TaskStatusEnum::TODO], ['tasks-in-progress', TaskStatusEnum::IN_PROGRESS], ['tasks-code-review', TaskStatusEnum::CODE_REVIEW], ['tasks-done', TaskStatusEnum::DONE]] as [$name, $status]) {
             $api->registerCommand(new CommandDefinitionDTO(name: $name, description: 'List GitHub tasks'.(null === $status ? '' : ' in '.$status->value), usage: '/'.$name.' [page]'), new TasksCommandHandler($status, $store, $states, $settings, new TaskListFormatter()));

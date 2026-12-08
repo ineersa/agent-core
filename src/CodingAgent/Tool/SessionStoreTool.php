@@ -150,6 +150,18 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
                 'required' => ['action'],
                 'additionalProperties' => false,
             ],
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Keep small JSON working values across turns, scripts and subagents of this conversation.
+                 *
+                 * $action: 'save' (needs $key and $value), 'load' and 'delete' (need $key), 'list', 'clear'.
+                 * A null $value counts as omitted, so null cannot be saved through this function. Values are up to
+                 * 262144 serialized bytes, 1048576 per conversation. Loading a missing key throws. Use files for large data.
+                 *
+                 * @return mixed load: the stored value; save: array{key: string, value_bytes: int, used_bytes: int}; list: array{entries: list<array{key: string, value_bytes: int}>, used_bytes: int, limit_bytes: int}; delete: array{deleted: bool}; clear: array{cleared: true}
+                 */
+                function session_store(string $action, ?string $key = null, mixed $value = null)
+                PHP,
             promptLine: 'session_store action=save|load|list|delete|clear — keep small JSON working values across turns and code_mode calls; use files for large data',
             // Declared so that code mode loads a stored null as null, not as text.
             outputJsonSchema: ['description' => 'The JSON value returned by action=load; any JSON value, including null.'],

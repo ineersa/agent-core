@@ -35,6 +35,28 @@ can return a structured `null` must declare a schema for scripts to receive
 `null` rather than text. The host does not validate native extension results
 against the schema.
 
+`runtimeDefinition` optionally gives the tool a function of the same name in
+code-mode scripts. It is hand-written PHP: a docblock for the model (what the tool
+does, how to use it, and `@return` with the value a script receives) followed by one
+signature line `function <tool name>(…)`, with no body and no return type. Name the
+parameters like the schema properties, and default optional ones to `null`: a
+`null` argument is omitted from the call. The host adds the body, which calls the
+tool as a nested call with the same validation, hooks and errors. A tool without a
+definition has no function; a script reaches it through `tool()`. A declaration
+that does not compile, or whose name is already a PHP function, only loses its
+function. Keep the definition in step with the tool's parameters and result.
+
+```php
+runtimeDefinition: <<<'PHP'
+    /**
+     * Do the thing for $id.
+     *
+     * @return array{id: string, done: bool}
+     */
+    function my_tool(string $id, ?int $limit = null)
+    PHP,
+```
+
 Handlers implement one of:
 
 | Interface | Method |

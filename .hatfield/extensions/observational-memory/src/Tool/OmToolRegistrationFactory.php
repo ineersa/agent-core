@@ -46,6 +46,18 @@ final class OmToolRegistrationFactory
             ],
             handler: new SearchToolHandler($query),
             mainOnly: true,
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Search retained memories of earlier sessions in this project (hybrid keyword and semantic).
+                 *
+                 * Use it before revisiting existing work. A hit may be unrelated: judge its content. No hits is not proof.
+                 * Dates are inclusive bounds as YYYY-MM-DD or YYYY-MM-DD HH:MM; $limit is 1-50 (default 20).
+                 * A refusal (for example an unavailable index) returns ['ok' => false, 'error' => ..., 'message' => ...].
+                 *
+                 * @return array{ok: bool, query?: string, count?: int, results?: list<array{kind: string, id: string, display_id: string, session_id: string, timestamp: string, content: string, importance?: string}>, truncated?: bool, partial?: bool, error?: string, message?: string}
+                 */
+                function memory_search(string $query, ?string $after = null, ?string $before = null, ?int $limit = null)
+                PHP,
             promptSummary: 'memory_search query [after] [before] [limit=20] — search retained memories across sessions',
             promptGuidelines: [
                 'Use memory_search when prior work, conversations, PRs, issues, or unfinished tasks may already exist, even if the user does not explicitly ask to search memory.',
@@ -77,6 +89,16 @@ final class OmToolRegistrationFactory
             ],
             handler: new RecallToolHandler($query),
             mainOnly: true,
+            runtimeDefinition: <<<'PHP'
+                /**
+                 * Recover the exact source context behind one memory, by full id or a unique 12-64 character hex prefix.
+                 *
+                 * An ambiguous prefix returns ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [...]] for a full-id retry.
+                 *
+                 * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, excerpt: string}>}
+                 */
+                function recall(string $id)
+                PHP,
             promptSummary: 'recall id — retrieve source context for a selected memory',
             promptGuidelines: [
                 'Use recall for exact wording, rationale, file paths, commands, errors, commits, user constraints, or provenance behind a remembered claim.',

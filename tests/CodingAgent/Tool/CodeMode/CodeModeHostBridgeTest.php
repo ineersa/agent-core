@@ -392,6 +392,16 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     || $typeErrors !== ['ArgumentCountError', 'TypeError', 'ArgumentCountError', 'Tool "edit" has no code mode function.'] || !str_contains((string) $missing, 'was not found')) {
                     throw new RuntimeException('Unexpected function results: '.json_encode([$written, $replaced, $read, $shell, $typeErrors, $missing]));
                 }
+                $stored = session_store(action: 'save', key: 'fn', value: ['x' => 1]);
+                $loaded = session_store('load', 'fn');
+                $search = memory_search(query: 'retained', limit: 5);
+                $docs = toon_decode(hatfield_docs('list'));
+                if ($stored !== ['key' => 'fn', 'value_bytes' => 7, 'used_bytes' => $stored['used_bytes']] || $loaded !== ['x' => 1]
+                    || true !== $search['ok'] || [] === $search['matches'] || !is_array($docs['documents'] ?? null)
+                    || function_exists('read_task') || !function_exists('recall')) {
+                    // The read_task fixture is registered without a runtime definition, so it has no function.
+                    throw new RuntimeException('Unexpected extension or built-in function results: '.json_encode([$stored, $loaded, $search]));
+                }
                 $errors = [];
                 $expect = static function ($name, $args, $expected) use (&$errors): void {
                     try {
@@ -424,7 +434,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(19, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(23, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
