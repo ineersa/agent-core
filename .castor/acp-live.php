@@ -119,7 +119,7 @@ function acp_live_scenario_durations(): string
     libxml_clear_errors();
     libxml_use_internal_errors($before);
     if (false === $xml) {
-        return 'Scenario durations unavailable: '.(is_file($path) && null !== $why ? trim($why->message) : 'no JUnit file was written').".\n";
+        return 'Scenario durations unavailable: '.(is_file($path) && false !== $why ? trim($why->message) : 'no JUnit file was written').".\n";
     }
 
     $lines = ["\nScenario durations:"];
