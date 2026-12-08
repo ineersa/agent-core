@@ -106,24 +106,25 @@ TXT;
         ]);
     }
 
-    public function formatCompletedResult(string $displayName, string $artifactId, string $finalMessages): string
+    public function formatCompletedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $finalMessages): string
     {
         $text = \sprintf(
-            "Subagent %s completed.\nArtifact: %s\n\nHandoff:\n\n%s",
+            "Subagent %s completed.\nArtifact: %s\n%s\n\nHandoff:\n\n%s",
             $displayName,
             $artifactId,
+            $this->modelLine($model, $reasoning),
             $finalMessages,
         );
 
-        return $this->limitInlineHandoff($text, $artifactId, 'completed');
+        return $this->limitInlineHandoff($text, $artifactId, 'completed', $this->modelLine($model, $reasoning));
     }
 
-    public function formatFailedResult(string $displayName, string $artifactId, string $errorMsg): string
+    public function formatFailedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $errorMsg): string
     {
-        $text = \sprintf("Subagent %s failed: %s\nArtifact: %s",
-            $displayName, $errorMsg, $artifactId);
+        $text = \sprintf("Subagent %s failed: %s\nArtifact: %s\n%s",
+            $displayName, $errorMsg, $artifactId, $this->modelLine($model, $reasoning));
 
-        return $this->limitInlineHandoff($text, $artifactId, 'failed');
+        return $this->limitInlineHandoff($text, $artifactId, 'failed', $this->modelLine($model, $reasoning));
     }
 
     public function formatTimeoutResult(string $displayName, int $timeoutSeconds, string $taskSummary, string $artifactId): string
@@ -134,16 +135,23 @@ TXT;
         return $this->limitInlineHandoff($text, $artifactId, 'timed out');
     }
 
-    private function limitInlineHandoff(string $text, string $artifactId, string $status): string
+    /** The model and the level the child ran at, which can differ from a requested level the model lacks. */
+    private function modelLine(string $model, string $reasoning): string
+    {
+        return \sprintf('Model: %s (reasoning: %s)', $model, $reasoning);
+    }
+
+    private function limitInlineHandoff(string $text, string $artifactId, string $status, ?string $modelLine = null): string
     {
         if (u($text)->length() <= 50000) {
             return $text;
         }
 
         return \sprintf(
-            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\nArtifact: %s\nUse agent_retrieve with this artifact_id to inspect the handoff.",
+            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\nArtifact: %s\n%sUse agent_retrieve with this artifact_id to inspect the handoff.",
             $status,
             $artifactId,
+            null === $modelLine ? '' : $modelLine."\n",
         );
     }
 

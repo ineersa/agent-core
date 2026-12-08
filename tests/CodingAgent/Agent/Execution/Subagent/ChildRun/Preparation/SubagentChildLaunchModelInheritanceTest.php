@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Symfony\Component\Yaml\Yaml;
 
 final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCase
 {
@@ -143,6 +144,97 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
         $this->assertSame('deepseek/deepseek-v4-flash', $prepared->startRunInput->metadata?->model);
         // Canonical ModelResolver product default when run_started omits reasoning.
         $this->assertSame('medium', $prepared->startRunInput->metadata?->reasoning);
+    }
+
+    public function testToolModelOverrideReplacesTheDefinitionModelAndKeepsItsLevelClampedToTheModel(): void
+    {
+        $parentRunId = 'parent-override-model';
+        $this->seedParentRunStarted($parentRunId, reasoning: 'low');
+        $factory = $this->factory();
+        $definition = $this->definition('fixture/plain', thinking: 'high');
+
+        $launch = $factory->resolveLaunchIdentity($definition, $parentRunId, 'deepseek/deepseek-v4-flash', 'fixture/levels');
+        $prepared = $factory->buildPrepared(
+            identity: $this->identity($parentRunId, null),
+            definition: $definition,
+            allowedTools: [],
+            mcp: [],
+            parentModel: 'deepseek/deepseek-v4-flash',
+            launch: $launch,
+        );
+
+        // The definition's high is not a level of fixture/levels: it runs at the next one up.
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $launch);
+        $this->assertSame('fixture/levels', $prepared->startRunInput->metadata?->model);
+        $this->assertSame('xhigh', $prepared->startRunInput->metadata?->reasoning);
+    }
+
+    public function testToolModelOverrideWithoutLevelsFallsBackToTheParentLevelWhenTheDefinitionHasNone(): void
+    {
+        $parentRunId = 'parent-override-model-chain';
+        $this->seedParentRunStarted($parentRunId, reasoning: 'medium');
+
+        $launch = $this->factory()->resolveLaunchIdentity($this->definition('fixture/plain'), $parentRunId, 'deepseek/deepseek-v4-flash', 'fixture/levels');
+
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'medium'], $launch);
+    }
+
+    public function testToolReasoningOverrideReplacesTheDefinitionLevelOnTheDefinitionModel(): void
+    {
+        $parentRunId = 'parent-override-reasoning';
+        $this->seedParentRunStarted($parentRunId, reasoning: 'low');
+
+        $launch = $this->factory()->resolveLaunchIdentity($this->definition('fixture/levels', thinking: 'low'), $parentRunId, 'deepseek/deepseek-v4-flash', null, 'medium');
+
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'medium'], $launch);
+    }
+
+    public function testToolReasoningOverrideTheModelLacksIsClampedNotRefused(): void
+    {
+        $parentRunId = 'parent-override-reasoning-clamp';
+        $this->seedParentRunStarted($parentRunId, reasoning: 'low');
+
+        $launch = $this->factory()->resolveLaunchIdentity($this->definition('fixture/levels'), $parentRunId, null, null, 'max');
+
+        // No level above max: the nearest one below is taken.
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $launch);
+    }
+
+    public function testDefinitionLevelIsClampedToTheDefinitionModelWithoutOverrides(): void
+    {
+        $parentRunId = 'parent-definition-clamp';
+        $this->seedParentRunStarted($parentRunId, reasoning: 'low');
+
+        $launch = $this->factory()->resolveLaunchIdentity($this->definition('fixture/levels', thinking: 'high'), $parentRunId);
+
+        $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $launch);
+    }
+
+    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
+    {
+        $target = $classCwd.'/.hatfield/settings.yaml';
+        self::assertSame($classCwd.'/.hatfield', realpath(\dirname($target)));
+        self::assertFalse(is_link($target));
+        $model = static fn (array $extra): array => ['context_window' => 32768, 'max_tokens' => 256, 'input' => ['text'], 'tool_calling' => true] + $extra;
+        file_put_contents($target, Yaml::dump(['ai' => ['providers' => ['fixture' => [
+            'type' => 'generic',
+            'enabled' => true,
+            'base_url' => 'https://fixture.invalid/v1',
+            'api_key' => 'dummy',
+            'completions_path' => '/chat/completions',
+            'models' => [
+                'levels' => $model(['reasoning' => true, 'thinking_level_map' => ['off' => null, 'low' => 'low', 'medium' => 'medium', 'xhigh' => 'xhigh']]),
+                'plain' => $model(['reasoning' => false]),
+            ],
+        ]]]], 8, 2));
+    }
+
+    private function factory(): SubagentChildLaunchInputFactory
+    {
+        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
+        \assert($factory instanceof SubagentChildLaunchInputFactory);
+
+        return $factory;
     }
 
     /**

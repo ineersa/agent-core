@@ -56,6 +56,8 @@ final class SubagentToolHandler
                 parentRunId: $parentRunId,
                 agentName: trim($arguments->agent),
                 task: trim($arguments->task),
+                model: $arguments->model,
+                reasoning: $arguments->reasoning,
             );
         });
     }

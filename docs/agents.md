@@ -99,6 +99,12 @@ main-orchestrated workflow and safe starter-update instructions.
 ## `subagent` tool
 
 - Required arguments: `agent` and `task`. Optional boolean `backgrounded` defaults to false. By default each call waits for one child and returns its full handoff inline unless the response exceeds 50,000 characters. There is no `tasks` argument.
+- Optional `model` (`provider/model`) and `reasoning` (`off|minimal|low|medium|high|xhigh|max`) override the agent definition's `model` and `thinking` for that one child. The model passes them only when the user explicitly asked for a model or reasoning level. A definition cannot pin its model against them.
+  - `model` must be an enabled model; an unknown or disabled model is refused with a validation error and no child starts. A `reasoning` value that is not a level is refused the same way.
+  - Without `reasoning`, the level resolves as without arguments: the definition's `thinking`, else the parent run's level, then the session and `ai.default_reasoning`.
+  - A level the child's model does not offer runs at the nearest one it does, the next level up first (`high` on a model with `low`/`medium`/`xhigh` runs at `xhigh`). This applies whatever the level's source. The completed or failed tool result (`Model: provider/model (reasoning: level)`, also when the handoff is omitted for size) and the subagent card show the model and the level the child runs at. Timeout and cancellation results do not carry the line; the card still shows it.
+  - A model without reasoning levels ignores the level; the result and card then show the requested level, which the model does not apply.
+  - `agent_resume` takes neither argument: a resumed child keeps the model and level it ran on.
 - Submit independent `subagent`, Bash, or other tool calls together for concurrent execution, subject to available worker capacity and configured tool parallelism. Wait for prerequisites before submitting dependent work.
 - Concurrent writers must respect file and worktree ownership. Never assign concurrent writers to the same worktree.
 - Responses over 50,000 characters omit inline handoffs and return a notice with artifact references. The full handoffs remain available through `agent_retrieve`.

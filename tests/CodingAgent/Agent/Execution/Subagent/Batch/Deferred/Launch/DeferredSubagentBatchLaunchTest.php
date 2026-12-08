@@ -113,6 +113,29 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         ));
     }
 
+    public function testRedeliveryKeepsTheReservedModelAndLevelWhenResolutionWouldNowDiffer(): void
+    {
+        $parentRunId = 'parent-batch-redelivery-identity';
+        $toolCallId = 'call-batch-redelivery-identity';
+        $agentRunner = $this->createMock(AgentRunnerInterface::class);
+        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static fn ($input) => $input->runId);
+        $service = $this->buildBatchLaunchService($agentRunner, [$this->definition('batch-redelivery')]);
+        $this->prepareLaunch($service, $parentRunId, $toolCallId, 'batch-redelivery', 'Same task');
+
+        $first = $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch(
+            $parentRunId, 'batch-redelivery', 'Same task', 'llama_cpp_test/test', 'high',
+        ));
+        // A redelivered call whose fresh resolution yields another level (as after a
+        // catalog change) converges on the reservation instead of failing for good.
+        $second = $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch(
+            $parentRunId, 'batch-redelivery', 'Same task', 'llama_cpp_test/test', 'low',
+        ));
+
+        $this->assertSame($first->deferredId, $second->deferredId);
+        $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $this->assertSame('high', $batch?->children[0]->launchReasoning);
+    }
+
     public function testRuntimeStartFailureCancelsItsRunningChildAndBlocksDuplicateRetry(): void
     {
         $parentRunId = 'parent-batch-runtime-failure';
@@ -179,6 +202,45 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $batch = $batchRepo->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertNotNull($batch);
         $this->assertCount(1, $batch->children);
+    }
+
+    public function testToolModelAndReasoningAreRecordedOnTheChildAndItsStartedRun(): void
+    {
+        $parentRunId = 'parent-batch-override';
+        $toolCallId = 'call-batch-override';
+        $definition = new AgentDefinitionDTO(
+            name: 'pinned',
+            description: 'Pinned to another model',
+            tools: ['read'],
+            model: 'other/model',
+            thinking: 'low',
+            instructions: 'Test.',
+        );
+        $started = null;
+        $agentRunner = $this->createMock(AgentRunnerInterface::class);
+        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function ($input) use (&$started) {
+            $started = $input;
+
+            return $input->runId;
+        });
+
+        $batchLaunch = $this->buildBatchLaunchService($agentRunner, [$definition]);
+        $execution = new SubagentExecutionService($batchLaunch);
+        $this->prepareLaunch($batchLaunch, $parentRunId, $toolCallId, 'pinned', 'Override task');
+
+        $this->withToolContext($parentRunId, $toolCallId, static fn () => $execution->execute(
+            $parentRunId,
+            'pinned',
+            'Override task',
+            model: 'llama_cpp_test/test',
+            reasoning: 'high',
+        ));
+
+        $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $this->assertSame('llama_cpp_test/test', $batch?->children[0]->launchModel);
+        $this->assertSame('high', $batch?->children[0]->launchReasoning);
+        $this->assertSame('llama_cpp_test/test', $started?->metadata?->model);
+        $this->assertSame('high', $started?->metadata?->reasoning);
     }
 
     public function testPreparationFailureLeavesFailedInvocationAndNoStarts(): void

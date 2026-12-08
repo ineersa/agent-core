@@ -71,11 +71,15 @@ final readonly class DeferredSubagentBatchTerminalCompletionService
             RunStatus::Completed => $this->handoffRenderer->formatCompletedResult(
                 $identity->displayName,
                 $identity->artifactId,
+                $childProjection->model,
+                $childProjection->reasoning,
                 $this->outcomeFactory->completedSummaryText($childProjection),
             ),
             RunStatus::Failed => $this->handoffRenderer->formatFailedResult(
                 $identity->displayName,
                 $identity->artifactId,
+                $childProjection->model,
+                $childProjection->reasoning,
                 $artifactOutcome->failureReason ?? 'Run failed without error message.',
             ),
             RunStatus::Cancelled, RunStatus::Cancelling => $this->handoffRenderer->formatChildCancelledMessage(
