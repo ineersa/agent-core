@@ -49,9 +49,27 @@ validates the exact run, record and tool-call identity and rechecks completion a
 cancellation before acceptance. If the process already finished, its ordinary
 foreground result wins. Acceptance persists before returning the original call's
 acknowledgement; the background deadline (explicit `timeout`, otherwise the
-configured Bash maximum, if any) still applies. There is no `bg_start` tool. Nested code-mode Bash cannot
-detach (`backgrounded: true` requires a top-level Bash invocation), and child/direct
+configured Bash maximum, if any) still applies. There is no `bg_start` tool. Child/direct
 shell eligibility follows the native supervision policy rather than PID alone.
+
+A code mode script's nested Bash may set `backgrounded: true` when the script
+runs under a model turn. The nested context (depth 2, `programmaticOutput`) has
+the script's run ID, the `code_mode` call's step ID and a deterministic call ID
+derived from the invocation and its call ID. That call ID scopes the catalog
+row, so the job is an ordinary session-owned record: acceptance, `bg_status`,
+`/bg`, completion polling, the receipt keyed by record ID, session shutdown and
+retention apply unchanged. The worker launches the job in its own process
+group, so script exit, cancellation, timeout and workspace cleanup do not stop
+it. A standalone or scheduled script has no step ID and is refused before
+launch. Other nested contexts keep the top-level-only refusal.
+
+Known gap: if the worker dies after a nested background launch but before
+acceptance, broker redelivery of the same call recovers the same native process
+from its sidecars only while the script is still alive. Once the script has
+exited or timed out, `CodeModeCallRequestHandler` refuses the redelivered request
+before Bash runs, so the unaccepted job is invisible to `bg_status` and runs
+until the configured Bash maximum or session shutdown stops it. A top-level call
+is replayed by its tool batch instead.
 
 ```mermaid
 sequenceDiagram
