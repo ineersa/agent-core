@@ -15,7 +15,8 @@ use Symfony\Component\Filesystem\Path;
 use function Castor\context;
 use function Castor\run;
 use function CastorTasks\composer_github_auth_env;
-use function CastorTasks\ensure_dead_code_castor_stub;
+use function CastorTasks\dead_code_cache_root_dir;
+use function CastorTasks\ensure_castor_only_stub;
 use function CastorTasks\ensure_dead_code_symfony_container_xml;
 use function CastorTasks\github_token;
 use function CastorTasks\project_root_dir;
@@ -72,6 +73,12 @@ function deptrac(): void
 #[AsTask(name: 'phpstan', description: 'Run PHPStan static analysis')]
 function phpstan(?string $path = null): void
 {
+    try {
+        ensure_castor_only_stub(project_root_dir().'/var/phpstan');
+    } catch (Throwable $e) {
+        fail_quality($e->getMessage());
+    }
+
     $cmd = qa_observability_env_command().' '.\PHP_BINARY.' vendor/bin/phpstan analyse -c phpstan.dist.neon --no-progress'
         .' --error-format=json --no-ansi';
     if (null !== $path) {
@@ -95,6 +102,7 @@ function phpstan(?string $path = null): void
 function phpstan_baseline(): void
 {
     try {
+        ensure_castor_only_stub(project_root_dir().'/var/phpstan');
         $result = regenerate_phpstan_baseline();
     } catch (Throwable $e) {
         fail_quality($e->getMessage());
@@ -172,7 +180,7 @@ function lsp_check(string $path = ''): void
 function dead_code(): void
 {
     try {
-        ensure_dead_code_castor_stub();
+        ensure_castor_only_stub(dead_code_cache_root_dir());
         ensure_dead_code_symfony_container_xml();
     } catch (Throwable $e) {
         fail_quality($e->getMessage());
@@ -198,7 +206,7 @@ function dead_code(): void
 function dead_code_baseline(): void
 {
     try {
-        ensure_dead_code_castor_stub();
+        ensure_castor_only_stub(dead_code_cache_root_dir());
         ensure_dead_code_symfony_container_xml();
         $result = regenerate_dead_code_baseline();
     } catch (Throwable $e) {

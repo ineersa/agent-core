@@ -2614,25 +2614,33 @@ function ensure_dead_code_symfony_container_xml(): string
 }
 
 /**
- * Write the Castor-only part of .castor.stub.php to var/phpstan-dead-code/.
+ * Write the Castor-only part of .castor.stub.php to $targetDir/castor-stub.php.
  *
  * The stub also bundles the Symfony, PSR and Monolog classes Castor ships with.
- * Scanned as-is, those copies shadow vendor/ for the whole lane, and ShipMonk
- * keeps an override alive only when its parent is declared under vendor/, so
- * the Castor version would decide which application methods count as dead.
- * Castor writes the stub as braced namespace blocks; only Castor\* ones are kept.
+ * Scanned as-is, those copies shadow vendor/ for the whole PHPStan run, so the
+ * installed Castor version would decide how application code is analysed (for
+ * example, ShipMonk keeps an override alive only when its parent is declared
+ * under vendor/). Castor writes the stub as braced namespace blocks; only
+ * Castor\* ones are kept. Each PHPStan lane passes its own tmpDir so lanes
+ * running in parallel never write the same file.
  */
-function ensure_dead_code_castor_stub(): string
+function ensure_castor_only_stub(string $targetDir): string
 {
     $source = project_root_dir().'/.castor.stub.php';
-    $target = dead_code_cache_root_dir().'/castor-stub.php';
+    if (!is_dir($targetDir) && !mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
+        throw new \RuntimeException(\sprintf('Unable to create Castor stub directory "%s".', $targetDir));
+    }
+    $target = $targetDir.'/castor-stub.php';
 
     $stub = is_file($source) ? file_get_contents($source) : false;
     if (false === $stub) {
-        throw new \RuntimeException(\sprintf('Castor stub "%s" is missing or unreadable. This Castor run did not generate it; check that CASTOR_GENERATE_STUBS is not disabled and that the castor binary writes stubs.', $source));
+        throw new \RuntimeException(\sprintf('Castor stub "%s" is missing or unreadable; run any castor command to regenerate it.', $source));
     }
 
     $blocks = preg_split('/^(?=namespace\s)/m', $stub);
+    if (false === $blocks) {
+        throw new \RuntimeException(\sprintf('Castor stub filter could not split "%s" into namespace blocks: %s.', $source, preg_last_error_msg()));
+    }
     $castorOnly = array_shift($blocks);
     $kept = 0;
     foreach ($blocks as $block) {
@@ -2643,7 +2651,7 @@ function ensure_dead_code_castor_stub(): string
     }
     // Fail here rather than with a flood of unknown Castor symbols if the stub format changes.
     if (0 === $kept) {
-        throw new \RuntimeException(\sprintf('No braced "namespace Castor... {" block found in "%s"; the Castor stub format changed.', $source));
+        throw new \RuntimeException(\sprintf('Castor stub filter kept no braced "namespace Castor... {" block from "%s"; the Castor stub format changed.', $source));
     }
 
     if (false === file_put_contents($target, $castorOnly)) {
