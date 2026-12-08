@@ -12,7 +12,8 @@ use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
  * Mutable per-invocation tool allowlist/denylist for process-transport propagation.
  *
  * Populated by AgentCommand from CLI options, forwarded to controller argv + env,
- * and reapplied after extension loading in controller/worker processes.
+ * and reapplied after extension loading in messenger worker processes, which
+ * receive them only through the environment.
  *
  * Settings-disabled tools join the effective denylist even if explicitly allowlisted.
  *
@@ -74,10 +75,9 @@ final class ToolFilterRuntimeConfig
 
     public function applyToRegistry(ToolRegistryInterface $toolRegistry): void
     {
-        // Always apply both lists, even when empty: an earlier pass (for example
-        // an inherited HATFIELD_TOOLS or HATFIELD_TOOLS_EXCLUDED applied during
-        // extension loading) may have restricted or hidden tools that the
-        // current filters no longer do. An empty allowlist clears it.
+        // Always apply both lists, even when empty: an earlier pass in this
+        // process may have restricted or hidden tools that the current filters
+        // no longer do. An empty allowlist clears it.
         $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         $toolRegistry->setExcludedToolNames($this->effectiveExcludedToolNames());
     }
