@@ -352,6 +352,22 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(['llama_cpp_test/silent', 'off'], $this->rowOf($store, $sessionId));
     }
 
+    public function testAModelWithoutDeclaredLevelsTakesEveryEffortAndIsShownAtTheOneSet(): void
+    {
+        $this->offerTestProviderModel('bare', ['reasoning' => true]);
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+        $sessionId = $this->newSession($agent);
+        $everyLevel = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+        // The session keeps the level it had, and every level is one the model keeps: none can be sent to it.
+        $options = AcpConfigOptions::of(self::set($agent, $sessionId, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/bare'));
+        $this->assertSame(['category' => SessionConfigOptionCategory::ThoughtLevel, 'current' => 'off', 'values' => $everyLevel], $options[AcpConfigOptionMapper::EFFORT]);
+        $this->assertSame('medium', AcpConfigOptions::of(self::set($agent, $sessionId, AcpConfigOptionMapper::EFFORT, 'medium'))[AcpConfigOptionMapper::EFFORT]['current']);
+        $this->assertSame(['llama_cpp_test/bare', 'medium'], $this->rowOf($store, $sessionId));
+    }
+
     public function testASetTypedAsAValueIsReadAsOneWhateverTypeTheClientGaveIt(): void
     {
         $this->offerAModelWithThinkingLevels();

@@ -204,14 +204,18 @@ a second `session/load` attaches a new session to the stored one.
 `session/new` and `session/load` answer the session's `configOptions` from
 `AcpConfigOptionMapper`: one select for the model, one for the reasoning effort.
 Both are read for the session each time through `ModelSelectionService`. The models
-are those of the TUI's picker (`getOrderedModels()`, favorites first) and the efforts
-those a client can set (`getOfferedReasoningLevels()`: the levels of the session's
-model when it runs with thinking levels, `off` alone otherwise, as the TUI's cycling
-offers them). The current model is the one the session runs on: its stored model
-while the catalog still offers it, otherwise the user's default. The current effort
-is the level the model runs at when it is one of the offered levels, else the first
-of them, because a select names one of its values. The option ids are `model` and
-`effort`: Hatfield 360 reads them by name.
+are those of the TUI's picker (`getOrderedModels()`, favorites first). The efforts are
+those a client can set (`ModelResolver::getSettableReasoningLevels()`, through
+`getOfferedReasoningLevels()`): the levels that the runtime's clamp
+(`clampReasoningLevel()`, which every model request passes the stored level through)
+leaves unchanged for the session's model, so the level set is the level the request is
+resolved from; a model that does not run with thinking levels has `off` alone. The
+current model is the one the session runs on: its stored model while the catalog still
+offers it, otherwise the user's default. The current effort is `getDisplayReasoning()`,
+the stored level as the same clamp leaves it, so it is always one of the offered levels
+and a client never sets a level other than the one it shows. The TUI's cycling list
+(`getSupportedReasoningLevels()`) is another list and is not used here. The option ids
+are `model` and `effort`: Hatfield 360 reads them by name.
 
 `HatfieldAcpAgent::setSessionConfigOption()` finds the session in the
 `AcpSessionRegistry` and calls `AcpSession::assertCanChangeConfiguration()`

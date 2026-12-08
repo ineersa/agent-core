@@ -259,6 +259,29 @@ final class ModelResolver
         return $levels;
     }
 
+    /**
+     * The reasoning levels a session can be set to on its model: those the runtime's clamp leaves as they are
+     * ({@see clampReasoningLevel()}, which every model request passes the stored level through), so the level set
+     * is the level the model request is given, and the level shown ({@see getDisplayReasoning()}, the stored one as
+     * that clamp leaves it) is always one of them. For a model with a thinking level map these are its keys, one
+     * mapped to null included, whose request sends no reasoning option and leaves the effort to the provider. A
+     * model without a map keeps every level. A model that does not run with thinking levels has "off" alone.
+     *
+     * @return list<string>
+     */
+    public function getSettableReasoningLevels(string $sessionId): array
+    {
+        $model = $this->getCurrentModel($sessionId);
+        if (null === $model || !$this->supportsThinkingLevelsForSession($sessionId)) {
+            return ['off'];
+        }
+
+        return array_values(array_filter(
+            ThinkingLevelEnum::values(),
+            fn (string $level): bool => $level === $this->clampReasoningLevel($level, $model),
+        ));
+    }
+
     // ──────────────────────────────────────────────
     //  Cycling helpers
     // ──────────────────────────────────────────────

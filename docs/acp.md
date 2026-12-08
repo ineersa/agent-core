@@ -90,9 +90,12 @@ client's model picker shows them:
   otherwise your default model.
 - `effort` (category `thought_level`): the reasoning levels that can be set for the
   session, named as `hatfield` names them (`off`, `minimal`, `low`, `medium`, `high`,
-  `xhigh`, `max`): those of the session's model when the model runs with thinking
-  levels, and `off` alone otherwise. The current value is the level the session runs
-  at.
+  `xhigh`, `max`). They are the levels the model keeps when `hatfield` clamps a level
+  to it: those of the model's thinking level map when it declares one, a level that
+  sends no reasoning option to the provider included; every level when it declares
+  none; and `off` alone when the model does not run with thinking levels. The current
+  value is the level the session runs at, its stored level as that clamp leaves it, so
+  the option never shows another one: setting the shown value again changes nothing.
 
 `session/set_config_option` changes one of them for that session and answers the whole
 list as it is then, so a client shows what the answer says:
