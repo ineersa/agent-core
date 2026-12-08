@@ -343,6 +343,67 @@ PHP));
         }
     }
 
+    /**
+     * Thesis: bash and code-mode commands start without the session's internal
+     * variables; HATFIELD_SESSION_ID stays, and code mode's inline assignments
+     * (its queue endpoint) still reach the script.
+     */
+    #[Test]
+    public function launchedCommandsDoNotInheritSessionInternalVariables(): void
+    {
+        $shim = $this->tmpDir.'/runtime.php';
+        // Run the real wrapper synchronously in place of detaching it, so
+        // launch returns after status publication without polling or signals.
+        file_put_contents($shim, <<<'PHP'
+<?php
+if ($argv[1] === '--internal-bash-log-writer') {
+    stream_copy_to_stream(STDIN, STDOUT);
+    exit(0);
+}
+passthru(escapeshellarg($argv[2]).' -c '.escapeshellarg($argv[3]));
+PHP);
+        $locator = new class($shim) implements AppExecutableLocator {
+            public function __construct(private readonly string $shim)
+            {
+            }
+
+            public function command(): array
+            {
+                return [\PHP_BINARY, $this->shim];
+            }
+
+            public function path(): string
+            {
+                return $this->shim;
+            }
+        };
+        $lifecycle = new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->tmpDir), new TestLogger(), new LockFactory(new FlockStore()), new RuntimeProcessConfig($locator, $this->tmpDir));
+        $saved = [];
+        foreach (['HATFIELD_SESSION_ID', ...RuntimeProcessConfig::SESSION_INTERNAL_ENV] as $name) {
+            $saved[$name] = getenv($name);
+            putenv($name.'=leaked');
+        }
+        try {
+            $lifecycle->launchProcess('env', $this->tmpDir.'/bash.pid', $this->tmpDir.'/bash.log', $this->tmpDir.'/bash.status', boundBashOutput: true);
+            $lifecycle->launchProcess('HATFIELD_SQLITE_QUEUE_ENDPOINT=/tmp/hq-test/q.sock env', $this->tmpDir.'/code.pid', $this->tmpDir.'/code.log', $this->tmpDir.'/code.status');
+        } finally {
+            foreach ($saved as $name => $value) {
+                false === $value ? putenv($name) : putenv($name.'='.$value);
+            }
+        }
+
+        $this->assertSame(0, $lifecycle->readNativeExit($this->tmpDir.'/bash.status')?->exitCode);
+        $this->assertSame(0, $lifecycle->readStatusFile($this->tmpDir.'/code.status'));
+        $bash = explode("\n", (string) file_get_contents($this->tmpDir.'/bash.log'));
+        $code = explode("\n", (string) file_get_contents($this->tmpDir.'/code.log'));
+        $names = static fn (array $lines): array => array_values(array_intersect(RuntimeProcessConfig::SESSION_INTERNAL_ENV, array_map(static fn (string $line): string => explode('=', $line, 2)[0], $lines)));
+        $this->assertSame([], $names($bash));
+        $this->assertSame(['HATFIELD_SQLITE_QUEUE_ENDPOINT'], $names($code));
+        $this->assertContains('HATFIELD_SQLITE_QUEUE_ENDPOINT=/tmp/hq-test/q.sock', $code);
+        $this->assertContains('HATFIELD_SESSION_ID=leaked', $bash);
+        $this->assertContains('HATFIELD_SESSION_ID=leaked', $code);
+    }
+
     #[Test]
     public function logTailPreservesUtf8BoundariesAndNewestOutput(): void
     {

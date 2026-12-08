@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 
 use Amp\TimeoutCancellation;
 use Ineersa\CodingAgent\Extension\ExtensionExecBridge;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCancellationTokenInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -229,5 +230,38 @@ PHP;
         } finally {
             @unlink($file);
         }
+    }
+
+    /**
+     * Thesis: extension commands do not inherit the session's internal
+     * variables, from getenv() or $_ENV, while an explicit env value wins.
+     */
+    public function testCommandsDoNotInheritSessionInternalVariables(): void
+    {
+        $saved = [];
+        foreach (['HATFIELD_SESSION_ID', ...RuntimeProcessConfig::SESSION_INTERNAL_ENV] as $name) {
+            $saved[$name] = [getenv($name), $_ENV[$name] ?? null];
+            putenv($name.'=leaked');
+            $_ENV[$name] = 'leaked';
+        }
+        try {
+            $result = $this->execBridge->exec('env', [], new ExecOptionsDTO(env: ['APP_ENV' => 'explicit']));
+        } finally {
+            foreach ($saved as $name => [$value, $envValue]) {
+                false === $value ? putenv($name) : putenv($name.'='.$value);
+                if (null === $envValue) {
+                    unset($_ENV[$name]);
+                } else {
+                    $_ENV[$name] = $envValue;
+                }
+            }
+        }
+
+        $this->assertSame(0, $result->exitCode, $result->stderr);
+        $lines = explode("\n", trim($result->stdout));
+        $names = array_map(static fn (string $line): string => explode('=', $line, 2)[0], $lines);
+        $this->assertSame(['APP_ENV'], array_values(array_intersect(RuntimeProcessConfig::SESSION_INTERNAL_ENV, $names)));
+        $this->assertContains('APP_ENV=explicit', $lines);
+        $this->assertContains('HATFIELD_SESSION_ID=leaked', $lines);
     }
 }

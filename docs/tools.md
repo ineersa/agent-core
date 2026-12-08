@@ -84,6 +84,14 @@ by any configured maximum. Once backgrounded, Bash honors an explicit timeout
 from launch. If `timeout` is omitted, the configured maximum applies from launch;
 without a configured maximum there is no background deadline.
 
+Bash commands, code-mode scripts, MCP stdio servers without their own `env` and
+extension commands start without the session's internal variables: its queue
+paths and transport DSNs, tool filters, `HATFIELD_CWD`,
+`HATFIELD_APPROVAL_CHANNEL`, worker settings, and the `APP_ENV`/`APP_DEBUG`
+Hatfield runs with. `APP_ENV` and `APP_DEBUG` stay unset; set them in the
+command when it needs them. `HATFIELD_SESSION_ID` stays and marks the process as
+the session's.
+
 ## Session working values
 
 `session_store` supports `save` (with `key` and `value`), `load` and `delete`

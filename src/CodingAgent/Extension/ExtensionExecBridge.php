@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension;
 
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
@@ -43,7 +44,9 @@ final readonly class ExtensionExecBridge implements ExecInterface
     {
         $options ??= new ExecOptionsDTO();
 
-        $process = new Process([$command, ...$args], $options->cwd, $options->env);
+        // Symfony Process merges env over the inherited one; false removes the
+        // session's internal variables from it while an explicit value wins.
+        $process = new Process([$command, ...$args], $options->cwd, [...array_fill_keys(RuntimeProcessConfig::SESSION_INTERNAL_ENV, false), ...$options->env]);
         // Manage timeout ourselves with a monotonic deadline so cancellation can
         // interleave; Process::run() cannot poll a cooperative token mid-wait.
         $process->setTimeout(null);
