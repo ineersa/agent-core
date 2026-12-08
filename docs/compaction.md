@@ -46,8 +46,8 @@ from compaction thresholds.
 
 ## Limits and failure
 
-- Child subagents/forks do not compact. They finish, hand off or hit the provider
-  context limit. Parent fork-snapshot preparation is a separate parent concern.
+- Child subagents do not compact. They finish, hand off or hit the provider
+  context limit.
 - A provider context-too-large error fails normally; it does not trigger automatic
   error-recovery compaction.
 - A failed/empty summary preserves original messages. Pending active work continues

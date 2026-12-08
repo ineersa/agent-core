@@ -26,9 +26,9 @@ final class AgentResumeToolDefinitionProvider implements HatfieldToolProviderInt
             handler: $this->handler,
             executionMode: ToolExecutionMode::Parallel,
             timeoutSeconds: null,
-            promptLine: 'agent_resume artifact_id=<id>|agent_run_id=<uuid> task=<text> — continue an existing terminal subagent or fork',
+            promptLine: 'agent_resume artifact_id=<id>|agent_run_id=<uuid> task=<text> — continue an existing terminal subagent',
             promptGuidelines: [
-                'Use agent_resume to continue an existing child or fork by artifact_id (preferred) or agent_run_id with a focused continuation task. Do not launch a duplicate when relevant child context already exists.',
+                'Use agent_resume to continue an existing child by artifact_id (preferred) or agent_run_id with a focused continuation task. Do not launch a duplicate when relevant child context already exists.',
                 'Use independent agent_resume calls for concurrent continuations.',
                 'Success includes the full latest handoff inline. Responses over 50,000 characters return a notice and artifact references instead. Use agent_retrieve for omitted handoffs; mode=handoff_history lists/fetches prior handoffs by handoff_id.',
             ],

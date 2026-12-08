@@ -192,7 +192,7 @@ interface ExtensionApiInterface
     public function agent(): AgentRunnerInterface;
 
     /**
-     * Whether a known run is a child (named subagent or fork).
+     * Whether a known run is a child (named subagent).
      *
      * Uses persisted session identity or native-child operational identity,
      * without reading session transcripts. Persisted sessions remain identifiable

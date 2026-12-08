@@ -924,11 +924,6 @@ services:
       $executionServiceLocator: !service_locator
         execution: '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
 
-  Ineersa\CodingAgent\Agent\Tool\ForkToolHandler:
-    arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Fork\ForkExecutionService'
-
   # code_mode: definition provider is tagged; toolbox resolves only at nested invoke time.
   Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService:
     arguments:

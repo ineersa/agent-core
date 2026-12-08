@@ -78,16 +78,15 @@ temporary session are temporary. Unknown identity throws, so a failed lookup
 never reads as "kept": extensions that retain anything per session skip
 temporary sessions, while their search and recall paths stay independent of it.
 
-`isChildRun($runId)` returns true for a known named subagent or fork, false only
-for a known main run. Persisted sessions use the authoritative session registry
-(including fork parentage); native children use the operational relationship
-projection. No canonical transcripts are read, so it is suitable for hot hooks
+`isChildRun($runId)` returns true for a known named subagent, false only
+for a known main run. Persisted sessions use the authoritative session registry;
+native children use the operational relationship projection. No canonical transcripts are read, so it is suitable for hot hooks
 and queued-job gates. Persisted main sessions remain identifiable during controller
 startup, which clears disposable projections before invoking session-start hooks.
 This also permits startup jobs to execute before run-control projection recovery.
 Unknown identity or unavailable storage throws; never treat a failed lookup as
 main-run permission. Recheck eligibility when a queued job executes as well as
-when it is dispatched. Parent-side fork snapshot hooks carry the parent's run ID.
+when it is dispatched.
 
 ## Session events
 

@@ -69,7 +69,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
             return new NoOp();
         }
         if ([] === $snapshot) {
-            return new TranscriptMessage('No background Bash or code-mode work running. Use Ctrl+\\ for agents and forks.', 'system');
+            return new TranscriptMessage('No background Bash or code-mode work running. Use Ctrl+\\ for agents.', 'system');
         }
 
         $items = [];

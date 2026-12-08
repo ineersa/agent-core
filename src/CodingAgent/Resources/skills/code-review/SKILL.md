@@ -62,7 +62,7 @@ neutral requirements and explicit focus; submit the two calls together so they r
 concurrently. Let each read the full diff and surrounding code, not just a
 prompt-sized excerpt. Send neither implementation history, test-success claims,
 desired verdict, prior approval, candidate bugs invented by main, or main's
-conversation. Use subagents, not conversation-inheriting forks.
+conversation.
 
 The reviewer returns a scope, coverage/limitations, a trace table, and defect
 candidates with stable IDs (`R1`, `R2`, ...), area, priority, file/line, trigger,

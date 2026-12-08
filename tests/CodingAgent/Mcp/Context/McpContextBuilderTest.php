@@ -12,7 +12,6 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Agent\Fork\ForkChildLaunchInputBuilder;
 use Ineersa\CodingAgent\Agent\Fork\ForkLaunchTaskDTO;
-use Ineersa\CodingAgent\Agent\Tool\ForkToolHandler;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
@@ -137,8 +136,6 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         if (null === $registry) {
             $registry = new ToolRegistry();
             $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
-            // The runtime filter always excludes fork, even in this minimal registry.
-            $registry->registerTool(ForkToolHandler::NAME, 'Fork', static fn () => null, 'Fork');
         }
         $filters->applyToRegistry($registry);
 

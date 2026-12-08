@@ -90,7 +90,7 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
 
             $this->assertStringContainsString('acme/project', $responses[1]['result']['instructions']);
             $this->assertStringContainsString('A worker is main for its assigned task.', $responses[1]['result']['instructions']);
-            $this->assertStringContainsString("Only that session's own forks and subagents are barred", $responses[1]['result']['instructions']);
+            $this->assertStringContainsString("Only that session's own subagents are barred", $responses[1]['result']['instructions']);
             $tools = array_column($responses[2]['result']['tools'], null, 'name');
             foreach (['create_task', 'read_task', 'task_list'] as $name) {
                 $this->assertSame(['string', 'null'], $tools[$name]['inputSchema']['properties']['project']['type']);

@@ -37,19 +37,6 @@ Bundled starter agents install via `hatfield agents:init` into `~/.hatfield/agen
 
 Child extensions: effective allowlist = `agents.extensions.always_on` ∪ optional frontmatter `extensions` on the agent definition. Omitted frontmatter extensions means **no** optional child extensions (does not inherit global `extensions.enabled`).
 
-## Forks (`forks:`)
-
-| Key | Meaning |
-|---|---|
-| `forks.enabled` | Retained setting (default `true`). Fork launches are currently unavailable regardless of this setting. Named subagents are unaffected. |
-| `forks.model` | Fallback model when the `fork` tool omits `model`; if unset, parent model |
-| `forks.thinking_level` | Fallback thinking when the tool omits `thinking`; if unset, parent reasoning |
-| `forks.extensions.enabled` | Extension classes loaded for fork children (defaults to SafeGuard) |
-
-Forks use one extension selection, `forks.extensions.enabled`. This is **separate**
-from agent-definition frontmatter extensions and from parent `extensions.enabled`.
-Use the setup multiselect rather than typing class names. Behavioral detail: [agents.md](agents.md).
-
 ## Prompts (`prompts:`)
 
 Top-level `prompts:` is a list of additional template files or directories (see [prompt-templates.md](prompt-templates.md)).

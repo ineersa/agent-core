@@ -107,8 +107,7 @@ intermediate tool responses. Use `Older entries...` / `Newer entries...` to page
 - File changes are never undone. Check Git separately.
 
 Resume preserves the selected position. Draft edits made during attach are not
-overwritten by restored text. There is no session-tree browser or `/tree` command;
-`fork` launches a child agent, not a Git branch.
+overwritten by restored text. There is no session-tree browser or `/tree` command.
 
 ## Storage and backups
 

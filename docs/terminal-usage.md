@@ -68,7 +68,7 @@ The agent can read and edit files and execute commands with your local permissio
 Inspect changes before committing them. Approval policy can block a call or ask you
 to authorize it, but tool access is not a sandbox. See [approvals](approvals.md).
 
-Press Ctrl+B during a `bash`, `code_mode`, `subagent`, `fork` or `agent_resume` call to background it.
+Press Ctrl+B during a `bash`, `code_mode`, `subagent` or `agent_resume` call to background it.
 Open `/bg` to inspect or cancel background work without a model call, or ask the agent
 to use `bg_status` for background Bash jobs. See
 [background processes](background-processes.md) for ownership and cleanup.
@@ -123,7 +123,7 @@ through the normal message path. The agent checks the current objective and its
 evidence, clears it when complete, or continues unfinished work. Intermediate
 model/tool steps, standalone `!` shell commands, child completions, failures and cancellation do not trigger this
 follow-up. Goals survive compaction and session resume; resuming alone does not
-start work. Forks and subagents do not own or change the main session's goal.
+start work. Subagents do not own or change the main session's goal.
 
 If session-owned background agents, Bash or code_mode work still owe a completion,
 the goal reminder is suppressed: the normal completion notification wakes main.
@@ -151,7 +151,7 @@ a process restart starts a fresh count. The paused state itself persists.
 work is running. They do not cancel work already admitted.
 
 While the owning main session has a goal, `ask_human` remains in the tool catalog but
-returns a tool-call error instead of opening a question, including in its forks and
+returns a tool-call error instead of opening a question, including in its
 subagents. This does not change its
 schema or grant missing permissions/authorization. The agent must not clear a goal
 merely to ask a question. A question already pending when a goal is set is not

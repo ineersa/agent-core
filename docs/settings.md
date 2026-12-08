@@ -141,10 +141,9 @@ Full compaction behavior: [compaction.md](compaction.md).
 | `context_budget_reminders.early_input_tokens` | Early wrap-up advisory threshold. Default `200000`. |
 | `context_budget_reminders.urgent_remaining_tokens` | Urgent remaining-token reserve. Default `25000`. |
 | `context_budget_reminders.disable_for_main` | Suppress early and urgent reminders in parent sessions. Default `true`. |
-| `context_budget_reminders.disable_for_forks` | Suppress early and urgent reminders in forks. Default `false`. |
 | `context_budget_reminders.disable_for_subagents` | Suppress early and urgent reminders in named subagents. Default `false`. |
 
-Parent reminders are off by default. Fork and subagent reminders remain on by default. Each flag affects only its run kind. Reminder flags and thresholds do not control automatic compaction or context-limit enforcement.
+Parent reminders are off by default. Subagent reminders remain on by default. Each flag affects only its run kind. Reminder flags and thresholds do not control automatic compaction or context-limit enforcement.
 
 ### Runtime policy
 
@@ -174,10 +173,6 @@ do not allocate execution metadata.
 There is **no** global tool timeout. Blocking tools own their deadlines
 (bash, subagent, MCP, per-tool registration budgets). `ToolExecutor` does not rewrite
 a successful late result into a timeout failure.
-
-| Key | Meaning | Default |
-|---|---|---|
-| `forks.enabled` | Retained setting. Fork launches are currently unavailable and no setting can re-enable them. Named subagents are unaffected. | `true` |
 
 ### Output cap
 
@@ -219,8 +214,8 @@ supported settings. Tool scheduling and HTTP reliability are application policy.
 The former image encoding/resize, Bash polling, artifact path/retention and
 background stop-grace keys described above are also no longer configurable.
 Remove these keys from existing overrides; Hatfield does not rewrite settings on startup.
-For forks, combine the former `extensions.always_on` selection into
-`forks.extensions.enabled`. Named agents retain their separate always-on baseline.
+Forks were removed: a leftover `forks` section or
+`context_budget_reminders.disable_for_forks` key is ignored.
 Provider `api` and `compatibility.supports_developer_role` controls are removed;
 model `max_tokens` may remain descriptive catalog metadata but is not an enforced
 output limit or an editable setup control.
@@ -259,7 +254,7 @@ sends only terminal boundary identifiers asynchronously and reads current-sessio
 projections for compaction and `/om-view`. Unavailable or empty projections continue
 ordinary compaction. `memory_search` and ID-only `recall` stay project-scoped MCP tools.
 There is no local retrieval fallback, local OM database writer, `/om-status`, or
-activity poller. Linked Git worktrees and children/forks are excluded from OM;
+activity poller. Linked Git worktrees and child runs are excluded from OM;
 worktrees are never redirected to the primary checkout.
 
 **Upgrading existing settings:** the five obsolete top-level keys under
@@ -311,7 +306,7 @@ replaces `extensions.enabled`. Classes are deduplicated in first-seen order.
 User settings reject `extensions.project_extensions`. In project setup,
 **Add to project** changes only the additions list; base enablement indicates
 whether it is inherited or replaced. Removing an addition does not turn off an
-extension enabled in the base list. Fork and named-agent selection stay separate.
+extension enabled in the base list. Named-agent selection stays separate.
 Use **F2** to switch between user and project scope. Installation alone does
 not enable an extension: use Configure and Save. Extension packages provide
 their own Symfony Config definitions.
@@ -324,7 +319,7 @@ if the package lacks a trusted catalog identity, the scope is ambiguous, or exis
 uninstall leaves it absent. Uninstall does not load extension code. Disable built-in
 extensions through Configure instead. Restart Hatfield after uninstalling.
 
-Turning **Enabled for parent** off also turns that extension's fork and agent selections off in the form. Re-enabling the parent does not restore those selections automatically. Save to persist the choices; existing sessions need a restart to load them.
+Turning **Enabled for parent** off also turns that extension's agent selection off in the form. Re-enabling the parent does not restore that selection automatically. Save to persist the choices; existing sessions need a restart to load them.
 
 New extension packages use a direct Composer requirement of `*`, allowing published
 releases without Composer's inferred patch-level restriction. Dependency and PHP

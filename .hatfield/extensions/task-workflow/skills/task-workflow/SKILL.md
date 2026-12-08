@@ -39,7 +39,7 @@ Target settings and recovery records are read only; no target hooks run.
 Omitted or null `project` means the session's own project.
 
 Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.
-Only that session's own forks and subagents are barred from task tools, transitions, commits, reviews and PRs.
+Only that session's own subagents are barred from task tools, transitions, commits, reviews and PRs.
 
 Main alone manages tasks and transitions using the task tools, not manual status
 edits. Workflow is authoritative; native issue closure is not cleanup proof.

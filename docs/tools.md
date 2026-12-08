@@ -25,11 +25,10 @@ bypass approvals or sandbox it.
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `get_goal` / `set_goal` / `clear_goal` | Main-only tools to read, replace, or complete/remove the session objective. |
 | `subagent` | Launch one discovered named role. |
-| `fork` | Launch a child with inherited context; does not create a Git worktree. |
-| `agent_resume` | Continue an existing parent-owned child/fork. |
+| `agent_resume` | Continue an existing parent-owned child. |
 | `agent_retrieve` | Read existing handoff/metadata/history, not launch work. |
 | `agent_steer` / `notify_parent` | Native active-child guidance/notices; not human input. |
-| `agent_cancel` | Stop a running subagent or fork. |
+| `agent_cancel` | Stop a running subagent. |
 | `schedule` | Optional recurring Bash/code-mode work; enable Scheduling first. |
 
 Task-board and observational-memory tools come from optional extensions, not every
@@ -250,7 +249,7 @@ Raw PHP filesystem/process functions bypass toolbox hooks and approvals. Use
 bubblewrap; it does not create one. Checkout/PHAR use their launching PHP CLI;
 fused native builds require `php` on PATH.
 
-`code_mode`, `subagent`, `fork`, `agent_resume`, `agent_cancel`, `agent_steer`,
+`code_mode`, `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`,
 `notify_parent` and `ask_human` are unsupported inside code mode. Call them directly. Nested
 Bash calls cannot detach; use a direct `backgrounded: true` call for background work.
 Canonical PHP scripts in the session runtime use the broker for nested tool

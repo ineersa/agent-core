@@ -1,6 +1,6 @@
 ---
 name: tui-smoke-test
-description: "Drive Hatfield through tmux for user-requested manual TUI smoke tests, including backgrounding, subagents, forks, cancellation, and bug snapshots."
+description: "Drive Hatfield through tmux for user-requested manual TUI smoke tests, including backgrounding, subagents, cancellation, and bug snapshots."
 ---
 
 # Hatfield TUI smoke testing
@@ -24,18 +24,16 @@ For backgrounding and children, distinguish:
 
 | Case | Observe |
 |---|---|
-| Background a subagent or fork | Parent becomes usable; the same child continues; one completion arrives. |
+| Background a subagent | Parent becomes usable; the same child continues; one completion arrives. |
 | Background Bash inside a child | Bash returns a background result; output eventually reaches the correct owner or parent. |
 | Launch two children concurrently | Both appear running before either finishes; labels identify their results. |
 | Background only one parallel child | Selected child backgrounds; its sibling remains foreground. |
-| Mix a subagent and a fork | Both run concurrently and retain their identities. |
-| Launch two forks | Both run concurrently and return separate results. |
 | Stop child-owned background Bash | Correct PID stops; sibling work remains unaffected. |
 | Cancel a backgrounded child | Child reaches cancelled state; no later success handoff. |
 
 Test nested backgrounding separately: a foreground child with background Bash is not the same case as background Bash inside an already-backgrounded child.
 
-Use unique case and output labels. Ask for new invocations when testing launch behavior; otherwise the model may resume an existing child. Keep child tasks limited to the requested command and output, with no repository inspection or edits. Follow ownership rules for parallel forks; give them distinct scratch directories when required.
+Use unique case and output labels. Ask for new invocations when testing launch behavior; otherwise the model may resume an existing child. Keep child tasks limited to the requested command and output, with no repository inspection or edits. Follow ownership rules for parallel children; give them distinct scratch directories when required.
 
 Use a command such as `sleep 30; echo CASE_A; date --iso-8601=seconds`, with an explicit Bash timeout above its duration. A deliberate wait is justified here to expose the interactive Ctrl+B or cancellation window. It is not a readiness assertion or a pattern for automated regression tests. Choose the shortest practical duration and do not keep increasing it to hide failures.
 
