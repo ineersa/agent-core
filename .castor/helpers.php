@@ -2629,15 +2629,21 @@ function ensure_dead_code_castor_stub(): string
 
     $stub = is_file($source) ? file_get_contents($source) : false;
     if (false === $stub) {
-        throw new \RuntimeException(\sprintf('Castor stub "%s" is missing or unreadable; run any castor command to regenerate it.', $source));
+        throw new \RuntimeException(\sprintf('Castor stub "%s" is missing or unreadable. This Castor run did not generate it; check that CASTOR_GENERATE_STUBS is not disabled and that the castor binary writes stubs.', $source));
     }
 
     $blocks = preg_split('/^(?=namespace\s)/m', $stub);
     $castorOnly = array_shift($blocks);
+    $kept = 0;
     foreach ($blocks as $block) {
         if (1 === preg_match('/^namespace\s+Castor(\\\\\S+)?\s*\{/', $block)) {
             $castorOnly .= $block;
+            ++$kept;
         }
+    }
+    // Fail here rather than with a flood of unknown Castor symbols if the stub format changes.
+    if (0 === $kept) {
+        throw new \RuntimeException(\sprintf('No braced "namespace Castor... {" block found in "%s"; the Castor stub format changed.', $source));
     }
 
     if (false === file_put_contents($target, $castorOnly)) {
