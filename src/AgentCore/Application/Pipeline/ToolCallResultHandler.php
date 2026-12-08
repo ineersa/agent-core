@@ -477,6 +477,14 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
         }
 
         foreach ($orderedResults as $orderedResult) {
+            // A call the active step still awaits is not a redelivery. Call ids are unique within one batch only: a model or
+            // an endpoint that numbers them per request gives a later turn or step the same id, and an identical tool
+            // message in the run then belongs to that earlier batch. Turn and step match, so only a call that is no longer
+            // pending can have been committed for this step.
+            if (\array_key_exists($orderedResult->toolCallId, $state->pendingToolCalls)) {
+                return false;
+            }
+
             if (!$this->stateContainsCommittedToolResult($state, $orderedResult)) {
                 return false;
             }

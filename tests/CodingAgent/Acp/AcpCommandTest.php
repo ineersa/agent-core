@@ -158,6 +158,33 @@ final class AcpCommandTest extends AcpProcessTestCase
         $this->assertSame(['user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
     }
 
+    public function testFiveTurnsThatEachCallAToolUnderTheSameCallIdAllEnd(): void
+    {
+        $this->withCompletions('acp-read-then-answer.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $sessionId = $this->newSession($connection);
+
+                for ($turn = 1; 5 >= $turn; ++$turn) {
+                    $client->forgetUpdates();
+                    $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                    // A turn whose tool result was dropped never ends and reaches the safety cap of the scenario. Whether two turns
+                    // of this test get byte-identical results depends on the tool's duration, so the handler test is the
+                    // deterministic proof and this is the proof that the whole path ends turn after turn.
+                    $label = 'turn '.$turn;
+                    self::assertSame('end_turn', self::stopReason($response), $label);
+                    $updates = $client->updatesFor($sessionId);
+                    self::assertInstanceOf(ToolCall::class, $updates[0], $label);
+                    self::assertSame('call_acp_read', $updates[0]->toolCallId, $label);
+                    self::assertSame(ToolCallStatus::Completed, self::toolUpdates($updates)[2]->status, $label);
+                    self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates), $label);
+                }
+            });
+        });
+
+        $this->assertSame(['user', 'tool', 'user', 'tool', 'user', 'tool', 'user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
     public function testLoadSessionReplaysTheStoredConversationAndContinuesIt(): void
     {
         $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
