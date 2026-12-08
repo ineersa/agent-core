@@ -43,6 +43,8 @@ final class SubagentToolTest extends TestCase
         $this->assertArrayNotHasKey('background', $args['properties']);
         $this->assertArrayNotHasKey('tasks', $args['properties']);
         $this->assertSame(['agent', 'task'], $args['required']);
+        $this->assertArrayHasKey('model', $args['properties']);
+        $this->assertArrayHasKey('reasoning', $args['properties']);
     }
 
     private function handler(): SubagentToolHandler
