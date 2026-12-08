@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 final class ToolFilterRuntimeConfigTest extends TestCase
 {
@@ -30,20 +31,16 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     {
         $registry = new ToolRegistry();
         foreach (['read', 'bash'] as $name) {
-            $registry->registerTool(name: $name, description: $name, handler: new \stdClass(), promptLine: $name);
+            $registry->registerTool(name: $name, description: $name, handler: new stdClass(), promptLine: $name);
         }
         // Code mode enabled: no tool is excluded by settings, so the registry needs no code_mode tool.
         $filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
 
-        // Extension loading applies the allowlist inherited from an enclosing Hatfield.
-        $previous = getenv('HATFIELD_TOOLS');
-        putenv(null === $inherited ? 'HATFIELD_TOOLS' : 'HATFIELD_TOOLS='.$inherited);
-        try {
-            $filter->hydrateFromEnvironment();
-            $filter->applyToRegistry($registry);
-        } finally {
-            putenv(false === $previous ? 'HATFIELD_TOOLS' : 'HATFIELD_TOOLS='.$previous);
-        }
+        // Extension loading applies the allowlist inherited from an enclosing Hatfield,
+        // as hydrateFromEnvironment() stores it. Set directly so the HATFIELD_TOOLS*
+        // values of a session running this test cannot leak in.
+        $filter->tools = $inherited ?? '';
+        $filter->applyToRegistry($registry);
 
         // Startup then applies the current command's filters, which are authoritative.
         $filter->applyFromCli($cliTools, '', $registry);

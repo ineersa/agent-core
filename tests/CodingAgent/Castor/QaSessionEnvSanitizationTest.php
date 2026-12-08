@@ -8,8 +8,8 @@ use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Thesis: QA lane shell prefixes strip session transport DSNs and broker
- * ownership keys exported into bash commands by a live Hatfield session
+ * Thesis: QA lane shell prefixes strip session transport DSNs, broker
+ * ownership keys and tool filters exported into bash commands by a live Hatfield session
  * so unit lanes always resolve the documented in-memory transports, while a
  * control var still passes through.
  */
@@ -25,6 +25,8 @@ final class QaSessionEnvSanitizationTest extends TestCase
         'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
         'HATFIELD_SQLITE_QUEUE_DATABASE',
         'HATFIELD_SQLITE_QUEUE_ENDPOINT',
+        'HATFIELD_TOOLS',
+        'HATFIELD_TOOLS_EXCLUDED',
     ];
 
     private const CONTROL_VAR = 'HATFIELD_SESSION_ID';
@@ -61,7 +63,7 @@ final class QaSessionEnvSanitizationTest extends TestCase
         $this->assertSame(
             \count(self::DSN_VARS),
             substr_count($prefix, ' -u '),
-            'exactly the transport and broker ownership vars must be unset, no more',
+            'exactly the transport, broker ownership and tool filter vars must be unset, no more',
         );
     }
 
@@ -81,7 +83,7 @@ final class QaSessionEnvSanitizationTest extends TestCase
         $this->assertSame(
             \count(self::DSN_VARS),
             substr_count($prefix, ' -u '),
-            'exactly the transport and broker ownership vars must be unset, no more',
+            'exactly the transport, broker ownership and tool filter vars must be unset, no more',
         );
     }
 
