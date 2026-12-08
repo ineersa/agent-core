@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardDecision;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardDecisionKind;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardPolicy;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardConfig;
-use Ineersa\CodingAgent\Tool\ReplaceTool;
 
 /**
  * Main SafeGuard classifier — decides whether a tool call should be
@@ -30,6 +29,8 @@ final class SafeGuardClassifier
      * @param string $editToolName  Tool name that triggers write classification (from config)
      * @param string $readToolName  Tool name that triggers read classification (from config)
      */
+    private const array REPLACE_TOOL_NAMES = ['replace', 'replace_all'];
+
     public function __construct(
         private readonly string $bashToolName,
         private readonly string $writeToolName,
@@ -73,9 +74,9 @@ final class SafeGuardClassifier
             return $this->classifyBash($arguments, $policy);
         }
 
-        // Script-only replace tools change files like edit; their names are not configurable.
+        // Code mode's script-only replace tools change files like edit; their names are not configurable.
         if ($toolName === $this->writeToolName || $toolName === $this->editToolName
-            || ReplaceTool::NAME === $toolName || ReplaceTool::ALL_NAME === $toolName) {
+            || \in_array($toolName, self::REPLACE_TOOL_NAMES, true)) {
             return $this->classifyWrite($arguments, $cwd, $policy);
         }
 
