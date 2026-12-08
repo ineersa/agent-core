@@ -39,7 +39,7 @@ Use a command such as `sleep 30; echo CASE_A; date --iso-8601=seconds`, with an 
 
 ## 2. Launch the normal setup
 
-Discover current launchers with `castor list` and their help. Prefer `castor run:agent`, which preserves the normal model and setup. Do not choose `run:agent-test` merely because this is testing; it requests the local test model.
+Discover current launchers with `castor list` and their help. Prefer `castor run:agent`, which preserves the normal model and setup.
 
 Create a uniquely named tmux session from the exact checkout and retain the returned pane ID. Make its window visible in the human's attached tmux session before testing; a detached-only session is not the default.
 
