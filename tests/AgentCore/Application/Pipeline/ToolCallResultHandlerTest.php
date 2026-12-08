@@ -1096,7 +1096,7 @@ final class ToolCallResultHandlerTest extends TestCase
             idempotencyKey: 'subagent-execution', toolCallId: 'subagent-call', toolName: 'subagent', args: [],
             orderIndex: 1, mode: 'parallel',
             launchContext: new ToolLaunchInputReferenceDTO(
-                kind: 'subagent', producingRunId: $runId, producingTurnNo: 1, producingModel: 'test-model',
+                producingRunId: $runId, producingTurnNo: 1, producingModel: 'test-model',
                 producingStepId: 'tools', toolCallId: 'subagent-call', sha256: str_repeat('a', 64), bytes: 100,
             ),
         );

@@ -134,7 +134,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: $parentRunId,
                 producingTurnNo: 1,
                 producingModel: 'test-model',

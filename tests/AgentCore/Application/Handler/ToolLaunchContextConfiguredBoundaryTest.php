@@ -53,7 +53,6 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
 
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $launchContext = $inputStore->publish(
-            kind: ToolLaunchContextDTO::KIND_SUBAGENT,
             runId: $runId,
             turnNo: 4,
             stepId: 'step-subagent',
@@ -115,7 +114,6 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
         $decoded = $messengerSerializer->decode($encoded)->getMessage();
         $this->assertInstanceOf(ExecuteToolCall::class, $decoded);
         $this->assertNotNull($decoded->launchContext);
-        $this->assertSame('subagent', $decoded->launchContext->kind);
         $this->assertSame($runId, $decoded->launchContext->producingRunId);
         $this->assertSame(4, $decoded->launchContext->producingTurnNo);
         $this->assertSame('openai-codex/gpt-5.6-sol', $decoded->launchContext->producingModel);
@@ -148,7 +146,6 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
         $this->assertNotNull($loaded);
         $restoredSubagent = $loaded->calls['subagent-1'];
         $this->assertNotNull($restoredSubagent->launchContext);
-        $this->assertSame('subagent', $restoredSubagent->launchContext->kind);
         $this->assertSame($runId, $restoredSubagent->launchContext->producingRunId);
         $this->assertSame(4, $restoredSubagent->launchContext->producingTurnNo);
         $this->assertSame('openai-codex/gpt-5.6-sol', $restoredSubagent->launchContext->producingModel);
@@ -204,7 +201,6 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
                     }
                 },
                 'launch_context' => new ToolLaunchContextDTO(
-                    kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                     producingRunId: 'run-b',
                     producingTurnNo: 2,
                     producingModel: 'model-a',

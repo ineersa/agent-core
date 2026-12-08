@@ -491,7 +491,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         );
 
         $input = new StartRunInput(
-            systemPrompt: '',
             messages: $messages,
             runId: $sessionId,
             metadata: $metadata,

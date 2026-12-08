@@ -36,11 +36,13 @@ use Symfony\Contracts\EventDispatcher\ListenerIntrospectionInterface;
  * LlmFiberConsumeWaitSubscriber for sqlite-queue native idle WAIT.
  */
 #[AsCommand(
-    name: 'hatfield:messenger:consume-llm',
+    name: self::NAME,
     description: 'Consume execution transport messages with same-process Fiber concurrency',
 )]
 final class LlmFiberConsumeCommand extends Command implements SignalableCommandInterface
 {
+    public const string NAME = 'hatfield:messenger:consume-llm';
+
     public const int KEEPALIVE_SECONDS = 5;
 
     public const string MEMORY_LIMIT = '256M';

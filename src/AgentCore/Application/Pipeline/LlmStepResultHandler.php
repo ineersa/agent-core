@@ -256,7 +256,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                 }
                 $parentModel = $producingModel;
                 $launchContext = $this->launchInputStore->publish(
-                    kind: $toolCall['name'],
                     runId: $runId,
                     turnNo: $state->turnNo,
                     stepId: $message->stepId(),

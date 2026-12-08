@@ -476,7 +476,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: $parentRunId,
                 producingTurnNo: 2,
                 producingModel: 'test-model',

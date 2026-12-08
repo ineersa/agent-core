@@ -275,6 +275,33 @@ final class ConsumerSupervisorTest extends TestCase
         }
     }
 
+    /**
+     * Thesis: workers receive the controller's tool filters only through HATFIELD_TOOLS*,
+     * and ExtensionLoaderSubscriber applies them only to WORKER_COMMANDS. A command
+     * launched for any transport outside that list would silently run unfiltered.
+     */
+    public function testEveryLaunchedConsumerCommandAppliesInheritedToolFilters(): void
+    {
+        // Every transport HeadlessController launches.
+        foreach (['run_control', 'llm', 'tool', 'scheduler_default', 'mcp', 'extension_agent'] as $transport) {
+            $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-command-');
+            $this->assertNotFalse($argvFile);
+
+            try {
+                $supervisor = $this->createSupervisor($argvFile);
+                $supervisor->launch($transport, 0);
+                $this->getConsumerProcess($supervisor, $transport.'#0')->wait();
+
+                $argv = json_decode((string) file_get_contents($argvFile), true, 512, \JSON_THROW_ON_ERROR);
+                $this->assertIsArray($argv);
+                // argv[0] is the capture script standing in for the Hatfield executable.
+                $this->assertContains($argv[1] ?? null, ConsumerSupervisor::WORKER_COMMANDS, $transport);
+            } finally {
+                @unlink($argvFile);
+            }
+        }
+    }
+
     private function createSupervisor(string $argvCaptureFile, int $exitCode = 0): ConsumerSupervisor
     {
         $this->logger = new TestLogger();

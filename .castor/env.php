@@ -22,9 +22,11 @@ require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/shared.php';
 
 /**
- * Transport DSNs, broker ownership and tool filter env vars exported by a live
- * session controller (JsonlProcessAgentSessionClient) into every bash command
- * the session runs.
+ * Transport DSNs, broker ownership and tool filter env vars a live session
+ * controller (JsonlProcessAgentSessionClient) exports to its workers. Session
+ * bash commands no longer inherit them
+ * (RuntimeProcessConfig::SESSION_INTERNAL_ENV); this list stays as defence for
+ * a shell that still carries them.
  *
  * QA lanes must not inherit them: config/packages/test/messenger.yaml falls
  * back to the in-memory:// transport only when the var is UNSET, so a

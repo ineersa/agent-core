@@ -177,7 +177,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
         $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
         $lifecycle->reservePending($identity);
-        $input = new StartRunInput('instructions', [], $identity->childRunId, new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'));
+        $input = new StartRunInput([], $identity->childRunId, new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'));
         $container->get(DeferredSubagentBatchRuntimeStartService::class)->startPrepared($parent, 'launch-call', $identity, new PreparedAgentChildRunDTO($identity, $input));
         $queued = $container->get('messenger.transport.run_control')->getSent()[0];
         $this->assertInstanceOf(StartRun::class, $queued->getMessage());
@@ -335,7 +335,6 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $registry = $this->registry();
         if ('completed' === $kind) {
             $input = new StartRunInput(
-                'instructions',
                 [],
                 $identity->childRunId,
                 new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'),
@@ -439,7 +438,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
 
     private function start(string $run): StartRun
     {
-        return new StartRun($run, 0, 'start', 1, 'start', new StartRunPayload('system', metadata: new RunMetadata(model: 'test-model')));
+        return new StartRun($run, 0, 'start', 1, 'start', new StartRunPayload(metadata: new RunMetadata(model: 'test-model')));
     }
 
     private function childStart(string $run, string $parent): StartRun
@@ -451,7 +450,6 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             1,
             'start-late-'.$run,
             new StartRunPayload(
-                'system',
                 metadata: new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'),
             ),
         );

@@ -9,7 +9,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
 
 interface ToolLaunchInputStoreInterface
 {
-    public function publish(string $kind, string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO;
+    public function publish(string $runId, int $turnNo, string $stepId, string $toolCallId, string $model, string $agentsContext): ToolLaunchInputReferenceDTO;
 
     public function read(ToolLaunchInputReferenceDTO $reference): ToolLaunchContextDTO;
 

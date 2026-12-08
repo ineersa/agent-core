@@ -120,7 +120,10 @@ final class ProcessLifecycle
         // child owns the readiness pipe until exec (or an explicit failure),
         // and the Bash wrapper closes it by redirecting before running work.
         // Keep the workload in its own bash -c so its exit cannot bypass status.
-        $launcher = Process::start([...$this->runtime->executableCommand(), DetachedProcessLauncher::FLAG, $bash, $shellCode]);
+        // The session's internal variables stay out of user commands; the
+        // launcher, log writer and code-mode wakeup need none of them, and
+        // code mode passes its own variables inline in the command.
+        $launcher = Process::start([...$this->runtime->executableCommand(), DetachedProcessLauncher::FLAG, $bash, $shellCode], environment: RuntimeProcessConfig::userProcessEnvironment());
         $launcher->getStdin()->close();
         // Reading launch-pipe EOF cooperatively preserves wrapper readiness.
         $output = trim(buffer($launcher->getStdout()));

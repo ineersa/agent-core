@@ -131,7 +131,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: $parentRunId,
                 producingTurnNo: 1,
                 producingModel: 'test-model',
@@ -141,14 +140,14 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
 
         $this->assertNotNull($pipelineRunner->lastStartInput);
         $canonical = $pipelineRunner->lastStartInput->messages;
-        $this->assertSame($pipelineRunner->lastStartInput->systemPrompt, PromptContractTestSupport::messageText($canonical[0]));
+        $this->assertSame('system', $canonical[0]->role);
 
         $runStarted = PromptContractTestSupport::findRunStartedEvent($eventStore, $pipelineRunner->lastStartInput->runId ?? '');
         $this->assertNotNull($runStarted, 'Child run must emit canonical run_started through real StartRun pipeline.');
         $runStartedMessages = PromptContractTestSupport::messagesFromRunStartedPayload($runStarted->payload);
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, $runStartedMessages);
         $this->assertSame(
-            $pipelineRunner->lastStartInput->systemPrompt,
+            PromptContractTestSupport::messageText($canonical[0]),
             PromptContractTestSupport::systemPromptFromRunStartedPayload($runStarted->payload),
         );
 
@@ -257,7 +256,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: 'parent-mcp',
                 producingTurnNo: 1,
                 producingModel: 'test-model',
@@ -358,7 +356,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             orderIndex: 0,
             parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(
-                kind: ToolLaunchContextDTO::KIND_SUBAGENT,
                 producingRunId: 'parent-no-agents-def',
                 producingTurnNo: 1,
                 producingModel: 'test-model',
