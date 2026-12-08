@@ -37,6 +37,8 @@ use Symfony\Component\Clock\ClockInterface;
 
 final class ToolExecutor implements ToolExecutorInterface
 {
+    private const int VALIDATION_MESSAGE_MAX_LENGTH = 8000;
+
     /** @var list<ToolResultProcessorInterface> */
     private readonly array $toolResultProcessors;
 
@@ -158,10 +160,17 @@ final class ToolExecutor implements ToolExecutorInterface
                 // FaultTolerantToolbox erases failure status by returning plain
                 // text. Prefer a sanitized previous cause when available so
                 // model/TUI results stay actionable without stack/arg dumps.
+                // Argument validation violations are our own correction instructions
+                // for the model (e.g. every enabled model), so they get a generous
+                // bound instead of the diagnostic one. A wrapped cause (serializer
+                // error) may echo model input and keeps the diagnostic bound.
                 $previous = $exception->getPrevious();
                 $message = null !== $previous && '' !== trim($previous->getMessage())
                     ? DiagnosticMessageSanitizer::sanitize($previous->getMessage())
-                    : $this->failureDiagnostic($exception->getToolCallResult());
+                    : $this->failureDiagnostic(
+                        $exception->getToolCallResult(),
+                        $exception instanceof InvalidToolCallArgumentsException ? self::VALIDATION_MESSAGE_MAX_LENGTH : DiagnosticMessageSanitizer::MAX_LENGTH,
+                    );
                 $details = ['error_type' => $exception::class];
                 // Both resolution and validation failures require corrected arguments.
                 if ($exception instanceof InvalidToolCallArgumentsException
@@ -721,7 +730,7 @@ final class ToolExecutor implements ToolExecutorInterface
         );
     }
 
-    private function failureDiagnostic(mixed $result): string
+    private function failureDiagnostic(mixed $result, int $maxLength): string
     {
         try {
             if ($result instanceof \BackedEnum) {
@@ -737,7 +746,7 @@ final class ToolExecutor implements ToolExecutorInterface
             }
             $text = $this->normalizeResultText($result);
 
-            return ToolResultText::failureMessage($text) ?? DiagnosticMessageSanitizer::sanitize($text);
+            return ToolResultText::failureMessage($text) ?? DiagnosticMessageSanitizer::sanitize($text, $maxLength);
         } catch (\Throwable $exception) {
             // Preserve this as a failed tool outcome, not a thrown conversion
             // failure that would retry execution from inside the error handler.
