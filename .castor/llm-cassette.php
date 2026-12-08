@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
 use Symfony\Component\Yaml\Yaml;
 
 use function CastorTasks\project_root_dir;
-use function CastorTasks\qa_test_home_shell_prefix;
 
 require_once __DIR__.'/../vendor/autoload.php';
 require_once __DIR__.'/helpers.php';
@@ -31,7 +30,7 @@ function llm_cassette_record(bool $mcp = false, bool $reasoning = false): void
     file_put_contents($settings, Yaml::dump($connection));
     chmod($settings, 0600);
     try {
-        $prefix = 'umask 077; '.qa_test_home_shell_prefix().' DD_TRACE_ENABLED=0 DD_TRACE_CLI_ENABLED=0 DD_LOGS_INJECTION=0 APP_ENV=test ';
+        $prefix = 'umask 077; '.qa_observability_env_command().' APP_ENV=test ';
         $migrate = run_test_db_migrate_bounded($prefix.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration');
         if (0 !== $migrate['exitCode']) {
             throw new RuntimeException('Cassette test database migration failed: '.$migrate['output']);

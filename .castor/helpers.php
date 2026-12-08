@@ -470,6 +470,10 @@ function qa_standalone_test_cache_dir(): string
 
 /**
  * Shell prefix exporting isolated HOME for subprocesses that boot the test kernel.
+ *
+ * It does not drop what an enclosing Hatfield session exports (tool filters,
+ * transports): a command that boots a kernel takes qa_observability_env_command(),
+ * which adds that to this prefix.
  */
 function qa_test_home_shell_prefix(): string
 {

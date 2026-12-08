@@ -26,7 +26,6 @@ use ParaTest\ParaTestCommand;
 
 use function CastorTasks\check_lane_paratest_processes;
 use function CastorTasks\phar_ensure;
-use function CastorTasks\qa_test_home_shell_prefix;
 use function CastorTasks\report_path;
 
 require_once __DIR__.'/../vendor/autoload.php';
@@ -99,7 +98,7 @@ function test(
     // Test DB schema readiness (bounded setup; session-reaped on hang).
     @mkdir('var/test', 0755, true);
     $migrate = run_test_db_migrate_bounded(
-        qa_test_home_shell_prefix().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
+        qa_observability_env_command().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
     );
     if (0 !== $migrate['exitCode']) {
         $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];
