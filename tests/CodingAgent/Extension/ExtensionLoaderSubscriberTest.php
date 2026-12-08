@@ -8,6 +8,9 @@ use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Extension\ExtensionLoaderSubscriber;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
+use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
+use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
@@ -17,6 +20,7 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Process\Process;
 
 /**
  * Thesis: a session exports HATFIELD_TOOLS* into every bash command it runs, so only the
@@ -114,6 +118,22 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('bash', $this->filter->processEnv()['HATFIELD_TOOLS']);
     }
 
+    /** Subprocess against source bin/console: the issue's reproduction. */
+    public function testAnUnrelatedConsoleProcessRunsWithInheritedFiltersNamingUnknownTools(): void
+    {
+        $process = $this->runConsole(['doctrine:migrations:migrate', '--no-interaction'], 'nonexistent', 'fork');
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
+    public function testAWorkerConsoleProcessRefusesAnUnknownInheritedToolName(): void
+    {
+        $process = $this->runConsole([LlmFiberConsumeCommand::NAME, '--transport=llm'], 'nonexistent', '');
+
+        $this->assertNotSame(0, $process->getExitCode());
+        $this->assertStringContainsString('Unknown tool name in allowlist: "nonexistent".', $process->getErrorOutput().$process->getOutput());
+    }
+
     private function inherit(string $tools, string $toolsExcluded): void
     {
         putenv('HATFIELD_TOOLS='.$tools);
@@ -129,5 +149,32 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
             new NullLogger(),
         );
         $subscriber->onConsoleCommand(new ConsoleCommandEvent(new Command($commandName), new ArrayInput([]), new NullOutput()));
+    }
+
+    /** @param list<string> $args */
+    private function runConsole(array $args, string $tools, string $toolsExcluded): Process
+    {
+        $projectDir = TestDirectoryIsolation::createProjectTempDir('inherited-tool-filters');
+        TestDirectoryIsolation::createHatfieldTree($projectDir);
+        try {
+            $process = new Process(
+                [...AgentTestExecutable::sourceConsoleCommand(), ...$args],
+                cwd: $projectDir,
+                env: [
+                    'APP_ENV' => 'prod',
+                    'APP_DEBUG' => '0',
+                    'HOME' => $projectDir.'/home',
+                    'HATFIELD_CACHE_DIR' => $projectDir.'/.hatfield/cache',
+                    'HATFIELD_TOOLS' => $tools,
+                    'HATFIELD_TOOLS_EXCLUDED' => $toolsExcluded,
+                ],
+            );
+            $process->setTimeout(30.0);
+            $process->run();
+
+            return $process;
+        } finally {
+            TestDirectoryIsolation::removeDirectory($projectDir);
+        }
     }
 }
