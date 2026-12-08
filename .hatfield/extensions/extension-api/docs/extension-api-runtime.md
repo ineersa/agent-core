@@ -47,7 +47,10 @@ $result = $api->exec()->exec(
 ```
 
 No shell string evaluation. `ExecOptionsDTO` also accepts `env` (merged over the inherited
-environment) and a `cancellationToken`. `ExecResultDTO` exposes `stdout`, `stderr`,
+environment) and a `cancellationToken`. The inherited environment leaves out the Hatfield
+session's internal variables (its queue paths, transport DSNs, tool filters, worker settings,
+`HATFIELD_CWD`, `HATFIELD_APPROVAL_CHANNEL`, `APP_ENV` and `APP_DEBUG`); `HATFIELD_SESSION_ID`
+stays. Pass a value in `env` when the command needs one of them. `ExecResultDTO` exposes `stdout`, `stderr`,
 `exitCode`, `timedOut` and `cancelled`; check them rather than assuming success.
 
 ## After-turn commit hooks

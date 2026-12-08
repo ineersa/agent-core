@@ -114,6 +114,8 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
         $this->assertIsString($cwd);
         chdir($this->tmpDir);
         $this->setEnv(['HATFIELD_CWD' => getenv('HATFIELD_CWD')]);
+        // Kernel::boot() also writes $_ENV, which container env lookups prefer.
+        $globals = [$_ENV['HATFIELD_CWD'] ?? null, $_SERVER['HATFIELD_CWD'] ?? null];
         $before = getenv();
         $kernel = new Kernel('test', false);
         try {
@@ -123,6 +125,17 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
         } finally {
             $kernel->shutdown();
             chdir($cwd);
+            [$env, $server] = $globals;
+            if (null === $env) {
+                unset($_ENV['HATFIELD_CWD']);
+            } else {
+                $_ENV['HATFIELD_CWD'] = $env;
+            }
+            if (null === $server) {
+                unset($_SERVER['HATFIELD_CWD']);
+            } else {
+                $_SERVER['HATFIELD_CWD'] = $server;
+            }
         }
     }
 
