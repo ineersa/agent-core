@@ -495,6 +495,17 @@ final class AcpEventUpdateMapperTest extends TestCase
         $this->assertEquals(new AgentMessageChunk(new Text('Protocol error')), $titleOnly);
     }
 
+    #[TestWith(['{"severity": "error", "title": "Protocol error"}'])]
+    #[TestWith(['{"severity": "error", "title": "Protocol error", "description": null}'])]
+    public function testANoticeThatCarriesNoDescriptionIsItsTitle(string $wire): void
+    {
+        // Through the SDK's reader, the only way a description comes to hold a null that was written. That one
+        // is no description either.
+        $notice = Notice::fromArray(json_decode($wire, true, 512, \JSON_THROW_ON_ERROR));
+
+        $this->assertEquals(new AgentMessageChunk(new Text('Protocol error')), AcpEventUpdateMapper::noticeAsAgentText($notice));
+    }
+
     public function testARejectedAnswerFailsTheTurnWithTheReasonOfTheRuntime(): void
     {
         // The runtime refuses an answer that is not the one it waits for, and keeps waiting for that one:

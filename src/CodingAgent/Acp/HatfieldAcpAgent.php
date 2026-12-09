@@ -230,8 +230,9 @@ final class HatfieldAcpAgent extends Agent
             return $request;
         }
 
-        // The SDK's reader keeps a request that names no string value as it came: it fits no variant. The reader's
-        // reason is kept beside the shape the method takes.
+        // The SDK's reader keeps a request that fits no variant it reads as it came: not the boolean one, which the
+        // caller has taken, and not the value id, which needs a string value. The reader's reason is kept beside the
+        // shape the method takes.
         if (!$request instanceof UnknownSetSessionConfigOptionRequest) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}.'));
         }

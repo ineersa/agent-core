@@ -630,15 +630,19 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
     #[TestWith(['id'])]
     #[TestWith(['sideways'])]
-    public function testASetTypedAsAValueIsReadAsOneWhateverTypeTheClientGaveIt(string $type): void
+    public function testASetTypedInAWayNoVariantKnowsIsReadAsAValue(string $type): void
     {
         $this->offerAModelWithThinkingLevels();
         $agent = $this->agent();
         $agent->bind($this->connection(), '9.9.9');
         $sessionId = $this->newSession($agent);
 
-        // Through the SDK's reader: a string value is a value id whatever type it was given, and the reader says so.
-        $typed = $agent->setSessionConfigOption(SetSessionConfigOptionRequest::fromArray(['type' => $type, 'sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => 'llama_cpp_test/thinking']));
+        // Through the SDK's reader, which says so itself: a request typed in a way no variant knows is a value id
+        // when it names a string value, whatever that type is.
+        $request = SetSessionConfigOptionRequest::fromArray(['type' => $type, 'sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => 'llama_cpp_test/thinking']);
+        $this->assertInstanceOf(ValueId::class, $request);
+
+        $typed = $agent->setSessionConfigOption($request);
 
         $this->assertSame('llama_cpp_test/thinking', AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::MODEL]['current']);
         $this->assertSame(['low', 'high'], \array_slice(AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::EFFORT]['values'], 1));
