@@ -21,7 +21,7 @@ bypass approvals or sandbox it.
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. |
 | `session_store` | Keep small JSON working values for this conversation and its subagents. |
-| `code_mode` | Opt-in PHP scripts calling tools as PHP functions. When on, the model sees only direct tools; see [code_mode](#codemode). |
+| `code_mode` | Opt-in PHP scripts calling tools as PHP functions. When on, the model sees only direct tools; see [tool surface](#tool-surface). |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |

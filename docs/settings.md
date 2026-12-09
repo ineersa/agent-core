@@ -240,7 +240,7 @@ and a 256 MiB PHP memory limit (`memory_limit_mb`, max 1024). Nested handlers re
 while blocked. Checkout and PHAR reuse the launching PHP CLI. Fused/static binaries
 still need `php` on `PATH`; without one, code mode stays off and the startup summary
 says so. When enabled, the model sees only the direct tools and reaches the others
-from scripts. See [tools.md](tools.md#codemode).
+from scripts. See [tools.md](tools.md#tool-surface).
 
 See [background-processes.md](background-processes.md).
 
