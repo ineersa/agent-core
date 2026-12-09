@@ -23,14 +23,14 @@ use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardConfig;
  */
 final class SafeGuardClassifier
 {
+    private const array REPLACE_TOOL_NAMES = ['replace', 'replace_all'];
+
     /**
      * @param string $bashToolName  Tool name that triggers bash classification (from config)
      * @param string $writeToolName Tool name that triggers write classification (from config)
      * @param string $editToolName  Tool name that triggers write classification (from config)
      * @param string $readToolName  Tool name that triggers read classification (from config)
      */
-    private const array REPLACE_TOOL_NAMES = ['replace', 'replace_all'];
-
     public function __construct(
         private readonly string $bashToolName,
         private readonly string $writeToolName,

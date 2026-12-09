@@ -67,7 +67,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
-| `discovery` | `direct` or `codemode` when code mode is permitted | `direct` |
+| `discovery` | `direct` or `codemode`; currently has no effect (see below) | `direct` |
 | `description` | Optional configured server introduction (string or null) | Alias plus `use describeServer()` in generated context |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
@@ -156,10 +156,15 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 
 ### Discover MCP tools in code mode
 
-In a server entry in `.hatfield/mcp.json`, set `"discovery": "codemode"` to omit that server's individual tool declarations when the invoking agent can use `code_mode`. The default is `"direct"`. If code mode is disabled or outside the agent's tool scope, the server's permitted tools are declared directly. This setting does not grant or revoke tool permissions.
+When the invoking agent can use `code_mode`, no MCP tool is declared directly:
+every permitted server is reached from scripts through `tool()`, whatever its
+`discovery` value (see [tools](tools.md#tool-surface)). If code mode is disabled
+or outside the agent's tool scope, every server's permitted tools are declared
+directly. The `discovery` field is still accepted but currently changes nothing.
+None of this grants or revokes tool permissions.
 
 The `<mcp_servers>` generated context comes from configuration, without waiting for
-servers to connect. Each permitted codemode server appears as its alias and
+servers to connect. Each permitted server appears as its alias and
 configured `description`; omitted, null or blank descriptions produce the alias
 plus `use describeServer()`. There is no protocol-description or tool-name fallback
 in this initial listing, and no new description length cap.

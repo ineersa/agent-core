@@ -16,11 +16,13 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ViewImageTool;
 
 /**
- * Nested tools that code_mode cannot complete through the direct toolbox bridge.
+ * Which tools stay outside code mode scripts.
  *
- * These handlers start deferred child work or return interrupt payloads that the
- * outer agent loop must own. Reject by name before invocation so side effects
- * never start.
+ * DIRECT lists the tools the model calls directly when code mode is on; scripts
+ * refuse them by name before invocation so side effects never start, and
+ * providerSurface() narrows a tool set to them. contains() lists the tools that
+ * start deferred child work or return interrupt payloads the outer agent loop
+ * must own, which standalone extension invocations also refuse.
  *
  * @internal
  */

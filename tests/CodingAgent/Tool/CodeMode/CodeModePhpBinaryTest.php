@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool\CodeMode;
 
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -14,7 +15,6 @@ use Ineersa\CodingAgent\Runtime\Process\SourceTreeExecutableLocator;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 
 final class CodeModePhpBinaryTest extends TestCase
@@ -38,15 +38,7 @@ final class CodeModePhpBinaryTest extends TestCase
         try {
             putenv('PATH='.$directory);
             $_ENV['PATH'] = $_SERVER['PATH'] = $directory;
-            $logger = new class extends AbstractLogger {
-                /** @var list<array{string, string, array<mixed>}> */
-                public array $records = [];
-
-                public function log($level, \Stringable|string $message, array $context = []): void
-                {
-                    $this->records[] = [(string) $level, (string) $message, $context];
-                }
-            };
+            $logger = new TestLogger();
             $fused = new class implements AppExecutableLocator {
                 public function command(): array
                 {
@@ -63,8 +55,8 @@ final class CodeModePhpBinaryTest extends TestCase
             $this->assertNull($php->path());
             $this->assertFalse($php->effectiveConfig($this->appConfig(true))->enabled);
             $this->assertTrue($php->unavailableWhileEnabled($this->appConfig(true)));
-            $this->assertSame('warning', $logger->records[0][0]);
-            $this->assertSame('code_mode.php_unavailable', $logger->records[0][2]['event_type']);
+            $this->assertSame('warning', $logger->records[0]['level']);
+            $this->assertSame('code_mode.php_unavailable', $logger->records[0]['context']['event_type']);
 
             // Disabled code mode needs no interpreter and logs nothing.
             $disabled = $this->appConfig(false);
