@@ -131,8 +131,9 @@ from the client in append mode alone. `session/new` and `session/load` accept it
 
 The text is stored with the session and ends the system prompt of the session's main
 agent, after Hatfield's own instructions and a blank line. It holds for every turn,
-whatever model the session runs on, and it belongs to the session: a front-end that
-continues the session sends it too, the terminal when it resumes the session included.
+whatever model the session runs on, and it belongs to the session: any front-end that
+continues the session keeps the stored text and sends nothing for it, the terminal
+when it resumes the session included.
 
 - At `session/new`, the text is stored with the new session.
 - At `session/load`, a `systemPrompt` replaces the text the session had. A load

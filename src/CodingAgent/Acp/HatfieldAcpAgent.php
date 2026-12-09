@@ -124,6 +124,8 @@ final class HatfieldAcpAgent extends Agent
         $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
         $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options);
+        // Added before its text is written: should that write fail, what is left is a draft the client was never
+        // told of, which the shutdown of the agent deletes like every session that was never prompted.
         $this->sessions->add($session);
         if (null !== $clientSystemPrompt) {
             $this->sessionStore->updateMetadata($session->sessionId(), ['client_system_prompt' => $clientSystemPrompt]);
@@ -151,6 +153,13 @@ final class HatfieldAcpAgent extends Agent
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
         }
+        if (null !== $clientSystemPrompt) {
+            // Before anything of this connection changes: should the write fail, the failed session stays with
+            // its error, for the client to load again. And before the load: the controller reads the row when it
+            // attaches and builds the system message.
+            $this->sessionStore->updateMetadata($request->sessionId, ['client_system_prompt' => $clientSystemPrompt]);
+        }
+
         // A session that failed keeps refusing work until the client loads it again: it is replaced, and what it
         // still held ends here.
         if (null !== $failed) {
@@ -160,10 +169,6 @@ final class HatfieldAcpAgent extends Agent
 
         $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->clientCapabilities);
         $this->sessions->add($session);
-        if (null !== $clientSystemPrompt) {
-            // Before the load: the controller reads the row when it attaches and builds the system message.
-            $this->sessionStore->updateMetadata($request->sessionId, ['client_system_prompt' => $clientSystemPrompt]);
-        }
 
         try {
             $session->load($cancellation);
@@ -313,8 +318,9 @@ final class HatfieldAcpAgent extends Agent
         if (null === $systemPrompt) {
             return null;
         }
-        if (SystemPromptMode::Append !== $systemPrompt->mode) {
-            $mode = $systemPrompt->mode instanceof SystemPromptMode ? $systemPrompt->mode->value : $systemPrompt->mode;
+        // The reader names the mode by its enum; a caller may name it by its name.
+        $mode = $systemPrompt->mode instanceof SystemPromptMode ? $systemPrompt->mode->value : $systemPrompt->mode;
+        if (SystemPromptMode::Append->value !== $mode) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('systemPrompt.mode must be "append": this agent puts the client\'s text after its own system prompt and does not support "%s".', $mode)));
         }
 
