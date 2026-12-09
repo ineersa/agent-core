@@ -238,12 +238,19 @@ is sent; the response carries the whole list.
 A client's system prompt is a property of the session, not of the process.
 `HatfieldAcpAgent` reads `systemPrompt` at `session/new` and `session/load`
 (`clientSystemPromptOf()`: append mode and text blocks only, the blocks joined by
-newlines) and writes the text to the session row,
-`hatfield_session.client_system_prompt`, through `HatfieldSessionStore::updateMetadata()`.
-A load without the field writes nothing, so the stored text stays. The text is read
-and refused before anything is created or attached, and before a failed session of
-the connection is replaced at a load. The capability is advertised as
-`systemPrompt: {}`, which names no mode besides append.
+newlines) and stores the text in the session row,
+`hatfield_session.client_system_prompt`. At `session/new` the agent writes it
+through `HatfieldSessionStore::updateMetadata()` once the session is registered. At
+`session/load` the agent hands the text to `AgentSessionClient::attach()`, and the
+session client stores it through the same `updateMetadata()` once it owns the
+session and before the session is attached: `JsonlProcessAgentSessionClient` after
+its controller reported `runtime.ready`, which a controller does only after it took
+the lock of the session, so a load another live process refuses stores nothing and
+the session keeps the text it ran with; `InProcessAgentSessionClient` before it
+builds the context of the attach. A load without the field writes nothing, so the
+stored text stays. The text is read and refused before anything is created or
+attached, and before a failed session of the connection is replaced at a load. The
+capability is advertised as `systemPrompt: {}`, which names no mode besides append.
 
 The text is used at one point, `InProcessAgentSessionClient::buildContextMessages()`.
 It is read with `HatfieldSessionStore::findClientSystemPrompt()`, a scalar query that

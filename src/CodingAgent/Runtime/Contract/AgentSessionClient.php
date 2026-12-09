@@ -28,8 +28,12 @@ interface AgentSessionClient
      *
      * Loads no new AgentCore work: must not dispatch Continue or otherwise
      * advance the run. TUI resume and session switch use this path.
+     *
+     * A front-end that sends a client system prompt passes its text: the client stores it with the session once
+     * the controller of the session owns it and before the session is attached, so that the controller builds the
+     * system message from it. An attach that is refused stores nothing. Null, the default, keeps what is stored.
      */
-    public function attach(string $runId): RunHandle;
+    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle;
 
     /** Confirm that the bounded view was mounted at this exact sealed protocol cut.
      * @param array<string, mixed> $cut */

@@ -119,7 +119,7 @@ final class AttachSpySessionClient implements AgentSessionClient
     {
     }
 
-    public function attach(string $runId): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
     {
         $this->attachRunIds[] = $runId;
 

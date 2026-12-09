@@ -140,10 +140,15 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         return !$this->backgroundProcesses->stopByRecordId($recordId, $runId, waitForExit: false)->alreadyFinished;
     }
 
-    public function attach(string $runId): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
     {
         if (!$this->sessionMetaStore->exists($runId)) {
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $runId));
+        }
+
+        if (null !== $clientSystemPrompt) {
+            // Before the context of the session is built for this attach, from the row.
+            $this->sessionMetaStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
         }
 
         $this->bootstrapRequestId = Uuid::v4()->toRfc4122();

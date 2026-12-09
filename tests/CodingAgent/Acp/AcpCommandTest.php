@@ -35,11 +35,14 @@ use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
+use Ineersa\CodingAgent\Runtime\Controller\ControllerSessionOwnerLockStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Lock\Lock;
+use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Yaml\Yaml;
 
 use function Amp\Future\await;
@@ -291,7 +294,32 @@ final class AcpCommandTest extends AcpProcessTestCase
         ));
         $newRequests = $this->completionRequests();
 
-        // A second process loads the session with another text: it replaces the first, before the turn runs.
+        // Another live process holds the session while a second agent process loads it with another text. A
+        // controller that finds the lock of the session taken fails before it reports its runtime, so the load is
+        // refused: the text it carried is not stored over the one the session ran with.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $lock = $this->holdTheControllersLockOf($sessionId);
+            try {
+                $cwd = $this->tempDir;
+                $this->startAgent(static function ($connection) use ($sessionId, $cwd): void {
+                    self::assertRpcError(
+                        static fn () => $connection->loadSession(new LoadSessionRequest(
+                            mcpServers: [],
+                            cwd: $cwd,
+                            sessionId: $sessionId,
+                            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT_AGAIN)]),
+                        ))->await(),
+                        ErrorCode::InternalError,
+                        'Controller process exited while waiting for runtime.ready',
+                    );
+                });
+            } finally {
+                $lock->release();
+            }
+        });
+        $this->assertSame(self::CLIENT_SYSTEM_PROMPT, $this->storedSessions([$sessionId])[$sessionId]->clientSystemPrompt);
+
+        // A third process loads the session with another text: it replaces the first, before the turn runs.
         $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
             $this->startAgent(function ($connection) use ($sessionId): void {
                 $connection->loadSession(new LoadSessionRequest(
@@ -938,6 +966,20 @@ final class AcpCommandTest extends AcpProcessTestCase
                 'Session not found: "424242".',
             );
         });
+    }
+
+    /**
+     * Takes, for the test process, the lock a controller takes for a session of this project, and holds it as a
+     * live controller does: until it is released.
+     */
+    private function holdTheControllersLockOf(string $sessionId): Lock
+    {
+        $cwd = (string) realpath($this->tempDir);
+        $resource = 'hatfield.controller.session.'.hash('sha256', $cwd."\0".$sessionId);
+        $lock = (new LockFactory(new ControllerSessionOwnerLockStore($cwd.'/.hatfield/tmp/controller-locks')))->createLock($resource, ttl: null, autoRelease: true);
+        $this->assertTrue($lock->acquire(blocking: false), 'The test process must hold the lock of the session.');
+
+        return $lock;
     }
 
     /**

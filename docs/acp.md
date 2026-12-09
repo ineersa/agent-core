@@ -138,7 +138,10 @@ when it resumes the session included.
 - At `session/new`, the text is stored with the new session.
 - At `session/load`, a `systemPrompt` replaces the text the session had. A load
   without the field keeps it: a client that sends the prompt once keeps it on every
-  later load, and one that sends it on each load can change it.
+  later load, and one that sends it on each load can change it. The text is stored
+  once the session's runtime owns the session and before it attaches it, so a load
+  that is refused there, because another live process owns the session, leaves the
+  stored text as it was.
 - Text blocks are joined by newlines.
 
 A `systemPrompt` is refused with `invalid params`, before anything is created or

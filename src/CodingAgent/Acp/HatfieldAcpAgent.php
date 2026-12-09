@@ -153,12 +153,6 @@ final class HatfieldAcpAgent extends Agent
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
         }
-        if (null !== $clientSystemPrompt) {
-            // Before anything of this connection changes: should the write fail, the failed session stays with
-            // its error, for the client to load again. And before the load: the controller reads the row when it
-            // attaches and builds the system message.
-            $this->sessionStore->updateMetadata($request->sessionId, ['client_system_prompt' => $clientSystemPrompt]);
-        }
 
         // A session that failed keeps refusing work until the client loads it again: it is replaced, and what it
         // still held ends here.
@@ -171,7 +165,9 @@ final class HatfieldAcpAgent extends Agent
         $this->sessions->add($session);
 
         try {
-            $session->load($cancellation);
+            // The runtime stores the text as it attaches, once it owns the session: a load another live process
+            // refuses leaves the session as it was.
+            $session->load($cancellation, $clientSystemPrompt);
         } catch (\Throwable $e) {
             // A session that did not load is not kept: the client may load it again.
             $this->sessions->remove($session);

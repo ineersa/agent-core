@@ -126,7 +126,7 @@ final class CompactCommandSpyClient implements AgentSessionClient
     {
     }
 
-    public function attach(string $runId): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
     {
         throw new \RuntimeException('Unexpected attach()');
     }
