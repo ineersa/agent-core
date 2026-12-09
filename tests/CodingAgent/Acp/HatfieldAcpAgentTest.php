@@ -378,30 +378,10 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $store = self::getContainer()->get(HatfieldSessionStore::class);
         $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
         $sessionId = $store->createSession('Read notes.txt');
-        // The runtime attaches, then reports that the turn failed: the session keeps that failure, and its error,
-        // until the client loads it again.
-        $reads = [
-            [new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 1, 'end_offset' => 1])],
-            [],
-            [new RuntimeEvent(RuntimeEventTypeEnum::RunFailed->value, $sessionId, 0, ['error' => 'The provider is away.', 'reason' => 'failed'])],
-        ];
-        $failing = $this->createMock(AgentSessionClient::class);
-        $failing->method('attach')->willReturn(new RunHandle($sessionId));
-        $failing->method('events')->willReturnCallback(static function () use (&$reads): array {
-            return array_shift($reads) ?? [];
-        });
         $registry = null;
-        $agent = $this->agentOverRuntimes([$failing, $this->attachingClient($sessionId)], registry: $registry);
+        $agent = $this->agentWhoseTurnFailed($sessionId, registry: $registry);
         $cwd = (string) getcwd();
         $withText = new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]);
-
-        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: $cwd, sessionId: $sessionId));
-        try {
-            await([async(static fn () => $agent->prompt(new PromptRequest($sessionId, [new Text('Read notes.txt')]), new NullCancellation()))], new TimeoutCancellation(5));
-            $this->fail('The turn was answered where a failure was expected.');
-        } catch (JsonRpcException $e) {
-            $this->assertSame('The provider is away.', $e->error->message);
-        }
         $this->assertTrue($registry->find($sessionId)?->isFailed());
 
         // The database refuses to store the client's text.
@@ -430,6 +410,30 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             // As in the agent process, where a failed write closes the manager for good: the retry fails where
             // the database is, not where the agent is.
         }
+    }
+
+    public function testALoadWithASystemPromptReplacesTheFailedSession(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $registry = null;
+        $agent = $this->agentWhoseTurnFailed($sessionId, registry: $registry);
+        $failed = $registry->find($sessionId);
+        $this->assertTrue($failed->isFailed());
+
+        $response = self::load($agent, new LoadSessionRequest(
+            mcpServers: [],
+            cwd: (string) getcwd(),
+            sessionId: $sessionId,
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]),
+        ));
+
+        // The session with the error is gone: the connection holds the loaded one, under the id the client asked
+        // for, and the row the text.
+        $this->assertInstanceOf(LoadSessionResponse::class, $response);
+        $this->assertNotSame($failed, $registry->find($sessionId));
+        $this->assertFalse($registry->find($sessionId)->isFailed());
+        $this->assertSame('The new text.', $store->findClientSystemPrompt($sessionId));
     }
 
     public function testTheClientsSystemPromptTextIsNeverLogged(): void
@@ -697,6 +701,37 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // The error the session keeps, as a prompt gets it.
         $refused = $this->refused(static fn () => self::set($agent, $sessionId, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test'));
         $this->assertSame('The provider is away.', $refused->error->message);
+    }
+
+    /**
+     * An agent serving one session whose turn failed, as a client has it after a failed run: the session is still
+     * the client's, with its error, and a second runtime is ready for the load that replaces it.
+     */
+    private function agentWhoseTurnFailed(string $sessionId, ?AcpSessionRegistry &$registry = null): HatfieldAcpAgent
+    {
+        // The runtime attaches, then reports that the turn failed: the session keeps that failure, and its error,
+        // until the client loads it again.
+        $reads = [
+            [new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 1, 'end_offset' => 1])],
+            [],
+            [new RuntimeEvent(RuntimeEventTypeEnum::RunFailed->value, $sessionId, 0, ['error' => 'The provider is away.', 'reason' => 'failed'])],
+        ];
+        $failing = $this->createMock(AgentSessionClient::class);
+        $failing->method('attach')->willReturn(new RunHandle($sessionId));
+        $failing->method('events')->willReturnCallback(static function () use (&$reads): array {
+            return array_shift($reads) ?? [];
+        });
+        $agent = $this->agentOverRuntimes([$failing, $this->attachingClient($sessionId)], registry: $registry);
+
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId));
+        try {
+            await([async(static fn () => $agent->prompt(new PromptRequest($sessionId, [new Text('Read notes.txt')]), new NullCancellation()))], new TimeoutCancellation(5));
+            $this->fail('The turn was answered where a failure was expected.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame('The provider is away.', $e->error->message);
+        }
+
+        return $agent;
     }
 
     private function newSession(HatfieldAcpAgent $agent): string
