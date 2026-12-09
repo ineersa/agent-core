@@ -11,6 +11,7 @@ use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\BgStatusTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ViewImageTool;
@@ -45,6 +46,11 @@ final class CodeModeUnsupportedTools
         AgentCancelTool::NAME,
         NotifyParentTool::NAME,
     ];
+
+    /** Tools the model sees directly when code mode is on that also stay script functions. */
+    public const array DIRECT_AND_SCRIPT = [
+        BashTool::NAME,
+    ];
     private const array NAMES = [
         SubagentToolHandler::NAME,
         AgentResumeToolHandler::NAME,
@@ -62,8 +68,8 @@ final class CodeModeUnsupportedTools
     }
 
     /**
-     * The tool names the model sees for a tool set: only the direct ones when
-     * code_mode is among them, otherwise all of them.
+     * The tool names the model sees for a tool set: only the direct ones and
+     * those also shown directly when code_mode is among them, otherwise all of them.
      *
      * @param list<string> $names
      *
@@ -75,7 +81,7 @@ final class CodeModeUnsupportedTools
             return $names;
         }
 
-        return array_values(array_filter($names, self::isDirect(...)));
+        return array_values(array_filter($names, static fn (string $name): bool => self::isDirect($name) || \in_array($name, self::DIRECT_AND_SCRIPT, true)));
     }
 
     public static function rejectionMessage(string $name): string

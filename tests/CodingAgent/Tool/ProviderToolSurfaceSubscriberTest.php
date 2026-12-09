@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
@@ -53,5 +54,32 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
 
         $this->assertStringStartsWith('Successfully wrote', (string) $result);
         $this->assertSame("x\n", file_get_contents($path));
+    }
+
+    public function testBashIsOfferedDirectlyAndStaysAScriptFunction(): void
+    {
+        $container = self::getContainer();
+        (new ToolFilterRuntimeConfig(new CodeModeConfig(true)))->applyToRegistry($container->get(ToolRegistryInterface::class));
+        $run = $container->get(HatfieldSessionStore::class)->createSession('surface');
+        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
+
+        $active = $container->get(ToolSetResolverInterface::class)->resolve('registered', 1, $run);
+        $this->assertContains('bash', $active->toolNames);
+        $this->assertNotContains('write', $active->toolNames);
+        $this->assertArrayHasKey('bash', $container->get(ToolRegistryInterface::class)->runtimeDefinitions($active->allowListNames));
+
+        $direct = $container->get(ToolExecutorInterface::class)->execute(new ToolCall(
+            'model-bash', 'bash', ['command' => 'echo direct'], 0, $run,
+            context: ['turn_no' => 1, 'tools_ref' => 'registered', 'step_id' => 'step-1'],
+        ));
+        $this->assertFalse($direct->details['refused'] ?? false);
+        $this->assertStringContainsString('direct', $direct->content[0]['text']);
+
+        $token = $this->createStub(CancellationTokenInterface::class);
+        $owner = new ToolContext($run, 1, 'script', 'code_mode', $token, null, stepId: 'step-1');
+        $nested = $container->get(CodeModeNestedToolExecutor::class);
+        $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
+            static fn () => $nested->execute('nested-bash', 'bash', ['command' => 'echo nested'], $owner, $token));
+        $this->assertStringContainsString('nested', json_encode($result, \JSON_THROW_ON_ERROR));
     }
 }

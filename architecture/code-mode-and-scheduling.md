@@ -73,7 +73,8 @@ completion to `run_control`.
 
 When `code_mode` is in a tool set, `McpDiscoveryToolSetResolver` (the outermost
 tool set resolver) narrows the provider-facing `toolNames` to the direct tools in
-`CodeModeUnsupportedTools::DIRECT`; `allowListNames` is unchanged, so every other
+`CodeModeUnsupportedTools::DIRECT`, plus `DIRECT_AND_SCRIPT` (`bash`), which
+stays a script function too; `allowListNames` is unchanged, so every other
 tool stays executable from scripts. Children resolve through the same chain, so a
 child whose tool set includes `code_mode` switches too. `McpContextBuilder`
 lists every enabled MCP server whatever its `discovery` setting.
