@@ -222,16 +222,21 @@ are `model` and `effort`: Hatfield 360 reads them by name.
 first, so a failed session answers with its own error and a loading one is
 refused. The model is validated as the TUI validates it, and the effort must be
 one the `effort` option offers; a refused value changes nothing. The SDK's reader
-names the boolean variant of the request alone and hands one typed any other way
-over as it came, so the handler reads such a request as a value id when it names a
-string value, as the schema says of that variant. An accepted
-value goes through `ModelSelectionService::changeModel()` or `changeReasoning()`
+gives any request that names a string value its value-id variant, whatever type it
+was given, as the schema says of that variant, and keeps one that names none as it
+came: the handler refuses that one with the reader's reason beside the shape the
+method takes. An accepted value goes through
+`ModelSelectionService::changeModel()` or `changeReasoning()`
 with `writeDefaults` false: they write the session row alone, and skip the
 user's settings and the `AppConfig` sync, which the TUI's callers keep. No
 process is told: the controller resolves the model and the level from the row
 at every model request (`SessionAwareModelResolver`), so the change holds from
 the next request. No agent capability is advertised and no `config_option_update`
 is sent; the response carries the whole list.
+
+Optional members of what the client sends are read by what they hold, never by
+whether they are null: the SDK keeps a null the client wrote apart from an omitted
+member, and neither is a capability, the answer of a form or a system prompt.
 
 ## Client system prompt
 

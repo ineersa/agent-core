@@ -8,6 +8,7 @@ use Amp\Cancellation;
 use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\Agent\ProtocolVersion;
+use Ineersa\AcpSdk\JsonNull;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\CancelNotification;
@@ -229,8 +230,8 @@ final class HatfieldAcpAgent extends Agent
             return $request;
         }
 
-        // The SDK's reader names its boolean variant alone and hands a request typed any other way over as it came:
-        // a string value is a value id whatever type it was given, as the schema says of that variant.
+        // The SDK's reader keeps a request that names no string value as it came: it fits no variant. The reader's
+        // reason is kept beside the shape the method takes.
         if (!$request instanceof UnknownSetSessionConfigOptionRequest) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'session/set_config_option takes {sessionId, configId, value}.'));
         }
@@ -309,9 +310,11 @@ final class HatfieldAcpAgent extends Agent
      * newlines, as the blocks of a prompt are. Refused, before anything is created or attached: a mode other than
      * append, which this agent does not offer, a block that is not text, and no text at all.
      */
-    private function clientSystemPromptOf(?SystemPrompt $systemPrompt): ?string
+    private function clientSystemPromptOf(SystemPrompt|JsonNull|null $systemPrompt): ?string
     {
-        if (null === $systemPrompt) {
+        // What the member holds decides, not whether it is null: the SDK keeps a null the client wrote apart from
+        // an omitted member, and neither is a system prompt.
+        if (!$systemPrompt instanceof SystemPrompt) {
             return null;
         }
         // The reader names the mode by its enum; a caller may name it by its name.
