@@ -177,7 +177,9 @@ environment instead.
   without them, by the terminal for example, runs without them. Nothing of them
   is kept: their values are in no settings file, no log and no event of the
   session, and they reach the process that connects them, as every command of a
-  session does, on the session's own command queue.
+  session does, on the session's own command queue. Their definitions, `env` and
+  headers included, pass through that queue's file: a local file private to the
+  user, which may keep deleted bytes until SQLite reuses the space.
 - They are connected as configured servers are. Their tools are offered to the
   model once they are discovered, so, like Hatfield's own MCP tools, they may be
   missing from the first request of a new session. A server that fails to start

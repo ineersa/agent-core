@@ -44,7 +44,7 @@ final readonly class ResumeHandler
         // Gate before owner attach can publish cancellation/context events.
         $this->bootstrap->begin($runId, $command->id);
         try {
-            // The MCP servers a front-end gave the session are handed over again: they are not stored.
+            // The MCP servers a front-end gave the session are handed over again: no file of Hatfield's keeps them.
             $handle = $this->client->attach($runId, clientMcpServers: \is_array($command->payload['mcp_servers'] ?? null) ? array_values($command->payload['mcp_servers']) : []);
             if (null === $handle->bootstrapRequestId) {
                 throw new \LogicException('Controller attach requires a correlated bootstrap request.');

@@ -252,8 +252,8 @@ final class AcpSession
      * The text of a client system prompt is stored by the runtime as it attaches, once the session is owned and
      * before the session is attached: a load that is refused stores nothing.
      *
-     * The MCP servers the client gives are handed to the runtime as it attaches. They are not stored, so this is
-     * where a session that is to have them is given them.
+     * The MCP servers the client gives are handed to the runtime as it attaches. Hatfield keeps none of them, so
+     * this is where a session that is to have them is given them.
      *
      * @param list<array<string, mixed>> $clientMcpServers Each server in the shape of a configured one
      *

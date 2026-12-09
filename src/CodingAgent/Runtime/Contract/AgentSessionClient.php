@@ -34,7 +34,8 @@ interface AgentSessionClient
      * system message from it. An attach that is refused stores nothing. Null, the default, keeps what is stored.
      *
      * The MCP servers a front-end was given for the session are handed over the same way, each in the shape of a
-     * configured one. They are not stored: the runtime is given them as it attaches, as a start is given them.
+     * configured one. Hatfield keeps none of them: the runtime is given them as it attaches, as a start is given
+     * them, and they reach the MCP of the session on its command queue.
      *
      * @param list<array<string, mixed>> $clientMcpServers Each server in the shape of a configured one
      */

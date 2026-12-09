@@ -143,9 +143,9 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
     private bool $autoResumed = false;
 
     /**
-     * The MCP servers the client gave the session, in the shape of configured ones. They are not stored: the
-     * controller is given them as the session starts or attaches, and again when this client replaces a controller
-     * that died, so that the session does not lose their tools.
+     * The MCP servers the client gave the session, in the shape of configured ones. No file of Hatfield's keeps
+     * them: the controller is given them as the session starts or attaches, and again when this client replaces a
+     * controller that died, so that the session does not lose their tools.
      *
      * @var list<array<string, mixed>>
      */
