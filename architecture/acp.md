@@ -116,29 +116,42 @@ that comes while a prompt is still starting reaches the turn once it runs.
 
 The runtime also runs a turn that no prompt asked for: background work ended
 and its completion continues the run. `AcpSession` keeps one fact for it,
-`continuing`, set when a `turn.started` is handled with no prompt pending. It
-is cleared at the next stop reason or failure, whether or not a prompt is
-pending by then, and when the session ends; left set, it would send a later
-`session/cancel` to a runtime that runs nothing. At that `turn.started` the
+`continuing`: a turn of the run is running that is not the prompt's. It is set
+when a `turn.started` is handled and the message of the pending prompt was not
+taken yet, with no prompt pending or with one pending, so it covers a
+continuation that started before the prompt was sent and one that started in
+the instant after it. It is cleared at the next stop reason or failure, whether
+or not a prompt is pending by then, and when the session ends; left set, it
+would send a later `session/cancel` to a runtime that runs nothing. At a
+`turn.started` handled with no prompt pending, the first of a continuation, the
 session pushes one `notice` (info), "Background work finished, the agent
 continues by itself", with the text of the `model.notification` the runtime
-reported right before, when there was one. The updates of the turn are mapped
-like those of any other.
+reported right before, when there was one. A run that calls a tool starts a
+turn per step, so the steps after the first are not announced. The updates of
+the turn are mapped like those of any other.
 
 A prompt that comes meanwhile is a follow-up like any other, and the runtime
-keeps its message for the next boundary of the turn. The session records
-whether the runtime reported a message with the prompt's text as submitted
-(`user.message_submitted`). `run.completed` ends the prompt only once it did:
-before that, the end is the continuation's, the prompt stays pending, and the
-turn of the prompt follows. `run.cancelled` and `run.failed` end the prompt
-whenever they come.
+keeps its message for the next boundary of the turn. The session keeps
+`promptSubmitted`: true from the start for a prompt that starts the run, whose
+message rides in the start of the run and is never reported as submitted, and
+set by the first `user.message_submitted` handled while a follow-up is pending,
+whatever its text. The text is not compared: the runtime expands a prompt
+template before it reports the message, and what it appends by itself is
+reported as a notification. `run.completed` ends the prompt unless `continuing`
+is set and the message was not taken: then the end is of a turn nobody
+prompted, the prompt stays pending, and the turn of the prompt follows.
+`run.cancelled` and `run.failed` end the prompt whenever they come.
 
 `session/cancel` reaches such a turn as it reaches a prompted one. Asked while
-the message of the prompt is still queued behind the continuation, it makes
-the runtime refuse that message when it takes the cancel ("Rejected because
-cancel command was accepted.") and then cancel the run. The session remembers
-that it asked for the cancel: that refusal is logged as any refused command
-instead of failing the prompt, and the `run.cancelled` ends the prompt.
+the runtime has not taken the message of the pending prompt
+(`cancelWhileQueued`), it makes the runtime refuse that message when it takes
+the cancel ("Rejected because cancel command was accepted.") and then cancel
+the run. That refusal reaches the session as a `status.updated` that carries
+`agent_command_rejected` for a follow-up, which
+`AcpEventUpdateMapper::commandRejected()` maps to the failure of the prompt
+with `refusedFollowUp` set. The session logs it, as the runtime refused the
+command, instead of failing the prompt, and the `run.cancelled` ends the
+prompt.
 
 A failure that arrives with no prompt pending would reach nobody: the client
 gets a `notice` (error), "The agent failed as it continued by itself", with
@@ -175,9 +188,9 @@ streamed text is the beginning of the completed one, the whole text otherwise.
 | `human_input.answered` | `tool_call_update`: the answer completes the call that asked |
 | `llm.request_retrying` | `notice` (warning) with the provider's reason |
 | `protocol.error` | A `notice`, or the failure of the turn when the error is fatal |
-| `turn.started` with no prompt pending | One `notice` (info) that the agent continues by itself, with the text of the notification reported right before |
+| The first `turn.started` of a turn nobody prompted | One `notice` (info) that the agent continues by itself, with the text of the notification reported right before |
 | A failure with no prompt pending | A `notice` (error) with the original error, then the failure of the session |
-| `status.updated` carrying a rejected follow-up or answer | The failure of the prompt turn with the rejection reason |
+| `status.updated` carrying a rejected follow-up or answer | The failure of the prompt turn with the rejection reason; a follow-up refused because the session asked for a cancel is logged instead |
 | `session.restoring`, `command.rejected` | The failure of the turn, or nothing; see above |
 | Compaction, child runs, background work, other status traffic | Nothing |
 | `model.notification` | Nothing of itself; it is the text of the notice of a turn nobody prompted when one follows right after |

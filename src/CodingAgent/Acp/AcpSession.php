@@ -106,21 +106,20 @@ final class AcpSession
     private bool $cancelWhenRunning = false;
 
     /**
-     * The runtime runs a turn that no prompt asked for: background work ended and the run continues by itself.
-     * True from the start of that turn, which no prompt is pending for, until that turn ends or fails.
+     * The runtime runs a turn that is not the prompt's: one the agent started by itself, as when background work
+     * ended, or one that started after the prompt was sent and before its message was taken. True until a stop
+     * reason or a failure comes, whatever is pending by then. A run that calls a tool starts a turn per step, so
+     * the first of a turn nobody asked for alone is announced.
      */
     private bool $continuing = false;
 
-    /** The text of the pending prompt: it tells the message the runtime reports as submitted from any other. */
-    private string $promptText = '';
-
-    /** The runtime took the message of the pending prompt: from then on the turn answers that prompt. */
+    /** The runtime took the message of the pending prompt: a run that ends before that does not end the prompt. */
     private bool $promptSubmitted = false;
 
     /**
-     * A cancel was asked while the message of the pending prompt was still queued behind a continuation. The
-     * runtime refuses that message because it took the cancel, and cancels the run: the refusal is not the
-     * failure of the prompt, and the cancellation is its end.
+     * A cancel was asked while the runtime had not taken the message of the pending prompt yet. The runtime
+     * refuses that message because it took the cancel, and cancels the run: the refusal is not the failure of
+     * the prompt, and the cancellation is its end.
      */
     private bool $cancelWhileQueued = false;
 
@@ -197,7 +196,8 @@ final class AcpSession
         $cancelled = false;
 
         try {
-            if (AcpSessionStateEnum::Draft === $this->state) {
+            $starts = AcpSessionStateEnum::Draft === $this->state;
+            if ($starts) {
                 $this->start($text);
             } else {
                 // A read in progress holds events from before the turn and may wait for the client to take what
@@ -230,9 +230,9 @@ final class AcpSession
         $this->toolCalls->reset();
         $this->stream->reset();
         $this->turn = new DeferredFuture();
-        // Known of the runtime only once it reports the message as submitted.
-        $this->promptText = $text;
-        $this->promptSubmitted = false;
+        // The message of a prompt that starts the run is taken with the start. One sent as a follow-up is known
+        // taken once the runtime reports a message as submitted.
+        $this->promptSubmitted = $starts;
         $this->cancelWhileQueued = false;
         $this->beginPolling();
 
@@ -310,9 +310,9 @@ final class AcpSession
             return;
         }
 
-        if ($this->promptPending() && $this->continuing && !$this->promptSubmitted) {
-            // The message of the prompt is still queued behind the continuation: the runtime is about to refuse
-            // it, and that refusal must not fail the prompt.
+        if ($this->promptPending() && !$this->promptSubmitted) {
+            // The runtime did not take the message of the prompt yet: it refuses that message because it takes the
+            // cancel, and that refusal must not fail the prompt.
             $this->cancelWhileQueued = true;
         }
 
@@ -399,11 +399,10 @@ final class AcpSession
         $this->lastNotification = RuntimeEventTypeEnum::ModelNotification->value === $event->type && \is_string($text) ? $text : null;
 
         // A turn whose controller restarted is reported by nobody from here on: it fails rather than wait for
-        // an end that does not come. So does a turn whose command, or whose answer, the controller refused, save
-        // the follow-up refused because of the cancel the session itself asked for.
+        // an end that does not come. So does a turn whose command, or whose answer, the controller refused.
         if (AcpSessionStateEnum::Running === $this->state) {
             $interrupted = $this->mapper->interruptedTurn($event) ?? $this->mapper->refusedTurnCommand($event);
-            if (null !== $interrupted && !$this->refusedBecauseCancelled($event)) {
+            if (null !== $interrupted) {
                 $this->recordFailure($interrupted);
 
                 return;
@@ -423,15 +422,25 @@ final class AcpSession
             ]));
         }
 
-        if (RuntimeEventTypeEnum::TurnStarted->value === $event->type && !$this->promptPending()) {
-            // The runtime starts a turn that no prompt asked for, as when background work ended. Said here, once,
-            // with what the runtime gave as the reason when it gave one right before.
+        if (RuntimeEventTypeEnum::TurnStarted->value === $event->type && !$this->promptSubmitted) {
+            if (!$this->promptPending()) {
+                // The runtime starts a turn that no prompt asked for, as when background work ended. A run that
+                // calls a tool starts such a turn per step: said here for the first one only, with what the
+                // runtime gave as the reason right before it.
+                if (!$this->continuing) {
+                    $this->push(new Notice(NoticeSeverity::Info, self::CONTINUATION_NOTICE, $notification));
+                }
+            }
+            // A turn runs that is not the prompt's: one the agent started by itself, or one that started after the
+            // prompt was sent and before the runtime took its message. Its end is not the end of the prompt.
             $this->continuing = true;
-            $this->push(new Notice(NoticeSeverity::Info, self::CONTINUATION_NOTICE, $notification));
         }
 
-        if (RuntimeEventTypeEnum::UserMessageSubmitted->value === $event->type && $this->promptPending() && !$this->promptSubmitted) {
-            $this->promptSubmitted = $this->promptText === ($event->payload['text'] ?? null);
+        if (RuntimeEventTypeEnum::UserMessageSubmitted->value === $event->type && $this->promptPending()) {
+            // The first message the runtime reports while the prompt is pending is the one it was sent as. It may
+            // read otherwise, as the runtime expands a prompt template. What the runtime appends by itself is
+            // reported as a notification.
+            $this->promptSubmitted = true;
         }
 
         if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
@@ -453,14 +462,25 @@ final class AcpSession
         }
 
         if (null !== $result->failure) {
+            if ($result->refusedFollowUp && $this->cancelWhileQueued) {
+                // The runtime refused the message of the prompt because it took the cancel the session asked for:
+                // the run it cancels ends the prompt. Said in the log, as the runtime refused it.
+                $this->logger->info('acp.session.prompt_refused_by_cancel', $this->logContext('acp.session.prompt_refused_by_cancel', [
+                    'reason' => $result->failure->message,
+                ]));
+
+                return;
+            }
+
             if (!$this->promptPending()) {
                 // No prompt would carry the error to the client: it is said here first, as the runtime gave it.
                 $this->push(new Notice(NoticeSeverity::Error, self::FAILED_CONTINUATION_NOTICE, $result->failure->message));
             }
             $this->recordFailure($result->failure);
         } elseif (null !== $result->stopReason) {
-            // The end of a continuation is not the end of a prompt whose message was not taken yet: the turn of
-            // that prompt follows. A cancellation or a failure ends the prompt whenever it comes.
+            // The end of a run is not the end of a prompt whose message was not taken yet while a turn that is
+            // not the prompt's ran: the turn of the prompt follows. A cancellation or a failure ends the prompt
+            // whenever it comes.
             $held = $this->promptPending() && $this->continuing && !$this->promptSubmitted;
             $this->continuing = false;
             if ($held && StopReason::EndTurn === $result->stopReason) {
@@ -759,15 +779,6 @@ final class AcpSession
     private function promptPending(): bool
     {
         return null !== $this->turn;
-    }
-
-    /**
-     * Whether the controller refused the follow-up of the pending prompt because of the cancel the session asked
-     * for while that message was still queued: the refusal is expected, and the run it cancels ends the prompt.
-     */
-    private function refusedBecauseCancelled(RuntimeEvent $event): bool
-    {
-        return $this->cancelWhileQueued && $this->mapper->refusedFollowUp($event);
     }
 
     private function internalError(string $message): Error

@@ -72,8 +72,9 @@ does not resolve it.
   continues by itself" whose text says which work ended, and the turn's updates follow as for any
   turn. A prompt sent meanwhile is accepted: the runtime keeps its message for the next boundary of
   that turn, and the prompt is answered when the turn that takes the message ends. `session/cancel`
-  cancels such a turn too. One that fails is told first with a `notice` carrying the original error,
-  and the session then fails as it does when a prompted turn fails.
+  cancels such a turn too, and ends a prompt waiting for it as `cancelled`. One that fails is told
+  first with a `notice` carrying the original error, and the session then fails as it does when a
+  prompted turn fails.
 - A client can give a session a system prompt of its own, which is appended to Hatfield's (see
   [Client system prompt](#client-system-prompt)).
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The

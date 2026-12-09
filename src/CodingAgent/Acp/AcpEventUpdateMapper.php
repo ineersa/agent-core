@@ -139,16 +139,6 @@ final class AcpEventUpdateMapper
     }
 
     /**
-     * Whether the controller refused, at its own protocol level, the follow-up a prompt was sent as. The session
-     * asks when a cancel it asked for makes that refusal expected.
-     */
-    public function refusedFollowUp(RuntimeEvent $event): bool
-    {
-        return RuntimeEventTypeEnum::CommandRejected->value === $event->type
-            && UserCommandTypeEnum::FollowUp->value === ($event->payload['commandType'] ?? null);
-    }
-
-    /**
      * The failure of a load: the runtime reported an error about the session while attaching it, or
      * refused the attach. Nothing else ends the load then, as the view it waits for never comes. A
      * fatal protocol error is mapped like any other, and an error about another run is not that of
@@ -367,7 +357,8 @@ final class AcpEventUpdateMapper
      * A command the runtime refused reaches the session as a status update carrying the raw rejection.
      * A refused prompt, which the runtime receives as a follow-up, and a refused answer decide the
      * prompt turn: the runtime keeps waiting for the command it wanted, so nothing else would end it.
-     * Other rejected commands (compaction, background continuation) do not.
+     * Other rejected commands (compaction, background continuation) do not. A refused follow-up is marked as
+     * such: the session asks when a cancel of its own makes that refusal expected.
      *
      * @param array<string, mixed> $payload
      */
@@ -379,7 +370,10 @@ final class AcpEventUpdateMapper
         }
 
         return match ($rejection['kind'] ?? null) {
-            AgentCommandKindEnum::FollowUp->value => self::failure(self::text($rejection, 'reason'), 'The prompt was rejected.'),
+            AgentCommandKindEnum::FollowUp->value => new AcpEventMappingResult(
+                failure: self::error(self::text($rejection, 'reason'), 'The prompt was rejected.'),
+                refusedFollowUp: true,
+            ),
             CoreCommandKind::HumanResponse => self::failure(self::text($rejection, 'reason'), 'The answer was rejected.'),
             default => new AcpEventMappingResult(),
         };
