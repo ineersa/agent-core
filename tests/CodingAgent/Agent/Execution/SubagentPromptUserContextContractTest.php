@@ -291,7 +291,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         ), static fn () => $service->execute('parent-mcp', 'gf05-mcp', 'Use MCP tool'));
 
         $systemText = PromptContractTestSupport::messageText($pipelineRunner->lastStartInput->messages[0]);
-        $this->assertStringContainsString('read path', $systemText);
+        $this->assertStringContainsString('<tool name="read">', $systemText);
         $this->assertStringNotContainsString($mcpDescription, $systemText);
         $this->assertStringNotContainsString('browser__search: '.$mcpDescription, $systemText);
         $this->assertStringNotContainsString('PARENT_ONLY_TOOL_DESCRIPTION', $systemText);

@@ -27,7 +27,7 @@ final class BashArgumentsDTO
         #[Assert\Range(min: 1, minMessage: 'The "timeout" argument must be a positive integer.')]
         #[BashTimeoutMax]
         public readonly ?int $timeout = null,
-        #[Schema(description: 'Run in the background so you can continue other work without waiting for completion. Default false.')]
+        #[Schema(description: 'Default false; true returns on acceptance and the result arrives on completion.')]
         public readonly bool $backgrounded = false,
     ) {
     }

@@ -25,7 +25,7 @@ final readonly class ToolRegistrationDTO
      * @param string                                                                $description          short description for the provider schema
      * @param array<string, mixed>                                                  $parametersJsonSchema JSON Schema describing tool parameters
      * @param ExtensionToolHandlerInterface|ContextualExtensionToolHandlerInterface $handler              extension-facing tool execution handler
-     * @param string|null                                                           $promptSummary        optional one-line summary for the system prompt available-tools section
+     * @param string|null                                                           $promptSummary        optional one-line summary, listed where a system prompt template uses {available_tools_list}
      * @param string[]                                                              $promptGuidelines     optional bullet-point guidelines for the system prompt guidelines section
      * @param int|null                                                              $timeoutSeconds       optional cooperative timeout budget for this tool; null means no ambient deadline
      * @param array<string, mixed>|null                                             $outputSchema         optional JSON Schema for the structured content the tool returns to scripts

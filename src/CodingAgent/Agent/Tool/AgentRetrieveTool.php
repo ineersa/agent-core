@@ -23,7 +23,7 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'agent_retrieve';
 
-    public const string DESCRIPTION = 'Retrieve a completed or failed subagent artifact handoff, metadata, or bounded event/history summary from the current parent session.';
+    public const string DESCRIPTION = 'Retrieve this parent session\'s child artifacts. Requires artifact_id and/or agent_run_id; both must identify the same child.';
 
     public function __construct(
         private readonly AgentArtifactRetrievalService $retrievalService,
@@ -61,14 +61,6 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
             handler: $this,
             executionMode: ToolExecutionMode::Sequential,
             promptLine: 'agent_retrieve artifact_id=<id>|agent_run_id=<uuid> [mode] [limit=N] — retrieve a subagent artifact',
-            promptGuidelines: [
-                'Returns omitted handoffs, failure details, metadata, events and history for this session\'s children.',
-                'Provide artifact_id and/or agent_run_id from the current parent session only; cross-parent retrieval is rejected.',
-                'metadata: status, timestamps and counts, without raw message or tool output.',
-                'events and history: bounded summaries; payloads and prompts are omitted by default.',
-                'mode=handoff_history lists prior handoffs; handoff_id=<uuid> fetches one body. mode=handoff is the latest handoff only.',
-                'debug takes relative artifact paths, not absolute filesystem paths.',
-            ],
         );
     }
 }

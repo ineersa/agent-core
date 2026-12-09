@@ -15,15 +15,14 @@ final readonly class SubagentArgumentsDTO
         #[Schema(description: 'Agent definition name.')]
         #[Assert\NotBlank(normalizer: 'trim', message: 'Subagent requires a non-empty "agent" string.')]
         public string $agent,
-        #[Schema(description: 'Task text.')]
         #[Assert\NotBlank(normalizer: 'trim', message: 'Subagent requires a non-empty "task" string.')]
         public string $task,
-        #[Schema(description: 'Run in the background so you can continue other work without waiting for completion. Default false.')]
+        #[Schema(description: 'Default false; true returns on acceptance and the result arrives on completion.')]
         public bool $backgrounded = false,
-        #[Schema(description: 'Model as provider/model, overriding the agent definition. Only when the user explicitly asked for a model.')]
+        #[Schema(description: 'provider/model override of the agent definition. Only when the user explicitly asked for a model.')]
         #[EnabledModel]
         public ?string $model = null,
-        #[Schema(description: 'Reasoning level (off, minimal, low, medium, high, xhigh, max), overriding the agent definition. Only when the user explicitly asked for a level.')]
+        #[Schema(description: 'Definition override; unsupported levels map to the nearest supported level. Only when the user explicitly asked for a level.')]
         #[Assert\Choice(callback: [ThinkingLevelEnum::class, 'values'], message: 'Reasoning {{ value }} is not a reasoning level. Use one of: {{ choices }}.')]
         public ?string $reasoning = null,
     ) {

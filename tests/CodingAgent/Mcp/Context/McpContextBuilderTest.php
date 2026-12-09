@@ -58,7 +58,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
     public function testScopedToolsCannotExposeOtherServersOrGrantCodeMode(): void
     {
         $builder = $this->builder(['one' => ['availability' => 'specific', 'description' => 'One service'], 'two' => ['description' => 'Other service']]);
-        $this->assertSame("<mcp_servers>\none: One service\n</mcp_servers>", $builder->build(['one_read']));
+        $this->assertSame("<mcp_servers>\nConfigured MCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\n</mcp_servers>", $builder->build(['one_read']));
         $this->assertSame('', $builder->build([]));
         $this->assertSame('', $builder->build(['one_read'], codeModeAllowed: false));
         $this->assertSame('', $this->builder(['one' => []], enabled: false)->build());
@@ -100,7 +100,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
                 $contexts[] = $message->content[0]['text'];
             }
         }
-        $this->assertSame(["<mcp_servers>\none: One service\n</mcp_servers>"], $contexts);
+        $this->assertSame(["<mcp_servers>\nConfigured MCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\n</mcp_servers>"], $contexts);
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
     }
 

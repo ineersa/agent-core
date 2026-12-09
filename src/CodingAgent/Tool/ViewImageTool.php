@@ -36,7 +36,7 @@ final class ViewImageTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'view_image';
 
-    public const string DESCRIPTION = 'View an image file by attaching it to the next provider request and return compact metadata (media type, dimensions, file size). Supports JPEG, PNG, GIF, and WebP.';
+    public const string DESCRIPTION = 'Attach a JPEG, PNG, GIF or WebP file to the next model request; return media type, dimensions and byte size. Format is detected from content. Configured size/dimension limits apply before automatic resizing and optimization. Requires a vision-capable model.';
 
     /** @var list<string> Magic-byte MIME types accepted by view_image. */
     public const array SUPPORTED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -195,13 +195,6 @@ final class ViewImageTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             promptLine: 'view_image path — view an image file and return its metadata (media type, dimensions, file size); supports JPEG, PNG, GIF, WebP',
-            promptGuidelines: [
-                'Only JPEG, PNG, GIF, and WebP formats are supported — other file types are rejected.',
-                'Image type is determined from file content (magic bytes), not file extension.',
-                'Large images may be rejected if they exceed configured size or dimension limits.',
-                'Images are automatically resized and optimized for safe provider delivery before attachment.',
-                'The actual image data is attached to the next provider request as a real image attachment; the tool result contains only compact metadata.',
-            ],
         );
     }
 }

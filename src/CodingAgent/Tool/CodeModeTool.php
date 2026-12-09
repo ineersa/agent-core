@@ -25,7 +25,7 @@ final class CodeModeTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'code_mode';
 
-    public const string DESCRIPTION = 'Execute PHP to batch tool calls, compare results, filter data, or choose the next call programmatically. Call tools as PHP functions or through tool(name, arguments); the script\'s return value is the result and intermediate results stay in the script.';
+    public const string DESCRIPTION = 'Execute PHP with the functions and helpers in <code_mode_functions>. Each script runs in a fresh process; variables do not persist. Return value and captured stdout/stderr reach the model; other values remain local. Output is capped with full output saved. Tool functions accept declared positional or named arguments; null omits an argument. Argument errors precede invocation; a failed call throws ToolError, a RuntimeException with readonly $hint and $retryable, which uncaught renders like a direct call\'s error plus the script line. Tool results retain scalar/array types; structured failures and MCP envelopes, including isError, remain data. Script returns containing stdClass become JSON text; enums become their value/name. Other objects/resources, invalid UTF-8 and nonfinite numbers are rejected. Nested calls run serially with validation, hooks and approvals. Raw PHP filesystem/process calls bypass these checks. Background execution includes nested calls.';
 
     public function __construct(
         private readonly CodeModeHostBridge $hostBridge,
@@ -50,20 +50,6 @@ final class CodeModeTool implements HatfieldToolProviderInterface
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
             promptLine: 'code_mode script — run PHP that calls tools as functions (see <code_mode_functions>) or through tool(name, arguments)',
-            promptGuidelines: [
-                'Tools other than the ones declared to you directly are reached only from code_mode scripts. The functions scripts can call are declared in <code_mode_functions>; reach any other tool, including MCP tools, with tool(string $name, array $arguments = []). Images, human input, schedules, background status and child agents are direct tools only.',
-                'A script is one PHP source string executed as a function body in a fresh process. Nothing carries over between scripts except files and session_store(). One script can make many calls and process their results; only what it returns or prints reaches you.',
-                'The returned value is the result; echo and stderr output accompanies it and is capped like other output, with the full output saved.',
-                'Functions take positional or named arguments as declared; a null argument counts as omitted. A wrong argument name, count or type throws ArgumentCountError or TypeError before the tool runs. A failed tool call throws RuntimeException with the tool\'s error, and can be caught.',
-                'Functions and tool() return values as-is; strings stay strings. json_decode(), toon_decode() and toon_encode() are available. MCP tools return their result envelope; a server-reported isError flag is data.',
-                'The MCP discovery helpers are PHP functions, not tools. Example: $matches = searchTools("metrics", "server_alias", 3)["matches"]; return array_map(fn ($m) => [$m["name"], substr($m["description"], 0, 160)], $matches);',
-                'searchTools() returns ranked matches up to $limit; describeTool() returns one tool\'s full schema; describeServer() lists a server\'s tools.',
-                'Raw PHP filesystem and process functions bypass toolbox hooks and approvals; the tool functions go through them.',
-                'timeout_seconds (default 1800) and memory_limit_mb (default 256, max 1024) bound the script, including its calls. The remaining parent tool budget applies until background acceptance.',
-                'With backgrounded=true the call returns at once and the whole script runs in the background, its nested calls included; its completion is reported to you.',
-                'notify_owner(string $message) sends you a notice while a background script runs; the final result arrives with completion. After acceptance only an explicit timeout applies, counted from launch.',
-                'notify_owner accepts nonblank UTF-8 text up to 8192 bytes and returns a submitted notice ID or a refusal. Submission does not guarantee delivery to the invocation owner.',
-            ],
         );
     }
 }

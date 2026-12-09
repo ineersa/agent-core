@@ -60,7 +60,7 @@ final readonly class SessionScratchDirectory
             return '<scratch_directory>Unavailable for this session: '.$exception->getMessage().'</scratch_directory>';
         }
 
-        return '<scratch_directory>Scratch directory for working files: '.$path.' (also in $'.self::ENV.' for bash and code mode). Its files are temporary and may disappear, for example after a reboot.</scratch_directory>';
+        return '<scratch_directory>'.$path."\n\$".self::ENV.' in bash and code_mode. Files are temporary and may disappear.</scratch_directory>';
     }
 
     /** @throws \RuntimeException with the reason the path cannot be used */

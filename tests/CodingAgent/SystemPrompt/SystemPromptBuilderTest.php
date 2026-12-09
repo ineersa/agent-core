@@ -61,11 +61,9 @@ final class SystemPromptBuilderTest extends TestCase
 
         // The built-in config/SYSTEM.md is used when no override exists.
         // Verify key structural elements are present.
-        $this->assertStringContainsString('expert coding assistant', strtolower($result));
-        $this->assertStringContainsString('<available_tools>', $result);
-        $this->assertStringContainsString('</available_tools>', $result);
-        $this->assertStringContainsString('<guidelines>', $result);
-        $this->assertStringContainsString('</guidelines>', $result);
+        $this->assertStringContainsString('You are a coding assistant in Hatfield.', $result);
+        // Tools are declared by their schemas, not listed again.
+        $this->assertStringNotContainsString('<available_tools>', $result);
         $this->assertStringContainsString('<context_channels>', $result);
         $this->assertStringContainsString('<available_agents>', $result);
 
@@ -91,10 +89,12 @@ final class SystemPromptBuilderTest extends TestCase
 
         $this->assertStringContainsString('<background_coordination>', $main);
         $this->assertStringNotContainsString('{background_coordination}', $main);
-        $this->assertStringContainsString('Background work keeps running after your turn ends, and its completion notice resumes the conversation.', $main);
-        $this->assertStringContainsString('bg_status and log files show in-flight output', $main);
+        $this->assertStringContainsString('Background work survives turn end; completion resumes the conversation.', $main);
+        // Child lifecycle appears only when the run can launch or resume children.
+        $this->assertStringNotContainsString('Subagents share files', $main);
+        $this->assertStringContainsString('Subagents share files and cannot launch or resume children.', $builder->build(['agent_resume']));
         $this->assertStringNotContainsString('<background_coordination>', $child);
-        $this->assertStringNotContainsString('Background work keeps running', $child);
+        $this->assertStringNotContainsString('Background work survives', $child);
         $this->assertStringContainsString('You are operating as a child agent', $child);
     }
 
@@ -104,7 +104,7 @@ final class SystemPromptBuilderTest extends TestCase
 
         $result = $this->createBuilder()->build([]);
 
-        $this->assertStringStartsWith('Custom prompt: Background work keeps running after your turn ends', $result);
+        $this->assertSame('Custom prompt: Background work survives turn end; completion resumes the conversation.', $result);
         $this->assertStringNotContainsString('{background_coordination}', $result);
     }
 
@@ -128,11 +128,9 @@ final class SystemPromptBuilderTest extends TestCase
 
         $result = $builder->build($this->toolNames($registry));
 
-        // Tool lines should appear in <available_tools>
-        $this->assertStringContainsString('- read: Read file contents', $result);
-        $this->assertStringContainsString('- write: Write file contents', $result);
+        // The built-in template lists no tool lines; guidelines appear grouped by owning tool.
+        $this->assertStringNotContainsString('- read: Read file contents', $result);
 
-        // Guidelines appear grouped by owning tool under <guidelines>
         $this->assertStringContainsString('<tool name="read">', $result);
         $this->assertStringContainsString('Use read for files', $result);
         $this->assertStringContainsString('<tool name="write">', $result);
@@ -164,6 +162,8 @@ final class SystemPromptBuilderTest extends TestCase
             promptGuidelines: ['Read files as plain text', 'Use read for text files'],
         );
 
+        // A custom template can still list tool lines.
+        file_put_contents($this->tmpDir.'/.hatfield/SYSTEM.md', "{available_tools_list}\n{registered_guidelines}");
         $builder = $this->createBuilder($registry);
         $result = $builder->build($this->toolNames($registry));
 
@@ -183,15 +183,16 @@ final class SystemPromptBuilderTest extends TestCase
         // registered gets a prompt line or guidelines.
         $builder = $this->createBuilder($this->createRegistryWithTools());
 
+        $child = $builder->buildChildHarnessFragment(['read']);
+        $this->assertStringContainsString('Use read for files', $child);
+        $this->assertStringNotContainsString('Use write for files', $child);
+
+        file_put_contents($this->tmpDir.'/.hatfield/SYSTEM.md', "{available_tools_list}\n{registered_guidelines}");
         $main = $builder->build(['write']);
         $this->assertStringContainsString('- write: Write file contents', $main);
         $this->assertStringContainsString('Use write for files', $main);
         $this->assertStringNotContainsString('- read: Read file contents', $main);
         $this->assertStringNotContainsString('Use read for files', $main);
-
-        $child = $builder->buildChildHarnessFragment(['read']);
-        $this->assertStringContainsString('- read: Read file contents', $child);
-        $this->assertStringNotContainsString('- write: Write file contents', $child);
     }
 
     public function testGuidelinesRenderGroupedByToolWithEscapedNameAndNoEmptyGroups(): void
@@ -264,7 +265,7 @@ XML;
         $result = $builder->build([]);
 
         $this->assertStringContainsString('Custom project system prompt.', $result);
-        $this->assertStringNotContainsString('expert coding assistant', strtolower($result));
+        $this->assertStringNotContainsString('You are a coding assistant in Hatfield.', $result);
         $this->assertStringContainsString(date('Y-m-d'), $result);
         $this->assertStringContainsString($this->tmpDir, $result);
     }
@@ -292,7 +293,7 @@ XML;
             $result = $builder->build([]);
 
             $this->assertStringContainsString('Home system prompt.', $result);
-            $this->assertStringNotContainsString('expert coding assistant', strtolower($result));
+            $this->assertStringNotContainsString('You are a coding assistant in Hatfield.', $result);
             $this->assertStringContainsString(date('Y-m-d'), $result);
         } finally {
             putenv('HOME='.($oldHome ?: ''));
@@ -342,7 +343,7 @@ XML;
         $this->assertStringContainsString($this->tmpDir, $result);
 
         // Built-in content should still be present
-        $this->assertStringContainsString('expert coding assistant', strtolower($result));
+        $this->assertStringContainsString('You are a coding assistant in Hatfield.', $result);
     }
 
     public function testBothHomeAndProjectAppendTemplatesMerged(): void
@@ -577,13 +578,12 @@ XML;
         $this->assertNotEmpty($systemPromptText);
 
         // Should begin with the SYSTEM.md content (role: 'system' message)
-        $this->assertStringContainsString('expert coding assistant', strtolower($systemPromptText));
+        $this->assertStringContainsString('You are a coding assistant in Hatfield.', $systemPromptText);
     }
 
     public function testToolGuidanceComesFromRegistryMetadataNotHardcodedBlock(): void
     {
-        // When tools are registered with rich metadata (promptLine + promptGuidelines),
-        // the built prompt must render them via {available_tools_list} / {registered_guidelines}
+        // Tools registered with guidelines get them rendered via {registered_guidelines}
         // rather than relying on a hardcoded <tool_usage> block in SYSTEM.md.
         $registry = new ToolRegistry();
         $registry->registerTool(
@@ -615,10 +615,8 @@ XML;
 
         $result = $builder->build($this->toolNames($registry));
 
-        // Registry promptLines must appear in the rendered prompt (via {available_tools_list})
-        $this->assertStringContainsString('examines text files', $result);
-        $this->assertStringContainsString('applies @@ hunks', $result);
-        $this->assertStringContainsString('runs shell commands', $result);
+        // Prompt lines repeat the schemas and are not listed by the built-in template.
+        $this->assertStringNotContainsString('examines text files', $result);
 
         // Registry guidelines must appear in the rendered prompt (via {registered_guidelines})
         $this->assertStringContainsString('targeted context', $result);
@@ -636,13 +634,11 @@ XML;
 
         $fragment = $builder->buildChildHarnessFragment(['read']);
 
-        $this->assertStringContainsString('<available_tools>', $fragment);
-        $this->assertStringContainsString('Read file contents', $fragment);
-        $this->assertStringNotContainsString('Write file contents', $fragment);
+        $this->assertStringNotContainsString('<available_tools>', $fragment);
         $this->assertStringContainsString('<tool name="read">', $fragment);
         $this->assertStringNotContainsString('<tool name="write">', $fragment);
         $this->assertStringNotContainsString('<available_agents>', $fragment);
-        $this->assertStringContainsString('Current working directory:', $fragment);
+        $this->assertStringContainsString('Working directory:', $fragment);
     }
 
     /* ───────── Private helpers ───────── */

@@ -78,13 +78,15 @@ tool stays executable from scripts. Children resolve through the same chain, so 
 child whose tool set includes `code_mode` switches too. `McpContextBuilder`
 lists every enabled MCP server whatever its `discovery` setting.
 
-A run's system prompt lists exactly the tools its requests declare, MCP tools
-aside (they have no prompt lines). The prompt is built before the run exists,
+A run's system prompt carries guidelines for exactly the tools its requests
+declare, MCP tools aside (they have none); the built-in template lists no tool
+lines, since the tool schemas declare the tools. The prompt is built before the run exists,
 so `SubagentToolSetResolver::resolveForLaunch()` gives the set from the launch
 scope (none for a top-level run, the child's allowed tools and extensions for a
 child) with the rules `resolve()` applies later, and
 `McpDiscoveryToolSetResolver::surface()` applies the code-mode switch. Tool
-prompt lines and guidelines come from that set's `toolNames`.
+guidelines, and prompt lines for a custom template's `{available_tools_list}`,
+come from that set's `toolNames`.
 
 Code mode is effectively off when no PHP CLI can run scripts:
 `CodeModePhpBinary::effectiveConfig()` is the DI factory for `CodeModeConfig`,

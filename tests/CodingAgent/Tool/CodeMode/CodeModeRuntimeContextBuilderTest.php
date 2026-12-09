@@ -25,6 +25,20 @@ final class CodeModeRuntimeContextBuilderTest extends TestCase
         $this->assertSame('', $builder->build(['code_mode', 'bash']), 'A tool set without functions gets no message.');
     }
 
+    public function testDeclaresTheBootstrapHelpersAndTheReplaceFactsWithReplace(): void
+    {
+        $registry = $this->registry(withCodeMode: true);
+        $context = (new CodeModeRuntimeContextBuilder($registry))->build();
+
+        $this->assertStringContainsString('function searchTools(string $query, ?string $server = null, int $limit = 20): array', $context);
+        $this->assertStringContainsString('function describeTool(string $name): array', $context);
+        $this->assertStringContainsString('function notify_owner(string $message): array', $context);
+        $this->assertStringNotContainsString('match exact bytes', $context);
+
+        $registry->registerTool(name: 'replace', description: 'Replace', handler: static fn (): string => '', promptLine: 'replace', runtimeDefinition: "/** Replace. */\nfunction replace(string \$path, string \$old, string \$new)");
+        $this->assertStringContainsString("<code_mode_functions>\nreplace match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing.", (new CodeModeRuntimeContextBuilder($registry))->build());
+    }
+
     public function testCodeModeOffGivesNoMessage(): void
     {
         $this->assertSame('', new CodeModeRuntimeContextBuilder($this->registry(withCodeMode: false))->build());

@@ -69,11 +69,8 @@ final class HatfieldDocsTool implements HatfieldToolProviderInterface
             executionMode: ToolExecutionMode::Parallel,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * List or read the bundled Hatfield documentation (behaviour, configuration, usage).
-                 *
-                 * $operation 'list' returns the catalog as TOON text (decode with toon_decode()) listing id, title and
-                 * description of each document; 'read' with $id returns that document's Markdown.
-                 *
+                 * Bundled Hatfield documentation. $operation='list': TOON catalog (id/title/description);
+                 * 'read': Markdown for $id.
                  * @return string
                  */
                 function hatfield_docs(string $operation, ?string $id = null)

@@ -28,17 +28,8 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
             'agent_retrieve artifact_id=<id>|agent_run_id=<uuid> [mode] [limit=N] — retrieve a subagent artifact',
             $def->promptLine,
         );
-        $this->assertSame(
-            [
-                'Returns omitted handoffs, failure details, metadata, events and history for this session\'s children.',
-                'Provide artifact_id and/or agent_run_id from the current parent session only; cross-parent retrieval is rejected.',
-                'metadata: status, timestamps and counts, without raw message or tool output.',
-                'events and history: bounded summaries; payloads and prompts are omitted by default.',
-                'mode=handoff_history lists prior handoffs; handoff_id=<uuid> fetches one body. mode=handoff is the latest handoff only.',
-                'debug takes relative artifact paths, not absolute filesystem paths.',
-            ],
-            $def->promptGuidelines,
-        );
+        $this->assertSame([], $def->promptGuidelines);
+        $this->assertSame(AgentRetrieveTool::DESCRIPTION, $def->description);
         $this->assertSame(ToolExecutionMode::Sequential, $def->executionMode);
     }
 

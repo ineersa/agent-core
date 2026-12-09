@@ -705,15 +705,6 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         ], json_decode($process->getOutput(), true));
     }
 
-    public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void
-    {
-        $tool = self::getContainer()->get(CodeModeTool::class);
-        $guidance = implode(' ', $tool->definition()->promptGuidelines);
-        $this->assertStringContainsString('The MCP discovery helpers are PHP functions, not tools.', $guidance);
-        $this->assertStringContainsString('searchTools("metrics", "server_alias", 3)["matches"]', $guidance);
-        $this->assertStringContainsString('describeTool() returns one tool\'s full schema', $guidance);
-    }
-
     public function testRefusesMissingSessionInvocation(): void
     {
         $tool = self::getContainer()->get(CodeModeTool::class);

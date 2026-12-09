@@ -51,8 +51,9 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * A child's system prompt lists exactly the tools its requests declare: those
- * resolve() returns for the child once its run_started exists.
+ * A child's system prompt carries the guidelines of exactly the tools its
+ * requests declare: those resolve() returns for the child once its run_started
+ * exists.
  *
  * Extends {@see PerMethodIsolatedKernelTestCase} because it registers a fixture
  * extension tool in the container's registry.
@@ -63,7 +64,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     private const string EXTENSION_TOOL = 'fixture_extension_tool';
 
     #[DataProvider('codeModes')]
-    public function testChildPromptListsExactlyTheResolvedProviderTools(bool $codeMode): void
+    public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(bool $codeMode): void
     {
         $container = self::getContainer();
         $registry = $container->get(ToolRegistryInterface::class);
@@ -79,6 +80,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
                 }
             },
             promptLine: '- fixture_extension_tool: FIXTURE_EXTENSION_LINE',
+            promptGuidelines: ['FIXTURE_EXTENSION_GUIDE'],
             parametersJsonSchema: ['type' => 'object', 'properties' => []],
             extensionOwnerClass: 'Fixture\\UnselectedExtension',
         );
@@ -135,13 +137,10 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $this->assertNotContains(self::EXTENSION_TOOL, $provider);
         $this->assertSame($codeMode, \in_array(CodeModeTool::NAME, $provider, true));
         $this->assertSame(!$codeMode, \in_array('read', $provider, true));
+        $this->assertStringNotContainsString('FIXTURE_EXTENSION_GUIDE', $prompt);
         foreach ($registry->activeToolDefinitions() as $tool) {
-            $line = trim($tool->promptLine);
-            if (\in_array($tool->name, $provider, true)) {
-                $this->assertNotSame('', $line, \sprintf('provider tool %s has no prompt line', $tool->name));
-            }
-            if ('' !== $line) {
-                $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, $line), $tool->name);
+            if ([] !== $tool->promptGuidelines) {
+                $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, '<tool name="'.$tool->name.'">'), $tool->name);
             }
         }
     }

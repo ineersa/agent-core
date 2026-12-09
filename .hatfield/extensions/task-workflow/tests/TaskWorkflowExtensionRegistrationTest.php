@@ -43,15 +43,14 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
             $prompt = $api->prompts[0]->contribute();
             $this->assertStringContainsString('acme/project', $prompt);
             $this->assertStringNotContainsString('external task board', $prompt);
-            $this->assertStringContainsString('general-purpose', $prompt);
-            $this->assertStringContainsString('resume a relevant child', $prompt);
-            $this->assertStringNotContainsString('implementation fork', $prompt);
+            // The procedure is the skill's; the prompt states the authority and names the skill.
+            $this->assertStringNotContainsString('general-purpose', $prompt);
+            $this->assertStringContainsString('Primary checkout: '.$fixture->workspace->root, $prompt);
+            $this->assertStringContainsString("restricted to this session's top-level agent, including a lead-assigned worker. Its subagents are excluded.", $prompt);
+            $this->assertStringContainsString("limited by the user's authorized endpoint", $prompt);
+            $this->assertStringContainsString('The `task-workflow` skill is the procedure for task work.', $prompt);
             $definition = 'Main is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.';
             $restriction = "Only that session's own subagents are barred from task tools, transitions, commits, reviews and PRs.";
-            $this->assertStringContainsString($definition, $prompt);
-            $this->assertStringContainsString($restriction, $prompt);
-            $this->assertStringContainsString('one writer per checkout', $prompt);
-            $this->assertStringContainsString('Never infer merge', $prompt);
             $this->assertStringContainsString('Main (including a worker assigned the task)', $api->tools[4]->promptGuidelines[0]);
             $skill = $fixture->workspace->root.'/.hatfield/skills/'.TaskWorkflowSkillInstaller::SKILL_NAME.'/SKILL.md';
             $this->assertSame(file_get_contents(\dirname(__DIR__).'/skills/task-workflow/SKILL.md'), file_get_contents($skill));

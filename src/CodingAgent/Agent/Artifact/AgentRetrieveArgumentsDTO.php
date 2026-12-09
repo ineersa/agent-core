@@ -15,7 +15,6 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class AgentRetrieveArgumentsDTO
 {
     public function __construct(
-        #[Schema(description: 'Child artifact id (e.g. agent_abc123) within the current parent session.')]
         #[Assert\Length(min: 1)]
         #[Assert\When(
             expression: 'this.agent_run_id === null',
@@ -24,7 +23,6 @@ final class AgentRetrieveArgumentsDTO
             ],
         )]
         public readonly ?string $artifact_id = null,
-        #[Schema(description: 'Child AgentCore run id (UUID) for the subagent run.')]
         #[Assert\Length(min: 1)]
         #[Assert\When(
             expression: 'this.artifact_id === null',
@@ -33,13 +31,13 @@ final class AgentRetrieveArgumentsDTO
             ],
         )]
         public readonly ?string $agent_run_id = null,
-        #[Schema(description: 'Output mode. Default handoff.')]
+        #[Schema(description: 'Default handoff: latest handoff. metadata: status, timestamps, counts and failure details. events/history: bounded summaries without raw payloads. handoff_history: prior handoffs. debug: artifact paths.')]
         #[Assert\Choice(choices: ['handoff', 'metadata', 'events', 'history', 'handoff_history', 'debug'], message: 'Invalid mode "{{ value }}". Supported modes: handoff, metadata, events, history, handoff_history, debug.')]
         public readonly ?string $mode = null,
-        #[Schema(description: 'Max rows for events/history modes (default '.AgentArtifactRetrievalService::DEFAULT_LIMIT.').')]
+        #[Schema(description: 'Maximum events/history rows. Default '.AgentArtifactRetrievalService::DEFAULT_LIMIT.'.')]
         #[Assert\Range(min: 1, max: AgentArtifactRetrievalService::MAX_LIMIT)]
         public readonly ?int $limit = null,
-        #[Schema(description: 'Optional handoff id (uuid) for mode=handoff_history. Omit to list handoffs.')]
+        #[Schema(description: 'Handoff UUID for handoff_history; absent lists handoffs.')]
         #[Assert\Length(min: 1)]
         public readonly ?string $handoff_id = null,
     ) {

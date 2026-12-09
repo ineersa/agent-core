@@ -22,20 +22,9 @@ final class SubagentToolDefinitionProviderTest extends TestCase
 
         $this->assertNull($def->timeoutSeconds);
         $this->assertSame($handler, $def->handler);
-        $this->assertStringContainsString('The call waits and returns its handoff', $def->description);
-
         $this->assertNull($def->parametersJsonSchema);
         $this->assertSame(ToolExecutionMode::Parallel, $def->executionMode);
-        $this->assertStringContainsString('one subagent with agent and task', $def->description);
-        $this->assertStringNotContainsString('"tasks"', $def->description);
-        $this->assertStringContainsString('with backgrounded=true returns at once and the handoff arrives when the child finishes.', $def->description);
-        $this->assertStringContainsString('agent_retrieve', $def->description);
-
-        $this->assertSame([
-            '{"agent":"...","task":"..."} launches one child; separate subagent calls in one turn run concurrently.',
-            '"model" (provider/model) and "reasoning" override the agent definition\'s; a level the model lacks runs at its nearest supported level, and the result shows the model and level the child ran at.',
-            'Children share the filesystem; concurrent writers to the same file or worktree can overwrite each other.',
-            'Foreground calls return the handoff inline; background calls deliver it automatically. Responses over 50,000 characters return artifact references instead. agent_retrieve reads omitted handoffs, failures, metadata and history by Artifact ID.',
-        ], $def->promptGuidelines);
+        $this->assertSame('Launch one child from an agent definition. Results identify its actual model and reasoning level.', $def->description);
+        $this->assertSame([], $def->promptGuidelines);
     }
 }

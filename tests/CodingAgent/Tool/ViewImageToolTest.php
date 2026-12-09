@@ -106,7 +106,7 @@ final class ViewImageToolTest extends TestCase
 
         $this->assertSame('object', $args['type']);
         $this->assertSame(
-            'Path to the image file (absolute, or relative to the working directory)',
+            'Absolute path or path relative to the working directory.',
             $args['properties']['path']['description'],
         );
         $this->assertSame(['path'], $args['required']);

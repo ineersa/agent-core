@@ -113,11 +113,7 @@ final class WriteFileTool implements HatfieldToolProviderInterface
             executionMode: ToolExecutionMode::Sequential,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Create a file or overwrite it with $content; parent directories are created.
-                 *
-                 * Non-empty content gets a trailing newline if it has none; the reported byte count
-                 * includes it. replace() and replace_all() change part of an existing file.
-                 *
+                 * Create or overwrite a file, creating parent directories. Nonempty content gets a final LF if absent, counted in N.
                  * @return string "Successfully wrote N bytes to <absolute path>".
                  */
                 function write(string $path, string $content)

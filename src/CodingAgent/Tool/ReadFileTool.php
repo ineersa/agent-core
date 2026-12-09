@@ -127,16 +127,10 @@ final class ReadFileTool implements HatfieldToolProviderInterface
             executionMode: ToolExecutionMode::Parallel,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Read a text file, or part of it, as plain content.
-                 *
-                 * $offset is the first line (1-based) and $limit the number of lines; without $limit, every
-                 * line from $offset to the end. Each selected line ends with "\n" (a CRLF ending becomes
-                 * "\n"); there is no continuation marker and nothing is saved to a file. The call throws
-                 * when the result exceeds 8 MiB; $offset and $limit read a large file in parts.
-                 * Binary files, images (the direct view_image tool shows those), PDFs, device paths and
-                 * /proc/<pid>/fd paths are rejected (the call throws).
-                 *
-                 * @return string The file content.
+                 * Read UTF-8 text. $offset: first line, 1-based (default 1); $limit: line count (default through EOF).
+                 * Each selected line ends in LF; CRLF becomes LF. No line labels or output file.
+                 * Throws above the 8 MiB serialized-reply limit; rejects binary files, images, PDFs, device paths and /proc/<pid>/fd paths.
+                 * @return string
                  */
                 function read(string $path, ?int $offset = null, ?int $limit = null)
                 PHP,

@@ -17,11 +17,11 @@ final class CodeModeArgumentsDTO
     public const int MAX_MEMORY_LIMIT_MB = 1024;
 
     public function __construct(
-        #[Schema(description: 'PHP script source executed as a function body. Declared tool functions are called by name; tool(name, arguments) reaches MCP tools and tools without a declared function. The returned value is the result.')]
+        #[Schema(description: 'PHP function body.')]
         #[Assert\NotBlank(normalizer: 'trim', message: 'The "script" argument is required and must be a non-empty string.')]
         public readonly string $script,
         #[Schema(
-            description: 'Script wall-clock budget in seconds (default '.self::DEFAULT_TIMEOUT_SECONDS.'). Before background acceptance the remaining parent tool budget wins when smaller. After acceptance only an explicit timeout applies, measured from launch. Nested tool calls observe the live script deadline through cooperative cancellation, not a fixed per-call timeout.',
+            description: 'Total wall-clock seconds, including nested calls. Foreground default '.self::DEFAULT_TIMEOUT_SECONDS.', capped by the remaining parent budget. After background acceptance only an explicit timeout applies, measured from launch. Nested calls share the live deadline.',
             minimum: 1,
         )]
         #[Assert\Range(
@@ -30,7 +30,7 @@ final class CodeModeArgumentsDTO
         )]
         public readonly ?int $timeout_seconds = null,
         #[Schema(
-            description: 'PHP memory_limit for the script subprocess in mebibytes (default '.self::DEFAULT_MEMORY_LIMIT_MB.', max '.self::MAX_MEMORY_LIMIT_MB.').',
+            description: 'PHP memory limit in MiB. Default '.self::DEFAULT_MEMORY_LIMIT_MB.'.',
             minimum: 1,
             maximum: self::MAX_MEMORY_LIMIT_MB,
         )]
@@ -40,7 +40,7 @@ final class CodeModeArgumentsDTO
             notInRangeMessage: 'The "memory_limit_mb" argument must be an integer between {{ min }} and {{ max }}.',
         )]
         public readonly int $memory_limit_mb = self::DEFAULT_MEMORY_LIMIT_MB,
-        #[Schema(description: 'Run in the background so you can continue other work without waiting for completion. Default false.')]
+        #[Schema(description: 'Default false; true returns on acceptance and the result arrives on completion.')]
         public readonly bool $backgrounded = false,
     ) {
     }

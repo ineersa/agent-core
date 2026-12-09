@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\SystemPrompt;
 
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
@@ -34,7 +36,8 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  *   {registered_guidelines} — permanent tool guidelines grouped by owning tool
  *     as <tool name="..."> blocks (registration order; tools with no guidelines
  *     emit no group)
- *   {background_coordination} — main-agent background waiting guidance
+ *   {background_coordination} — main-agent background lifecycle, plus child lifecycle
+ *     when the run can launch or resume children
  *   {appends_part} — rendered append template content
  *   {date} — current date (Y-m-d)
  *   {cwd} — current working directory
@@ -47,13 +50,9 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  */
 final readonly class SystemPromptBuilder
 {
-    private const string BACKGROUND_COORDINATION = <<<'PROMPT'
-Background work keeps running after your turn ends, and its completion notice resumes the conversation.
+    private const string BACKGROUND_COORDINATION = 'Background work survives turn end; completion resumes the conversation.';
 
-bg_status and log files show in-flight output; results also arrive with the completion notice.
-
-Child notices arrive at safe boundaries; agent_steer sends a child a message.
-PROMPT;
+    private const string CHILD_COORDINATION = 'Subagents share files and cannot launch or resume children. Separate launch/resume calls can run concurrently. Their results contain the latest handoff, or artifact references above 50,000 characters.';
 
     private string $projectDir;
 
@@ -263,7 +262,8 @@ PROMPT;
         return [
             'available_tools_list' => $this->buildToolsListForNames($toolNames),
             'registered_guidelines' => $this->buildGuidelinesForNames($toolNames),
-            'background_coordination' => self::BACKGROUND_COORDINATION,
+            'background_coordination' => self::BACKGROUND_COORDINATION
+                .([] !== array_intersect([SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], $toolNames) ? "\n".self::CHILD_COORDINATION : ''),
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,
@@ -403,6 +403,7 @@ PROMPT;
      */
     private function render(string $template, array $variables): string
     {
-        return $this->templateRenderer->render(Template::string($template), $variables);
+        // An empty slot, such as no tool with guidelines, leaves no run of blank lines.
+        return preg_replace("/\n{3,}/", "\n\n", $this->templateRenderer->render(Template::string($template), $variables)) ?? throw new \RuntimeException('Failed to collapse blank lines in the system prompt.');
     }
 }

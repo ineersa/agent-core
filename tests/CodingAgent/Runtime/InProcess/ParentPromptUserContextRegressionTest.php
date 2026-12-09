@@ -154,7 +154,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         yield 'parent cannot grant specific server' => ['code_mode,specialist_read', '', false];
     }
 
-    public function testParentPromptListsExactlyTheResolvedProviderToolsExceptMcp(): void
+    public function testParentPromptCarriesGuidelinesOfExactlyTheResolvedProviderToolsExceptMcp(): void
     {
         $container = self::getContainer();
         $bus = new TestMessageBus();
@@ -179,12 +179,8 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $this->assertNotContains(NotifyParentTool::NAME, $provider);
         foreach (['new session' => $started, 'attached session' => $attached] as $case => $prompt) {
             foreach ($registry->activeToolDefinitions() as $tool) {
-                $line = trim($tool->promptLine);
-                if (\in_array($tool->name, $provider, true)) {
-                    $this->assertNotSame('', $line, \sprintf('%s: provider tool %s has no prompt line', $case, $tool->name));
-                }
-                if ('' !== $line) {
-                    $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, $line), \sprintf('%s: %s', $case, $tool->name));
+                if ([] !== $tool->promptGuidelines) {
+                    $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, '<tool name="'.$tool->name.'">'), \sprintf('%s: %s', $case, $tool->name));
                 }
             }
         }

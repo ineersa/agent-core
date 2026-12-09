@@ -27,11 +27,6 @@ final class AgentResumeToolDefinitionProvider implements HatfieldToolProviderInt
             executionMode: ToolExecutionMode::Parallel,
             timeoutSeconds: null,
             promptLine: 'agent_resume artifact_id=<id>|agent_run_id=<uuid> task=<text> — continue an existing terminal subagent',
-            promptGuidelines: [
-                'agent_resume continues an existing child, keeping its context, by artifact_id or agent_run_id.',
-                'Separate agent_resume calls run concurrently.',
-                'Success includes the full latest handoff inline. Responses over 50,000 characters return a notice and artifact references instead. agent_retrieve reads omitted handoffs; mode=handoff_history lists prior handoffs and fetches one by handoff_id.',
-            ],
         );
     }
 }

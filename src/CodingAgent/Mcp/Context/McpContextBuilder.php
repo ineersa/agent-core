@@ -108,6 +108,7 @@ final readonly class McpContextBuilder
             $lines[] = $alias.': '.('' !== $description ? $description : 'use describeServer()');
         }
 
-        return [] === $lines ? '' : "<mcp_servers>\n".implode("\n", $lines)."\n</mcp_servers>";
+        // The line explaining the listing appears only with servers to list.
+        return [] === $lines ? '' : "<mcp_servers>\nConfigured MCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
     }
 }

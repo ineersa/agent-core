@@ -88,15 +88,8 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                 scriptOnly: true,
                 runtimeDefinition: <<<'PHP'
                     /**
-                     * Replace every exact occurrence of $old in an existing file with $new, left to right
-                     * without overlaps, as str_replace() does.
-                     *
-                     * Path comes first (unlike str_replace): replace_all(path: 'src/A.php', old: 'foo(', new: 'bar(').
-                     * Exact match, no regex: whitespace and line endings must match as written.
-                     * Throws if $old is not found; the file is then unchanged.
-                     * Refused when $old is empty. When $new equals $old, nothing is written and the result says no changes were made.
-                     *
-                     * @return array{replacements: int, lines: list<int>} Number of replacements and the line in the updated file where each starts.
+                     * Replace all nonoverlapping occurrences in an existing file, left to right.
+                     * @return array{replacements: int, lines: list<int>}
                      */
                     function replace_all(string $path, string $old, string $new)
                     PHP,
@@ -109,16 +102,8 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                 scriptOnly: true,
                 runtimeDefinition: <<<'PHP'
                     /**
-                     * Replace the single exact occurrence of $old in an existing file with $new.
-                     *
-                     * Path comes first (unlike str_replace): replace(path: 'src/A.php', old: 'return 1;', new: 'return 2;').
-                     * Exact match, no regex: whitespace and line endings must match as written.
-                     * Throws if $old is not found, or if it occurs more than once, overlapping occurrences
-                     * included (the error lists the
-                     * lines; add surrounding text to make it unique, or use replace_all()). The file is
-                     * then unchanged. Refused when $old is empty. When $new equals $old, nothing is written and the result says no changes were made.
-                     *
-                     * @return array{replacements: 1, lines: list<int>} The line in the updated file where the replacement starts.
+                     * Replace one occurrence in an existing file. Multiple matches, including overlaps, throw without writing.
+                     * @return array{replacements: 1, lines: list<int>}
                      */
                     function replace(string $path, string $old, string $new)
                     PHP,

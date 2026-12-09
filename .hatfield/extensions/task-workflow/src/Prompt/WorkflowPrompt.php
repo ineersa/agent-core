@@ -8,12 +8,17 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 
 final readonly class WorkflowPrompt implements PromptContributorInterface
 {
-    public function __construct(private string $primaryRoot, private string $repository)
+    public function __construct(private string $primaryRoot, private string $repository, private string $cwd)
     {
     }
 
     public function contribute(): string
     {
-        return "\n\n## Project task workflow\n\nPrimary project checkout: `".$this->primaryRoot."`.\nGitHub task repository: `".$this->repository."`.\n\nRead the selected issue directly; list only to choose work or resolve identity.\nThe issue body is the current specification, implementation plan, decisions,\ntest plan and actual QA results. Keep agent metadata and execution logs out.\nWorkflow is authoritative, not GitHub open/closed state. Closed active issues\nand unfinished local cleanup still require explicit finalization.\n\nMain is the top-level conversation of a pane or terminal session, whether started by a user or a lead. A worker is main for its assigned task.\nOnly that session's own subagents are barred from task tools, transitions, commits, reviews and PRs.\n\nMain alone calls task tools and follows the `task-workflow` skill. Implement\ndirectly, resume a relevant child, or optionally delegate substantial bounded\nwork to a fresh `general-purpose` subagent. Specify the task, checkout and\nfinalized requirements; keep one writer per checkout.\nUse move_task for transitions; it owns project hooks, PR operations and cleanup.\nHonor the authorized endpoint and project review requirements. Never infer merge\nauthorization or claim completion before confirmed cleanup and workspace removal.\n";
+        return "## Task workflow\n\nRepository: ".$this->repository."\nPrimary checkout: ".($this->primaryRoot === $this->cwd ? 'working directory' : $this->primaryRoot)."\n\n"
+            ."The issue body holds current requirements, plan, decisions, test plan and actual QA; no execution logs or agent metadata.\n"
+            ."Workflow status defines task state; closing an issue does not finalize local work.\n"
+            ."Task tools, transitions, commits, reviews and PRs are restricted to this session's top-level agent, including a lead-assigned worker. Its subagents are excluded.\n"
+            ."Task progression is limited by the user's authorized endpoint and project review requirements. Completion requires confirmed cleanup and workspace removal.\n"
+            ."The `task-workflow` skill is the procedure for task work.\n";
     }
 }

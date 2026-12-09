@@ -207,20 +207,12 @@ final class BashTool implements HatfieldToolProviderInterface
             executionMode: ToolExecutionMode::Parallel,
             runtimeDefinition: \sprintf(<<<'PHP'
                 /**
-                 * Run a shell command through bash -c.
-                 *
-                 * $timeout is in seconds; without it a waited command times out after %d seconds%s.
-                 * A nonzero exit code is returned, not thrown; timeouts and supervision failures throw.
-                 * The whole output is returned while the reply stays under 8 MiB; beyond that 'output'
-                 * holds the last 768 bytes, 'output_truncated' is true and 'output_path' names a file
-                 * with the full output.
-                 * With $backgrounded true the call returns at once and the command runs as a tracked
-                 * background job: bg_status lists it, shows its output and stops it, and its completion
-                 * is reported to you (only completion, not intermediate output). Its timeout then counts
-                 * from launch; without one the configured maximum applies, or none. Scheduled and
-                 * standalone scripts cannot start background jobs. Processes detached with nohup or &
-                 * are not tracked.
-                 *
+                 * Execute bash -c. $timeout: seconds, default %d while awaited%s.
+                 * Nonzero exit codes are returned; timeouts and supervision failures throw.
+                 * Replies over 8 MiB contain the last 768 output bytes and a full-output file path.
+                 * $backgrounded starts a tracked job and returns immediately. Its timeout counts
+                 * from launch; omitted timeout uses the configured maximum, or none.
+                 * Scheduled and standalone scripts cannot start background jobs. Shell-detached processes are untracked.
                  * @return array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: ?string}|array{state: 'backgrounded', pid: int}
                  */
                 function bash(string $command, ?int $timeout = null, bool $backgrounded = false)

@@ -87,7 +87,7 @@ final class RegistryBackedToolboxTest extends TestCase
     {
         $schema = NativeToolSchemaProbe::schemaFactory()->buildParameters($handler, '__invoke');
         $this->assertSame('boolean', $schema['properties']['backgrounded']['type']);
-        $this->assertSame('Run in the background so you can continue other work without waiting for completion. Default false.', $schema['properties']['backgrounded']['description']);
+        $this->assertSame('Default false; true returns on acceptance and the result arrives on completion.', $schema['properties']['backgrounded']['description']);
         $this->assertNotContains('backgrounded', $schema['required'] ?? []);
         $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
         $this->assertFalse($serializer->denormalize($arguments, $dto)->backgrounded);
@@ -313,7 +313,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertArrayHasKey('path', $parameters['properties']);
         $this->assertSame('string', $parameters['properties']['path']['type']);
         $this->assertSame(
-            'Path to the image file (absolute, or relative to the working directory)',
+            'Absolute path or path relative to the working directory.',
             $parameters['properties']['path']['description'],
         );
         // The constructor requires path; its nullable, defaulted fields are optional.

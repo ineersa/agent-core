@@ -25,7 +25,7 @@ final class SubagentToolHandler
 {
     public const string NAME = ChildLaunchToolName::SUBAGENT;
 
-    public const string DESCRIPTION = 'Launch one subagent with agent and task. The call waits and returns its handoff, or with backgrounded=true returns at once and the handoff arrives when the child finishes. Handoffs over 50,000 characters return artifact references that agent_retrieve reads.';
+    public const string DESCRIPTION = 'Launch one child from an agent definition. Results identify its actual model and reasoning level.';
 
     private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
 

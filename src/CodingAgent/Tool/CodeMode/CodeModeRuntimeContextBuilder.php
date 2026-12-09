@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ReplaceTool;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
@@ -18,6 +19,52 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 final readonly class CodeModeRuntimeContextBuilder
 {
     public const string SOURCE = 'code_mode_runtime';
+
+    /** The bootstrap's own PHP functions, declared for the script author. */
+    private const string HELPERS = <<<'TEXT'
+        PHP helpers; unavailable through tool(). MCP discovery covers currently registered, permitted tools; server readiness may lag.
+
+        ```php
+        /**
+         * Invoke a permitted MCP or extension tool without a declared function.
+         * Also supports a declared tool whose PHP function failed to load, as reported on stderr.
+         * Direct tools and other built-ins are excluded. $arguments is a named map, passed unchanged.
+         */
+        function tool(string $name, array $arguments = []): mixed
+
+        /**
+         * Ranked MCP tool search. Null/blank $server covers all servers; $limit: 1-100.
+         * @return array{matches: list<array{name: string, server: string, description: string}>, truncated: bool}
+         */
+        function searchTools(string $query, ?string $server = null, int $limit = 20): array
+
+        /**
+         * Full MCP schema by runtime tool name. Nested outputSchema objects remain stdClass.
+         * @return array{name: string, server: string, description: string, inputSchema: array, outputSchema: array|stdClass|null}
+         */
+        function describeTool(string $name): array
+
+        /**
+         * MCP server catalog by configured alias; $limit: 1-100.
+         * @return array{server: string, description: string, toolCount: int, tools: list<array{name: string, server: string, description: string}>, truncated: bool}
+         */
+        function describeServer(string $server, int $limit = 20): array
+
+        /**
+         * Submit an intermediate notice to this script's owner. Nonblank UTF-8, at most 8192 bytes.
+         * Submission does not confirm delivery.
+         * @return array{status: 'submitted', notice_id: string}|array{status: 'refused', reason: string}
+         */
+        function notify_owner(string $message): array
+
+        /** Encode a value as TOON text. */
+        function toon_encode(mixed $value): string
+
+        /** Decode TOON text; scalars remain scalars. */
+        function toon_decode(string $toon): mixed
+        ```
+
+        TEXT;
 
     public function __construct(private ToolRegistryInterface $registry)
     {
@@ -38,9 +85,12 @@ final readonly class CodeModeRuntimeContextBuilder
             return '';
         }
 
+        $replace = array_intersect([ReplaceTool::NAME, ReplaceTool::ALL_NAME], array_keys($definitions));
+
         return "<code_mode_functions>\n"
-            ."PHP functions code_mode scripts can call. Each runs its tool as a nested call with the tool's validation, hooks and errors, and returns what its @return describes. Reach any other tool with tool(name, arguments). A failed call throws ToolError, a RuntimeException with readonly \$hint and \$retryable.\n\n"
-            ."```php\n".implode("\n\n", $definitions)."\n```\n"
+            .([] !== $replace ? implode('/', $replace)." match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing. lines are 1-based starts in the updated file.\n\n" : '')
+            ."```php\n".implode("\n\n", $definitions)."\n```\n\n"
+            .self::HELPERS
             .'</code_mode_functions>';
     }
 }

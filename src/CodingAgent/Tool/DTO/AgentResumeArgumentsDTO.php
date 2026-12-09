@@ -10,15 +10,13 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class AgentResumeArgumentsDTO
 {
     public function __construct(
-        #[Schema(description: 'Continuation task.')]
+        #[Schema(description: 'Follow-up task.')]
         #[Assert\NotBlank(normalizer: 'trim')]
         public string $task,
-        #[Schema(description: 'Child artifact id (e.g. agent_abc123).')]
         #[Assert\When(expression: 'this.agent_run_id === null', constraints: [new Assert\NotBlank()])]
         public ?string $artifact_id = null,
-        #[Schema(description: 'Child AgentCore run id.')]
         public ?string $agent_run_id = null,
-        #[Schema(description: 'Run in the background so you can continue other work without waiting for completion. Default false.')]
+        #[Schema(description: 'Default false; true returns on acceptance and the result arrives on completion.')]
         public bool $backgrounded = false,
     ) {
     }

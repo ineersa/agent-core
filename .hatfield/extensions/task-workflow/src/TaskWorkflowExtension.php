@@ -84,7 +84,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         $store = new GitHubTaskStore($exec, $primary, $settings);
         $projects = new TaskProjectResolver($exec, $api->getCwd());
         $pr = new PrManager($exec, $primary, $settings, $this->clock);
-        $api->registerPromptContributor(new WorkflowPrompt($primary, $settings->repository));
+        $api->registerPromptContributor(new WorkflowPrompt($primary, $settings->repository, $api->getCwd()));
         $statuses = array_map(static fn (TaskStatusEnum $status): string => $status->value, TaskStatusEnum::cases());
         $text = ['type' => 'string'];
         $project = ['type' => ['string', 'null'], 'minLength' => 1, 'description' => 'Absolute checkout path for a lead assigning or observing another project; null means local. Its worker runs transitions and edits.'];
@@ -97,13 +97,17 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             handler: new ListTasksHandler($store, $states, $settings, $projects),
             promptSummary: 'task_list [status] [page] [perPage] — list GitHub tasks and local pending work',
             promptGuidelines: ['List tasks only when choosing work or resolving its identity. Read a selected issue directly.'],
+            // The task functions' shared argument facts and result type, declared once with
+            // the first of them in the generated function context.
             runtimeDefinition: <<<'PHP'
                 /**
-                 * List GitHub tasks by Workflow status (default TODO, IN-PROGRESS and CODE-REVIEW) and unfinished local workspaces.
-                 *
-                 * List only to choose work or resolve a task's identity; read a selected task with read_task().
-                 * $status is one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. $project is an absolute checkout path for another project; null means this one.
-                 *
+                 * Task arguments: $task is an issue number or canonical issue URL; $artifact is that issue's artifact number or URL; $project is an absolute checkout path (null=current). $status, $to and $from accept TODO|IN-PROGRESS|CODE-REVIEW|DONE|CANCELLED.
+                 * @phpstan-type Task array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}
+                 */
+
+                /**
+                 * List GitHub tasks by Workflow status and unfinished local workspaces, including closed active issues.
+                 * Default statuses: TODO, IN-PROGRESS, CODE-REVIEW. $page: default 1; $perPage: 1-100 per status (default 30).
                  * @return array{tasks: list<array{number: int, url: string, title: string, status: ?string, state: string, stateReason: ?string}>, page: int, per_status_page_size: int, local_workspaces: list<array{issue: int, worktree: ?string, pending_operation: mixed, setup_complete: bool, cleanup_complete: bool}>, note: string}
                  */
                 function task_list(?string $project = null, ?string $status = null, ?int $page = null, ?int $perPage = null)
@@ -117,9 +121,8 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             promptSummary: 'create_task title body — create a GitHub TODO issue',
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Create a GitHub issue with Workflow TODO from prepared Markdown (a project feature, bug or experiment template, no frontmatter).
-                 *
-                 * @return array{message: string, task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}}
+                 * Create a GitHub issue with Workflow TODO. $body: Markdown without frontmatter.
+                 * @return array{message: string, task: Task}
                  */
                 function create_task(string $title, string $body, ?string $project = null)
                 PHP,
@@ -132,11 +135,8 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             promptSummary: 'read_task task [artifact] — read the selected GitHub task',
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Read a task's current issue specification, Workflow status, linked branches/PRs and local recovery state.
-                 *
-                 * $task is an issue number or canonical issue URL. $artifact optionally reads a numbered artifact document.
-                 *
-                 * @return array{task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, relationships: list<array<string, mixed>>, local_workspace: ?array<string, mixed>, artifact?: array<string, mixed>}
+                 * Read the current issue, Workflow status, linked branches/PRs, local recovery state and optional artifact.
+                 * @return array{task: Task, relationships: list<array<string, mixed>>, local_workspace: ?array<string, mixed>, artifact?: array<string, mixed>}
                  */
                 function read_task(int|string $task, ?string $artifact = null, ?string $project = null)
                 PHP,
@@ -156,12 +156,9 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             promptGuidelines: ['Keep the specification, decisions, test plan and actual QA current in the issue body. Do not append work logs or agent metadata.'],
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Edit the current issue title/body (or, with $artifact, that artifact document), or add a discussion comment.
-                 *
-                 * At least one edit or a comment is required. Does not change Workflow. Keep specification, decisions,
-                 * test plan and actual QA current in the body; no work logs or agent metadata.
-                 *
-                 * @return array{message: string, task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, comment?: array<string, mixed>}
+                 * Replace issue title/body or the selected artifact's name/body; optionally add an issue comment.
+                 * Requires an edit or comment. Workflow is unchanged.
+                 * @return array{message: string, task: Task, artifact?: array<string, mixed>, comment?: array<string, mixed>}
                  */
                 function update_task(int|string $task, ?string $title = null, ?string $body = null, ?string $artifact = null, ?string $comment = null)
                 PHP,
@@ -182,17 +179,14 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
             promptGuidelines: ['Main (including a worker assigned the task) calls transitions, not its own subagents. Honor the requested delivery endpoint. Never infer merge authorization.', 'After a hook attempt, put its actual outcome into the current issue QA summary; unrun checks stay unrun.', 'If finalization fails, retain resources and use the reported state to retry the same operation.'],
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Run an ordered task transition: hooks, native branches/PRs and recoverable cleanup.
-                 *
-                 * Main (including a worker assigned the task) calls transitions, not its own subagents. Honor the requested
-                 * delivery endpoint; never infer merge authorization. After a hook attempt, put its actual outcome into the
-                 * issue's QA summary; unrun checks stay unrun. If finalization fails, resources are retained: retry the same operation.
-                 * $to and $from are one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. A transition can run the project's full
-                 * validation hook and take many minutes: it counts against the script's time budget, so set the
-                 * script's timeout_seconds accordingly or call it on its own. A failed hook returns a result with the
-                 * hook outcome (Workflow unchanged) instead of throwing; repair, then retry the same transition.
-                 *
-                 * @return array{message: string, task?: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, branch?: string, worktree?: string, setup?: string, pr?: string, validated_sha?: string, cleanup?: string, pending?: bool, ...}
+                 * Transition Workflow. IN-PROGRESS prepares a worktree; CODE-REVIEW validates, pushes committed HEAD and opens/reuses its PR.
+                 * DONE merges, updates the primary checkout, cleans up and validates it; CANCELLED closes the PR and cleans up.
+                 * $from guards the current status; $adopt=true adopts an unmanaged issue as TODO first.
+                 * $pr (number/URL) and $branch disambiguate linked resources.
+                 * $acceptedHead: reviewed current PR SHA for DONE; required without a locally submitted SHA.
+                 * $prTitle/$prBody: new PR title/body (default issue title/body).
+                 * Hook failures return outcomes without publishing the target status. Earlier effects may remain; recovery state is retained.
+                 * @return array{message: string, task?: Task, branch?: string, worktree?: string, setup?: string, pr?: string, validated_sha?: string, cleanup?: string, pending?: bool, ...}
                  */
                 function move_task(int|string $task, string $to, ?string $from = null, ?bool $adopt = null, ?string $pr = null, ?string $branch = null, ?string $acceptedHead = null, ?string $prTitle = null, ?string $prBody = null)
                 PHP,

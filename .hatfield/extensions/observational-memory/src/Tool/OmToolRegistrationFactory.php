@@ -48,15 +48,11 @@ final class OmToolRegistrationFactory
             mainOnly: true,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Search retained memories of earlier sessions in this project (hybrid keyword and semantic): prior work,
-                 * conversations, PRs, issues and unfinished tasks. $query takes keywords, identifiers, concepts or descriptions.
-                 *
-                 * Results are ranked by relevance, not date. A hit may be unrelated, and no hits is not proof: memory can be
-                 * incomplete or lag recent messages. 'importance' was assigned when the memory was recorded and is not a match
-                 * score. truncated: true means a candidate or result limit was reached; partial: true means the index is still
-                 * catching up. recall() returns the source context behind a hit. Dates are inclusive bounds as YYYY-MM-DD or YYYY-MM-DD HH:MM; $limit is 1-50 (default 20).
-                 * A refusal (for example an unavailable index) returns ['ok' => false, 'error' => ..., 'message' => ...].
-                 *
+                 * Search retained project memories across sessions by keyword and semantic relevance, not date.
+                 * Dates: inclusive YYYY-MM-DD or YYYY-MM-DD HH:MM. $limit: 1-50 (default 20).
+                 * Memories may be incomplete or stale; importance is recorded importance, not relevance.
+                 * truncated: candidate/result limit reached; partial: indexing incomplete.
+                 * Refusals return ok=false with error/message.
                  * @return array{ok: bool, query?: string, count?: int, results?: list<array{kind: string, id: string, display_id: string, session_id: string, timestamp: string, content: string, importance?: string}>, truncated?: bool, partial?: bool, error?: string, message?: string}
                  */
                 function memory_search(string $query, ?string $after = null, ?string $before = null, ?int $limit = null)
@@ -94,12 +90,8 @@ final class OmToolRegistrationFactory
             mainOnly: true,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Recover the exact source context behind one memory, by full id or a unique 12-64 character hex prefix.
-                 *
-                 * The context holds the original wording, rationale, file paths, commands, errors, commits, user constraints and
-                 * provenance behind a remembered claim. It is historical: the current repository or PR state may differ.
-                 * An ambiguous prefix returns ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [...]] for a full-id retry.
-                 *
+                 * Retrieve a memory's exact historical source context. $id: full lowercase hex ID or unique 12-64-character prefix.
+                 * Ambiguous prefixes return ok=false, error='ambiguous_id' and candidates.
                  * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, content: string}>}
                  */
                 function recall(string $id)

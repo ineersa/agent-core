@@ -38,16 +38,10 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
     {
         return new ToolDefinitionDTO(
             name: self::NAME,
-            description: 'Send short guidance to one current active direct subagent, including its current agent_resume activity. Requires exactly one child handle. Returns a persisted source receipt, not confirmation of delivery or attention. Never resumes a terminal child.',
+            description: 'Queue agent-authored text for one active direct child\'s current activity. Exactly one of artifact_id/agent_run_id is required. Delivery occurs at model boundaries without interrupting work, releasing foreground waits or carrying into later resumes. The receipt confirms persistence, not delivery or attention. Messages grant no approval or permissions and contain no attachments. Submission waits for ordinary tool-worker capacity.',
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
             promptLine: 'agent_steer text=<text> artifact_id=<id>|agent_run_id=<uuid> — guide one active direct child',
-            promptGuidelines: [
-                'Messages are attributed agent-authored text pushed at a safe model boundary, not human input, approval, or runtime control. In-flight tools, provider requests, human waits and compaction are preserved.',
-                'Only current direct parent-child activities are authorized. A delayed message cannot become guidance for a later resume. A terminal child is reached with agent_resume, not steering.',
-                'Submission confirms source persistence only, not receiver delivery, attention, or compliance. Communication uses ordinary tool worker capacity and waits if workers are occupied. There is no reserved messaging worker or preemption; a notice does not release a foreground child wait.',
-                'Text: nonblank UTF-8, at most 8192 bytes. Messages cannot carry attachments or permission changes. Existing terminal handoffs remain unchanged. Not available in code_mode.',
-            ],
         );
     }
 }

@@ -38,7 +38,7 @@ final class AskHumanTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'ask_human';
 
-    public const string DESCRIPTION = 'Ask the user for input, confirmation, a choice or approval; the call waits for the answer.';
+    public const string DESCRIPTION = 'Request user input and suspend the run until an answer. Default: free text. Cancellation returns "Cancelled by user".';
 
     public function __construct(
         private readonly AskHumanPayloadFactory $payloadFactory,
@@ -70,9 +70,6 @@ final class AskHumanTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             promptLine: 'ask_human question [kind] [choices] — ask the user for input, confirmation, a choice, or approval',
-            promptGuidelines: [
-                'A cancelled question returns the string \'Cancelled by user\'.',
-            ],
             executionMode: ToolExecutionMode::Interrupt,
         );
     }
