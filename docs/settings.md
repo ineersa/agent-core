@@ -229,7 +229,7 @@ thinking style remain configurable.
 
 | Key | Meaning | Default |
 |---|---|---|
-| `tools.code_mode.enabled` | Make the `code_mode` tool visible and callable | `false` |
+| `tools.code_mode.enabled` | Make the `code_mode` tool visible and callable, and move the other tools into scripts | `false` |
 
 `code_mode` runs arbitrary PHP in an owned subprocess. Keep it disabled until you
 want that capability. Direct PHP filesystem and process calls inside the script
@@ -238,7 +238,9 @@ with bubblewrap, is inherited rather than created by the tool. Scripts use a
 1800-second wall budget by default (`timeout_seconds`, no tool-specific maximum)
 and a 256 MiB PHP memory limit (`memory_limit_mb`, max 1024). Nested handlers remain cooperative
 while blocked. Checkout and PHAR reuse the launching PHP CLI. Fused/static binaries
-still need `php` on `PATH`. See [tools.md](tools.md).
+still need `php` on `PATH`; without one, code mode stays off and the startup summary
+says so. When enabled, the model sees only the direct tools and reaches the others
+from scripts. See [tools.md](tools.md#codemode).
 
 See [background-processes.md](background-processes.md).
 

@@ -21,7 +21,7 @@ bypass approvals or sandbox it.
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. |
 | `session_store` | Keep small JSON working values for this conversation and its subagents. |
-| `code_mode` | Opt-in PHP scripts calling tools through `tool(name, arguments)`. |
+| `code_mode` | Opt-in PHP scripts calling tools as PHP functions. When on, the model sees only direct tools; see [code_mode](#codemode). |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |
@@ -134,13 +134,53 @@ this directory; it is a convention.
 
 ## code_mode
 
+### Tool surface
+
+When code mode is on, the model is given only the direct tools: `code_mode`,
+`ask_human`, `schedule`, `bg_status`, `view_image`, `subagent`, `agent_resume`,
+`agent_steer`, `agent_retrieve`, `agent_cancel` and `notify_parent`. Every other
+tool stays available, but only from scripts. The same applies to a subagent whose
+tool set includes `code_mode`. With code mode off, nothing changes.
+
+Inside a script:
+
+- Built-in tools other than the direct ones are PHP functions: `read()`,
+  `write()`, `bash()`, `replace()`, `replace_all()`, `session_store()` and
+  `hatfield_docs()`. The bundled extensions add functions for their tools
+  (task workflow, observational memory, Hatfield 360) when installed. A context
+  message declares the functions of the conversation's tool set, with a docblock
+  and `@return` shape for each.
+- `replace($path, $old, $new)` replaces one exact occurrence and fails, leaving
+  the file unchanged, when the text is missing or occurs more than once.
+  `replace_all()` replaces every occurrence. Both return
+  `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
+  `edit` is not reachable from scripts.
+- `tool(name, arguments)` reaches tools without a function: MCP tools, of any
+  `discovery` setting, and extension tools that supply none. It refuses a tool
+  that has a function, a built-in tool without one, and the direct tools.
+- Functions take positional or named arguments as declared. A `null` argument
+  counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
+  Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
+  before the tool runs; a failed call throws `RuntimeException` with the tool's
+  error. A function whose name PHP already defines, or whose declaration is
+  invalid, is left out with a diagnostic on stderr; call it through `tool()`.
+
+If code mode is enabled but no PHP CLI can run scripts (a fused binary with no
+`php` on PATH), Hatfield keeps the normal tool surface, logs a warning and shows
+a notice in the startup summary.
+
+`bg_status` covers background Bash only. Background scripts are listed and
+stopped from `/bg`; their completion is reported automatically.
+
+### Results and errors
+
 Broker delivery can repeat a nested tool request. Individual tools own idempotency if they need it.
 
 `tool()` preserves native tool values: strings stay strings (even if they look
 like JSON), and scalars and arrays keep their types. A status field inside a
 successful value is data, not an exception.
 
-For a tool result, `tool()` returns its structured content when the tool supplies
+Functions and `tool()` return values the same way. For a tool result, they return its structured content when the tool supplies
 any, or when the tool declares an output schema and the call succeeds (then
 `null` is returned as `null`). Otherwise it returns the tool's text, joined from
 its text parts.
@@ -202,19 +242,17 @@ Example script to collect small excerpts without returning every intermediate:
 ```php
 $excerpts = [];
 foreach (['composer.json', 'config/bundles.php'] as $path) {
-    $text = tool('read', ['path' => $path, 'offset' => 1, 'limit' => 10]);
-    $excerpts[$path] = $text;
+    $excerpts[$path] = read($path, offset: 1, limit: 10);
 }
 return $excerpts;
 ```
 
-`tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Nested `read`
-returns text. Nested `bash` returns the completed map described above; check
+Values stay as returned; strings are not implicitly decoded. `read()` returns
+text. `bash()` returns the completed map described above; check
 `$result['exit_code']` and read `$result['output']`, even for a nonzero exit.
 Nested Bash uses the 8 MiB serialized reply limit rather than the model's
 presentation cap, and retains a command log when the output cannot fit.
-`tool('bash', ['command' => ..., 'backgrounded' => true])` starts a tracked
+`bash($command, backgrounded: true)` starts a tracked
 background job and returns `['state' => 'backgrounded', 'pid' => N]` (or the
 completed map if the command finished first). The job belongs to the session,
 outlives the script, appears in `bg_status` and `/bg`, and sends one completion
@@ -260,14 +298,14 @@ or a scalar. A result with no text reaches the model as the JSON of its
 structured content, so results recorded by earlier versions resume unchanged.
 
 Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
-structured content, and `tool()` returns it as native PHP data. Read fields
+structured content, and their functions return it as native PHP data. Read fields
 directly; do not decode JSON or TOON. For example,
-`return tool('read_task', ['task' => '711'])['task']['title'];`.
+`return read_task('711')['task']['title'];`.
 Registered extension invocations expose the same field. For MCP calls, this field
 holds the complete normalized result envelope; the server value, when supplied,
 is nested inside it as `structuredContent`.
 
-`tool()` returns structured content as data even when the tool marks the outcome
+A call returns structured content as data even when the tool marks the outcome
 as an error. For example, an ambiguous `recall` result can carry candidate IDs
 for a retry, and a failed Bash command still returns its exit code. Execution
 exceptions and error results without structured content still throw with the
@@ -287,12 +325,11 @@ second uncapped inline value.
 ### Trust and unsupported operations
 
 Raw PHP filesystem/process functions bypass toolbox hooks and approvals. Use
-`tool()` for audited operations. Code mode inherits a launcher sandbox such as
+the tool functions for audited operations. Code mode inherits a launcher sandbox such as
 bubblewrap; it does not create one. Checkout/PHAR use their launching PHP CLI;
 fused native builds require `php` on PATH.
 
-`code_mode`, `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`,
-`notify_parent` and `ask_human` are unsupported inside code mode. Call them directly.
+The direct tools are unsupported inside code mode. Call them directly.
 Canonical PHP scripts in the session runtime use the broker for nested tool
 calls and do not depend on the worker that launched them. A script that loses
 its PHP process cannot resume, and an interrupted tool call may have an unknown

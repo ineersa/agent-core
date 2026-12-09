@@ -24,7 +24,7 @@ and inherited launch budget. Only an explicitly supplied timeout continues,
 measured from the original launch. Without one there is no wall deadline after
 acceptance. Stop controls and session shutdown still apply.
 A code mode script can start background Bash with
-`tool('bash', [..., 'backgrounded' => true])`; use it instead of `nohup` or `&`.
+`bash($command, backgrounded: true)`; use it instead of `nohup` or `&`.
 The job belongs to the session, not the script: it keeps running after the
 script returns, is cancelled or times out, and is listed, stopped and reported
 like a direct background call. Scheduled scripts cannot start background Bash,
@@ -35,7 +35,7 @@ and a script cannot background another script.
 | Interface | Scope |
 |---|---|
 | `/bg` | Main-view picker for accepted Bash jobs and background PHP scripts, including owned children |
-| `bg_status list` | Accepted Bash jobs for the calling session only |
+| `bg_status list` | Accepted Bash jobs for the calling session only; background scripts are not listed |
 | `bg_status log` with `pid` | Bounded Bash log tail and retained-log reference |
 | `bg_status stop` with `pid` | Stop that accepted Bash process group |
 | `/agents-live` or Ctrl+backslash | Child status/live view; agents are not `/bg` entries |
