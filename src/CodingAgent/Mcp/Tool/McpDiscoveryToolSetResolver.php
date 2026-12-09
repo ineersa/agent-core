@@ -35,7 +35,7 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
         }
 
         return new ActiveToolSet(
-            toolNames: array_values(array_filter($active->toolNames, CodeModeUnsupportedTools::isDirect(...))),
+            toolNames: CodeModeUnsupportedTools::providerSurface($active->toolNames),
             allowListNames: $active->allowListNames,
             executionModes: $active->executionModes,
             timeoutSeconds: $active->timeoutSeconds,

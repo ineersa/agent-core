@@ -59,6 +59,23 @@ final class CodeModeUnsupportedTools
         return \in_array($name, self::DIRECT, true);
     }
 
+    /**
+     * The tool names the model sees for a tool set: only the direct ones when
+     * code_mode is among them, otherwise all of them.
+     *
+     * @param list<string> $names
+     *
+     * @return list<string>
+     */
+    public static function providerSurface(array $names): array
+    {
+        if (!\in_array(CodeModeTool::NAME, $names, true)) {
+            return $names;
+        }
+
+        return array_values(array_filter($names, self::isDirect(...)));
+    }
+
     public static function rejectionMessage(string $name): string
     {
         return \sprintf(

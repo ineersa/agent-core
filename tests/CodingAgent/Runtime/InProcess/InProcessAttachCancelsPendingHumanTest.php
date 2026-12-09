@@ -46,6 +46,7 @@ use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
 
@@ -162,6 +163,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
+            codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
         );
 
@@ -283,6 +285,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
+            codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
         );
 

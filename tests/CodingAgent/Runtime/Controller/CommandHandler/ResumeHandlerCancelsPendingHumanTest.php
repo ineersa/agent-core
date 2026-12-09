@@ -52,6 +52,7 @@ use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
@@ -184,6 +185,7 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
+            codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
         );
 

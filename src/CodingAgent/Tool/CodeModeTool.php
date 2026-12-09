@@ -12,7 +12,7 @@ use Ineersa\CodingAgent\Tool\CodeMode\CodeModeHostBridge;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
 /**
- * Execute a PHP script that can call existing tools through tool(name, arguments).
+ * Execute a PHP script that calls tools as PHP functions or through tool(name, arguments).
  *
  * Implements HatfieldToolProviderInterface for automatic registration.
  * Nested tool calls are delegated to RegistryBackedToolbox through an owned
@@ -25,7 +25,7 @@ final class CodeModeTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'code_mode';
 
-    public const string DESCRIPTION = 'Execute PHP to batch tool calls, compare results, filter data, or choose the next call programmatically. Call tools through tool(name, arguments) and return the relevant evidence. Intermediate tool results stay in the script.';
+    public const string DESCRIPTION = 'Execute PHP to batch tool calls, compare results, filter data, or choose the next call programmatically. Call tools as PHP functions or through tool(name, arguments) and return the relevant evidence. Intermediate tool results stay in the script.';
 
     public function __construct(
         private readonly CodeModeHostBridge $hostBridge,
@@ -49,20 +49,20 @@ final class CodeModeTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            promptLine: 'code_mode script — run PHP that calls existing tools via tool(name, arguments)',
+            promptLine: 'code_mode script — run PHP that calls tools as functions (see <code_mode_functions>) or through tool(name, arguments)',
             promptGuidelines: [
-                'Prefer code_mode for multi-step tool work when intermediate results do not need model interpretation. Batch related reads and lookups, filter or compare inside the script, and return the evidence needed for the next decision. Use direct tools for single calls, images, human input, and child-agent operations. Do not wrap a single call or dump entire intermediate results merely to use code_mode.',
-                'Provide one PHP script source string. It is executed as a function body.',
+                'Tools other than the ones declared to you directly are reached only from code_mode scripts. The functions scripts can call are declared in <code_mode_functions>; reach any other tool, including MCP tools, with tool(string $name, array $arguments = []). Use direct tools for images, human input, schedules, background status and child-agent operations.',
+                'A script is one PHP source string executed as a function body in a fresh process. Nothing carries over between scripts except files and session_store(). Batch related reads and lookups in one script, filter or compare inside it, and return only the evidence needed for the next decision.',
+                'Use return for the result. echo and stderr are diagnostics: they accompany the returned value and follow ordinary output capping with saved-output recovery.',
+                'Functions take positional or named arguments as declared; a null argument counts as omitted. A wrong argument name, count or type throws ArgumentCountError or TypeError before the tool runs. A failed tool call throws RuntimeException with the tool\'s error, and can be caught.',
+                'Functions and tool() return values as-is; strings stay strings. Use json_decode(), toon_decode(), and toon_encode() for explicit format conversion. MCP tools return their result envelope; a server-reported isError flag is data.',
                 'MCP discovery helpers are PHP functions, never tool(\'searchTools\', ...). Example: $matches = searchTools("metrics", "server_alias", 3)["matches"]; return array_map(fn ($m) => [$m["name"], substr($m["description"], 0, 160)], $matches);',
-                'Use small discovery limits and return only candidate names and short excerpts, not overlapping full listings. Use describeTool(name) directly for the exact selected tool and full schema before invoking tool(name, arguments). Use describeServer(server, limit) directly only when needed. Use code_mode even for one call when the MCP tool is not directly declared.',
-                'Call tool(string $name, array $arguments = []) to invoke existing tools by their registered runtime names, including MCP tools. Use return for the final value.',
-                'tool() returns values as-is. Strings stay strings. Use json_decode(), toon_decode(), and toon_encode() for explicit format conversion. Invocation failures (including transport and schema failures) throw RuntimeException and can be caught. MCP tools return their result envelope; a server-reported isError flag is data.',
-                'Raw PHP filesystem and process functions are available. They bypass toolbox hooks and approvals; use tool() when you need audited tool behavior.',
-                'Use timeout_seconds (default 1800) and memory_limit_mb (default 256, max 1024) to set execution budgets. The remaining parent tool budget applies until background acceptance.',
+                'Use small discovery limits and return only candidate names and short excerpts, not overlapping full listings. Use describeTool(name) for the exact selected tool and full schema before invoking tool(name, arguments). Use describeServer(server, limit) only when needed.',
+                'Raw PHP filesystem and process functions are available. They bypass toolbox hooks and approvals; call the tool functions when you need audited tool behavior.',
+                'Use timeout_seconds (default 1800) and memory_limit_mb (default 256, max 1024) to set execution budgets. Every call in the script counts against them. The remaining parent tool budget applies until background acceptance.',
                 'Set backgrounded=true when you can continue other work without the script\'s result. The default, false, waits for completion. The entire script continues in the background, including its nested tool calls, and you will be notified when it finishes. Do not poll for completion or launch another copy while it is running.',
                 'For a bounded watch that needs intermediate updates, use one background script. Call notify_owner(string $message) only on meaningful changes; return the final result instead of notifying twice. Background completion is automatic and only an explicit timeout applies after acceptance, measured from launch.',
                 'notify_owner accepts nonblank UTF-8 text up to 8192 bytes and returns a submitted notice ID or a refusal. Submission does not guarantee delivery to the invocation owner.',
-                'Use echo or stderr for diagnostics. stdout/stderr accompany the returned value and then follow ordinary output capping with saved-output recovery.',
             ],
         );
     }

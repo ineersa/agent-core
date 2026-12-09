@@ -46,6 +46,7 @@ use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
@@ -93,6 +94,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
+        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly SessionScratchDirectory $scratch,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
@@ -430,6 +432,11 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $mcpContext = $this->mcpContext->build();
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
+        }
+
+        $codeModeContext = $this->codeModeContext->build();
+        if ('' !== $codeModeContext) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);
         }
 
         // Generated context, so it is rebuilt on attach (recreating a directory

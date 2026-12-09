@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
@@ -35,6 +36,7 @@ final class SubagentChildLaunchInputFactory
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
+        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly SessionScratchDirectory $scratch,
     ) {
     }
@@ -100,6 +102,10 @@ final class SubagentChildLaunchInputFactory
             allowedExtensions: $effectiveExtensions,
             mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
+        $codeModeContext = $this->codeModeContext->build($allowedTools);
+        if ('' !== $codeModeContext) {
+            array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE])]);
+        }
         // Children share their parent's scratch directory; say so before the task message.
         array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($identity->parentRunId)]], metadata: ['source' => 'scratch_directory'])]);
 

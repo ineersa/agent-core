@@ -7,6 +7,9 @@ namespace Ineersa\CodingAgent\SystemPrompt;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
@@ -270,9 +273,25 @@ PROMPT;
      */
     private function buildToolsList(): string
     {
-        $lines = $this->toolRegistry->permanentToolLines();
+        $surface = $this->codeModeSurface();
+        $lines = null === $surface ? $this->toolRegistry->permanentToolLines() : $this->toolRegistry->permanentToolLinesForNames($surface);
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * With code mode on, the model sees only the direct tools, so only they get
+     * prompt lines and guidelines; the others are described as script functions.
+     *
+     * @return list<string>|null null when code mode is off
+     */
+    private function codeModeSurface(): ?array
+    {
+        if (null === $this->toolRegistry->toolDefinition(CodeModeTool::NAME)) {
+            return null;
+        }
+
+        return CodeModeUnsupportedTools::providerSurface(array_map(static fn (ToolDefinitionDTO $tool): string => $tool->name, $this->toolRegistry->activeToolDefinitions()));
     }
 
     /**
@@ -312,7 +331,7 @@ PROMPT;
      */
     private function buildGuidelines(): string
     {
-        return $this->renderGroupedGuidelines($this->toolRegistry->permanentGuidelinesByTool());
+        return $this->renderGroupedGuidelines($this->toolRegistry->permanentGuidelinesByTool($this->codeModeSurface()));
     }
 
     /**
@@ -323,8 +342,8 @@ PROMPT;
     private function buildChildVariables(string $cwd, array $allowedToolNames, string $appendsContent): array
     {
         return [
-            'available_tools_list' => $this->buildToolsListForNames($allowedToolNames),
-            'registered_guidelines' => $this->buildGuidelinesForNames($allowedToolNames),
+            'available_tools_list' => $this->buildToolsListForNames(CodeModeUnsupportedTools::providerSurface($allowedToolNames)),
+            'registered_guidelines' => $this->buildGuidelinesForNames(CodeModeUnsupportedTools::providerSurface($allowedToolNames)),
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,

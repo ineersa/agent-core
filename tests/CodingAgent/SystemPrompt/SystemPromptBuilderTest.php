@@ -179,6 +179,33 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertSame(1, substr_count($result, 'Use read for text files'));
     }
 
+    public function testCodeModeLeavesPromptLinesAndGuidelinesOnlyForDirectTools(): void
+    {
+        $registry = $this->createRegistryWithTools();
+        $registry->registerTool(
+            name: 'code_mode',
+            description: 'Run PHP',
+            parametersJsonSchema: [],
+            handler: $this->dummyHandler(),
+            promptLine: '- code_mode: run PHP',
+            promptGuidelines: ['Script guidance'],
+        );
+        $builder = $this->createBuilder($registry);
+
+        $parent = $builder->build();
+        $this->assertStringContainsString('- code_mode: run PHP', $parent);
+        $this->assertStringContainsString('Script guidance', $parent);
+        $this->assertStringNotContainsString('- read: Read file contents', $parent);
+        $this->assertStringNotContainsString('Use write for files', $parent);
+
+        $child = $builder->buildChildHarnessFragment(['read', 'code_mode']);
+        $this->assertStringContainsString('- code_mode: run PHP', $child);
+        $this->assertStringNotContainsString('- read: Read file contents', $child);
+
+        // A child without code_mode keeps its tools' lines.
+        $this->assertStringContainsString('- read: Read file contents', $builder->buildChildHarnessFragment(['read']));
+    }
+
     public function testGuidelinesRenderGroupedByToolWithEscapedNameAndNoEmptyGroups(): void
     {
         $registry = new ToolRegistry();
