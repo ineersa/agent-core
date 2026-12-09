@@ -1697,7 +1697,48 @@ function castor_check_lock_resource_name(string $projectRoot): string
 
 function create_castor_check_lock_factory(): LockFactory
 {
-    return new LockFactory(new FlockStore(castor_check_lock_directory()));
+    // Required here, not at include time: Castor loads this file before the project autoloader.
+    require_once __DIR__.'/CastorCheckLockStore.php';
+
+    return new LockFactory(new CastorCheckLockStore(castor_check_lock_directory()));
+}
+
+/**
+ * The handle through which this process holds the check lock, or null.
+ *
+ * @return resource|null
+ */
+function castor_check_lock_handle(string $projectRoot): mixed
+{
+    if (!class_exists(CastorCheckLockStore::class, false)) {
+        return null;
+    }
+
+    return CastorCheckLockStore::heldHandle(castor_check_lock_resource_name($projectRoot));
+}
+
+/**
+ * Lane leader argv and proc_open descriptors.
+ *
+ * With the check lock handle, the leader shell keeps it as fd 3 and runs the lane
+ * with fd 3 closed: the lock stays held while any lane runs, also when the check
+ * dies first, but nothing a lane starts can keep it after the lane ends.
+ *
+ * @param resource|null $lockHandle
+ *
+ * @return array{0: list<string>, 1: array<int, mixed>}
+ */
+function castor_check_lane_spawn(string $command, mixed $lockHandle): array
+{
+    $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    if (null === $lockHandle) {
+        return [['setsid', '-w', 'sh', '-lc', $command], $descriptors];
+    }
+
+    $descriptors[3] = $lockHandle;
+
+    // A redirected group is not exec'd in place, so the leader outlives the lane command.
+    return [['setsid', '-w', 'sh', '-lc', "{\n".$command."\n} 3>&-"], $descriptors];
 }
 
 function castor_check_lock_meta_path(string $projectRoot): string

@@ -64,11 +64,14 @@ use Symfony\Component\Lock\LockInterface;
 use function CastorTasks\acquire_castor_check_lock;
 use function CastorTasks\assert_castor_check_lane_artifacts_integrity;
 use function CastorTasks\assert_castor_check_run_no_process_leaks;
+use function CastorTasks\castor_check_lane_spawn;
 use function CastorTasks\castor_check_lock_enabled;
+use function CastorTasks\castor_check_lock_handle;
 use function CastorTasks\castor_cli_executable;
 use function CastorTasks\ensure_castor_only_stub;
 use function CastorTasks\finalize_qa_run_tui_tmux_sessions;
 use function CastorTasks\initialize_qa_check_run;
+use function CastorTasks\project_root_dir;
 use function CastorTasks\release_castor_check_lock;
 use function CastorTasks\report_path;
 use function CastorTasks\run_quiet_command;
@@ -89,7 +92,8 @@ require_once __DIR__.'/env.php';
  * All lanes run without live model providers.
  *
  * Concurrent `castor check` invocations for the same git repository (including sibling
- * worktrees) queue on a shared Symfony Lock (FlockStore) outside the worktree. Lanes run concurrently as external subprocesses (via proc_open)
+ * worktrees) queue on a shared Symfony Lock (CastorCheckLockStore) outside the worktree; only the check
+ * and its lane leaders hold it, never what a lane starts. Lanes run concurrently as external subprocesses (via proc_open)
  * so they do not share memory with the Castor PHAR.  Each lane's
  * output is captured to var/reports/check-<step>.log.
  */
@@ -706,7 +710,7 @@ function run_check_commands_parallel(array $steps, array &$failures, array &$tim
     echo '
 ';
 
-    $results = run_commands_parallel($commands, $timeouts);
+    $results = run_commands_parallel($commands, $timeouts, castor_check_lock_handle(project_root_dir()));
 
     foreach ($steps as $step => $_) {
         $result = $results[$step] ?? ['exitCode' => -1, 'output' => 'proc_open failed', 'duration' => 0];
@@ -781,9 +785,9 @@ function run_check_commands_sequential(array $steps, array &$failures, array &$t
         echo sprintf('  %-20s ... ', $step);
         $start = hrtime(true);
 
-        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        [$argv, $descriptors] = castor_check_lane_spawn($info['cmd'], castor_check_lock_handle(project_root_dir()));
         $process = @proc_open(
-            ['setsid', '-w', 'sh', '-lc', $info['cmd']],
+            $argv,
             $descriptors,
             $pipes,
         );
