@@ -869,7 +869,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $filters->applyFromCli('code_mode,subagent,agent_resume', '', $registry);
 
         $this->assertSame(['subagent', 'agent_resume'], $registry->activeToolNames());
-        $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLines());
+        $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLinesForNames($registry->activeToolNames()));
         $this->assertSame(['subagent', 'agent_resume'], array_keys($registry->permanentGuidelinesByTool()));
 
         try {

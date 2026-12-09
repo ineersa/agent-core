@@ -187,30 +187,6 @@ final class ToolRegistry implements ToolRegistryInterface
         ));
     }
 
-    /**
-     * @return list<string>
-     */
-    public function permanentToolLines(): array
-    {
-        $lines = [];
-        $seen = [];
-
-        foreach ($this->permanentOrder as $name) {
-            if (!$this->isToolVisible($name)) {
-                continue;
-            }
-            $line = $this->permanentTools[$name]->promptLine;
-            // Tools without a prompt line (script-only tools) contribute none.
-            if ('' === trim($line) || isset($seen[$line])) {
-                continue;
-            }
-            $seen[$line] = true;
-            $lines[] = $line;
-        }
-
-        return $lines;
-    }
-
     public function permanentToolLinesForNames(array $names): array
     {
         $requested = $this->normalizeRequestedPermanentNames($names);

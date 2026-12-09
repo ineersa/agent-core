@@ -15,10 +15,13 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\StartRunPayload;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
@@ -27,11 +30,14 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestSerializerFactory;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -146,6 +152,42 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         yield 'MCP denylist' => ['', 'fixture_read', false];
         yield 'MCP exclusion wins' => ['code_mode,fixture_read', 'fixture_read', false];
         yield 'parent cannot grant specific server' => ['code_mode,specialist_read', '', false];
+    }
+
+    public function testParentPromptListsExactlyTheResolvedProviderToolsExceptMcp(): void
+    {
+        $container = self::getContainer();
+        $bus = new TestMessageBus();
+        $container->set('agent.command.bus', $bus);
+        $run = $container->get(HatfieldSessionStore::class)->createSession('tool list');
+        $client = $container->get(InProcessAgentSessionClient::class);
+        $client->start(new StartRunRequest('tool list', $run));
+        $started = PromptContractTestSupport::messageText($this->pipelineRunner->lastStartInput->messages[0]);
+        $client->attach($run);
+        $attachments = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AttachRun));
+        $this->assertCount(1, $attachments);
+        $attached = PromptContractTestSupport::messageText($attachments[0]->messages[0]);
+
+        // The set the run's requests declare, once the run exists. This runner
+        // does not project, so record the run's state as the projection would.
+        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
+        $registry = $container->get(ToolRegistryInterface::class);
+        $provider = array_values(array_filter(
+            $container->get(ToolSetResolverInterface::class)->resolve('registered', null, $run)->toolNames,
+            static fn (string $name): bool => !$registry->toolDefinition($name)?->handler instanceof McpToolHandler,
+        ));
+        $this->assertNotContains(NotifyParentTool::NAME, $provider);
+        foreach (['new session' => $started, 'attached session' => $attached] as $case => $prompt) {
+            foreach ($registry->activeToolDefinitions() as $tool) {
+                $line = trim($tool->promptLine);
+                if (\in_array($tool->name, $provider, true)) {
+                    $this->assertNotSame('', $line, \sprintf('%s: provider tool %s has no prompt line', $case, $tool->name));
+                }
+                if ('' !== $line) {
+                    $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, $line), \sprintf('%s: %s', $case, $tool->name));
+                }
+            }
+        }
     }
 
     public function testParentStartRunPreservesMessageOrderAndProviderRepresentation(): void

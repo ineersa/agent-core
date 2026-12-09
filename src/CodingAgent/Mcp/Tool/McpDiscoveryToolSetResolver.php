@@ -27,8 +27,15 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
     {
         // Child scope may use provider-visible names to intersect its extension allowlist.
         // The switch is a presentation decision and must run after that authorization step.
-        $active = $this->inner->resolve($toolsRef, $turnNo, $runId);
+        return self::surface($this->inner->resolve($toolsRef, $turnNo, $runId));
+    }
 
+    /**
+     * The code-mode switch on a resolved set. A run's system prompt applies it
+     * too, so its tool list matches the tools its requests declare.
+     */
+    public static function surface(ActiveToolSet $active): ActiveToolSet
+    {
         if (!\in_array(CodeModeTool::NAME, $active->toolNames, true)
             || !\in_array(CodeModeTool::NAME, $active->allowListNames, true)) {
             return $active;

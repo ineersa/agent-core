@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
@@ -21,6 +22,7 @@ use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
@@ -95,6 +97,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly SubagentToolSetResolver $toolSets,
         private readonly SessionScratchDirectory $scratch,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
@@ -381,7 +384,10 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // Build and prepend the system prompt as the first message.
         // This ensures the model receives system instructions before user input.
         // CWD is sourced from AppConfig (bootstrap-resolved working directory).
-        $systemPromptText = $this->systemPromptBuilder->build();
+        // Its tool lines are those of the tool definitions the run's requests send:
+        // the top-level set resolve() gives once the run exists, which is not yet
+        // the case when a new session starts.
+        $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($this->toolSets->resolveForLaunch('registered', null, null))->toolNames);
         if ('' !== $systemPromptText) {
             $messages[] = new AgentMessage(
                 role: 'system',

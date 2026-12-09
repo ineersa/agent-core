@@ -107,13 +107,6 @@ interface ToolRegistryInterface
     public function removeDynamicTool(string $name): void;
 
     /**
-     * Return deduped permanent tool prompt lines in registration order.
-     *
-     * @return list<string>
-     */
-    public function permanentToolLines(): array;
-
-    /**
      * Return deduped permanent tool prompt lines for the requested tool names only.
      *
      * Iterates permanent registration order. Only names that are registered permanent
@@ -121,7 +114,7 @@ interface ToolRegistryInterface
      * Dynamic/MCP tools and unknown names are ignored (no synthesized text from
      * provider descriptions). Empty promptLine values are skipped.
      *
-     * @param list<string> $names Requested tool names (e.g. child runtime allowlist)
+     * @param list<string> $names Requested tool names (a run's provider tool names)
      *
      * @return list<string>
      */
@@ -161,7 +154,7 @@ interface ToolRegistryInterface
      * Set the allowed tool names (allowlist).
      *
      * When non-empty, only tools whose name is in this set are visible
-     * through activeToolDefinitions(), activeToolNames(), and permanentToolLines(). When empty (default), all tools are visible.
+     * through activeToolDefinitions(), activeToolNames(), and permanentToolLinesForNames(). When empty (default), all tools are visible.
      *
      * Combined with setExcludedToolNames(), final visibility is:
      *   (empty allowlist OR name in allowlist) AND (name NOT in exclusions).
@@ -178,7 +171,7 @@ interface ToolRegistryInterface
      * Set the excluded tool names (denylist).
      *
      * Excluded tools are hidden from activeToolDefinitions(), activeToolNames(),
-     * permanentToolLines().
+     * permanentToolLinesForNames().
      *
      * Unknown tool names are rejected with \InvalidArgumentException.
      *

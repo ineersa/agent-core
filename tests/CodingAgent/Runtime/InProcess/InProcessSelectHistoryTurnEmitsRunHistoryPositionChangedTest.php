@@ -28,6 +28,7 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
@@ -254,6 +255,7 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
+            toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             transientSink: $sink,
         );

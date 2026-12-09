@@ -7,9 +7,6 @@ namespace Ineersa\CodingAgent\SystemPrompt;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
-use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
@@ -33,7 +30,7 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  * placeholder substitution.
  *
  * Supported placeholders:
- *   {available_tools_list} — deduped permanent tool prompt lines
+ *   {available_tools_list} — deduped prompt lines of the run's provider tools (permanent only)
  *   {registered_guidelines} — permanent tool guidelines grouped by owning tool
  *     as <tool name="..."> blocks (registration order; tools with no guidelines
  *     emit no group)
@@ -77,11 +74,14 @@ PROMPT;
      * CWD is sourced from AppConfig (bootstrap-resolved working directory).
      * Falls back to projectDir when AppConfig.cwd is empty.
      *
+     * @param list<string> $toolNames the run's provider tool names (its resolved ActiveToolSet::toolNames);
+     *                                MCP tools are dynamic and get no prompt line
+     *
      * @return string Fully rendered system prompt
      *
      * @throws \RuntimeException When the built-in template is missing or CWD is not configured
      */
-    public function build(): string
+    public function build(array $toolNames): string
     {
         if ('' === $this->appConfig->cwd) {
             throw new \RuntimeException('CWD is not configured. Ensure AppConfig::$cwd is set.');
@@ -93,10 +93,10 @@ PROMPT;
         $baseContent = $this->loadBaseTemplate($cwd);
 
         // Resolve and render append templates (with empty appends_part to avoid recursion).
-        $appendsContent = $this->buildAppendsContent($cwd);
+        $appendsContent = $this->buildAppendsContent($cwd, $toolNames);
 
         // Build the variable map shared by both base and append rendering.
-        $variables = $this->buildVariables($cwd, $appendsContent);
+        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent);
 
         return $this->render($baseContent, $variables);
     }
@@ -107,7 +107,7 @@ PROMPT;
      * Uses config/SUBAGENT_SYSTEM.md (no available_agents / subagent guidance).
      * Tool lines and guidelines are limited to {@see $allowedToolNames}.
      *
-     * @param list<string> $allowedToolNames runtime tool names for the child
+     * @param list<string> $allowedToolNames the child's provider tool names (from its resolved tool set)
      */
     public function buildChildHarnessFragment(array $allowedToolNames): string
     {
@@ -204,7 +204,8 @@ PROMPT;
      * concatenates with blank-line separator, and renders with the same variable
      * set except {appends_part} is empty.
      */
-    private function buildAppendsContent(string $cwd): string
+    /** @param list<string> $toolNames */
+    private function buildAppendsContent(string $cwd, array $toolNames): string
     {
         $parts = [];
 
@@ -243,7 +244,7 @@ PROMPT;
         $concatenated = implode("\n\n", $parts);
 
         // Render append content with empty {appends_part} to avoid recursion.
-        $appendVariables = $this->buildVariables($cwd, '');
+        $appendVariables = $this->buildVariables($cwd, $toolNames, '');
 
         return $this->render($concatenated, $appendVariables);
     }
@@ -251,47 +252,22 @@ PROMPT;
     /**
      * Build the template variable map.
      *
-     * @param string $cwd            Current working directory
-     * @param string $appendsContent Already-rendered append content (or empty string)
+     * @param string       $cwd            Current working directory
+     * @param list<string> $toolNames      The run's provider tool names
+     * @param string       $appendsContent Already-rendered append content (or empty string)
      *
      * @return array<string, string>
      */
-    private function buildVariables(string $cwd, string $appendsContent): array
+    private function buildVariables(string $cwd, array $toolNames, string $appendsContent): array
     {
         return [
-            'available_tools_list' => $this->buildToolsList(),
-            'registered_guidelines' => $this->buildGuidelines(),
+            'available_tools_list' => $this->buildToolsListForNames($toolNames),
+            'registered_guidelines' => $this->buildGuidelinesForNames($toolNames),
             'background_coordination' => self::BACKGROUND_COORDINATION,
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,
         ];
-    }
-
-    /**
-     * Build the deduped available-tools list from permanent tool prompt lines.
-     */
-    private function buildToolsList(): string
-    {
-        $surface = $this->codeModeSurface();
-        $lines = null === $surface ? $this->toolRegistry->permanentToolLines() : $this->toolRegistry->permanentToolLinesForNames($surface);
-
-        return implode("\n", $lines);
-    }
-
-    /**
-     * With code mode on, the model sees only the direct tools, so only they get
-     * prompt lines and guidelines; the others are described as script functions.
-     *
-     * @return list<string>|null null when code mode is off
-     */
-    private function codeModeSurface(): ?array
-    {
-        if (null === $this->toolRegistry->toolDefinition(CodeModeTool::NAME)) {
-            return null;
-        }
-
-        return CodeModeUnsupportedTools::providerSurface(array_map(static fn (ToolDefinitionDTO $tool): string => $tool->name, $this->toolRegistry->activeToolDefinitions()));
     }
 
     /**
@@ -319,22 +295,6 @@ PROMPT;
     }
 
     /**
-     * Build permanent tool guidelines grouped by owning tool for {registered_guidelines}.
-     *
-     * Output shape (registration order; empty-guideline tools omitted):
-     *   <tool name="bash">
-     *   ...guidelines...
-     *   </tool>
-     *
-     * Tool-name attributes are XML-escaped. Guideline body text is trusted
-     * registry content and is not rewritten.
-     */
-    private function buildGuidelines(): string
-    {
-        return $this->renderGroupedGuidelines($this->toolRegistry->permanentGuidelinesByTool($this->codeModeSurface()));
-    }
-
-    /**
      * @param list<string> $allowedToolNames
      *
      * @return array<string, string>
@@ -342,8 +302,8 @@ PROMPT;
     private function buildChildVariables(string $cwd, array $allowedToolNames, string $appendsContent): array
     {
         return [
-            'available_tools_list' => $this->buildToolsListForNames(CodeModeUnsupportedTools::providerSurface($allowedToolNames)),
-            'registered_guidelines' => $this->buildGuidelinesForNames(CodeModeUnsupportedTools::providerSurface($allowedToolNames)),
+            'available_tools_list' => $this->buildToolsListForNames($allowedToolNames),
+            'registered_guidelines' => $this->buildGuidelinesForNames($allowedToolNames),
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,

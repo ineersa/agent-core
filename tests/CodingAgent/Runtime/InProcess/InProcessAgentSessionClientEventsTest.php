@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
@@ -211,6 +212,7 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
+            toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             transientSink: $transientSink,
             mcpDispatcher: $withMcp ? new McpSessionLifecycleDispatcher($commandBus ?? new TestMessageBus(), new NullLogger()) : null,

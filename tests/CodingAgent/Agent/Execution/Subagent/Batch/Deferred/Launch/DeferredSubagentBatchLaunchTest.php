@@ -41,6 +41,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentLa
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -469,6 +470,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             self::getContainer()->get(ModelResolver::class),
             self::getContainer()->get(McpContextBuilder::class),
             self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
+            self::getContainer()->get(SubagentToolSetResolver::class),
             self::getContainer()->get(SessionScratchDirectory::class),
         );
         $launchPreparation = new SubagentLaunchPreparationService(

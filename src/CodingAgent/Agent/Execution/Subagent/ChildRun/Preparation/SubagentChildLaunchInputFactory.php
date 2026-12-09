@@ -15,10 +15,12 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\AgentChildLaunchContex
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
@@ -37,6 +39,7 @@ final class SubagentChildLaunchInputFactory
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly SubagentToolSetResolver $childToolSets,
         private readonly SessionScratchDirectory $scratch,
     ) {
     }
@@ -92,17 +95,20 @@ final class SubagentChildLaunchInputFactory
         $resolvedLaunchContext = $this->resolveChildLaunchContext($identity, $definition, $launchContext);
         /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
         $mcpTools = $mcp['tools'] ?? [];
+        // The child's tool set as resolve() will give it once its run_started exists;
+        // its prompt lists the tools its requests will declare.
+        $childTools = $this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions);
         $messages = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
-            allowedTools: $allowedTools,
+            allowedTools: McpDiscoveryToolSetResolver::surface($childTools)->toolNames,
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
             mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
-        $codeModeContext = $this->codeModeContext->build($allowedTools);
+        $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
         if ('' !== $codeModeContext) {
             array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE])]);
         }

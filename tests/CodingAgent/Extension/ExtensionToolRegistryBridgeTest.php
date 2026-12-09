@@ -169,7 +169,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $names = $registry->activeToolNames();
         $this->assertContains('ext_tool', $names);
 
-        $lines = $registry->permanentToolLines();
+        $lines = $registry->permanentToolLinesForNames($registry->activeToolNames());
         $this->assertContains('ext_tool: do extension stuff', $lines);
 
         $guidelines = $this->flattenGuidelines($registry->permanentGuidelinesByTool());
@@ -202,7 +202,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
             // promptSummary intentionally omitted
         ));
 
-        $lines = $registry->permanentToolLines();
+        $lines = $registry->permanentToolLinesForNames($registry->activeToolNames());
         $this->assertContains('my_tool: My custom tool', $lines);
     }
 
@@ -243,7 +243,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $this->assertSame(['tool_a', 'tool_b', 'tool_c'], $registry->activeToolNames());
         $this->assertSame(
             ['tool_a: first', 'tool_b: second', 'tool_c: third'],
-            $registry->permanentToolLines(),
+            $registry->permanentToolLinesForNames($registry->activeToolNames()),
         );
     }
 
@@ -263,7 +263,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $bridge->registerTool($dto); // identical re-registration
 
         $this->assertCount(1, $registry->activeToolNames());
-        $this->assertCount(1, $registry->permanentToolLines());
+        $this->assertCount(1, $registry->permanentToolLinesForNames($registry->activeToolNames()));
     }
 
     // ── Handler passthrough ──

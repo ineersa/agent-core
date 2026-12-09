@@ -30,7 +30,7 @@ final readonly class AgentPromptBuilder
     }
 
     /**
-     * @param list<string>      $allowedTools
+     * @param list<string>      $allowedTools      the child's provider tool names, from its resolved tool set
      * @param list<string>|null $allowedExtensions null keeps parent-global contributors
      *
      * @return list<AgentMessage>
