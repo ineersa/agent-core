@@ -809,6 +809,72 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertMaintenanceDidNotScheduleCompaction($run);
     }
 
+    public function testSelectingHistoryRunsNoAfterTurnWorkEvenWhenTheUsageIsEligibleForCompaction(): void
+    {
+        $container = self::getContainer();
+        $run = $this->seedAFailedSessionOverTheCompactionThreshold('selection under compaction pressure');
+        $this->recoverCold($run);
+        $this->assertSame(RunStatus::Failed, $container->get(ActiveRunContextInterface::class)->requireLoaded($run)->status);
+
+        $reply = $container->get(SessionMaintenanceHandler::class)->select(new SelectHistoryEntry($run, 2, 'selection-under-pressure'));
+
+        $this->assertSame(RuntimeEventTypeEnum::RunHistoryPositionChanged->value, $reply->type);
+        // A selection is maintenance, not a turn: whatever the owner then handles is neither a compaction nor a
+        // discard of the turns after the position.
+        $this->assertSame([], $this->handleEverythingQueuedForTheOwner(), 'Selecting a position must queue no work for the owner.');
+        $this->assertContains('context_refreshed', array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type'), 'The position still receives the context the session runs with now.');
+        $this->assertNoCompactionAndNoDiscard($run);
+        $this->assertMaintenanceDidNotScheduleCompaction($run);
+    }
+
+    public function testAttachingAfterASelectionRunsNoAfterTurnWorkEvenWhenTheUsageIsEligibleForCompaction(): void
+    {
+        $container = self::getContainer();
+        $registry = $container->get(ActiveRunContextInterface::class);
+        $maintenance = $container->get(SessionMaintenanceHandler::class);
+        // The user rewound the failed session to its second prompt and closed it.
+        $run = $this->seedAFailedSessionOverTheCompactionThreshold('attach after a selection');
+        $this->recoverCold($run);
+        $maintenance->select(new SelectHistoryEntry($run, 2, 'selection-before-close'));
+        $this->assertSame(RunStatus::Completed, $registry->requireLoaded($run)->status);
+        // Later a front-end loads the session again and attaches it.
+        $registry->release($run);
+        $this->recoverCold($run);
+
+        $maintenance->attach(new AttachRun($run, [new AgentMessage('system', [['type' => 'text', 'text' => 'SYSTEM_PROMPT']])], 'attach-after-selection'));
+
+        // Attaching is maintenance too: whatever the owner then handles is neither a compaction nor a discard of
+        // the turns after the position.
+        $this->assertSame([], $this->handleEverythingQueuedForTheOwner(), 'Attaching must queue no work for the owner.');
+        $this->assertContains('context_refreshed', array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type'));
+        $this->assertNoCompactionAndNoDiscard($run);
+        $this->assertMaintenanceDidNotScheduleCompaction($run);
+    }
+
+    public function testANewPromptOfASessionOverTheThresholdIsCompactedBeforeItsModelRequestThoughAttachDidNotCompact(): void
+    {
+        $container = self::getContainer();
+        $registry = $container->get(ActiveRunContextInterface::class);
+        $run = $this->seedAFailedSessionOverTheCompactionThreshold('next prompt over the threshold');
+        $this->recoverCold($run);
+        $container->get(SessionMaintenanceHandler::class)->attach(new AttachRun($run, [new AgentMessage('system', [['type' => 'text', 'text' => 'SYSTEM_PROMPT']])], 'attach-over-threshold'));
+        $this->assertSame([], $this->handleEverythingQueuedForTheOwner(), 'Automatic compaction never revives a failed run, so attaching it queues nothing.');
+
+        // The user's next prompt. The owner handles it up to the compaction, which is left queued to be looked at.
+        $owner = $container->get('messenger.transport.run_control');
+        $container->get('agent.command.bus')->dispatch(new ApplyCommand($run, $registry->requireLoaded($run)->turnNo, 'next-prompt', 1, 'next-prompt', 'follow_up', ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'NEXT_PROMPT']]]]));
+        $this->handleEverythingQueuedForTheOwner(CompactRun::class);
+
+        $pending = iterator_to_array($owner->get());
+        $this->assertCount(1, $pending);
+        $compact = self::coordinationMessageOf($pending[0]);
+        $this->assertInstanceOf(CompactRun::class, $compact);
+        $this->assertSame('auto', $compact->trigger);
+        $this->assertTrue($compact->continueAfterCompaction, 'The compaction holds the request, and the turn continues once it is done.');
+        $this->assertContains('context_compaction_requested', array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type'));
+        $this->assertNotContains(ExecuteLlmStep::class, array_map(static fn ($envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()), 'No model request may leave before the compaction.');
+    }
+
     public function testAsyncFifoAttachFinishesCleanupBeforeAlreadyQueuedFollowUp(): void
     {
         $container = self::getContainer();
@@ -1304,6 +1370,89 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $transport->ack($envelopes[0]);
 
         return $envelopes[0]->getMessage();
+    }
+
+    /**
+     * A session whose last model answer measured a context at or above the compaction threshold, and whose last
+     * turn then failed: automatic compaction never revives a failed run, so that measurement is still unused.
+     */
+    private function seedAFailedSessionOverTheCompactionThreshold(string $prompt): string
+    {
+        $container = self::getContainer();
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        $run = $container->get(HatfieldSessionStore::class)->createSession($prompt);
+        $rawMessage = static fn (string $role, string $text): array => ['role' => $role, 'content' => [['type' => 'text', 'text' => $text]]];
+        $usage = ['input_tokens' => max(12000, $container->get(CompactionConfig::class)->resolveRuntimeSettings('test-model')->compactAfterTokens)];
+        PreparedEventStoreSeeder::appendMany($store, [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model'], 'messages' => [
+                $rawMessage('system', 'SYSTEM_PROMPT'), $rawMessage('user', 'FIRST_PROMPT'),
+            ]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'one']),
+            RunEvent::forAppend($run, 1, 'llm_step_completed', ['assistant_message' => $rawMessage('assistant', 'FIRST_ASSISTANT')]),
+            RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'message' => $rawMessage('user', 'SECOND_PROMPT')]),
+            RunEvent::forAppend($run, 2, 'turn_advanced', ['turn_no' => 2, 'step_id' => 'two']),
+            RunEvent::forAppend($run, 2, 'llm_step_completed', ['assistant_message' => $rawMessage('assistant', 'SECOND_ASSISTANT'), 'usage' => $usage]),
+            RunEvent::forAppend($run, 2, 'agent_end', ['reason' => 'failed']),
+        ]);
+
+        return $run;
+    }
+
+    /** A front-end that loads a session finds it recovered from its history, not in an owner's memory. */
+    private function recoverCold(string $run): void
+    {
+        $container = self::getContainer();
+        $container->get(ActiveRunContextInterface::class)->loadRecovered(
+            $container->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState,
+        );
+    }
+
+    /**
+     * Handles what is queued for the owner, as its consumer would, and returns what it handled. A message of the
+     * given class is left queued for the caller to look at.
+     *
+     * @param class-string|null $leaveQueued
+     *
+     * @return list<object>
+     */
+    private function handleEverythingQueuedForTheOwner(?string $leaveQueued = null): array
+    {
+        $container = self::getContainer();
+        $owner = $container->get('messenger.transport.run_control');
+        $handled = [];
+        for ($rounds = 0; $rounds < 16 && [] !== ($pending = iterator_to_array($owner->get())); ++$rounds) {
+            $leftQueued = false;
+            foreach ($pending as $envelope) {
+                $message = self::coordinationMessageOf($envelope);
+                if (null !== $leaveQueued && $message instanceof $leaveQueued) {
+                    $leftQueued = true;
+                    continue;
+                }
+                $handled[] = $message;
+                $container->get('agent.command.bus')->dispatch($envelope->with(new ReceivedStamp('run_control')));
+                $owner->ack($envelope);
+            }
+            if ($leftQueued) {
+                break;
+            }
+        }
+
+        return $handled;
+    }
+
+    private static function coordinationMessageOf(Envelope $envelope): object
+    {
+        $message = $envelope->getMessage();
+
+        return $message instanceof DispatchCoordinationMessageDTO ? $message->message : $message;
+    }
+
+    /** No prompt was sent since the position was selected: nothing may have compacted the session or dropped the turns after it. */
+    private function assertNoCompactionAndNoDiscard(string $run): void
+    {
+        $types = array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type');
+        $this->assertNotContains('history_tail_discarded', $types);
+        $this->assertSame([], array_values(array_filter($types, static fn (string $type): bool => str_starts_with($type, 'context_compaction'))), 'Nothing may have compacted the session.');
     }
 
     private function assertMaintenanceDidNotScheduleCompaction(string $run): void

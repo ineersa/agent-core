@@ -267,10 +267,12 @@ runtime attaches, in a restarted controller too. A history selection keeps the
 context the session held before it: `SessionMaintenanceHandler::select()` takes
 `GeneratedContext::current()` of the loaded run and, after `HistorySelectionService`
 rebuilt the position, gives that context back through the same `RefreshRunContext`
-refresh an attach makes, under the owner lock. The rebuild of an earlier position
-holds the context of its own turn, and the `context_refreshed` written at the
-selected turn is retained with it, so a runtime that later recovers the session
-there finds the same. `JsonlProcessAgentSessionClient`,
+refresh an attach makes, under the owner lock. Both refreshes are committed with
+the after-turn hooks off: attaching and selecting are maintenance, not turns, so
+no after-turn work such as automatic compaction runs on them. The rebuild of an
+earlier position holds the context of its own turn, and the `context_refreshed`
+written at the selected turn is retained with it, so a runtime that later
+recovers the session there finds the same. `JsonlProcessAgentSessionClient`,
 `HeadlessController` and the runtime protocol do not change: the controller process
 runs this same in-process client, so it builds the system message itself when it
 starts or attaches the run, as the terminal does for a session it resumes. Only this

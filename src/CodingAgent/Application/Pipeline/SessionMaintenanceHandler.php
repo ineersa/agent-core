@@ -69,7 +69,10 @@ final readonly class SessionMaintenanceHandler
                 }
                 // Do not retain the old context beside the refreshed owner state.
                 unset($state);
-                $this->processor->process('attach', new RefreshRunContext($command->runId, $command->messages));
+                // Attaching is maintenance, not a turn: its context refresh runs no after-turn work, automatic
+                // compaction included. A session over the compaction threshold is compacted before its next
+                // model request instead.
+                $this->processor->process('attach', new RefreshRunContext($command->runId, $command->messages), dispatchAfterTurnHooks: false);
                 $descriptor = $this->bootstrap->seal();
                 // A slow controller must never hold the owner transition lock while
                 // receiving the token. The body remains in the private bounded spool.
@@ -96,7 +99,9 @@ final readonly class SessionMaintenanceHandler
                 $context = GeneratedContext::current($this->registry->requireLoaded($command->runId)->messages);
                 $result = $this->history->selectEntry($command->runId, $command->turnNo, $command->commandId, $command->role);
                 if ([] !== $context) {
-                    $this->processor->process('select-history', new RefreshRunContext($command->runId, $context));
+                    // A selection is maintenance too: its context refresh runs no after-turn work, exactly as
+                    // the selection itself runs none.
+                    $this->processor->process('select-history', new RefreshRunContext($command->runId, $context), dispatchAfterTurnHooks: false);
                 }
 
                 return RunHistoryPositionChangedEventFactory::create($command->runId, $result['positionEventSeq'], $result['rebuiltState']->turnNo, $result['selectedPromptTurnNo'], $result['editorPromptText']);
