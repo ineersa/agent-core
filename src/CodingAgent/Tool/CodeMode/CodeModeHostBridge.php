@@ -25,7 +25,6 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Uid\UuidV7;
 
@@ -43,6 +42,7 @@ final readonly class CodeModeHostBridge
         private ToolBatchRunStoragePathsInterface $paths,
         private CodeModeStandaloneRepliesService $standaloneReplies,
         private SessionScratchDirectory $scratch,
+        private CodeModePhpBinary $php,
         private Filesystem $filesystem = new Filesystem(),
         private LoggerInterface $logger = new NullLogger(),
     ) {
@@ -262,29 +262,12 @@ final readonly class CodeModeHostBridge
     }
 
     /**
-     * Resolve a PHP CLI interpreter that can execute a materialized bootstrap file.
-     *
-     * Checkout/PHAR packaging reuses argv[0] from
-     * {@see RuntimeProcessConfig::executableCommand()}. Fused native/static
-     * builds resolve `php` from PATH instead of requiring a hardcoded absolute
-     * path. The fused binary itself is not a general PHP CLI.
+     * Resolve a PHP CLI interpreter that can execute a materialized bootstrap file
+     * (see {@see CodeModePhpBinary}). Code mode is off without one, so this throws
+     * only if the interpreter disappears while Hatfield runs.
      */
     private function phpCliBinary(): string
     {
-        $command = $this->runtimeProcessConfig->executableCommand();
-        if (\count($command) >= 2) {
-            $binary = $command[0];
-            if ('' !== $binary) {
-                return $binary;
-            }
-        }
-
-        $finder = new ExecutableFinder();
-        $fromPath = $finder->find('php');
-        if (\is_string($fromPath) && '' !== $fromPath) {
-            return $fromPath;
-        }
-
-        throw new ToolCallException('code_mode requires an installed PHP CLI on PATH (command `php`) to run script subprocesses. Fused native/static Hatfield binaries do not provide that interpreter.', retryable: false);
+        return $this->php->path() ?? throw new ToolCallException('code_mode requires an installed PHP CLI on PATH (command `php`) to run script subprocesses. Fused native/static Hatfield binaries do not provide that interpreter.', retryable: false);
     }
 }

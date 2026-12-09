@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolNameMapper;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -85,7 +84,8 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            if (McpServerDiscoveryEnum::CodeMode !== $server->discovery || !$server->enabled) {
+            // With code mode on, every MCP server is reached through tool() whatever its discovery setting.
+            if (!$server->enabled) {
                 continue;
             }
             if ($parentScope && McpServerAvailabilityEnum::All !== $server->availability) {

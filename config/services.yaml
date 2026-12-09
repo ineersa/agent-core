@@ -403,8 +403,9 @@ services:
       - '@Ineersa\CodingAgent\Config\AppConfig'
 
   # CodeModeConfig is derived from AppConfig and autowireable.
+  # Code mode stays off when no PHP CLI can run its scripts.
   Ineersa\CodingAgent\Config\CodeModeConfig:
-    factory: ['Ineersa\CodingAgent\Config\CodeModeConfig', 'fromAppConfig']
+    factory: ['@Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary', 'effectiveConfig']
     arguments:
       - '@Ineersa\CodingAgent\Config\AppConfig'
 

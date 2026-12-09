@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
 use Ineersa\CodingAgent\Runtime\Contract\ThemeLoadedResourcesProviderInterface;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary;
 
 /**
  * Aggregates discovery/load results into a display-only startup summary DTO.
@@ -29,6 +30,7 @@ final readonly class LoadedResourcesSummaryBuilder
         private AgentDefinitionDiscovery $agentDefinitionDiscovery,
         private ThemeLoadedResourcesProviderInterface $themeLoadedResourcesProvider,
         private ExtensionManager $extensionManager,
+        private CodeModePhpBinary $codeModePhp,
         private ?AiCatalog $aiCatalog = null,
         private ?AppConfig $appConfig = null,
     ) {
@@ -48,6 +50,11 @@ final readonly class LoadedResourcesSummaryBuilder
         $catalogSection = $this->buildAiCatalogSection();
         if (null !== $catalogSection) {
             $sections[] = $catalogSection;
+        }
+
+        $codeModeSection = $this->buildCodeModeSection();
+        if (null !== $codeModeSection) {
+            $sections[] = $codeModeSection;
         }
 
         $defaultModelSection = $this->buildDefaultModelSection();
@@ -75,6 +82,27 @@ final readonly class LoadedResourcesSummaryBuilder
                     winnerPath: '',
                     loserPath: '',
                     message: 'update available — run `hatfield providers:update`',
+                ),
+            ],
+        );
+    }
+
+    private function buildCodeModeSection(): ?LoadedResourceSectionDTO
+    {
+        if (null === $this->appConfig || !$this->codeModePhp->unavailableWhileEnabled($this->appConfig)) {
+            return null;
+        }
+
+        // Message-only conflict branch → "⚠ code_mode: off — …"
+        return new LoadedResourceSectionDTO(
+            label: 'Code mode',
+            items: [],
+            conflicts: [
+                new LoadedResourceConflictDTO(
+                    name: 'code_mode',
+                    winnerPath: '',
+                    loserPath: '',
+                    message: 'off — no PHP CLI found (install `php` on PATH); using the normal tools',
                 ),
             ],
         );

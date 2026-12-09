@@ -6,49 +6,38 @@ namespace Ineersa\CodingAgent\Tests\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
-use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
-use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
-use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
-use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
-use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\TestCase;
 
-final class McpDiscoveryToolSetResolverTest extends IsolatedKernelTestCase
+final class McpDiscoveryToolSetResolverTest extends TestCase
 {
-    public function testProjectsOnlyAfterDelegationAndPreservesAuthorization(): void
+    public function testCodeModeShowsOnlyDirectToolsAndKeepsAuthorization(): void
     {
-        $container = self::getContainer();
-        $registrar = $container->get(McpToolRegistrar::class);
-        $container->get(McpToolCatalogStoreInterface::class)->write('scoped', new McpToolCatalogDTO(runId: 'scoped', servers: [
-            'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
-                new McpToolDefinitionDTO('fixture_allowed', 'fixture', 'allowed', '', []),
-                new McpToolDefinitionDTO('fixture_denied', 'fixture', 'denied', '', []),
-            ], discovery: McpServerDiscoveryEnum::CodeMode),
-        ]));
-        $allowed = new ActiveToolSet(['code_mode', 'fixture_allowed'], ['code_mode', 'fixture_allowed'], ['fixture_allowed' => 'parallel'], ['fixture_allowed' => 5]);
-        $denied = new ActiveToolSet($allowed->toolNames, ['fixture_allowed']);
-        $inner = $this->createMock(ToolSetResolverInterface::class);
-        $inner->expects($this->exactly(5))->method('resolve')->willReturnCallback(static function (string $ref, ?int $turn, ?string $run) use ($registrar, $allowed, $denied): ActiveToolSet {
-            self::assertSame(3, $turn);
-            if ('scoped' === $run) {
-                $registrar->registerUsingCatalogFrom($run, $run);
-            }
+        $all = ['read', 'code_mode', 'ask_human', 'schedule', 'session_store', 'fixture_echo', 'subagent', 'memory_search'];
+        $active = new ActiveToolSet($all, $all, ['read' => 'parallel'], ['fixture_echo' => 5]);
+        $switched = new McpDiscoveryToolSetResolver($this->inner($active))->resolve('registered', 3, 'run');
 
-            return 'denied' === $ref ? $denied : $allowed;
-        });
-        $resolver = new McpDiscoveryToolSetResolver($inner, $registrar);
-        foreach ([null, '', 'no-catalog'] as $run) {
-            $this->assertSame($allowed, $resolver->resolve('allowed', 3, $run));
-        }
-        $projected = $resolver->resolve('allowed', 3, 'scoped');
-        $this->assertSame(['code_mode'], $projected->toolNames);
-        $this->assertSame($allowed->allowListNames, $projected->allowListNames);
-        $this->assertSame($allowed->executionModes, $projected->executionModes);
-        $this->assertSame($allowed->timeoutSeconds, $projected->timeoutSeconds);
-        $this->assertNotContains('fixture_denied', $projected->allowListNames);
-        $this->assertSame($denied, $resolver->resolve('denied', 3, 'scoped'));
+        $this->assertSame(['code_mode', 'ask_human', 'schedule', 'subagent'], $switched->toolNames);
+        $this->assertSame($all, $switched->allowListNames);
+        $this->assertSame($active->executionModes, $switched->executionModes);
+        $this->assertSame($active->timeoutSeconds, $switched->timeoutSeconds);
+    }
+
+    public function testWithoutCodeModeTheSurfaceIsUnchanged(): void
+    {
+        $withoutCodeMode = new ActiveToolSet(['read', 'fixture_echo'], ['read', 'fixture_echo']);
+        $this->assertSame($withoutCodeMode, new McpDiscoveryToolSetResolver($this->inner($withoutCodeMode))->resolve('registered'));
+
+        // A child scope that denies code_mode keeps its normal surface too.
+        $denied = new ActiveToolSet(['read', 'code_mode'], ['read']);
+        $this->assertSame($denied, new McpDiscoveryToolSetResolver($this->inner($denied))->resolve('registered'));
+    }
+
+    private function inner(ActiveToolSet $active): ToolSetResolverInterface
+    {
+        $inner = $this->createStub(ToolSetResolverInterface::class);
+        $inner->method('resolve')->willReturn($active);
+
+        return $inner;
     }
 }

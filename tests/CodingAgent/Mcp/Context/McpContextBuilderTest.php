@@ -51,7 +51,8 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('blank: use describeServer()', $context);
         $this->assertStringNotContainsString('specialist', $context);
         $this->assertStringNotContainsString('Private telemetry', $context);
-        $this->assertStringNotContainsString('direct:', $context);
+        // Code mode reaches every server through tool(), whatever its discovery setting.
+        $this->assertStringContainsString('direct: use describeServer()', $context);
     }
 
     public function testScopedToolsCannotExposeOtherServersOrGrantCodeMode(): void
