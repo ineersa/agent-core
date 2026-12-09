@@ -21,22 +21,25 @@ use Ineersa\AcpSdk\Schema\PermissionOption;
 use Ineersa\AcpSdk\Schema\PermissionOptionKind;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
-use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
-use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ConfigOptionUpdate;
-use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\SystemPrompt;
+use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
+use Ineersa\CodingAgent\Runtime\Controller\ControllerSessionOwnerLockStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Lock\Lock;
+use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Yaml\Yaml;
 
 use function Amp\Future\await;
@@ -54,6 +57,8 @@ final class AcpCommandTest extends AcpProcessTestCase
     private const string READ_PROMPT = 'Read notes.txt and tell me what it says.';
     private const string READ_PROMPT_AGAIN = 'Read notes.txt once more and tell me what it says.';
     private const string HELD_PROMPT = 'Take your time.';
+    private const string CLIENT_SYSTEM_PROMPT = 'Answer in French, briefly.';
+    private const string CLIENT_SYSTEM_PROMPT_AGAIN = 'Answer in German, briefly.';
 
     protected function setUp(): void
     {
@@ -72,6 +77,8 @@ final class AcpCommandTest extends AcpProcessTestCase
             self::assertSame(1, $answer->protocolVersion);
             self::assertNotNull($answer->agentCapabilities);
             self::assertTrue($answer->agentCapabilities->loadSession);
+            // The client system prompt is offered in append mode alone: an empty object names no other mode.
+            self::assertEquals(new SessionSystemPromptCapabilities(), $answer->agentCapabilities->sessionCapabilities?->systemPrompt);
             self::assertNull($answer->agentCapabilities->promptCapabilities);
             self::assertNull($answer->authMethods);
             self::assertNotNull($answer->agentInfo);
@@ -92,6 +99,37 @@ final class AcpCommandTest extends AcpProcessTestCase
                 ErrorCode::InvalidParams,
                 'session/new cwd "'.$other.'" is not the project directory of this agent "'.$this->tempDir.'"; every session runs there.',
             );
+        });
+    }
+
+    public function testASystemPromptTheAgentDoesNotTakeIsRefusedAndLeavesNoSessionBehind(): void
+    {
+        $sessions = $this->tempDir.'/.hatfield/sessions';
+        $before = scandir($sessions) ?: [];
+        $cwd = $this->tempDir;
+
+        $this->startAgent(static function ($connection) use ($sessions, $before, $cwd): void {
+            self::assertRpcError(
+                static fn () => $connection->newSession(new NewSessionRequest(
+                    cwd: $cwd,
+                    mcpServers: [],
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Override, [new Text('Replace everything.')]),
+                ))->await(),
+                ErrorCode::InvalidParams,
+                'systemPrompt.mode must be "append"',
+            );
+            // Refused before the session is looked up: an unknown session stays unknown to a load that is refused.
+            self::assertRpcError(
+                static fn () => $connection->loadSession(new LoadSessionRequest(
+                    mcpServers: [],
+                    cwd: $cwd,
+                    sessionId: '1',
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('Answer briefly.'), new Image('aW1hZ2U=', 'image/png')]),
+                ))->await(),
+                ErrorCode::InvalidParams,
+                'Unsupported systemPrompt block type "image" at position 1',
+            );
+            self::assertSame($before, scandir($sessions) ?: [], 'A refused system prompt left a session behind.');
         });
     }
 
@@ -233,6 +271,79 @@ final class AcpCommandTest extends AcpProcessTestCase
         });
 
         $this->assertSame(['user', 'tool', 'user', 'tool'], array_column($this->completionRequests(), 'role'));
+    }
+
+    public function testTheClientsSystemPromptEndsTheOneSystemMessageOfEveryTurnAtNewAndAtLoad(): void
+    {
+        // The agent process stores the text at session/new; the controller that runs the turn is another process,
+        // which reads it there. What the provider is given is the proof.
+        $sessionId = $this->withCompletions('acp-read-then-answer.json', fn (): string => $this->startAgent(
+            function ($connection): string {
+                $sessionId = $connection->newSession(new NewSessionRequest(
+                    cwd: $this->tempDir,
+                    mcpServers: [],
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT)]),
+                ))->await()->sessionId;
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+
+                return $sessionId;
+            },
+        ));
+        $newRequests = $this->completionRequests();
+
+        // Another live process holds the session while a second agent process loads it with another text. A
+        // controller that finds the lock of the session taken fails before it reports its runtime, so the load is
+        // refused: the text it carried is not stored over the one the session ran with.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $lock = $this->holdTheControllersLockOf($sessionId);
+            try {
+                $cwd = $this->tempDir;
+                $this->startAgent(static function ($connection) use ($sessionId, $cwd): void {
+                    self::assertRpcError(
+                        static fn () => $connection->loadSession(new LoadSessionRequest(
+                            mcpServers: [],
+                            cwd: $cwd,
+                            sessionId: $sessionId,
+                            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT_AGAIN)]),
+                        ))->await(),
+                        ErrorCode::InternalError,
+                        'Controller process exited while waiting for runtime.ready',
+                    );
+                });
+            } finally {
+                $lock->release();
+            }
+        });
+        $this->assertSame(self::CLIENT_SYSTEM_PROMPT, $this->storedSessions([$sessionId])[$sessionId]->clientSystemPrompt);
+
+        // A third process loads the session with another text: it replaces the first, before the turn runs.
+        $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
+            $this->startAgent(function ($connection) use ($sessionId): void {
+                $connection->loadSession(new LoadSessionRequest(
+                    mcpServers: [],
+                    cwd: $this->tempDir,
+                    sessionId: $sessionId,
+                    systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text(self::CLIENT_SYSTEM_PROMPT_AGAIN)]),
+                ))->await();
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT_AGAIN)]))->await();
+            });
+        });
+        $loadedRequests = \array_slice($this->completionRequests(), \count($newRequests));
+
+        $this->assertSame(['user', 'tool'], array_column($newRequests, 'role'));
+        $this->assertSame(['user', 'tool'], array_column($loadedRequests, 'role'));
+        // Every request of a turn carries the same system prompt: Hatfield's text, then the client's after a blank line.
+        foreach ($newRequests as $request) {
+            $this->assertCount(1, $request['system']);
+            $this->assertStringEndsWith("\n\n".self::CLIENT_SYSTEM_PROMPT, $request['system'][0]);
+        }
+        $hatfieldText = substr($newRequests[0]['system'][0], 0, -\strlen("\n\n".self::CLIENT_SYSTEM_PROMPT));
+        foreach ($loadedRequests as $request) {
+            $this->assertSame([$hatfieldText."\n\n".self::CLIENT_SYSTEM_PROMPT_AGAIN], $request['system']);
+        }
+        $this->assertNotSame('', $hatfieldText);
+        // The text the session was created with is gone: a load with a system prompt replaces it.
+        $this->assertStringNotContainsString(self::CLIENT_SYSTEM_PROMPT, $loadedRequests[0]['system'][0]);
     }
 
     public function testAResourceLinkInThePromptReachesTheRuntimeAsAProjectPath(): void
@@ -407,8 +518,9 @@ final class AcpCommandTest extends AcpProcessTestCase
 
     public function testAFailedRunAnswersThePromptWithTheOriginalErrorUntilTheClientLoadsTheSessionAgain(): void
     {
-        $this->withCompletions('acp-read-then-answer.json', function (): void {
-            $this->startAgent(function ($connection, AcpTestClient $client): void {
+        $sessionId = $this->withCompletions(
+            'acp-read-then-answer.json',
+            fn (): string => $this->startAgent(function ($connection): string {
                 $sessionId = $this->newSession($connection);
                 $prompt = static fn (): PromptRequest => new PromptRequest($sessionId, [new Text('A prompt no cassette interaction covers.')]);
 
@@ -425,29 +537,35 @@ final class AcpCommandTest extends AcpProcessTestCase
                     $refusal,
                 );
 
-                // Loaded again, the session has a runtime again: its next prompt starts a turn that reaches the
-                // provider, and is cancelled like any other instead of waiting out its retries.
-                $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
-                $client->forgetUpdates();
-                $turn = $connection->prompt($prompt());
-                // The client advertised no notices: what would be one is the text of the agent in this turn.
-                $retry = $client->awaitUpdate(
-                    $sessionId,
-                    static fn (SessionUpdate $update): bool => 'Retrying LLM request' === match (true) {
-                        $update instanceof Notice => $update->title,
-                        $update instanceof AgentMessageChunk, $update instanceof AgentThoughtChunk => $update->content instanceof Text
-                            ? strtok($update->content->text, "\n")
-                            : null,
-                        default => null,
-                    },
-                );
-                $connection->cancel(new CancelNotification($sessionId));
-                $stopReason = self::stopReason($turn->await());
+                return $sessionId;
+            }),
+        );
 
-                self::assertInstanceOf(AgentMessageChunk::class, $retry);
-                self::assertStringStartsWith("Retrying LLM request\n", self::agentMessages([$retry])[0]);
-                self::assertSame('cancelled', $stopReason);
-            });
+        // Loaded again by another client, the session has a runtime again: its next prompt starts a turn that reaches
+        // the provider and is cancelled like any other. The cassette answers with a shell command that waits on the
+        // pipe of the project: the turn runs until the pipe is opened or the turn is cancelled, so how long a retry
+        // waits is no part of it.
+        $this->withCompletions('acp-blocked-tool.json', function () use ($sessionId): void {
+            self::assertTrue(posix_mkfifo($this->tempDir.'/release.fifo', 0600));
+            try {
+                $this->startAgent(function ($connection, AcpTestClient $client) use ($sessionId): void {
+                    $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+                    $client->forgetUpdates();
+                    $turn = $connection->prompt(new PromptRequest($sessionId, [new Text(self::HELD_PROMPT)]));
+                    // The command of the cassette is running: nothing but the pipe or a cancel ends it.
+                    $started = $client->awaitUpdate(
+                        $sessionId,
+                        static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate
+                            && ToolCallStatus::InProgress === $update->status,
+                    );
+                    self::assertSame('call_acp_wait', $started->toolCallId);
+                    $connection->cancel(new CancelNotification($sessionId));
+                    self::assertSame('cancelled', self::stopReason($turn->await()));
+                });
+            } finally {
+                // Whatever became of the command, nothing may stay blocked on the pipe.
+                $this->releaseBlockedToolCall();
+            }
         });
 
         // The six attempts of the failed turn and the first one of the cancelled turn reached the provider; the
@@ -852,6 +970,20 @@ final class AcpCommandTest extends AcpProcessTestCase
                 'Session not found: "424242".',
             );
         });
+    }
+
+    /**
+     * Takes, for the test process, the lock a controller takes for a session of this project, and holds it as a
+     * live controller does: until it is released.
+     */
+    private function holdTheControllersLockOf(string $sessionId): Lock
+    {
+        $cwd = (string) realpath($this->tempDir);
+        $resource = 'hatfield.controller.session.'.hash('sha256', $cwd."\0".$sessionId);
+        $lock = (new LockFactory(new ControllerSessionOwnerLockStore($cwd.'/.hatfield/tmp/controller-locks')))->createLock($resource, ttl: null, autoRelease: true);
+        $this->assertTrue($lock->acquire(blocking: false), 'The test process must hold the lock of the session.');
+
+        return $lock;
     }
 
     /**

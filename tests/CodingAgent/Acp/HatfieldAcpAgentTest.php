@@ -6,10 +6,14 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Amp\NullCancellation;
 use Amp\TimeoutCancellation;
+use Doctrine\DBAL\Exception as DatabaseException;
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
+use Ineersa\AcpSdk\Schema\ContentBlock\Image;
+use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
 use Ineersa\AcpSdk\Schema\ErrorCode;
@@ -17,12 +21,19 @@ use Ineersa\AcpSdk\Schema\Implementation;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionResponse;
+use Ineersa\AcpSdk\Schema\McpServer;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
+use Ineersa\AcpSdk\Schema\PromptRequest;
+use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean as BooleanOption;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\SystemPrompt;
+use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Transport\Transport;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpConfigOptionMapper;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
@@ -60,7 +71,9 @@ use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 use function Amp\async;
@@ -83,7 +96,14 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $response = $this->agent()->initialize(new InitializeRequest(1));
 
         $this->assertSame(1, $response->protocolVersion);
-        $this->assertEquals(new AgentCapabilities(loadSession: true), $response->agentCapabilities);
+        // The client system prompt is offered in append mode alone: an empty object, so no mode is named.
+        $this->assertEquals(
+            new AgentCapabilities(loadSession: true, sessionCapabilities: new SessionCapabilities(systemPrompt: new SessionSystemPromptCapabilities())),
+            $response->agentCapabilities,
+        );
+        $wire = json_encode($response->agentCapabilities->jsonSerialize(), \JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('"sessionCapabilities":{"systemPrompt":{}}', $wire);
+        $this->assertStringNotContainsString('override', $wire);
         $this->assertNull($response->authMethods);
         $this->assertEquals(new Implementation(name: 'hatfield', version: '9.9.9'), $response->agentInfo);
     }
@@ -252,6 +272,227 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // Nothing was attached or started: the stored session is as it was, and the agent holds no session.
         $this->assertSame([], $registry->all());
         $this->assertTrue($store->isResumable($sessionId));
+    }
+
+    public function testANewSessionStoresTheTextOfTheClientsSystemPrompt(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9');
+
+        $withText = $agent->newSession(new NewSessionRequest(
+            cwd: (string) getcwd(),
+            mcpServers: [],
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('Answer in French.'), new Text(''), new Text('Keep it short.')]),
+        ), new NullCancellation())->sessionId;
+        $without = $this->newSession($agent);
+        // The reader names the mode by its enum; a caller that names it by its name is read the same.
+        $byName = $agent->newSession(new NewSessionRequest(
+            cwd: (string) getcwd(),
+            mcpServers: [],
+            systemPrompt: new SystemPrompt('append', [new Text('By its name.')]),
+        ), new NullCancellation())->sessionId;
+
+        // Text blocks are joined by newlines, as the blocks of a prompt are; an empty block adds nothing.
+        $this->assertSame("Answer in French.\nKeep it short.", $store->findClientSystemPrompt($withText));
+        $this->assertNull($store->findClientSystemPrompt($without));
+        $this->assertSame('By its name.', $store->findClientSystemPrompt($byName));
+    }
+
+    public function testASessionLoadedWithASystemPromptGetsItAndOneLoadedWithoutKeepsWhatItHad(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $replaced = $store->createSession('First');
+        $store->updateMetadata($replaced, ['client_system_prompt' => 'The old text.']);
+        $kept = $store->createSession('Second');
+        $store->updateMetadata($kept, ['client_system_prompt' => 'The text to keep.']);
+        $textHanded = null;
+        $agent = $this->agentOverRuntimes([$this->attachingClient($replaced, $textHanded), $this->attachingClient($kept)]);
+
+        self::load($agent, new LoadSessionRequest(
+            mcpServers: [],
+            cwd: (string) getcwd(),
+            sessionId: $replaced,
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]),
+        ));
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $kept));
+
+        $this->assertSame('The new text.', $store->findClientSystemPrompt($replaced));
+        // The text reaches the runtime that attaches, which is what stores it: the controller builds the session's
+        // context when it attaches.
+        $this->assertSame('The new text.', $textHanded);
+        $this->assertSame('The text to keep.', $store->findClientSystemPrompt($kept));
+    }
+
+    public function testALoadAnotherLiveProcessRefusesLeavesTheStoredSystemPromptAsItWas(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('First');
+        $store->updateMetadata($sessionId, ['client_system_prompt' => 'The old text.']);
+        // The runtime cannot attach: another live process owns the session, as a controller answers when the
+        // lock of the session is taken. No view of the session follows.
+        $refusing = $this->createMock(AgentSessionClient::class);
+        $refusing->method('attach')->willThrowException(new \RuntimeException(\sprintf('Session "%s" is owned by another live process.', $sessionId)));
+        $textHanded = null;
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$refusing, $this->attachingClient($sessionId, $textHanded)], registry: $registry);
+        $withText = new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]);
+
+        try {
+            self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId, systemPrompt: $withText));
+            $this->fail('A load another live process refused was answered.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame(\sprintf('Session "%s" is owned by another live process.', $sessionId), $e->error->message);
+        }
+
+        // The refused load holds no view of the session, and changed nothing the session had: the text it carried
+        // was not stored over the one the session ran with.
+        $this->assertNull($registry->find($sessionId));
+        $this->assertSame('The old text.', $store->findClientSystemPrompt($sessionId));
+
+        // A load that is accepted stores the text it carries, before its runtime attaches.
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId, systemPrompt: $withText));
+        $this->assertSame('The new text.', $textHanded);
+        $this->assertSame('The new text.', $store->findClientSystemPrompt($sessionId));
+    }
+
+    /** @return iterable<string, array{SystemPrompt, string}> */
+    public static function systemPromptsTheAgentRefuses(): iterable
+    {
+        yield 'a mode the agent does not offer' => [
+            new SystemPrompt(SystemPromptMode::Override, [new Text('Replace everything.')]),
+            'systemPrompt.mode must be "append"',
+        ];
+        yield 'a mode nothing defines' => [
+            new SystemPrompt('prepend', [new Text('Before everything.')]),
+            'systemPrompt.mode must be "append"',
+        ];
+        yield 'a block that is not text' => [
+            new SystemPrompt(SystemPromptMode::Append, [new Text('Answer briefly.'), new Image('aW1hZ2U=', 'image/png')]),
+            'Unsupported systemPrompt block type "image" at position 1',
+        ];
+        yield 'an empty list' => [
+            new SystemPrompt(SystemPromptMode::Append, []),
+            'systemPrompt.content carries no text',
+        ];
+        yield 'blocks without text' => [
+            new SystemPrompt(SystemPromptMode::Append, [new Text('')]),
+            'systemPrompt.content carries no text',
+        ];
+    }
+
+    #[DataProvider('systemPromptsTheAgentRefuses')]
+    public function testASystemPromptTheAgentDoesNotTakeIsRefusedBeforeAnythingIsCreatedOrAttached(SystemPrompt $systemPrompt, string $message): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $existing = $store->createSession('Read notes.txt');
+        // No runtime is offered: a load that went on would ask for one and fail.
+        $agent = $this->agentOverRuntimes([]);
+        $rows = static fn (): int => (int) self::getContainer()->get('doctrine.dbal.default_connection')->fetchOne('SELECT COUNT(*) FROM hatfield_session');
+        $before = $rows();
+
+        foreach ([
+            static fn () => $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: [], systemPrompt: $systemPrompt), new NullCancellation()),
+            static fn () => self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $existing, systemPrompt: $systemPrompt)),
+        ] as $call) {
+            $refusal = $this->refused($call);
+            $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
+            $this->assertStringContainsString($message, $refusal->error->message);
+        }
+
+        $this->assertSame($before, $rows(), 'No session row was created.');
+        $this->assertNull($store->findClientSystemPrompt($existing));
+        $this->assertTrue($store->isResumable($existing));
+    }
+
+    public function testALoadWhoseSystemPromptCannotBeStoredLeavesTheFailedSessionToBeLoadedAgain(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $sessionId = $store->createSession('Read notes.txt');
+        $registry = null;
+        $agent = $this->agentWhoseTurnFailed($sessionId, registry: $registry);
+        $cwd = (string) getcwd();
+        $withText = new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]);
+        $this->assertTrue($registry->find($sessionId)?->isFailed());
+
+        // The database refuses the store the runtime makes as it attaches.
+        $connection->executeStatement(
+            "CREATE TRIGGER refuse_the_text BEFORE UPDATE OF client_system_prompt ON hatfield_session BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        );
+        try {
+            self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: $cwd, sessionId: $sessionId, systemPrompt: $withText));
+            $this->fail('A load whose system prompt was not stored was answered.');
+        } catch (DatabaseException $e) {
+            $this->assertStringContainsString('refused by the test', $e->getMessage());
+        }
+        // The error is the database's, as it is. As after any load whose runtime did not attach, the connection
+        // holds no view of the session, and nothing of the text was stored.
+        $this->assertNull($registry->find($sessionId));
+        $this->assertNull($store->findClientSystemPrompt($sessionId));
+
+        // So a retry is not refused as a session already loaded: one that carries no text, and so asks nothing of
+        // the database that the failed write closed for this process, is answered.
+        $response = self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: $cwd, sessionId: $sessionId));
+        $this->assertInstanceOf(LoadSessionResponse::class, $response);
+        $this->assertFalse($registry->find($sessionId)->isFailed());
+    }
+
+    public function testALoadWithASystemPromptReplacesTheFailedSession(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $registry = null;
+        $agent = $this->agentWhoseTurnFailed($sessionId, registry: $registry);
+        $failed = $registry->find($sessionId);
+        $this->assertTrue($failed->isFailed());
+
+        $response = self::load($agent, new LoadSessionRequest(
+            mcpServers: [],
+            cwd: (string) getcwd(),
+            sessionId: $sessionId,
+            systemPrompt: new SystemPrompt(SystemPromptMode::Append, [new Text('The new text.')]),
+        ));
+
+        // The session with the error is gone: the connection holds the loaded one, under the id the client asked
+        // for, and the row the text.
+        $this->assertInstanceOf(LoadSessionResponse::class, $response);
+        $this->assertNotSame($failed, $registry->find($sessionId));
+        $this->assertFalse($registry->find($sessionId)->isFailed());
+        $this->assertSame('The new text.', $store->findClientSystemPrompt($sessionId));
+    }
+
+    public function testTheClientsSystemPromptTextIsNeverLogged(): void
+    {
+        $logger = new TestLogger();
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        // A runtime for the session that is created and one for the session that is loaded.
+        $agent = $this->agentOverRuntimes([$this->attachingClient('draft'), $this->attachingClient($sessionId)], logger: $logger);
+        $text = 'Answer in French, briefly, and never in a log-52c9.';
+        $systemPrompt = new SystemPrompt(SystemPromptMode::Append, [new Text($text)]);
+        // A server named by the client makes the agent log a warning, so the logger is shown to be the one it uses.
+        $servers = [new McpServer\Http(name: 'client', url: 'http://127.0.0.1:9/mcp', headers: [])];
+
+        $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: $servers, systemPrompt: $systemPrompt), new NullCancellation());
+        self::load($agent, new LoadSessionRequest(mcpServers: $servers, cwd: (string) getcwd(), sessionId: $sessionId, systemPrompt: $systemPrompt));
+        try {
+            $agent->newSession(new NewSessionRequest(
+                cwd: (string) getcwd(),
+                mcpServers: [],
+                systemPrompt: new SystemPrompt(SystemPromptMode::Override, [new Text($text)]),
+            ), new NullCancellation());
+            $this->fail('A system prompt in override mode was taken.');
+        } catch (JsonRpcException $e) {
+            // A refusal names what it refuses, never the text.
+            $this->assertStringNotContainsString($text, $e->error->message);
+        }
+
+        foreach ($logger->records as $record) {
+            $this->assertStringNotContainsString($text, $record['message'].' '.json_encode($record['context'], \JSON_THROW_ON_ERROR));
+        }
+        // Two warnings about the servers the client named: this is the logger the agent uses.
+        $this->assertCount(2, $logger->records);
     }
 
     public function testANewSessionIsATemporaryDraftWithWhatTheProcessStartsItsSessionsWith(): void
@@ -488,9 +729,109 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('The provider is away.', $refused->error->message);
     }
 
+    /**
+     * An agent serving one session whose turn failed, as a client has it after a failed run: the session is still
+     * the client's, with its error, and a second runtime is ready for the load that replaces it.
+     */
+    private function agentWhoseTurnFailed(string $sessionId, ?AcpSessionRegistry &$registry = null): HatfieldAcpAgent
+    {
+        // The runtime attaches, then reports that the turn failed: the session keeps that failure, and its error,
+        // until the client loads it again.
+        $reads = [
+            [new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 1, 'end_offset' => 1])],
+            [],
+            [new RuntimeEvent(RuntimeEventTypeEnum::RunFailed->value, $sessionId, 0, ['error' => 'The provider is away.', 'reason' => 'failed'])],
+        ];
+        $failing = $this->createMock(AgentSessionClient::class);
+        $failing->method('attach')->willReturn(new RunHandle($sessionId));
+        $failing->method('events')->willReturnCallback(static function () use (&$reads): array {
+            return array_shift($reads) ?? [];
+        });
+        // A third runtime stands by for the load that follows the one replacing the failed session.
+        $agent = $this->agentOverRuntimes([$failing, $this->attachingClient($sessionId), $this->attachingClient($sessionId)], registry: $registry);
+
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId));
+        try {
+            await([async(static fn () => $agent->prompt(new PromptRequest($sessionId, [new Text('Read notes.txt')]), new NullCancellation()))], new TimeoutCancellation(5));
+            $this->fail('The turn was answered where a failure was expected.');
+        } catch (JsonRpcException $e) {
+            $this->assertSame('The provider is away.', $e->error->message);
+        }
+
+        return $agent;
+    }
+
     private function newSession(HatfieldAcpAgent $agent): string
     {
         return $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: []), new NullCancellation())->sessionId;
+    }
+
+    /**
+     * An agent over the given runtimes, one for each session it loads, in order; a load that finds none left fails.
+     * It hands out its registry, and logs to the logger it is given.
+     *
+     * @param list<AgentSessionClient> $clients
+     */
+    private function agentOverRuntimes(array $clients, ?LoggerInterface $logger = null, ?AcpSessionRegistry &$registry = null): HatfieldAcpAgent
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $transcripts = $this->createStub(SessionTranscriptProviderInterface::class);
+        $transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+        $logger ??= new NullLogger();
+        $registry = new AcpSessionRegistry();
+        $agent = new HatfieldAcpAgent(
+            $registry,
+            new AcpSessionFactory(
+                new SessionClientLocator($clients),
+                $store,
+                new AcpEventUpdateMapper(),
+                new AcpQuestionMapper(),
+                new AcpHistoryReplayer(),
+                $transcripts,
+                $logger,
+                self::getContainer()->get(ModelSelectionService::class),
+            ),
+            $store,
+            self::getContainer()->get(ToolFilterRuntimeConfig::class),
+            self::getContainer()->get(ToolRegistryInterface::class),
+            new AcpPromptRequestMapper(),
+            // Folded into the agent when the container is compiled: it is built as the container would.
+            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class)),
+            self::getContainer()->get(ModelSelectionService::class),
+            $logger,
+        );
+        $agent->bind($this->connection(), '9.9.9');
+
+        return $agent;
+    }
+
+    /**
+     * A runtime that attaches to the session and reports it ready, with nothing to replay. It stores the text of a
+     * client system prompt it is handed, as a runtime does once it owns the session, and reports through
+     * $textHanded what it was given.
+     */
+    private function attachingClient(string $sessionId, ?string &$textHanded = null): AgentSessionClient
+    {
+        $reads = [[new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 1, 'end_offset' => 1])]];
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('attach')->willReturnCallback(static function (string $runId, ?string $clientSystemPrompt = null) use (&$textHanded): RunHandle {
+            $textHanded = $clientSystemPrompt;
+            if (null !== $clientSystemPrompt) {
+                self::getContainer()->get(HatfieldSessionStore::class)->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
+            }
+
+            return new RunHandle($runId);
+        });
+        $client->method('events')->willReturnCallback(static function () use (&$reads): array {
+            return array_shift($reads) ?? [];
+        });
+
+        return $client;
+    }
+
+    private static function load(HatfieldAcpAgent $agent, LoadSessionRequest $request): LoadSessionResponse
+    {
+        return await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5))[0];
     }
 
     /** @return array<string, mixed> The option list the agent answers with */

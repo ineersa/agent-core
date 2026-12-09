@@ -67,6 +67,8 @@ does not resolve it.
   `session/cancel`. A session takes one prompt at a time: a prompt for a session whose turn is running
   or still starting is refused with `invalid params`. A prompt carries text blocks and resource links;
   other block types are refused.
+- A client can give a session a system prompt of its own, which is appended to Hatfield's (see
+  [Client system prompt](#client-system-prompt)).
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
   runtime of the session stops, and the session refuses further prompts until the client loads the
   session again, on the same connection. A prompt is answered with an error the same way when the
@@ -113,6 +115,39 @@ and changes nothing.
 
 Only the session changes. Your default model and reasoning level are not written, and a
 session created afterwards does not inherit the change.
+
+## Client system prompt
+
+The agent advertises `sessionCapabilities.systemPrompt: {}`: it takes a system prompt
+from the client in append mode alone. `session/new` and `session/load` accept it as
+`systemPrompt`, with text blocks:
+
+```json
+{
+  "mode": "append",
+  "content": [{ "type": "text", "text": "Answer in French. Keep it short." }]
+}
+```
+
+The text is stored with the session and ends the system prompt of the session's main
+agent, after Hatfield's own instructions and a blank line. It holds for every turn,
+whatever model the session runs on and wherever a front-end rewinds the conversation
+to, and it belongs to the session: any front-end that continues the session keeps the
+stored text and sends nothing for it, the terminal when it resumes the session included.
+
+- At `session/new`, the text is stored with the new session.
+- At `session/load`, a `systemPrompt` replaces the text the session had. A load
+  without the field keeps it: a client that sends the prompt once keeps it on every
+  later load, and one that sends it on each load can change it. The text is stored
+  once the session's runtime owns the session and before it attaches it, so a load
+  that is refused there, because another live process owns the session, leaves the
+  stored text as it was.
+- Text blocks are joined by newlines.
+
+A `systemPrompt` is refused with `invalid params`, before anything is created or
+attached, when its mode is anything but `append`, when a block is not a text block,
+or when no block has text. The text is client content: it is stored with the session
+in the project and is never logged.
 
 ## Temporary sessions
 

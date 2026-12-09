@@ -290,7 +290,7 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         return $pids;
     }
 
-    /** @return list<array{role: string, content: string, tools: list<string>, model: string|null, reasoning_effort: string|null}> Every completion request the cassette server received */
+    /** @return list<array{role: string, content: string, tools: list<string>, model: string|null, reasoning_effort: string|null, system: list<string>}> Every completion request the cassette server received: the system messages it carried and the last user message */
     protected function completionRequests(): array
     {
         $path = $this->tempDir.'/llm-requests.jsonl';

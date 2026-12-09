@@ -223,10 +223,13 @@ final class AcpSession
      *
      * A load that failed leaves the session failed, which is what lets session/load replace it.
      *
+     * The text of a client system prompt is stored by the runtime as it attaches, once the session is owned and
+     * before the session is attached: a load that is refused stores nothing.
+     *
      * @throws JsonRpcException   when the runtime cannot attach the session or fails while loading it
      * @throws CancelledException when the request is cancelled
      */
-    public function load(Cancellation $cancellation): void
+    public function load(Cancellation $cancellation, ?string $clientSystemPrompt = null): void
     {
         $this->state = AcpSessionStateEnum::Loading;
         $this->beginPolling();
@@ -234,7 +237,7 @@ final class AcpSession
         try {
             // Attaching blocks until the controller is up, so nothing observes the session meanwhile: the load is
             // awaited only once it attached. A load nothing waits for is never failed, or its error would go unhandled.
-            $this->client->attach($this->sessionId);
+            $this->client->attach($this->sessionId, $clientSystemPrompt);
 
             $this->loaded = new DeferredFuture();
             $this->loaded->getFuture()->await($cancellation);

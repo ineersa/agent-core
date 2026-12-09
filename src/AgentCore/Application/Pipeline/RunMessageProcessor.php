@@ -34,7 +34,12 @@ final readonly class RunMessageProcessor
         $this->handlers = [...$handlers];
     }
 
-    public function process(string $scope, AbstractAgentBusMessage $message): void
+    /**
+     * @param bool $dispatchAfterTurnHooks Whether the handler's transition runs the after-turn hooks, as a turn
+     *                                     does. Attach and history selection turn them off for their context
+     *                                     refreshes: maintenance is not a turn
+     */
+    public function process(string $scope, AbstractAgentBusMessage $message, bool $dispatchAfterTurnHooks = true): void
     {
         $runId = $message->runId();
         RunLogContext::enter([
@@ -45,7 +50,7 @@ final readonly class RunMessageProcessor
         ]);
 
         try {
-            $this->runLockManager->synchronized($runId, function () use ($message, $runId): void {
+            $this->runLockManager->synchronized($runId, function () use ($message, $runId, $dispatchAfterTurnHooks): void {
                 $handler = $this->resolveHandler($message);
                 RunLogContext::enter([
                     'handler' => $handler::class,
@@ -87,7 +92,7 @@ final readonly class RunMessageProcessor
                         return;
                     }
 
-                    $this->runCommit->commit($state, $result->nextState, $result->events, $result->effects, postCommitEffects: $result->postCommitEffects, postCommitActions: $result->postCommitActions);
+                    $this->runCommit->commit($state, $result->nextState, $result->events, $result->effects, dispatchAfterTurnHooks: $dispatchAfterTurnHooks, postCommitEffects: $result->postCommitEffects, postCommitActions: $result->postCommitActions);
                 } finally {
                     RunLogContext::leave();
                 }

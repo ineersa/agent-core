@@ -11,6 +11,7 @@ use Ineersa\AcpSdk\Agent\ProtocolVersion;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\CancelNotification;
+use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\Error;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\Implementation;
@@ -23,11 +24,15 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\NewSessionResponse;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
+use Ineersa\AcpSdk\Schema\SessionCapabilities;
+use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionResponse;
+use Ineersa\AcpSdk\Schema\SystemPrompt;
+use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
@@ -50,6 +55,11 @@ use Psr\Log\LoggerInterface;
  * Every session carries two session config options, its model and its reasoning effort, which
  * session/set_config_option changes for that session alone: through the row the controller resolves at
  * every model request, so a change holds from the next one, and never through the user's defaults.
+ *
+ * A client may send a system prompt with session/new and session/load. This agent offers append only:
+ * the text is stored on the session's row, and the system message of the session's main agent ends with
+ * it at every start and attach. A session/load without the field keeps what the session was given before.
+ * The text is client content and is never logged.
  */
 final class HatfieldAcpAgent extends Agent
 {
@@ -96,8 +106,12 @@ final class HatfieldAcpAgent extends Agent
 
         return new InitializeResponse(
             protocolVersion: ProtocolVersion::negotiate($request->protocolVersion),
-            // A temporary session cannot be loaded: the agent that serves only those offers none to load.
-            agentCapabilities: new AgentCapabilities(loadSession: !$this->options?->temporary),
+            agentCapabilities: new AgentCapabilities(
+                // A temporary session cannot be loaded: the agent that serves only those offers none to load.
+                loadSession: !$this->options?->temporary,
+                // Append only, which is what an empty object says; override is not offered and is refused.
+                sessionCapabilities: new SessionCapabilities(systemPrompt: new SessionSystemPromptCapabilities()),
+            ),
             agentInfo: new Implementation(name: self::AGENT_NAME, version: $this->agentVersion),
         );
     }
@@ -106,9 +120,16 @@ final class HatfieldAcpAgent extends Agent
     {
         $this->assertProjectDirectory($request->cwd, 'session/new');
         $this->warnAboutClientServers($request->mcpServers);
+        // Read before anything is created: a refused system prompt leaves no session behind.
+        $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
         $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options);
+        // Added before its text is written: should that write fail, what is left is a draft the client was never
+        // told of, which the shutdown of the agent deletes like every session that was never prompted.
         $this->sessions->add($session);
+        if (null !== $clientSystemPrompt) {
+            $this->sessionStore->updateMetadata($session->sessionId(), ['client_system_prompt' => $clientSystemPrompt]);
+        }
 
         return new NewSessionResponse(sessionId: $session->sessionId(), configOptions: $this->configOptions->for($session->sessionId()));
     }
@@ -122,6 +143,8 @@ final class HatfieldAcpAgent extends Agent
 
         $this->assertProjectDirectory($request->cwd, 'session/load');
         $this->warnAboutClientServers($request->mcpServers);
+        // Read before anything is attached, and before a failed session of this connection is replaced.
+        $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
         $failed = $this->sessions->find($request->sessionId);
         if (null !== $failed && !$failed->isFailed()) {
@@ -130,6 +153,7 @@ final class HatfieldAcpAgent extends Agent
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
         }
+
         // A session that failed keeps refusing work until the client loads it again: it is replaced, and what it
         // still held ends here.
         if (null !== $failed) {
@@ -141,7 +165,9 @@ final class HatfieldAcpAgent extends Agent
         $this->sessions->add($session);
 
         try {
-            $session->load($cancellation);
+            // The runtime stores the text as it attaches, once it owns the session: a load another live process
+            // refuses leaves the session as it was.
+            $session->load($cancellation, $clientSystemPrompt);
         } catch (\Throwable $e) {
             // A session that did not load is not kept: the client may load it again.
             $this->sessions->remove($session);
@@ -276,6 +302,37 @@ final class HatfieldAcpAgent extends Agent
                 'server_count' => \count($servers),
             ],
         );
+    }
+
+    /**
+     * The system prompt text a client sent for a session, or null when it sent none. Text blocks are joined by
+     * newlines, as the blocks of a prompt are. Refused, before anything is created or attached: a mode other than
+     * append, which this agent does not offer, a block that is not text, and no text at all.
+     */
+    private function clientSystemPromptOf(?SystemPrompt $systemPrompt): ?string
+    {
+        if (null === $systemPrompt) {
+            return null;
+        }
+        // The reader names the mode by its enum; a caller may name it by its name.
+        $mode = $systemPrompt->mode instanceof SystemPromptMode ? $systemPrompt->mode->value : $systemPrompt->mode;
+        if (SystemPromptMode::Append->value !== $mode) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('systemPrompt.mode must be "append": this agent puts the client\'s text after its own system prompt and does not support "%s".', $mode)));
+        }
+
+        $parts = [];
+        foreach ($systemPrompt->content as $position => $block) {
+            if (!$block instanceof Text) {
+                throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Unsupported systemPrompt block type "%s" at position %d: the agent takes text blocks only.', AcpPromptRequestMapper::type($block), $position)));
+            }
+            $parts[] = $block->text;
+        }
+        $text = implode("\n", array_filter($parts, static fn (string $part): bool => '' !== $part));
+        if ('' === $text) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'systemPrompt.content carries no text: give at least one text block with text.'));
+        }
+
+        return $text;
     }
 
     private function connection(): AgentConnection

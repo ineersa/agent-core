@@ -233,6 +233,52 @@ at every model request (`SessionAwareModelResolver`), so the change holds from
 the next request. No agent capability is advertised and no `config_option_update`
 is sent; the response carries the whole list.
 
+## Client system prompt
+
+A client's system prompt is a property of the session, not of the process.
+`HatfieldAcpAgent` reads `systemPrompt` at `session/new` and `session/load`
+(`clientSystemPromptOf()`: append mode and text blocks only, the blocks joined by
+newlines) and stores the text in the session row,
+`hatfield_session.client_system_prompt`. At `session/new` the agent writes it
+through `HatfieldSessionStore::updateMetadata()` once the session is registered. At
+`session/load` the agent hands the text to `AgentSessionClient::attach()`, and the
+session client stores it through the same `updateMetadata()` once it owns the
+session and before the session is attached: `JsonlProcessAgentSessionClient` after
+its controller reported `runtime.ready`, which a controller does only after it took
+the lock of the session, so a load another live process refuses stores nothing and
+the session keeps the text it ran with; `InProcessAgentSessionClient` before it
+builds the context of the attach. A load without the field writes nothing, so the
+stored text stays. The text is read and refused before anything is created or
+attached, and before a failed session of the connection is replaced at a load. The
+capability is advertised as `systemPrompt: {}`, which names no mode besides append.
+
+The text is used at one point, `InProcessAgentSessionClient::buildContextMessages()`.
+It is read with `HatfieldSessionStore::findClientSystemPrompt()`, a scalar query that
+bypasses Doctrine's identity map as `findModelMetadata()` does, because the
+controller process must see the write the ACP process made. The client's text is
+appended to Hatfield's own system prompt inside the same `system` message, after a
+blank line, so every provider still receives one system message: the generic
+completions wire carries two consecutive system entries as they are, which the stock
+Qwen and Llama chat templates reject, and a join at the conversion would have had to
+match each vendor contract. One message also leaves the rule for what is context unchanged:
+a context refresh replaces Hatfield's text and the client's together.
+The method serves `start()` and `attach()`, so the text is read again whenever a
+runtime attaches, in a restarted controller too. A history selection keeps the
+context the session held before it: `SessionMaintenanceHandler::select()` takes
+`GeneratedContext::current()` of the loaded run and, after `HistorySelectionService`
+rebuilt the position, gives that context back through the same `RefreshRunContext`
+refresh an attach makes, under the owner lock. Both refreshes are committed with
+the after-turn hooks off: attaching and selecting are maintenance, not turns, so
+no after-turn work such as automatic compaction runs on them. The rebuild of an
+earlier position holds the context of its own turn, and the `context_refreshed`
+written at the selected turn is retained with it, so a runtime that later
+recovers the session there finds the same. `JsonlProcessAgentSessionClient`,
+`HeadlessController` and the runtime protocol do not change: the controller process
+runs this same in-process client, so it builds the system message itself when it
+starts or attaches the run, as the terminal does for a session it resumes. Only this
+client builds the main agent's system message; forks and subagents build their own.
+The text is client content and is never logged.
+
 ## Shutdown
 
 `run()` ends when the client disconnects, after the SDK answered the handlers

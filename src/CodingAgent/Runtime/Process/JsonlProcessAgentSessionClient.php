@@ -375,7 +375,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         throw new RuntimeTransportException('Agent process did not emit run_started event within '.$timeout.'s'."\n".$this->diagnosticOutput());
     }
 
-    public function attach(string $runId): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
     {
         if (null !== $this->fatalProtocolError) {
             $this->shutdown();
@@ -409,6 +409,13 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         // true from the prior start() / crash-recovery resume, so this is
         // a near-instant no-op.
         $this->waitForRuntimeReady();
+
+        if (null !== $clientSystemPrompt) {
+            // Once this client's controller owns the session, and before the session is attached: a controller
+            // reports ready only after it took the lock of the session, and leaves without it when another live
+            // process holds that lock. The controller reads the row when it attaches and builds the system message.
+            $this->sessionStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
+        }
 
         // If ensureProcessRunning() auto-resumed the run after a restart,
         // skip the explicit resume write to avoid sending a duplicate command.
