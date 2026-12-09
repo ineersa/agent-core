@@ -44,9 +44,9 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
             promptLine: 'agent_steer text=<text> artifact_id=<id>|agent_run_id=<uuid> — guide one active direct child',
             promptGuidelines: [
                 'Messages are attributed agent-authored text pushed at a safe model boundary, not human input, approval, or runtime control. In-flight tools, provider requests, human waits and compaction are preserved.',
-                'Only current direct parent-child activities are authorized. A delayed message cannot become guidance for a later resume. Use agent_resume explicitly for a terminal child.',
+                'Only current direct parent-child activities are authorized. A delayed message cannot become guidance for a later resume. A terminal child is reached with agent_resume, not steering.',
                 'Submission confirms source persistence only, not receiver delivery, attention, or compliance. Communication uses ordinary tool worker capacity and waits if workers are occupied. There is no reserved messaging worker or preemption; a notice does not release a foreground child wait.',
-                'Keep text nonblank, valid UTF-8 and at most 8192 bytes. Messages cannot carry attachments or permission changes. Existing terminal handoffs remain unchanged. Call outside code_mode.',
+                'Text: nonblank UTF-8, at most 8192 bytes. Messages cannot carry attachments or permission changes. Existing terminal handoffs remain unchanged. Not available in code_mode.',
             ],
         );
     }

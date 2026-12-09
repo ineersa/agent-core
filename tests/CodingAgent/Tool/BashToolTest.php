@@ -803,23 +803,17 @@ final class BashToolTest extends IsolatedKernelTestCase
         // Prompt line must NOT advertise a run_in_background parameter
         $this->assertStringNotContainsStringIgnoringCase('run_in_background', $def->promptLine);
 
-        $this->assertStringContainsString('Commands time out after 2 seconds by default.', $def->description);
-        $this->assertStringContainsString('Provide the timeout argument with an explicit higher value', $def->description);
-        $this->assertStringContainsString('backgrounded=true', $def->description);
-        $this->assertStringContainsString('Do not poll for completion.', $def->description);
+        $this->assertStringContainsString('Commands time out after 2 seconds unless timeout sets another value.', $def->description);
+        $this->assertStringContainsString('with backgrounded=true return at once and report its completion later', $def->description);
         $this->assertStringContainsString('[backgrounded=true|false]', $def->promptLine);
 
-        // Prompt guidelines must describe timeout selection, model-selected
-        // backgrounding, and no-poll completion.
+        // Prompt guidelines state the timeout, tracked backgrounding and what is reported.
         $guidelinesText = implode(' ', $def->promptGuidelines);
-        $this->assertStringContainsStringIgnoringCase('time out after 2 seconds by default', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('always provide the timeout argument with an explicit higher value', $guidelinesText);
-        $this->assertStringNotContainsStringIgnoringCase('3600-second maximum', $guidelinesText);
-        $this->assertStringContainsString('never nohup or &', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('bg_status', $guidelinesText);
-        $this->assertStringContainsString('backgrounded=true', $guidelinesText);
-        $this->assertStringContainsString('notify you when they finish', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('do not poll', $guidelinesText);
+        $this->assertStringContainsString('Default timeout 2 seconds; timeout sets another value.', $guidelinesText);
+        $this->assertStringNotContainsString('up to 3600', $guidelinesText);
+        $this->assertStringContainsString('Processes detached with nohup or & are not tracked.', $guidelinesText);
+        $this->assertStringContainsString('bg_status shows or stops it by PID', $guidelinesText);
+        $this->assertStringContainsString('Only completion is reported, not intermediate output.', $guidelinesText);
     }
 
     /* ── No-context execution (session-less) ── */

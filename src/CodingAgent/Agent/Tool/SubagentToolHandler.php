@@ -25,7 +25,7 @@ final class SubagentToolHandler
 {
     public const string NAME = ChildLaunchToolName::SUBAGENT;
 
-    public const string DESCRIPTION = 'Launch one subagent with agent and task. By default, wait for completion and return its handoff. Set backgrounded=true to continue other work while the subagent runs; you will be notified when it finishes. Do not poll for completion. Responses over 50,000 characters return artifact references instead. Use agent_retrieve for omitted handoffs or additional detail.';
+    public const string DESCRIPTION = 'Launch one subagent with agent and task. The call waits and returns its handoff, or with backgrounded=true returns at once and the handoff arrives when the child finishes. Handoffs over 50,000 characters return artifact references that agent_retrieve reads.';
 
     private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
 

@@ -84,10 +84,11 @@ final class EditFileToolTest extends TestCase
         $this->assertStringContainsString('@@', $guidelines);
         $this->assertStringContainsString('diff prefix', $guidelines);
         $this->assertStringContainsString('Empty physical lines inside a hunk', $guidelines);
-        $this->assertStringContainsString('literal source-text anchors', $guidelines);
+        $this->assertStringContainsString('Seek hints are literal source text, not line numbers', $guidelines);
         $this->assertStringContainsString('JSON example', $guidelines);
         $this->assertStringContainsString('"patch":"@@\\n unchanged context\\n-old line\\n+new line"', $guidelines);
-        $this->assertStringContainsString('do not append `*** End Patch`', $guidelines);
+        $this->assertStringContainsString('The patch string ends after the final hunk.', $guidelines);
+        $this->assertStringContainsString('Edit calls in one turn run one at a time, in order', $guidelines);
         $this->assertStringContainsString('no ---/+++', strtolower($guidelines));
         $this->assertStringNotContainsString('cat -n', $guidelines);
         $this->assertStringContainsString('numbered @@', strtolower($guidelines));

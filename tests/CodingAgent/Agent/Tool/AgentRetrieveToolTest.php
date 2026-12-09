@@ -30,12 +30,12 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
         );
         $this->assertSame(
             [
-                'Use agent_retrieve when a handoff was omitted, a child failed/cancelled/timed out, or you need metadata/events/history/debug. Do not re-fetch successful handoffs already returned inline.',
+                'Returns omitted handoffs, failure details, metadata, events and history for this session\'s children.',
                 'Provide artifact_id and/or agent_run_id from the current parent session only; cross-parent retrieval is rejected.',
-                'Use metadata for status, timestamps, and counts without raw message or tool output.',
-                'Use events or history for bounded debugging summaries; payloads and prompts are omitted by default.',
-                'Use mode=handoff_history to list prior handoffs, or pass handoff_id=<uuid> to fetch one body. mode=handoff remains the latest handoff only.',
-                'Use debug for relative artifact paths only — not absolute filesystem paths.',
+                'metadata: status, timestamps and counts, without raw message or tool output.',
+                'events and history: bounded summaries; payloads and prompts are omitted by default.',
+                'mode=handoff_history lists prior handoffs; handoff_id=<uuid> fetches one body. mode=handoff is the latest handoff only.',
+                'debug takes relative artifact paths, not absolute filesystem paths.',
             ],
             $def->promptGuidelines,
         );

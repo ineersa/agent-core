@@ -63,11 +63,11 @@ final class OmToolRegistrationFactory
                 PHP,
             promptSummary: 'memory_search query [after] [before] [limit=20] — search retained memories across sessions',
             promptGuidelines: [
-                'Use memory_search when prior work, conversations, PRs, issues, or unfinished tasks may already exist, even if the user does not explicitly ask to search memory.',
-                'A ranked hit may be unrelated; judge its content before using it as evidence. If there are no useful matches, reformulate the concept or add another known identifier or relevant detail.',
+                'Searches retained memories of earlier sessions: prior work, conversations, PRs, issues and unfinished tasks.',
+                'A ranked hit may be unrelated.',
                 'No hits is not proof the conversation never happened: observational memory can be incomplete or lag recent messages.',
                 'Observation results include importance assigned when the memory was recorded; it is not a query match score or ranking signal.',
-                'Use recall for source context behind useful hits.',
+                'recall returns the source context behind a hit.',
             ],
         );
     }
@@ -106,9 +106,7 @@ final class OmToolRegistrationFactory
                 PHP,
             promptSummary: 'recall id — retrieve source context for a selected memory',
             promptGuidelines: [
-                'Use recall for exact wording, rationale, file paths, commands, errors, commits, user constraints, or provenance behind a remembered claim.',
-                'Use recall when the user asks why you believe something, what supports a memory, or what was decided earlier.',
-                'Recall useful evidence, not every id preemptively. Verify current repo or PR state before acting on historical decisions, commands, or validation.',
+                'Returns the original wording, rationale, file paths, commands, errors, commits, user constraints and provenance behind a memory; it is historical, so the current repository or PR state may differ.',
             ],
         );
     }

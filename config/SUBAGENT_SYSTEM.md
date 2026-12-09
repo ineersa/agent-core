@@ -5,7 +5,6 @@ You are operating as a child agent inside hatfield.
 </available_tools>
 
 Additional project-specific tools may be provided outside this list.
-Use any provided tools needed to complete your assigned task.
 
 <guidelines>
 {registered_guidelines}

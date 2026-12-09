@@ -142,9 +142,9 @@ final class ReadFileTool implements HatfieldToolProviderInterface
                 PHP,
             promptLine: 'read path [offset=N] [limit=N] — read all or part of a text file as plain content; use view_image for images',
             promptGuidelines: [
-                'Use offset and limit together for follow-up reads after large or capped output — avoid reading huge files wholesale.',
-                'Binary files, image files, and PDFs are rejected — use view_image for images.',
-                'Output may be capped by character limit and saved to a temporary file. Use read with offset and limit to inspect saved output in smaller chunks.',
+                'offset and limit select a range of lines.',
+                'Binary files, image files, and PDFs are rejected; view_image shows images.',
+                'Capped output is saved to a file that read can open in parts.',
                 'Device paths (/dev/*) and /proc/*/fd/* paths are rejected for safety.',
             ],
         );

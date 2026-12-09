@@ -674,9 +674,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
     {
         $tool = self::getContainer()->get(CodeModeTool::class);
         $guidance = implode(' ', $tool->definition()->promptGuidelines);
-        $this->assertStringContainsString("PHP functions, never tool('searchTools'", $guidance);
+        $this->assertStringContainsString('The MCP discovery helpers are PHP functions, not tools.', $guidance);
         $this->assertStringContainsString('searchTools("metrics", "server_alias", 3)["matches"]', $guidance);
-        $this->assertStringContainsString('exact selected tool and full schema', $guidance);
+        $this->assertStringContainsString('describeTool() returns one tool\'s full schema', $guidance);
     }
 
     public function testRefusesMissingSessionInvocation(): void

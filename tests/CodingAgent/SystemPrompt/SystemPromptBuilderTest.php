@@ -91,13 +91,10 @@ final class SystemPromptBuilderTest extends TestCase
 
         $this->assertStringContainsString('<background_coordination>', $main);
         $this->assertStringNotContainsString('{background_coordination}', $main);
-        $this->assertStringContainsString('Otherwise, end your turn. Background work continues', $main);
-        $this->assertStringContainsString('Do not use sleeps, dummy commands, or repeated status checks to wait for completion', $main);
-        $this->assertStringContainsString('Do not read or tail background logs merely to check completion', $main);
-        $this->assertStringContainsString('concrete decision, diagnosis, or user-requested progress check', $main);
+        $this->assertStringContainsString('Background work keeps running after your turn ends, and its completion notice resumes the conversation.', $main);
+        $this->assertStringContainsString('bg_status and log files show in-flight output', $main);
         $this->assertStringNotContainsString('<background_coordination>', $child);
-        $this->assertStringNotContainsString('Otherwise, end your turn', $child);
-        $this->assertStringNotContainsString('Do not use sleeps', $child);
+        $this->assertStringNotContainsString('Background work keeps running', $child);
         $this->assertStringContainsString('You are operating as a child agent', $child);
     }
 
@@ -107,7 +104,7 @@ final class SystemPromptBuilderTest extends TestCase
 
         $result = $this->createBuilder()->build([]);
 
-        $this->assertStringStartsWith('Custom prompt: After starting background work', $result);
+        $this->assertStringStartsWith('Custom prompt: Background work keeps running after your turn ends', $result);
         $this->assertStringNotContainsString('{background_coordination}', $result);
     }
 

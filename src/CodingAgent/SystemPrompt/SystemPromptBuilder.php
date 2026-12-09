@@ -48,11 +48,11 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 final readonly class SystemPromptBuilder
 {
     private const string BACKGROUND_COORDINATION = <<<'PROMPT'
-After starting background work, continue with independent work if any remains. Otherwise, end your turn. Background work continues, and its notifications will resume the conversation. Do not use sleeps, dummy commands, or repeated status checks to wait for completion.
+Background work keeps running after your turn ends, and its completion notice resumes the conversation.
 
-Do not read or tail background logs merely to check completion or fetch results that will arrive automatically. Inspect in-flight output when needed for a concrete decision, diagnosis, or user-requested progress check.
+bg_status and log files show in-flight output; results also arrive with the completion notice.
 
-Act on child notices when they require a decision or correction, and send steering when needed. Otherwise, continue independent work or end your turn rather than inventing work or repeating progress updates.
+Child notices arrive at safe boundaries; agent_steer sends a child a message.
 PROMPT;
 
     private string $projectDir;

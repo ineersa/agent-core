@@ -125,7 +125,6 @@ final class WriteFileTool implements HatfieldToolProviderInterface
             promptLine: 'write path content — create or overwrite a text file',
             promptGuidelines: [
                 'The reported byte count reflects the written bytes after newline normalization.',
-                'For targeted edits to existing file content, use the edit tool instead.',
             ],
         );
     }

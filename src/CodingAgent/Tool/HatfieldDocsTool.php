@@ -80,7 +80,7 @@ final class HatfieldDocsTool implements HatfieldToolProviderInterface
                 PHP,
             promptLine: 'hatfield_docs list|read [id] — list or read bundled Hatfield docs',
             promptGuidelines: [
-                'Use hatfield_docs for questions about Hatfield behavior, configuration, or usage; call list first when the relevant document ID is unknown.',
+                'hatfield_docs lists and reads the bundled Hatfield documentation (behaviour, configuration, usage).',
             ],
         );
     }

@@ -34,7 +34,7 @@ final class BashTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'bash';
 
-    public const string DESCRIPTION_TEMPLATE = 'Execute a shell command. By default, wait for completion. Set backgrounded=true to continue other work; you will be notified when the command finishes. Do not poll for completion. Commands time out after %d seconds by default. Provide the timeout argument with an explicit higher value when a command needs more time.';
+    public const string DESCRIPTION_TEMPLATE = 'Execute a shell command and wait for it, or with backgrounded=true return at once and report its completion later. Commands time out after %d seconds unless timeout sets another value.';
 
     public function __construct(
         private readonly BackgroundProcessManager $manager,
@@ -231,14 +231,13 @@ final class BashTool implements HatfieldToolProviderInterface
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
             promptGuidelines: [
                 \sprintf(
-                    'Bash commands time out after %d seconds by default. Always provide the timeout argument with an explicit higher value when a command needs more time%s.',
+                    'Default timeout %d seconds; timeout sets another value%s.',
                     $this->config->defaultTimeoutSeconds,
-                    null === $this->config->maxTimeoutSeconds ? '' : \sprintf(', up to the %d-second maximum', $this->config->maxTimeoutSeconds),
+                    null === $this->config->maxTimeoutSeconds ? '' : \sprintf(', up to %d', $this->config->maxTimeoutSeconds),
                 ),
-                'For file operations such as reading, writing, editing, or viewing files, prefer the dedicated read/write/edit/view_image tools instead of bash cat/echo/editor pipelines.',
-                'Set backgrounded=true when you can continue other work without the command\'s result. The default, false, waits for completion. Background commands notify you when they finish; do not poll for completion. Use bg_status with the returned PID to inspect output or stop the command. Inside code_mode scripts, use tool(\'bash\', [..., \'backgrounded\' => true]) for long-running commands, never nohup or & (not in scheduled or standalone scripts).',
-                'If you only need to know when one operation finishes, run its native wait or watch command once in the background. Only completion notifies you, not intermediate output or status changes. After acceptance, the explicit timeout applies from launch. If omitted, the configured maximum applies from launch, or there is no deadline if no maximum is configured.',
-                'Output is capped to prevent excessively large responses. Very large output may be truncated and saved to a file for inspection.',
+                'With backgrounded=true the command runs as a tracked background job; its completion is reported to you, and bg_status shows or stops it by PID. Processes detached with nohup or & are not tracked.',
+                'Only completion is reported, not intermediate output. A background timeout counts from launch; without one the configured maximum applies, or none.',
+                'Output is capped; very large output is truncated and saved to a file.',
             ],
         );
     }

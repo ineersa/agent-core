@@ -24,7 +24,7 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
 
         $this->assertSame(AgentResumeToolHandler::NAME, $definition->name);
         $this->assertStringContainsString('terminal subagent', $definition->description);
-        $this->assertStringContainsString('you will be notified when it finishes. Do not poll for completion.', $definition->description);
+        $this->assertStringContainsString('with backgrounded=true returns at once and the handoff arrives when the child finishes.', $definition->description);
         $this->assertStringContainsString('terminal subagent', $definition->promptLine);
         $guidelines = implode("\n", $definition->promptGuidelines);
         $this->assertStringNotContainsString('checkout ownership', $guidelines);
