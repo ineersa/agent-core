@@ -34,10 +34,12 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
@@ -48,9 +50,13 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSup
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
+use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -181,6 +187,19 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertStringStartsWith('[user-context] ', $provider[2]['text']);
         $this->assertStringStartsWith('[user-context] <scratch_directory>', $provider[3]['text']);
         $this->assertSame('user', $provider[4]['role']);
+    }
+
+    public function testCodeModeChildWithoutToolListKeepsReplaceAsScriptFunction(): void
+    {
+        $container = self::getContainer();
+        $registry = $container->get(ToolRegistryInterface::class);
+        // Make code_mode visible in the shared registry; restored below.
+        (new ToolFilterRuntimeConfig(new CodeModeConfig(true)))->applyToRegistry($registry);
+        try {
+            $this->assertCodeModeChildKeepsReplace($container, $registry);
+        } finally {
+            $container->get(ToolFilterRuntimeConfig::class)->applyToRegistry($registry);
+        }
     }
 
     public function testChildSystemTextOmitsSynthesizedDynamicMcpDescriptionButProviderSchemaKeepsTool(): void
@@ -378,6 +397,64 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
                 'Ordinary subagents must not receive available-agent definitions context.',
             );
         }
+    }
+
+    private function assertCodeModeChildKeepsReplace(ContainerInterface $container, ToolRegistryInterface $registry): void
+    {
+        $parentRunId = 'parent-code-mode-child';
+        $parentState = new RunState(
+            runId: $parentRunId, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0, isStreaming: false,
+            pendingToolCalls: [], errorMessage: null,
+            messages: [new AgentMessage(role: 'system', content: [['type' => 'text', 'text' => 'parent-system']])],
+            activeStepId: 'parent-step', model: 'test-model',
+        );
+        $eventStore = new InMemoryEventStore();
+        $pipelineRunner = PipelineCapturingAgentRunner::create($eventStore);
+        $service = $this->buildSubagentService(
+            parentState: $parentState,
+            eventStore: $eventStore,
+            agentRunner: $pipelineRunner,
+            catalog: new AgentDefinitionCatalog([
+                new AgentDefinitionDTO(name: 'code-mode-worker', description: 'Worker', tools: null, instructions: 'Work.'),
+            ]),
+            prepare: new ExecuteToolCall($parentRunId, 1, 'code-mode-child-step', 1, hash('sha256', 'code-mode-child'), 'code-mode-child', 'subagent',
+                ['agent' => 'code-mode-worker', 'task' => 'Edit a file'], 0, parentModel: 'test-model'),
+        );
+        $accessor = $container->get(StackToolExecutionContextAccessor::class);
+        $accessor->with(new ToolContext(
+            runId: $parentRunId, turnNo: 1, toolCallId: 'code-mode-child', toolName: 'subagent',
+            cancellationToken: new NullCancellationToken(), timeoutSeconds: 120, orderIndex: 0, parentModel: 'test-model',
+            launchContext: new ToolLaunchContextDTO(producingRunId: $parentRunId, producingTurnNo: 1, producingModel: 'test-model', agentsContext: ''),
+        ), static fn () => $service->execute($parentRunId, 'code-mode-worker', 'Edit a file'));
+
+        // The child's runtime context declares replace().
+        $childRunId = $pipelineRunner->lastStartInput?->runId ?? '';
+        $runtime = array_values(array_filter($pipelineRunner->lastStartInput->messages ?? [], static fn (AgentMessage $message): bool => 'code_mode_runtime' === ($message->metadata['source'] ?? null)));
+        $this->assertCount(1, $runtime);
+        $this->assertStringContainsString('function replace(string $path, string $old, string $new)', PromptContractTestSupport::messageText($runtime[0]));
+
+        // Its tool set keeps replace executable without a provider schema, so the
+        // admission reply (the allowlisted, non-direct definitions) defines it in the script.
+        $resolver = new McpDiscoveryToolSetResolver(new SubagentToolSetResolver(
+            $container->get(CodingAgentToolSetResolver::class),
+            new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
+            $registry,
+        ));
+        $child = $resolver->resolve('registered', 1, $childRunId);
+        $this->assertNotContains('replace', $child->toolNames);
+        $this->assertContains('replace', $child->allowListNames);
+        $admitted = $registry->runtimeDefinitions(array_values(array_filter($child->allowListNames, static fn (string $name): bool => !CodeModeUnsupportedTools::isDirect($name))));
+        $this->assertArrayHasKey('replace', $admitted);
+        $this->assertArrayHasKey('replace_all', $admitted);
+
+        // The nested call a replace() function sends runs for the child.
+        $file = $this->isolatedCwd().'/child-edit.txt';
+        file_put_contents($file, "alpha\nbeta\n");
+        $result = $accessor->with(new ToolContext(
+            runId: $childRunId, turnNo: 1, toolCallId: 'child-replace', toolName: 'replace',
+            cancellationToken: new NullCancellationToken(), timeoutSeconds: 30, orderIndex: 0, parentModel: 'test-model',
+        ), static fn () => $container->get(ToolboxInterface::class)->execute(new ToolCall('child-replace', 'replace', ['path' => $file, 'old' => 'beta', 'new' => 'gamma'])));
+        $this->assertSame("alpha\ngamma\n", file_get_contents($file), json_encode($result->getResult()) ?: '');
     }
 
     private function buildSubagentService(

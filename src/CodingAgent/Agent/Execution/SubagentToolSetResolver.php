@@ -79,22 +79,22 @@ final readonly class SubagentToolSetResolver implements ToolSetResolverInterface
         $allowedExtensions = $this->metadataReader->readAllowedExtensions($runId);
         if (null !== $allowedExtensions) {
             $extensionAllowed = array_fill_keys($allowedExtensions, true);
-            $filteredToolNames = array_values(array_filter(
-                $filteredToolNames,
-                function (string $name) use ($extensionAllowed): bool {
-                    $definition = $this->toolRegistry->toolDefinition($name);
-                    if (null === $definition) {
-                        // Built-in/dynamic tools not currently visible, or unknown names:
-                        // keep the prior tools_scope decision.
-                        return true;
-                    }
-                    $owner = $definition->extensionOwnerClass;
+            $ownerAllowed = function (string $name) use ($extensionAllowed): bool {
+                $definition = $this->toolRegistry->toolDefinition($name);
+                if (null === $definition) {
+                    // Built-in/dynamic tools not currently visible, or unknown names:
+                    // keep the prior tools_scope decision.
+                    return true;
+                }
+                $owner = $definition->extensionOwnerClass;
 
-                    return null === $owner || isset($extensionAllowed[$owner]);
-                },
-            ));
-            $filteredAllowList = array_values(array_intersect($filteredAllowList, $filteredToolNames));
-            $allowedLookup = array_flip($filteredToolNames);
+                return null === $owner || isset($extensionAllowed[$owner]);
+            };
+            $filteredToolNames = array_values(array_filter($filteredToolNames, $ownerAllowed));
+            // Filter the allowlist on its own: script-only tools are executable
+            // without a provider schema, so they are absent from toolNames.
+            $filteredAllowList = array_values(array_filter($filteredAllowList, $ownerAllowed));
+            $allowedLookup = array_flip($filteredAllowList);
         }
 
         // Filter executionModes to only include tools that remain after
