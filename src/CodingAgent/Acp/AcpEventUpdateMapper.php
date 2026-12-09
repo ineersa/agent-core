@@ -139,6 +139,16 @@ final class AcpEventUpdateMapper
     }
 
     /**
+     * Whether the controller refused, at its own protocol level, the follow-up a prompt was sent as. The session
+     * asks when a cancel it asked for makes that refusal expected.
+     */
+    public function refusedFollowUp(RuntimeEvent $event): bool
+    {
+        return RuntimeEventTypeEnum::CommandRejected->value === $event->type
+            && UserCommandTypeEnum::FollowUp->value === ($event->payload['commandType'] ?? null);
+    }
+
+    /**
      * The failure of a load: the runtime reported an error about the session while attaching it, or
      * refused the attach. Nothing else ends the load then, as the view it waits for never comes. A
      * fatal protocol error is mapped like any other, and an error about another run is not that of
