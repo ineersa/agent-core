@@ -103,7 +103,9 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
   workspace and `require`s it on its own, so a taken name or a declaration that
   fails to compile only loses that function (reported on stderr). A compile error
   that PHP raises as a fatal error rather than an exception still ends the script.
-- The generated body drops `null` arguments and sends a `function` operation.
+- The generated body refuses more arguments than declared, drops `null`
+  arguments and sends a `function` operation. The bootstrap's `tool()` sends a
+  `function` operation too for a name whose function it could not define.
   `CodeModeCallRequestHandler` runs it like `tool`, after checking that the tool
   has a definition.
 - `tool` is refused for a tool with a definition and for a built-in tool (no

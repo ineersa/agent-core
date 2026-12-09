@@ -63,6 +63,25 @@ final class ReplaceToolTest extends TestCase
         $this->assertSame($content, file_get_contents($path));
     }
 
+    public function testOverlappingMatchesAreNotUniqueButReplaceAllReplacesWhatStrReplaceDoes(): void
+    {
+        $content = "foo\nfoo\nfoo\n";
+        $path = $this->file($content);
+        try {
+            ($this->tool(false))(new ReplaceArgumentsDTO($path, "foo\nfoo\n", "bar\n"));
+            $this->fail('Expected ToolCallException');
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString('found 2 times', $exception->getMessage());
+            $this->assertStringContainsString('(lines 1, 2)', $exception->getMessage());
+        }
+        $this->assertSame($content, file_get_contents($path));
+
+        $result = ($this->tool(true))(new ReplaceArgumentsDTO($path, "foo\nfoo\n", "bar\n"));
+
+        $this->assertSame("bar\nfoo\n", file_get_contents($path));
+        $this->assertSame(['replacements' => 1, 'lines' => [1]], $result->structuredContent);
+    }
+
     public function testBothRefuseAMissingTextAndLeaveTheFile(): void
     {
         foreach ([false, true] as $all) {

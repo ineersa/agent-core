@@ -48,10 +48,13 @@ final class OmToolRegistrationFactory
             mainOnly: true,
             runtimeDefinition: <<<'PHP'
                 /**
-                 * Search retained memories of earlier sessions in this project (hybrid keyword and semantic).
+                 * Search retained memories of earlier sessions in this project (hybrid keyword and semantic): prior work,
+                 * conversations, PRs, issues and unfinished tasks. $query takes keywords, identifiers, concepts or descriptions.
                  *
-                 * Use it before revisiting existing work. A hit may be unrelated: judge its content. No hits is not proof.
-                 * Dates are inclusive bounds as YYYY-MM-DD or YYYY-MM-DD HH:MM; $limit is 1-50 (default 20).
+                 * Results are ranked by relevance, not date. A hit may be unrelated, and no hits is not proof: memory can be
+                 * incomplete or lag recent messages. 'importance' was assigned when the memory was recorded and is not a match
+                 * score. truncated: true means a candidate or result limit was reached; partial: true means the index is still
+                 * catching up. recall() returns the source context behind a hit. Dates are inclusive bounds as YYYY-MM-DD or YYYY-MM-DD HH:MM; $limit is 1-50 (default 20).
                  * A refusal (for example an unavailable index) returns ['ok' => false, 'error' => ..., 'message' => ...].
                  *
                  * @return array{ok: bool, query?: string, count?: int, results?: list<array{kind: string, id: string, display_id: string, session_id: string, timestamp: string, content: string, importance?: string}>, truncated?: bool, partial?: bool, error?: string, message?: string}
@@ -93,6 +96,8 @@ final class OmToolRegistrationFactory
                 /**
                  * Recover the exact source context behind one memory, by full id or a unique 12-64 character hex prefix.
                  *
+                 * The context holds the original wording, rationale, file paths, commands, errors, commits, user constraints and
+                 * provenance behind a remembered claim. It is historical: the current repository or PR state may differ.
                  * An ambiguous prefix returns ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [...]] for a full-id retry.
                  *
                  * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, excerpt: string}>}

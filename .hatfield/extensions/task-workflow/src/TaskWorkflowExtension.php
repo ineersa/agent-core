@@ -184,7 +184,10 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                 /**
                  * Run an ordered task transition: hooks, native branches/PRs and recoverable cleanup.
                  *
-                 * $to and $from are one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. Merge only when authorized. A transition can run the project's full
+                 * Main (including a worker assigned the task) calls transitions, not its own subagents. Honor the requested
+                 * delivery endpoint; never infer merge authorization. After a hook attempt, put its actual outcome into the
+                 * issue's QA summary; unrun checks stay unrun. If finalization fails, resources are retained: retry the same operation.
+                 * $to and $from are one of 'TODO'|'IN-PROGRESS'|'CODE-REVIEW'|'DONE'|'CANCELLED'. A transition can run the project's full
                  * validation hook and take many minutes: it counts against the script's time budget, so set the
                  * script's timeout_seconds accordingly or call it on its own. A failed hook returns a result with the
                  * hook outcome (Workflow unchanged) instead of throwing; repair, then retry the same transition.

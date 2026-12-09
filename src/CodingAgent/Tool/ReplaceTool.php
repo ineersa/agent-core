@@ -44,7 +44,10 @@ final class ReplaceTool implements HatfieldToolProviderInterface
             $targetPath = PathResolver::resolve($arguments->path);
             $offsets = [];
             $result = $this->applier->mutate($targetPath, function (string $content) use ($arguments, $targetPath, &$offsets): string {
-                for ($at = strpos($content, $arguments->old); false !== $at; $at = strpos($content, $arguments->old, $at + \strlen($arguments->old))) {
+                // replace() needs a unique match, so overlapping starts count; replace_all()
+                // reports the non-overlapping occurrences str_replace() replaces.
+                $step = $this->all ? \strlen($arguments->old) : 1;
+                for ($at = strpos($content, $arguments->old); false !== $at; $at = strpos($content, $arguments->old, $at + $step)) {
                     $offsets[] = $at;
                 }
                 if ([] === $offsets) {
@@ -82,7 +85,8 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                 scriptOnly: true,
                 runtimeDefinition: <<<'PHP'
                     /**
-                     * Replace every exact occurrence of $old in an existing file with $new.
+                     * Replace every exact occurrence of $old in an existing file with $new, left to right
+                     * without overlaps, as str_replace() does.
                      *
                      * Path comes first (unlike str_replace): replace_all(path: 'src/A.php', old: 'foo(', new: 'bar(').
                      * Exact match, no regex: whitespace and line endings must match as written.
@@ -106,7 +110,8 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                      *
                      * Path comes first (unlike str_replace): replace(path: 'src/A.php', old: 'return 1;', new: 'return 2;').
                      * Exact match, no regex: whitespace and line endings must match as written.
-                     * Throws if $old is not found, or if it occurs more than once (the error lists the
+                     * Throws if $old is not found, or if it occurs more than once, overlapping occurrences
+                     * included (the error lists the
                      * lines; add surrounding text to make it unique, or use replace_all()). The file is
                      * then unchanged. Refused when $old is empty or equal to $new.
                      *

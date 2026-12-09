@@ -129,10 +129,12 @@ final class ReadFileTool implements HatfieldToolProviderInterface
                 /**
                  * Read a text file, or part of it, as plain content.
                  *
-                 * $offset is the first line (1-based); $limit the maximum number of lines (default cap 2000).
-                 * When more lines follow, the text ends with a "--- N more lines (use read with offset=…) ---" marker.
-                 * Large output may be capped and saved to a file; read that file with offset and limit.
-                 * Binary files, images, PDFs and device paths are rejected (the call throws).
+                 * $offset is the first line (1-based) and $limit the number of lines; without $limit, every
+                 * line from $offset to the end. Each selected line ends with "\n" (a CRLF ending becomes
+                 * "\n"); there is no continuation marker and nothing is saved to a file. The call throws
+                 * when the result exceeds 8 MiB; $offset and $limit read a large file in parts.
+                 * Binary files, images (the direct view_image tool shows those), PDFs, device paths and
+                 * /proc/<pid>/fd paths are rejected (the call throws).
                  *
                  * @return string The file content.
                  */

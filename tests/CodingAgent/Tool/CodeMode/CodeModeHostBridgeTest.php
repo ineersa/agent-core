@@ -635,6 +635,41 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertStringContainsString("return hatfield_code_mode_function('probe', get_defined_vars());", (string) file_get_contents($this->tmpDir.'/functions/1.php'));
     }
 
+    public function testFunctionsRefuseExtraArgumentsAndToolReachesSkippedFunctions(): void
+    {
+        $bootstrap = $this->tmpDir.'/bootstrap.php';
+        copy(\dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc', $bootstrap);
+        $declarations = [
+            'strlen' => 'function strlen(string $value)',
+            'broken' => 'function broken(',
+            'probe' => 'function probe(string $path, ?bool $flag = null)',
+        ];
+        // A transport that records each request and stops the call there.
+        $script = 'require '.var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true).'; require '.var_export($bootstrap, true).';'
+            .' $invocationId = "invocation"; $sent = []; $requests = new class { public function send($envelope) { global $sent; $request = $envelope->getMessage(); $sent[] = [$request->operation, $request->name, $request->arguments]; throw new LogicException("sent"); } };'
+            .' hatfield_code_mode_define_functions('.var_export($declarations, true).');'
+            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => tool("strlen", ["value" => "x"]), static fn () => tool("broken", []), static fn () => tool("other", [])] as $call) {'
+            .' try { $call(); } catch (Throwable $error) { $errors[] = $error::class.": ".$error->getMessage(); } }'
+            .' echo json_encode([$errors, $sent]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir, ['HATFIELD_CODE_MODE_RUN' => 'run']);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame([
+            [
+                'ArgumentCountError: probe() accepts at most 2 arguments, 3 given.',
+                'LogicException: sent', 'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
+            ],
+            // The refused call sent nothing; skipped functions go through the function operation.
+            [
+                ['function', 'probe', ['path' => 'a', 'flag' => false]],
+                ['function', 'strlen', ['value' => 'x']],
+                ['function', 'broken', []],
+                ['tool', 'other', []],
+            ],
+        ], json_decode($process->getOutput(), true));
+    }
+
     public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void
     {
         $tool = self::getContainer()->get(CodeModeTool::class);

@@ -157,11 +157,12 @@ Inside a script:
   `edit` is not reachable from scripts.
 - `tool(name, arguments)` reaches tools without a function: MCP tools, of any
   `discovery` setting, and extension tools that supply none. It refuses a tool
-  that has a function, a built-in tool without one, and the direct tools.
+  that has a function, a built-in tool without one, and the direct tools. A tool
+  whose function the script could not define is reached through `tool()` too.
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
-  before the tool runs; a failed call throws `RuntimeException` with the tool's
+  before the tool runs, including more arguments than declared; a failed call throws `RuntimeException` with the tool's
   error. A function whose name PHP already defines, or whose declaration is
   invalid, is left out with a diagnostic on stderr; call it through `tool()`.
 

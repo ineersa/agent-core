@@ -93,6 +93,22 @@ function hatfield_code_mode_function(string $name, array $arguments): mixed
 }
 
 /**
+ * Names of tools whose function could not be defined; tool() reaches them
+ * through the function operation instead.
+ *
+ * @return array<string, true>
+ */
+function hatfield_code_mode_skipped_functions(?string $add = null): array
+{
+    static $skipped = [];
+    if (null !== $add) {
+        $skipped[$add] = true;
+    }
+
+    return $skipped;
+}
+
+/**
  * Defines one function per declaration. Each loads on its own, so a taken name
  * or a broken declaration only loses that function, reported on stderr.
  *
@@ -103,6 +119,7 @@ function hatfield_code_mode_define_functions(array $declarations): void
     $index = 0;
     foreach ($declarations as $name => $declaration) {
         if (\function_exists($name)) {
+            hatfield_code_mode_skipped_functions($name);
             fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken; call tool('%s', [...]) instead.\n", $name, $name));
             continue;
         }
@@ -110,10 +127,17 @@ function hatfield_code_mode_define_functions(array $declarations): void
         if (!is_dir(\dirname($file))) {
             mkdir(\dirname($file));
         }
-        file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\n".$declaration."\n{\n    return hatfield_code_mode_function(".var_export($name, true).", get_defined_vars());\n}\n");
+        // PHP silently drops arguments beyond the declared ones; refuse them before the call,
+        // as tool() does. get_defined_vars() holds only the parameters at that point.
+        file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\n".$declaration."\n{\n"
+            ."    if (\\func_num_args() > \\count(get_defined_vars())) {\n"
+            ."        throw new \\ArgumentCountError(\\sprintf('%s() accepts at most %d arguments, %d given.', ".var_export($name, true).", \\count(get_defined_vars()), \\func_num_args()));\n"
+            ."    }\n\n"
+            ."    return hatfield_code_mode_function(".var_export($name, true).", get_defined_vars());\n}\n");
         try {
             require $file;
         } catch (\Throwable $error) {
+            hatfield_code_mode_skipped_functions($name);
             fwrite(\STDERR, \sprintf("Function %s() is not defined because its declaration is invalid (%s); call tool('%s', [...]) instead.\n", $name, $error->getMessage(), $name));
         }
     }
@@ -176,7 +200,8 @@ if (!\function_exists('tool')) {
             ));
         }
 
-        return hatfield_code_mode_broker_call('tool', $name, $arguments);
+        // A tool whose function could not be defined is reached as that function.
+        return hatfield_code_mode_broker_call(isset(hatfield_code_mode_skipped_functions()[$name]) ? 'function' : 'tool', $name, $arguments);
     }
 }
 

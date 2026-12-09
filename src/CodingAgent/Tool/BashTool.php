@@ -205,21 +205,29 @@ final class BashTool implements HatfieldToolProviderInterface
             ),
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            runtimeDefinition: <<<'PHP'
+            runtimeDefinition: \sprintf(<<<'PHP'
                 /**
-                 * Run a shell command through bash -c and wait for it, unless $backgrounded is true.
+                 * Run a shell command through bash -c.
                  *
-                 * $timeout is in seconds (the default applies when null). A nonzero exit code is
-                 * returned, not thrown; timeouts and supervision failures throw. When the output
-                 * does not fit, 'output' holds its tail, 'output_truncated' is true and 'output_path'
-                 * names a file with the full output (read it with offset and limit).
-                 * With $backgrounded true the command keeps running as a tracked background job and
-                 * you are notified when it finishes; never use nohup or & instead.
+                 * $timeout is in seconds; without it a waited command times out after %d seconds%s.
+                 * A nonzero exit code is returned, not thrown; timeouts and supervision failures throw.
+                 * The whole output is returned while the reply stays under 8 MiB; beyond that 'output'
+                 * holds the last 768 bytes, 'output_truncated' is true and 'output_path' names a file
+                 * with the full output.
+                 * With $backgrounded true the call returns at once and the command runs as a tracked
+                 * background job: bg_status lists it, shows its output and stops it, and its completion
+                 * is reported to you (only completion, not intermediate output). Its timeout then counts
+                 * from launch; without one the configured maximum applies, or none. Scheduled and
+                 * standalone scripts cannot start background jobs. Processes detached with nohup or &
+                 * are not tracked.
                  *
                  * @return array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: ?string}|array{state: 'backgrounded', pid: int}
                  */
                 function bash(string $command, ?int $timeout = null, bool $backgrounded = false)
                 PHP,
+                $this->config->defaultTimeoutSeconds,
+                null === $this->config->maxTimeoutSeconds ? '' : \sprintf(' (at most %d)', $this->config->maxTimeoutSeconds),
+            ),
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
             promptGuidelines: [
                 \sprintf(
