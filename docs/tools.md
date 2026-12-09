@@ -162,8 +162,12 @@ Inside a script:
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
-  before the tool runs, including more arguments than declared; a failed call throws `RuntimeException` with the tool's
-  error. A function whose name PHP already defines, or whose declaration is
+  before the tool runs, including more arguments than declared. A failed call
+  throws `ToolError`, a `RuntimeException` with the tool's error as its message
+  and readonly `$hint` and `$retryable`, as a direct call's error has them.
+  Invalid arguments name each failing argument, with the function's signature as
+  the hint. Uncaught, it reads as the direct call's error does, plus the script
+  line. A function whose name PHP already defines, or whose declaration is
   invalid, is left out with a diagnostic on stderr; call it through `tool()`.
 
 If code mode is enabled but no PHP CLI can run scripts (a fused binary with no
@@ -261,7 +265,7 @@ outlives the script, appears in `bg_status` and `/bg`, and sends one completion
 notice. Use it instead of `nohup` or `&`. Scheduled scripts cannot start
 background Bash. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
-throw `RuntimeException`; catch only when you can handle/report the failure.
+throw `ToolError` (a `RuntimeException`); catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
 floats, invalid UTF-8 and cycles fail. Missing/null returns show `null`;
 `exit`/`die` without a return is not successful completion.

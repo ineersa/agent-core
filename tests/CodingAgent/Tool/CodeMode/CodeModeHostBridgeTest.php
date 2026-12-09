@@ -171,6 +171,13 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             ]));
             $registry = $container->get(ToolRegistry::class);
             $this->assertNotContains('fixture_echo', $registry->activeToolNames());
+            // A function whose tool fails as tools do: with a hint, retryable.
+            $registry->registerTool(name: 'hinted', description: 'Hinted failure fixture.', handler: new class {
+                public function __invoke(string $path): string
+                {
+                    throw new ToolCallException(\sprintf('Fixture "%s" is busy.', $path), retryable: true, hint: 'Wait for the fixture, then call it again.');
+                }
+            }, promptLine: 'hinted', scriptOnly: true, runtimeDefinition: 'function hinted(string $path)');
             $client = Client::connect($paths->endpointPath);
             $accessor = $container->get(StackToolExecutionContextAccessor::class);
             $context = new ToolContext($runId, 1, 'broker-launch', 'code_mode', new NullCancellationToken(), 5, 0, null, stepId: 'code-mode-bridge-test-step', retainOutput: true, attachmentOwnerToolCallId: 'attachment-owner');
@@ -387,6 +394,21 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 }
                 try { replace($fixture, 'missing', 'x'); $missing = null; } catch (RuntimeException $error) { $missing = $error->getMessage(); }
                 try { hatfield_code_mode_broker_call('function', 'edit', []); } catch (RuntimeException $error) { $typeErrors[] = $error->getMessage(); }
+                $failures = [];
+                foreach ([static fn () => replace($fixture, '', 'x'), static fn () => hinted('a')] as $call) {
+                    try { $call(); } catch (ToolError $error) { $failures[] = [$error->getMessage(), $error->hint, $error->retryable]; }
+                }
+                $expected = [
+                    ['Invalid arguments for replace(): old: The "old" argument must not be empty.', 'Call it as replace(string $path, string $old, string $new).', false],
+                    ['Fixture "a" is busy.', 'Wait for the fixture, then call it again.', true],
+                ];
+                if ($failures !== $expected) {
+                    throw new RuntimeException('Unexpected structured failures: '.json_encode($failures));
+                }
+                $unchanged = replace($fixture, 'gamma', 'gamma');
+                if ($unchanged !== ['replacements' => 1, 'lines' => [2]]) {
+                    throw new RuntimeException('Unexpected identical replacement: '.json_encode($unchanged));
+                }
                 if (!str_starts_with($written, 'Successfully wrote 11 bytes') || $replaced !== ['replacements' => 1, 'lines' => [2]]
                     || !str_starts_with($read, "alpha\n") || str_contains($read, 'gamma')
                     || [$shell['state'], $shell['exit_code'], $shell['output']] !== ['completed', 3, 'function-bash']
@@ -431,7 +453,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(24, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(27, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -466,6 +488,19 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $failure = $standalone->await(new TimeoutCancellation(3));
                 $this->assertTrue($failure->isError);
                 $this->assertStringContainsString('after committed save', $failure->text);
+                // Uncaught, a failed call renders as it would as a direct call, plus the script line.
+                foreach ([
+                    'replace('.var_export($functionFixture, true).", '', 'x');" => "Invalid arguments for replace(): old: The \"old\" argument must not be empty. in script.php(1)\nHint: Call it as replace(string \$path, string \$old, string \$new).",
+                    "\$value = 1;\nhinted('b');" => "Fixture \"b\" is busy. in script.php(2)\nHint: Wait for the fixture, then call it again.\nRetryable: yes",
+                ] as $uncaughtScript => $text) {
+                    $uncaught = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'uncaught-'.md5($uncaughtScript), 'code_mode', ['script' => $uncaughtScript, 'timeout_seconds' => 5],
+                    )));
+                    $consume(3);
+                    $result = $uncaught->await(new TimeoutCancellation(3));
+                    $this->assertTrue($result->isError);
+                    $this->assertSame($text, $result->text);
+                }
                 $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
                 $this->assertFalse($saved->isError, $saved->text);
                 $this->assertSame('43', trim($saved->text));

@@ -34,7 +34,7 @@ parameters:
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
 			identifier: hatfield.silentCatch
 			count: 1
-			path: src/AgentCore/Application/Handler/ToolExecutor.php
+			path: src/AgentCore/Application/Tool/ToolCallFailure.php
 
 		-
 			message: '#^Constructor parameter \$nextState of Ineersa\\AgentCore\\Application\\Pipeline\\HandlerResult is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
@@ -468,11 +468,6 @@ parameters:
 			count: 1
 			path: src/CodingAgent/Tool/BackgroundProcess/ProcessStore.php
 
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/Tool/CodeMode/CodeModeCallRequestHandler.php
 
 		-
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'

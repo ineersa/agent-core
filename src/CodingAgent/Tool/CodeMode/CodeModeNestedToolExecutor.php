@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -13,6 +14,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Container\ContainerInterface;
+use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -62,13 +64,11 @@ final readonly class CodeModeNestedToolExecutor
                 $toolboxResult = $this->toolbox()->execute(new ToolCall($toolCallId, $name, $arguments));
             } catch (ToolNotFoundException $exception) {
                 throw new ToolCallException($exception->getMessage(), retryable: false, previous: $exception);
+            } catch (InvalidToolCallArgumentsException $exception) {
+                throw $this->invalidArguments($exception, $name);
             } catch (ToolExecutionExceptionInterface $exception) {
-                $previous = $exception->getPrevious();
-                if ($previous instanceof ToolCallException) {
-                    throw $previous;
-                }
-
-                throw new ToolCallException($previous?->getMessage() ?? $exception->getMessage(), retryable: false, previous: $previous ?? $exception);
+                // The call request handler reports it as a direct call reports it.
+                throw $exception->getPrevious() instanceof ToolCallException ? $exception->getPrevious() : $exception;
             }
 
             $result = $toolboxResult->getResult();
@@ -107,6 +107,25 @@ final readonly class CodeModeNestedToolExecutor
     {
         return null !== $result->structuredContent
             || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);
+    }
+
+    /** The validation failure of a script call, with the call written as the script writes it. */
+    private function invalidArguments(InvalidToolCallArgumentsException $exception, string $name): ToolCallException
+    {
+        $parameters = null;
+        foreach ($this->toolbox()->getTools() as $tool) {
+            if ($tool->getName() === $name) {
+                $parameters = $tool->getParameters();
+            }
+        }
+        $declaration = $this->registry()->toolDefinition($name)?->runtimeDefinition;
+        if (null !== $declaration) {
+            $signature = preg_replace(['#/\*\*.*?\*/#s', '/^\s*function\s+/', '/\s+/'], ['', '', ' '], $declaration) ?? $declaration;
+
+            return ToolCallFailure::invalidArguments($exception, $name.'()', trim($signature), $parameters);
+        }
+
+        return ToolCallFailure::invalidArguments($exception, \sprintf("tool('%s')", $name), \sprintf("tool('%s', [%s])", $name, ToolCallFailure::argumentFields($parameters)), $parameters);
     }
 
     private function registry(): ToolRegistryInterface

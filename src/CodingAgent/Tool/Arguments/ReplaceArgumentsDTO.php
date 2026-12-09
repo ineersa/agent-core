@@ -15,7 +15,6 @@ use Symfony\Component\Validator\Constraints as Assert;
  * file lock, not here.
  */
 #[EditFileTarget]
-#[Assert\Expression('this.old !== this.new', message: 'The "old" and "new" arguments are identical; nothing would change.')]
 final class ReplaceArgumentsDTO
 {
     public function __construct(

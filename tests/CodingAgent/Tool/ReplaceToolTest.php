@@ -109,19 +109,40 @@ final class ReplaceToolTest extends TestCase
         $this->assertSame('replace_all', $result->toolName);
     }
 
-    public function testValidationRefusesEmptyOrIdenticalTextBeforeTouchingTheFile(): void
+    public function testValidationRefusesEmptyTextOrMissingFileBeforeTouchingTheFile(): void
     {
         $path = $this->file("same\n");
         $toolbox = ToolValidationHarness::toolbox($this->tool(false));
 
         $empty = (string) $toolbox->execute(new ToolCall('c1', 'replace', ['path' => $path, 'old' => '', 'new' => 'x']))->getResult();
-        $identical = (string) $toolbox->execute(new ToolCall('c2', 'replace', ['path' => $path, 'old' => 'same', 'new' => 'same']))->getResult();
         $missing = (string) $toolbox->execute(new ToolCall('c3', 'replace', ['path' => $this->tmpDir.'/none.txt', 'old' => 'a', 'new' => 'b']))->getResult();
 
         $this->assertStringContainsString('must not be empty', $empty);
-        $this->assertStringContainsString('identical', $identical);
         $this->assertStringContainsString('does not exist or is not readable', $missing);
         $this->assertSame("same\n", file_get_contents($path));
+    }
+
+    public function testIdenticalTextSucceedsWithoutChangingTheFile(): void
+    {
+        $path = $this->file("same\nsame\n");
+
+        $one = ($this->tool(false))(new ReplaceArgumentsDTO($path, "same\nsame", "same\nsame"));
+        $all = ($this->tool(true))(new ReplaceArgumentsDTO($path, 'same', 'same'));
+
+        $this->assertSame("same\nsame\n", file_get_contents($path));
+        $this->assertSame(['replacements' => 1, 'lines' => [1]], $one->structuredContent);
+        $this->assertSame(\sprintf('No changes made: "old" and "new" are identical (1 occurrence(s) in %s at line(s) 1).', $path), $one->content[0]['text']);
+        $this->assertSame(['replacements' => 2, 'lines' => [1, 2]], $all->structuredContent);
+        $this->assertStringStartsWith('No changes made', $all->content[0]['text']);
+    }
+
+    public function testIdenticalTextThatIsNotFoundStillFails(): void
+    {
+        $path = $this->file("same\n");
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('The text to replace was not found');
+        ($this->tool(false))(new ReplaceArgumentsDTO($path, 'other', 'other'));
     }
 
     public function testDefinitionsAreScriptOnlyWithRuntimeDeclarations(): void

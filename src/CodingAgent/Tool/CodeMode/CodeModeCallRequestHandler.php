@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
@@ -188,9 +189,10 @@ final readonly class CodeModeCallRequestHandler
 
                 return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'Nested tool result')];
             } catch (\Throwable $error) {
-                $message = $error->getMessage();
+                // The same fields a direct call's failure carries; the script's ToolError keeps them.
+                $failure = ToolCallFailure::describe($error);
 
-                return ['ok' => false, 'error' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE];
+                return ['ok' => false, ...$failure, 'error' => mb_check_encoding($failure['error'], 'UTF-8') ? $failure['error'] : CodeModeValueCodec::MALFORMED_MESSAGE];
             }
         };
         $respond($execute());

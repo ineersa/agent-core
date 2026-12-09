@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Handler;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
@@ -37,8 +38,6 @@ use Symfony\Component\Clock\ClockInterface;
 
 final class ToolExecutor implements ToolExecutorInterface
 {
-    private const int VALIDATION_MESSAGE_MAX_LENGTH = 8000;
-
     /** @var list<ToolResultProcessorInterface> */
     private readonly array $toolResultProcessors;
 
@@ -131,59 +130,12 @@ final class ToolExecutor implements ToolExecutorInterface
                 $exception = new ToolCallException($representationFailure, retryable: false);
             } elseif ($exception instanceof \JsonException && \JSON_ERROR_UTF8 === $exception->getCode()) {
                 $exception = new MalformedToolResultException();
+            } elseif ($exception instanceof InvalidToolCallArgumentsException) {
+                $parameters = $this->parameters($toolCall->toolName);
+                $exception = ToolCallFailure::invalidArguments($exception, \sprintf('"%s"', $toolCall->toolName),
+                    \sprintf('"%s" with arguments {%s}', $toolCall->toolName, ToolCallFailure::argumentFields($parameters)), $parameters);
             }
-            if ($exception instanceof ToolCallException) {
-                $message = DiagnosticMessageSanitizer::redact($exception->getMessage());
-                if (null !== $exception->hint()) {
-                    $message .= "\nHint: ".DiagnosticMessageSanitizer::redact($exception->hint());
-                }
-                if ($exception->retryable()) {
-                    $message .= "\nRetryable: yes";
-                }
-                $details = [
-                    'error_type' => ToolCallException::class,
-                    'retryable' => $exception->retryable(),
-                    'hint' => null !== $exception->hint()
-                        ? DiagnosticMessageSanitizer::redact($exception->hint())
-                        : null,
-                ];
-                if ($this->probe('cancel_error', $toolCall, fn () => $this->cancellationToken($toolCall)->isCancellationRequested())) {
-                    $details['cancelled'] = true;
-                }
-                $result = $this->errorResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    message: $message,
-                    details: $details,
-                );
-            } elseif ($exception instanceof ToolExecutionExceptionInterface) {
-                // FaultTolerantToolbox erases failure status by returning plain
-                // text. Prefer a sanitized previous cause when available so
-                // model/TUI results stay actionable without stack/arg dumps.
-                // Argument validation violations are our own correction instructions
-                // for the model (e.g. every enabled model), so they get a generous
-                // bound instead of the diagnostic one. A wrapped cause (serializer
-                // error) may echo model input and keeps the diagnostic bound.
-                $previous = $exception->getPrevious();
-                $message = null !== $previous && '' !== trim($previous->getMessage())
-                    ? DiagnosticMessageSanitizer::sanitize($previous->getMessage())
-                    : $this->failureDiagnostic(
-                        $exception->getToolCallResult(),
-                        $exception instanceof InvalidToolCallArgumentsException ? self::VALIDATION_MESSAGE_MAX_LENGTH : DiagnosticMessageSanitizer::MAX_LENGTH,
-                    );
-                $details = ['error_type' => $exception::class];
-                // Both resolution and validation failures require corrected arguments.
-                if ($exception instanceof InvalidToolCallArgumentsException
-                    || \in_array($message, [ToolResultText::FAILURE_MESSAGE, ToolResultText::INSPECTION_FAILURE_MESSAGE], true)) {
-                    $details['retryable'] = false;
-                }
-                $result = $this->errorResult(
-                    toolCallId: $toolCall->toolCallId,
-                    toolName: $toolCall->toolName,
-                    message: $message,
-                    details: $details,
-                );
-            } elseif ($exception instanceof ToolNotFoundException) {
+            if ($exception instanceof ToolNotFoundException) {
                 $names = array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools());
                 $result = $this->errorResult(
                     toolCallId: $toolCall->toolCallId,
@@ -192,11 +144,22 @@ final class ToolExecutor implements ToolExecutorInterface
                     details: ['error_type' => $exception::class],
                 );
             } else {
+                $failure = ToolCallFailure::describe($exception);
+                $details = ['error_type' => $failure['error_type']];
+                if (null !== $failure['retryable']) {
+                    $details['retryable'] = $failure['retryable'];
+                }
+                if ($exception instanceof ToolCallException) {
+                    $details['hint'] = $failure['hint'];
+                    if ($this->probe('cancel_error', $toolCall, fn () => $this->cancellationToken($toolCall)->isCancellationRequested())) {
+                        $details['cancelled'] = true;
+                    }
+                }
                 $result = $this->errorResult(
                     toolCallId: $toolCall->toolCallId,
                     toolName: $toolCall->toolName,
-                    message: DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
-                    details: ['error_type' => $exception::class],
+                    message: ToolResultText::failure($failure['error'], $failure['hint'], $failure['retryable']),
+                    details: $details,
                 );
             }
         }
@@ -605,7 +568,7 @@ final class ToolExecutor implements ToolExecutorInterface
             toolName: $toolCall->toolName,
             content: [[
                 'type' => 'text',
-                'text' => $this->normalizeResultText($rawResult),
+                'text' => ToolCallFailure::resultText($rawResult),
             ]],
             details: $details,
             isError: $refused,
@@ -730,51 +693,16 @@ final class ToolExecutor implements ToolExecutorInterface
         );
     }
 
-    private function failureDiagnostic(mixed $result, int $maxLength): string
+    /** @return array<string, mixed>|null */
+    private function parameters(string $toolName): ?array
     {
-        try {
-            if ($result instanceof \BackedEnum) {
-                $result = $result->value;
-            } elseif ($result instanceof \UnitEnum) {
-                $result = $result->name;
-            } elseif ($result instanceof \Stringable) {
-                $result = (string) $result;
+        foreach ($this->toolbox->getTools() as $tool) {
+            if ($tool->getName() === $toolName) {
+                return $tool->getParameters();
             }
-            $failure = ToolResultText::failureMessage($result);
-            if (null !== $failure) {
-                return $failure;
-            }
-            $text = $this->normalizeResultText($result);
-
-            return ToolResultText::failureMessage($text) ?? DiagnosticMessageSanitizer::sanitize($text, $maxLength);
-        } catch (\Throwable $exception) {
-            // Preserve this as a failed tool outcome, not a thrown conversion
-            // failure that would retry execution from inside the error handler.
-            return $exception instanceof \JsonException && \JSON_ERROR_UTF8 === $exception->getCode()
-                ? ToolResultText::FAILURE_MESSAGE
-                : ToolResultText::INSPECTION_FAILURE_MESSAGE;
-        }
-    }
-
-    private function normalizeResultText(mixed $result): string
-    {
-        if (null === $result) {
-            return '';
         }
 
-        if (\is_string($result)) {
-            return $result;
-        }
-
-        if (\is_scalar($result)) {
-            return (string) $result;
-        }
-
-        if ($result instanceof \Stringable) {
-            return (string) $result;
-        }
-
-        return json_encode($result, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
+        return null;
     }
 
     private function isHumanInputSuspension(ToolResult $result): bool

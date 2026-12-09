@@ -849,8 +849,10 @@ final class ToolExecutorTest extends TestCase
 
         $this->assertTrue($result->isError);
         $this->assertIsArray($result->details);
-        $this->assertSame(InvalidToolCallArgumentsException::class, $result->details['error_type']);
+        // Invalid arguments are a tool error like any other, with a hint naming the arguments.
+        $this->assertSame(ToolCallException::class, $result->details['error_type']);
         $this->assertFalse($result->details['retryable']);
+        $this->assertSame('Call it as "read" with arguments {path: string, offset?: integer|null, limit?: integer|null}.', $result->details['hint']);
         $this->assertStringContainsString($message, $result->content[0]['text']);
     }
 
@@ -886,10 +888,9 @@ final class ToolExecutorTest extends TestCase
             ->build());
 
         $this->assertTrue($result->isError);
-        $this->assertSame(InvalidToolCallArgumentsException::class, $result->details['error_type']);
+        $this->assertSame(ToolCallException::class, $result->details['error_type']);
         $this->assertFalse($result->details['retryable']);
-        $this->assertStringContainsString('label', $result->content[0]['text']);
-        $this->assertStringContainsString('too short', $result->content[0]['text']);
+        $this->assertSame("Invalid arguments for \"label\": label: This value is too short. It should have 1 character or more.\nHint: Call it as \"label\" with arguments {label: string}.", $result->content[0]['text']);
     }
 
     #[DataProvider('toolExecutionFailureMessageBounds')]
@@ -912,7 +913,8 @@ final class ToolExecutorTest extends TestCase
             $this->assertStringContainsString('provider/model-60 (bearer <redacted> END-OF-LIST', $text);
         } else {
             $this->assertStringNotContainsString('END-OF-LIST', $text);
-            $this->assertLessThanOrEqual(500, mb_strlen($text));
+            // The bound is the message's; a validation failure's hint follows it.
+            $this->assertLessThanOrEqual(500, mb_strlen(explode("\nHint: ", $text)[0]));
         }
     }
 

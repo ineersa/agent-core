@@ -61,6 +61,7 @@ final class ReplaceTool implements HatfieldToolProviderInterface
             }, $this->toolRuntime->checkpoint(...));
 
             // Lines where each replacement starts in the updated file.
+            // Equal $old and $new match as usual and leave the file as it was.
             $delta = \strlen($arguments->new) - \strlen($arguments->old);
             $lines = self::lines($result['content'], array_map(static fn (int $offset, int $index): int => $offset + $index * $delta, $offsets, array_keys($offsets)));
             $outcome = ['replacements' => \count($offsets), 'lines' => $lines];
@@ -68,7 +69,9 @@ final class ReplaceTool implements HatfieldToolProviderInterface
             return new ToolResult(
                 $this->contextAccessor->current()?->toolCallId() ?? '',
                 $this->all ? self::ALL_NAME : self::NAME,
-                [['type' => 'text', 'text' => \sprintf('Replaced %d occurrence(s) in %s at line(s) %s.', \count($offsets), $targetPath, implode(', ', $lines))]],
+                [['type' => 'text', 'text' => $arguments->old === $arguments->new
+                    ? \sprintf('No changes made: "old" and "new" are identical (%d occurrence(s) in %s at line(s) %s).', \count($offsets), $targetPath, implode(', ', $lines))
+                    : \sprintf('Replaced %d occurrence(s) in %s at line(s) %s.', \count($offsets), $targetPath, implode(', ', $lines))]],
                 structuredContent: $outcome,
             );
         });
@@ -91,7 +94,7 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                      * Path comes first (unlike str_replace): replace_all(path: 'src/A.php', old: 'foo(', new: 'bar(').
                      * Exact match, no regex: whitespace and line endings must match as written.
                      * Throws if $old is not found; the file is then unchanged.
-                     * Refused when $old is empty or equal to $new.
+                     * Refused when $old is empty. When $new equals $old, nothing is written and the result says no changes were made.
                      *
                      * @return array{replacements: int, lines: list<int>} Number of replacements and the line in the updated file where each starts.
                      */
@@ -113,7 +116,7 @@ final class ReplaceTool implements HatfieldToolProviderInterface
                      * Throws if $old is not found, or if it occurs more than once, overlapping occurrences
                      * included (the error lists the
                      * lines; add surrounding text to make it unique, or use replace_all()). The file is
-                     * then unchanged. Refused when $old is empty or equal to $new.
+                     * then unchanged. Refused when $old is empty. When $new equals $old, nothing is written and the result says no changes were made.
                      *
                      * @return array{replacements: 1, lines: list<int>} The line in the updated file where the replacement starts.
                      */

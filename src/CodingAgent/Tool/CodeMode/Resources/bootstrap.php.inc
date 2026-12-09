@@ -14,6 +14,20 @@ declare(strict_types=1);
  * The host materializes a real filesystem copy before spawning PHP CLI.
  */
 
+if (!class_exists('ToolError', false)) {
+    /** A failed tool call, with the hint and retry advice a direct call's failure carries. */
+    final class ToolError extends RuntimeException
+    {
+        public function __construct(
+            string $message,
+            public readonly ?string $hint = null,
+            public readonly bool $retryable = false,
+        ) {
+            parent::__construct($message);
+        }
+    }
+}
+
 /** @param array<string, mixed> $arguments */
 function hatfield_code_mode_broker_call(string $operation, string $name, array $arguments): mixed
 {
@@ -60,7 +74,11 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
 
                     return $value;
                 }
-                throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');
+                throw new ToolError(
+                    \is_string($reply['error'] ?? null) ? $reply['error'] : 'Code-mode call failed.',
+                    \is_string($reply['hint'] ?? null) ? $reply['hint'] : null,
+                    true === ($reply['retryable'] ?? null),
+                );
             }
             $broker->wait(1000, new \Amp\NullCancellation());
         }
@@ -329,15 +347,23 @@ try {
     $frame = ['ok' => true, 'result' => $result];
 } catch (Throwable $exception) {
     $message = $exception->getMessage();
-    $file = $exception->getFile();
-    $line = $exception->getLine();
-    if (\is_string($file) && '' !== $file && $line > 0) {
-        $message .= $file === $scriptPath
-            ? ' in '.\Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnostics::scriptLocation($line)
-            : \sprintf(' in %s on line %d', $file, $line);
+    // Name only the script line that raised or called into the failure; host files
+    // (bootstrap, generated functions, vendor code) are not the model's to read.
+    $line = $exception->getFile() === $scriptPath ? $exception->getLine() : 0;
+    foreach (0 === $line ? $exception->getTrace() : [] as $frame) {
+        if (($frame['file'] ?? null) === $scriptPath && ($frame['line'] ?? 0) > 0) {
+            $line = $frame['line'];
+            break;
+        }
+    }
+    if ($line > 0) {
+        $message .= ' in '.\Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnostics::scriptLocation($line);
     }
     if (!mb_check_encoding($message, 'UTF-8') || $exception->getMessage() === \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::MALFORMED_MESSAGE) {
         $message = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::MALFORMED_MESSAGE;
+    } elseif ($exception instanceof ToolError) {
+        // Rendered as a direct call's failure is.
+        $message = \Ineersa\AgentCore\Domain\Tool\ToolResultText::failure($message, $exception->hint, $exception->retryable);
     }
     $frame = ['ok' => false, 'error' => $message];
 }

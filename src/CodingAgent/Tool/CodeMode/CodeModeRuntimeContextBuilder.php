@@ -39,7 +39,7 @@ final readonly class CodeModeRuntimeContextBuilder
         }
 
         return "<code_mode_functions>\n"
-            ."PHP functions code_mode scripts can call. Each runs its tool as a nested call with the tool's validation, hooks and errors, and returns what its @return describes. Reach any other tool with tool(name, arguments).\n\n"
+            ."PHP functions code_mode scripts can call. Each runs its tool as a nested call with the tool's validation, hooks and errors, and returns what its @return describes. Reach any other tool with tool(name, arguments). A failed call throws ToolError, a RuntimeException with readonly \$hint and \$retryable.\n\n"
             ."```php\n".implode("\n\n", $definitions)."\n```\n"
             .'</code_mode_functions>';
     }
