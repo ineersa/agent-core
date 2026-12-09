@@ -75,12 +75,19 @@ function qa_unset_session_transport_dsn_env_flags(): string
  * Also unsets the session transport DSNs (see QA_SESSION_TRANSPORT_DSN_VARS)
  * so unit lanes always resolve the documented in-memory transports even when
  * QA runs from inside a live Hatfield session.
+ *
+ * Also disables Castor's release version check: it is a network-dependent UX
+ * feature that has no place in a deterministic gate, and when a QA child loads
+ * the project vendor its HTTP call mixes Castor's bundled (older)
+ * symfony/http-client classes with the project's newer ones and crashes the
+ * child. Same value the compact task already exports for its children.
  */
 function qa_observability_env_command(): string
 {
     return qa_test_home_shell_prefix()
         .' env '.qa_unset_session_transport_dsn_env_flags()
-        .' DD_TRACE_ENABLED=0 DD_TRACE_CLI_ENABLED=0 DD_LOGS_INJECTION=0 DD_TRACE_APPEND_TRACE_IDS_TO_LOGS=false';
+        .' DD_TRACE_ENABLED=0 DD_TRACE_CLI_ENABLED=0 DD_LOGS_INJECTION=0 DD_TRACE_APPEND_TRACE_IDS_TO_LOGS=false'
+        .' CASTOR_DISABLE_VERSION_CHECK=1';
 }
 
 /**

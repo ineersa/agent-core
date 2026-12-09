@@ -356,8 +356,8 @@ function _format_timeout_process_diagnostics(?int $sid, array $descendantPids, a
 
     $limit = 24;
     foreach (array_slice($pids, 0, $limit) as $pid) {
-        $cmd = $cmdlineByPid[$pid] ?? '(no cmdline)';
-        $lines[] = "  pid={$pid} cmd={$cmd}";
+        $entry = $cmdlineByPid[$pid] ?? '(no snapshot)';
+        $lines[] = "  pid={$pid} {$entry}";
     }
     if (count($pids) > $limit) {
         $lines[] = '  ... '.(count($pids) - $limit).' more pids omitted';
@@ -385,19 +385,40 @@ function _collect_timeout_cmdline_snapshot(?int $sid, array $descendantPids, arr
 
     $snapshot = [];
     foreach (array_slice($pids, 0, 24) as $pid) {
+        $state = _proc_state($pid);
         $cmdRaw = @file_get_contents("/proc/{$pid}/cmdline");
         if (false === $cmdRaw || '' === $cmdRaw) {
-            $snapshot[$pid] = '(no cmdline)';
+            $snapshot[$pid] = "(state={$state} no cmdline)";
             continue;
         }
         $cmd = str_replace("\0", ' ', trim($cmdRaw));
         if (strlen($cmd) > 220) {
             $cmd = substr($cmd, 0, 217).'...';
         }
-        $snapshot[$pid] = $cmd;
+        $snapshot[$pid] = "state={$state} {$cmd}";
     }
 
     return $snapshot;
+}
+
+/**
+ * Single-character /proc process state (R, S, D, Z, T, ...) or '?' when unreadable.
+ */
+function _proc_state(int $pid): string
+{
+    $stat = @file_get_contents("/proc/{$pid}/stat");
+    if (false === $stat) {
+        return '?';
+    }
+
+    // The comm field may contain spaces and parentheses; the state character
+    // follows the last ')' in the line.
+    $close = strrpos($stat, ')');
+    if (false === $close) {
+        return '?';
+    }
+
+    return substr($stat, $close + 2, 1);
 }
 
 /**
