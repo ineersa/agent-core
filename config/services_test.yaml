@@ -92,3 +92,13 @@ services:
   test.run_operational_projection_repository:
     alias: Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository
     public: true
+
+  # A retried model request in the test environment waits milliseconds, not the
+  # product's delays of 1 s doubling to 16 s (31 s over five retries). The
+  # process tests that wait out the retries of a failed run then take seconds
+  # instead of half a minute. The number of retries stays the product's, so a
+  # test still sees six attempts, and no test asserts how long a retry waits.
+  Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryPolicy:
+    arguments:
+      $baseDelayMs: 5
+      $maxDelayMs: 5

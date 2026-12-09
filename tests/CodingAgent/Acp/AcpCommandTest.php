@@ -23,10 +23,7 @@ use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
-use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
-use Ineersa\AcpSdk\Schema\SessionUpdate\AgentThoughtChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ConfigOptionUpdate;
-use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
@@ -521,8 +518,9 @@ final class AcpCommandTest extends AcpProcessTestCase
 
     public function testAFailedRunAnswersThePromptWithTheOriginalErrorUntilTheClientLoadsTheSessionAgain(): void
     {
-        $this->withCompletions('acp-read-then-answer.json', function (): void {
-            $this->startAgent(function ($connection, AcpTestClient $client): void {
+        $sessionId = $this->withCompletions(
+            'acp-read-then-answer.json',
+            fn (): string => $this->startAgent(function ($connection): string {
                 $sessionId = $this->newSession($connection);
                 $prompt = static fn (): PromptRequest => new PromptRequest($sessionId, [new Text('A prompt no cassette interaction covers.')]);
 
@@ -539,29 +537,35 @@ final class AcpCommandTest extends AcpProcessTestCase
                     $refusal,
                 );
 
-                // Loaded again, the session has a runtime again: its next prompt starts a turn that reaches the
-                // provider, and is cancelled like any other instead of waiting out its retries.
-                $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
-                $client->forgetUpdates();
-                $turn = $connection->prompt($prompt());
-                // The client advertised no notices: what would be one is the text of the agent in this turn.
-                $retry = $client->awaitUpdate(
-                    $sessionId,
-                    static fn (SessionUpdate $update): bool => 'Retrying LLM request' === match (true) {
-                        $update instanceof Notice => $update->title,
-                        $update instanceof AgentMessageChunk, $update instanceof AgentThoughtChunk => $update->content instanceof Text
-                            ? strtok($update->content->text, "\n")
-                            : null,
-                        default => null,
-                    },
-                );
-                $connection->cancel(new CancelNotification($sessionId));
-                $stopReason = self::stopReason($turn->await());
+                return $sessionId;
+            }),
+        );
 
-                self::assertInstanceOf(AgentMessageChunk::class, $retry);
-                self::assertStringStartsWith("Retrying LLM request\n", self::agentMessages([$retry])[0]);
-                self::assertSame('cancelled', $stopReason);
-            });
+        // Loaded again by another client, the session has a runtime again: its next prompt starts a turn that reaches
+        // the provider and is cancelled like any other. The cassette answers with a shell command that waits on the
+        // pipe of the project: the turn runs until the pipe is opened or the turn is cancelled, so how long a retry
+        // waits is no part of it.
+        $this->withCompletions('acp-blocked-tool.json', function () use ($sessionId): void {
+            self::assertTrue(posix_mkfifo($this->tempDir.'/release.fifo', 0600));
+            try {
+                $this->startAgent(function ($connection, AcpTestClient $client) use ($sessionId): void {
+                    $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+                    $client->forgetUpdates();
+                    $turn = $connection->prompt(new PromptRequest($sessionId, [new Text(self::HELD_PROMPT)]));
+                    // The command of the cassette is running: nothing but the pipe or a cancel ends it.
+                    $started = $client->awaitUpdate(
+                        $sessionId,
+                        static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate
+                            && ToolCallStatus::InProgress === $update->status,
+                    );
+                    self::assertSame('call_acp_wait', $started->toolCallId);
+                    $connection->cancel(new CancelNotification($sessionId));
+                    self::assertSame('cancelled', self::stopReason($turn->await()));
+                });
+            } finally {
+                // Whatever became of the command, nothing may stay blocked on the pipe.
+                $this->releaseBlockedToolCall();
+            }
         });
 
         // The six attempts of the failed turn and the first one of the cancelled turn reached the provider; the
