@@ -817,9 +817,9 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame([], $transport->sessionUpdates());
     }
 
-    public function testAMcpServerTheAgentCannotTakeIsRefusedInANoticeAndTheSessionRunsWithoutIt(): void
+    public function testAMcpServerNamedLikeAConfiguredOneIsRefusedInANoticeAndTheSessionRunsWithoutIt(): void
     {
-        $project = TestDirectoryIsolation::createProjectTempDir('acp-client-servers');
+        $project = TestDirectoryIsolation::createProjectTempDir('acp-server-named-configured');
         try {
             TestDirectoryIsolation::createHatfieldTree($project);
             file_put_contents($project.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
@@ -827,10 +827,60 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             ]], \JSON_THROW_ON_ERROR));
             $started = [];
             $reads = [[]];
-            $logger = new TestLogger();
             $transport = new RecordingAcpTransport();
             $agent = $this->agentOverRuntimes(
                 [$this->runtimeThatRuns($started, $reads)],
+                mcpConfigLoader: TestMcpConfigLoaderFactory::create(new SettingsPathResolver(appRoot: $project, homeDir: $project), $project),
+                transport: $transport,
+            );
+            $agent->initialize(new InitializeRequest(1, new ClientCapabilities(
+                session: new ClientSessionCapabilities(notices: new NoticeCapabilities()),
+            )));
+
+            $sessionId = $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: [
+                // The name of a server configured for the project: it is never replaced from outside.
+                new HttpServer(name: 'notes', url: 'https://example.test/other', headers: []),
+                new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
+            ]), new NullCancellation())->sessionId;
+            $reads[] = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, $sessionId, 1, [])];
+
+            self::prompt($agent, $sessionId);
+
+            // The session was created and runs, with the one server whose name is not a configured one's.
+            $this->assertSame([[['name' => 'api', 'url' => 'https://example.test/mcp']]], $started);
+            // Told before anything else the session reports.
+            $this->assertSame([
+                self::refusedServer('notes', 'MCP server "notes": a server of this name is configured for this project; the configured one is used.'),
+            ], array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($project);
+        }
+    }
+
+    public function testAServerTheAgentCannotTakeIsRefusedInANoticeOnceAndTheSessionRunsWithoutItAtANewSessionAndAtALoad(): void
+    {
+        $project = TestDirectoryIsolation::createProjectTempDir('acp-client-servers');
+        try {
+            TestDirectoryIsolation::createHatfieldTree($project);
+            $started = [];
+            $reads = [[]];
+            $logger = new TestLogger();
+            $transport = new RecordingAcpTransport();
+            // The runtime of the load: it notes the servers it is given as it attaches.
+            $loadedSessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('First');
+            $handed = null;
+            $runtimeOfTheLoad = $this->createMock(AgentSessionClient::class);
+            $runtimeOfTheLoad->method('attach')->willReturnCallback(static function (string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []) use (&$handed): RunHandle {
+                $handed = $clientMcpServers;
+
+                return new RunHandle($runId);
+            });
+            $loadReads = [[new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $loadedSessionId, 0, ['canonical_seq' => 12, 'end_offset' => 340])]];
+            $runtimeOfTheLoad->method('events')->willReturnCallback(static function () use (&$loadReads): array {
+                return array_shift($loadReads) ?? [];
+            });
+            $agent = $this->agentOverRuntimes(
+                [$this->runtimeThatRuns($started, $reads), $runtimeOfTheLoad],
                 logger: $logger,
                 mcpConfigLoader: TestMcpConfigLoaderFactory::create(new SettingsPathResolver(appRoot: $project, homeDir: $project), $project),
                 transport: $transport,
@@ -844,8 +894,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 new SseServer(name: 'stream', url: 'https://example.test/sse', headers: []),
                 // A declaration that is no server this agent can read.
                 McpServer::fromArray(['type' => 'acp', 'name' => 'bridge', 'serverId' => 'bridge-1']),
-                // The name of a server configured for the project.
-                new HttpServer(name: 'notes', url: 'https://example.test/other', headers: []),
                 // A definition no configured server could be either, with a value no log may carry.
                 new StdioServer(name: 'broken', command: '', args: [], env: [new EnvVariable('TOKEN', 'the-clients-secret')]),
                 new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
@@ -857,55 +905,53 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             // The session was created and runs, with the one server that could be taken.
             $this->assertSame([[['name' => 'api', 'url' => 'https://example.test/mcp']]], $started);
             // Told before anything else the session reports, each with its reason.
-            $this->assertSame([
+            $notices = [
                 self::refusedServer('stream', 'MCP server "stream": Hatfield has no transport for an "sse" server; declare it as "http" or "stdio".'),
                 self::refusedServer('bridge', 'MCP server "bridge": McpServer.command is required.'),
-                self::refusedServer('notes', 'MCP server "notes": a server of this name is configured for this project; the configured one is used.'),
                 self::refusedServer('broken', 'MCP server "broken": "command": "command" must be a non-empty string.'),
-            ], array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
+            ];
+            $this->assertSame($notices, array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
             // Each refusal is logged with its server, and no value the client sent is in the log.
-            $this->assertSame(['stream', 'bridge', 'notes', 'broken'], array_column(array_column(array_values(array_filter(
-                $logger->records,
-                static fn (array $record): bool => 'acp.client_mcp_server_refused' === ($record['context']['event_type'] ?? null),
-            )), 'context'), 'server_name'));
+            $this->assertSame(['stream', 'bridge', 'broken'], self::refusedServerNamesIn($logger));
             $this->assertStringNotContainsString('the-clients-secret', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+
+            // Said once: the next prompt is not told again.
+            $reads[] = [];
+            $reads[] = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, $sessionId, 2, [])];
+            self::prompt($agent, $sessionId);
+            $this->assertSame($notices, array_values(array_filter(
+                array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()),
+                static fn (array $update): bool => 'notice' === ($update['sessionUpdate'] ?? null),
+            )));
+
+            // A load is told what it cannot take the same way, and the refusal is logged against the session loaded;
+            // the runtime that attaches is given what could be taken.
+            self::load($agent, new LoadSessionRequest(mcpServers: [
+                new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
+                new SseServer(name: 'stream', url: 'https://example.test/sse', headers: []),
+            ], cwd: (string) getcwd(), sessionId: $loadedSessionId));
+
+            $this->assertSame([['name' => 'api', 'url' => 'https://example.test/mcp']], $handed);
+            $refusedAtTheLoad = array_values(array_filter(
+                $logger->records,
+                static fn (array $record): bool => 'acp.client_mcp_server_refused' === ($record['context']['event_type'] ?? null)
+                    && $loadedSessionId === ($record['context']['session_id'] ?? null),
+            ));
+            $this->assertCount(1, $refusedAtTheLoad);
+            $this->assertSame('stream', $refusedAtTheLoad[0]['context']['server_name']);
+            $this->assertSame($loadedSessionId, $refusedAtTheLoad[0]['context']['run_id'], 'The id of a session is the id of its run');
         } finally {
             TestDirectoryIsolation::removeDirectory($project);
         }
     }
 
-    public function testALoadHandsTheServersAClientGaveToTheRuntimeThatAttaches(): void
+    /** @return list<string> */
+    private static function refusedServerNamesIn(TestLogger $logger): array
     {
-        $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('First');
-        $handed = null;
-        $runtime = $this->createMock(AgentSessionClient::class);
-        $runtime->method('attach')->willReturnCallback(static function (string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []) use (&$handed): RunHandle {
-            $handed = $clientMcpServers;
-
-            return new RunHandle($runId);
-        });
-        $reads = [[new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, $sessionId, 0, ['canonical_seq' => 12, 'end_offset' => 340])]];
-        $runtime->method('events')->willReturnCallback(static function () use (&$reads): array {
-            return array_shift($reads) ?? [];
-        });
-        $logger = new TestLogger();
-        $agent = $this->agentOverRuntimes([$runtime], logger: $logger);
-
-        self::load($agent, new LoadSessionRequest(mcpServers: [
-            new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
-            // Refused, and logged against the session loaded.
-            new SseServer(name: 'stream', url: 'https://example.test/sse', headers: []),
-        ], cwd: (string) getcwd(), sessionId: $sessionId));
-
-        $this->assertSame([['name' => 'api', 'url' => 'https://example.test/mcp']], $handed);
-        $refusals = array_values(array_filter(
+        return array_column(array_column(array_values(array_filter(
             $logger->records,
             static fn (array $record): bool => 'acp.client_mcp_server_refused' === ($record['context']['event_type'] ?? null),
-        ));
-        $this->assertCount(1, $refusals);
-        $this->assertSame('stream', $refusals[0]['context']['server_name'] ?? null);
-        $this->assertSame($sessionId, $refusals[0]['context']['session_id'] ?? null, 'A refusal is logged against the session loaded');
-        $this->assertSame($sessionId, $refusals[0]['context']['run_id'] ?? null);
+        )), 'context'), 'server_name');
     }
 
     private static function refusedServer(string $name, string $reason): array

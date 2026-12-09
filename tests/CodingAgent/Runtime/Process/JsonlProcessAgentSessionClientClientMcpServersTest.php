@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationB
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
-use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
@@ -23,9 +22,9 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 
 /**
- * The MCP servers a client gives a session reach the controller of that session through the client that starts or
- * attaches it, in the shape of a configured server. Real pipes to a scripted controller, which logs every command
- * it is given.
+ * A load that finds the controller of a session gone replaces it and resumes the session with the servers that load
+ * gives, not with those an earlier start or attach left. Real pipes to a scripted controller, which logs every
+ * command it is given.
  */
 final class JsonlProcessAgentSessionClientClientMcpServersTest extends IsolatedKernelTestCase
 {
@@ -47,80 +46,6 @@ final class JsonlProcessAgentSessionClientClientMcpServersTest extends IsolatedK
 
         if (0 === posix_geteuid()) {
             $this->markTestSkipped('Controller pipe fixtures require a non-root process owner.');
-        }
-    }
-
-    public function testTheServersAClientGivesRideTheCommandThatStartsTheRun(): void
-    {
-        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-servers-start');
-        $fixture = new ControlledJsonlControllerFixture($directory);
-        $client = $this->clientOver($fixture->script);
-        try {
-            $client->start(new StartRunRequest(prompt: 'Read notes.txt', runId: 'run-started', mcpServers: [self::ECHO, self::NOTES]));
-            $fixture->connect();
-
-            $start = $fixture->commands()[1];
-            $this->assertSame('start_run', $start['type']);
-            $this->assertSame([self::ECHO, self::NOTES], $start['payload']['mcp_servers']);
-        } finally {
-            $this->end($directory, $fixture, $client);
-        }
-    }
-
-    public function testARunStartedWithoutServersCarriesNoneOnTheWire(): void
-    {
-        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-servers-none');
-        $fixture = new ControlledJsonlControllerFixture($directory);
-        $client = $this->clientOver($fixture->script);
-        try {
-            $client->start(new StartRunRequest(prompt: 'Read notes.txt', runId: 'run-plain'));
-            $fixture->connect();
-
-            $this->assertArrayNotHasKey('mcp_servers', $fixture->commands()[1]['payload']);
-        } finally {
-            $this->end($directory, $fixture, $client);
-        }
-    }
-
-    public function testTheServersAClientGivesRideTheCommandThatAttachesTheSession(): void
-    {
-        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-servers-attach');
-        $fixture = new ControlledJsonlControllerFixture($directory);
-        $client = $this->clientOver($fixture->script);
-        try {
-            $client->attach('run-attached', null, [self::ECHO]);
-            $fixture->connect();
-
-            $resume = $fixture->commands()[1];
-            $this->assertSame('resume', $resume['type']);
-            $this->assertSame('run-attached', $resume['runId']);
-            $this->assertSame(['mcp_servers' => [self::ECHO]], $resume['payload']);
-        } finally {
-            $this->end($directory, $fixture, $client);
-        }
-    }
-
-    public function testASessionKeepsTheServersAClientGaveWhenItsControllerIsReplaced(): void
-    {
-        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-servers-replaced');
-        $fixture = new ControlledJsonlControllerFixture($directory);
-        $client = $this->clientOver($fixture->script);
-        try {
-            $client->attach('run-replaced', null, [self::ECHO]);
-            $fixture->connect();
-            $fixture->emit('', exit: true);
-            $fixture->awaitExit($client);
-
-            // The next read finds no controller and replaces it, which resumes the session.
-            iterator_to_array($client->events('run-replaced'));
-            $fixture->connect();
-
-            $commands = $fixture->commands();
-            $this->assertSame(['spawn', 'resume', 'spawn', 'resume'], array_column($commands, 'type'));
-            // The controller that took over is given the servers as the one that died was.
-            $this->assertSame(['mcp_servers' => [self::ECHO]], $commands[3]['payload']);
-        } finally {
-            $this->end($directory, $fixture, $client);
         }
     }
 

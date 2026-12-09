@@ -6,9 +6,12 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\EnvVariable;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
+use Ineersa\AcpSdk\Schema\McpCapabilities;
+use Ineersa\AcpSdk\Schema\McpServer\Stdio;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
@@ -21,17 +24,21 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
+use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\Attributes\Group;
+
+use function Amp\delay;
 
 /**
  * `hatfield acp` driven the way an ACP client drives it: the command, the process and its sessions,
  * over the real pipes, with a controller tree per session and a cassette as the provider.
  *
  * Two scenario tests walk what only a process can prove. The main one: a session streams the tool
- * call of its prompt, a cancel ends its turn, and another process loads the stored session and
- * continues it. The failure one: a provider error the cassette refuses fails the run, the failed
- * session refuses work with the original error until the client loads it again, and the loaded
- * session takes a prompt again.
+ * call of its prompt, calls the tool of a stdio MCP server its client gave, a cancel ends its turn,
+ * and another process loads the stored session and continues it. The failure one: a provider error
+ * the cassette refuses fails the run, the failed session refuses work with the original error until
+ * the client loads it again, and the loaded session takes a prompt again.
  *
  * No lower layer can prove the process, its protocol stream and the runtime it starts; the provider
  * is an HTTP fixture answering from a cassette. Timeouts are safety caps only. Everything this class
@@ -44,6 +51,8 @@ final class AcpCommandTest extends AcpProcessTestCase
     private const string READ_PROMPT = 'Read notes.txt and tell me what it says.';
     private const string READ_PROMPT_AGAIN = 'Read notes.txt once more and tell me what it says.';
     private const string HELD_PROMPT = 'Take your time.';
+    private const string ECHO_PROMPT = 'Call the echo tool of the client server with the text "from the client", then tell me what it answered.';
+    private const string CLIENT_SERVER = 'client-echo';
 
     protected function setUp(): void
     {
@@ -54,13 +63,17 @@ final class AcpCommandTest extends AcpProcessTestCase
 
     public function testASessionStreamsItsToolCallItsTurnIsCancelledAndAnotherProcessLoadsAndContinuesIt(): void
     {
+        // Tells the server the agent starts for the session from every other: nothing else carries it.
+        $token = 'client-mcp-'.bin2hex(random_bytes(8));
         $sessionId = $this->withCompletions('acp-main-path.json', fn (): string => $this->startAgent(
-            function ($connection, AcpTestClient $client): string {
+            function ($connection, AcpTestClient $client) use ($token): string {
                 // The negotiation a client repeats is what the agent advertises; a second initialize answers it again.
                 $answer = $connection->initialize(new InitializeRequest(1))->await();
                 self::assertSame(1, $answer->protocolVersion);
                 self::assertNotNull($answer->agentCapabilities);
                 self::assertTrue($answer->agentCapabilities->loadSession);
+                // The two transports its MCP client has, for the servers a client gives a session.
+                self::assertEquals(new McpCapabilities(http: true, sse: false), $answer->agentCapabilities->mcpCapabilities);
                 // The client system prompt is offered in append mode alone: an empty object names no other mode.
                 self::assertEquals(new SessionSystemPromptCapabilities(), $answer->agentCapabilities->sessionCapabilities?->systemPrompt);
                 self::assertNull($answer->agentCapabilities->promptCapabilities);
@@ -79,7 +92,15 @@ final class AcpCommandTest extends AcpProcessTestCase
                     'is not the project directory of this agent',
                 );
 
-                $sessionId = $this->newSession($connection);
+                // The client gives the session a stdio server: a command Hatfield starts for it on the client's word.
+                $sessionId = $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: [
+                    new Stdio(
+                        name: self::CLIENT_SERVER,
+                        command: \PHP_BINARY,
+                        args: [ProjectDir::get().'/tests/CodingAgent/Mcp/Fixtures/stdio-echo-server.php'],
+                        env: [new EnvVariable('CLIENT_ECHO_TOKEN', $token)],
+                    ),
+                ]))->await()->sessionId;
 
                 // The turn streams: the call is announced, runs, completes with what it read, and the answer follows.
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
@@ -105,6 +126,20 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
                 // The first prompt turned the draft into a stored session.
                 self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
+
+                // The tool of the server the client gave is the session's: the model calls it, and what the server
+                // answered comes back. The first request of a session is not ordered after its MCP discovery, so
+                // this turn follows the one that gave the server time to be connected.
+                $this->awaitServerInTheCatalogOf($sessionId);
+                $client->forgetUpdates();
+                $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::ECHO_PROMPT)]))->await();
+                self::assertSame('end_turn', self::stopReason($response));
+                $updates = $client->updatesFor($sessionId);
+                $call = self::lastToolUpdate($updates);
+                self::assertSame('call_client_echo', $call->toolCallId);
+                self::assertSame(ToolCallStatus::Completed, $call->status);
+                self::assertSame('echo: from the client', self::toolContent($call));
+                self::assertSame(['The server echoed it.'], self::agentMessages($updates));
 
                 // The cassette repeats the tool call id: the next turn of the same session announces its calls anew.
                 $client->forgetUpdates();
@@ -159,6 +194,12 @@ final class AcpCommandTest extends AcpProcessTestCase
             },
         ));
 
+        // The server the client gave ended with the agent that started it, and nothing the session wrote keeps
+        // the value the client gave it: not its history, its catalog, a log, a setting or a database. The queue of
+        // the session is left out: the servers cross to the process that connects them on it, as every command does.
+        $this->awaitNoProcessCarrying($token);
+        $this->assertNoFileKeepsTheToken($token);
+
         // A second process attaches to the stored session the first one left: the load replays the conversation,
         // and the session takes the prompt that continues it.
         $this->withCompletions('acp-read-then-answer-again.json', function () use ($sessionId): void {
@@ -193,12 +234,16 @@ final class AcpCommandTest extends AcpProcessTestCase
             });
         });
 
-        // Two turns of the first process and the turn of the second: each asked the model for the user's message,
-        // then for the tool's result; the cancelled turn asked once and no more.
+        // Three turns of the first process and the turn of the second: each asked the model for the user's message,
+        // then for the tool's result; the cancelled turn asked once and no more. The turn that called the server the
+        // client gave was offered its tool, and that server answered.
+        $requests = $this->completionRequests();
         $this->assertSame(
-            ['user', 'tool', 'user', 'tool', 'user', 'user', 'tool'],
-            array_column($this->completionRequests(), 'role'),
+            ['user', 'tool', 'user', 'tool', 'user', 'tool', 'user', 'user', 'tool'],
+            array_column($requests, 'role'),
         );
+        $this->assertContains('client-echo_echo', $requests[2]['tools'], 'The session was offered the tool of its server');
+        $this->assertStringContainsString('echo: from the client', $requests[3]['content'], 'The tool was called on the server the client gave');
     }
 
     public function testAProviderErrorFailsTheRunAndTheSessionIsLoadedAgainInTheSameProcessAndTakesAPrompt(): void
@@ -250,5 +295,59 @@ final class AcpCommandTest extends AcpProcessTestCase
             ['user', 'user', 'user', 'user', 'user', 'user', 'user', 'tool'],
             array_column($this->completionRequests(), 'role'),
         );
+    }
+
+    /**
+     * Waits for what the MCP of the session reports: the state itself, read from the catalog the tools of the run
+     * come from. The deadline only bounds a hang.
+     */
+    private function awaitServerInTheCatalogOf(string $sessionId): void
+    {
+        $path = $this->tempDir.'/.hatfield/sessions/'.$sessionId.'/mcp-tools.json';
+        $deadline = hrtime(true) + 20_000_000_000;
+        do {
+            $catalog = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+            if ('connected' === ($catalog['servers'][self::CLIENT_SERVER]['status'] ?? null)) {
+                return;
+            }
+            delay(0.02);
+        } while (hrtime(true) < $deadline);
+
+        $this->fail('The server the client gave was not connected for its session. Catalog: '.(is_file($path) ? (string) file_get_contents($path) : 'none'));
+    }
+
+    /**
+     * Waits for the server to be gone once the agent is. The SDK stops the shell it started a stdio server
+     * through; the server under it ends once it reads the end of its input, which is not synchronous with that.
+     */
+    private function awaitNoProcessCarrying(string $token): void
+    {
+        $deadline = hrtime(true) + 5_000_000_000;
+        do {
+            $left = ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token);
+            if ([] === $left) {
+                return;
+            }
+            delay(0.02);
+        } while (hrtime(true) < $deadline);
+
+        $this->assertSame([], $left, 'The server the client gave outlived the agent');
+    }
+
+    private function assertNoFileKeepsTheToken(string $token): void
+    {
+        $keeping = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->tempDir, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            \assert($file instanceof \SplFileInfo);
+            if (!$file->isFile() || str_starts_with($file->getFilename(), 'messenger-queue.sqlite')) {
+                continue;
+            }
+            if (str_contains((string) @file_get_contents($file->getPathname()), $token)) {
+                $keeping[] = substr($file->getPathname(), \strlen($this->tempDir));
+            }
+        }
+
+        $this->assertSame([], $keeping, 'A value the client gave its server was kept');
     }
 }

@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Runtime\InProcess;
 
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
-use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\StartRunHandler;
+use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\ResumeHandler;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
+use Ineersa\CodingAgent\Runtime\Controller\SessionBootstrapDelivery;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
@@ -14,61 +15,38 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 
 /**
- * The MCP servers a client gives a session reach the MCP of the controller's session as the controller starts or
- * attaches it: its start handler reads them from the command it was given, and the in-process client hands them to
- * the initialize command of that run. The MCP bus is in memory here, so the command is read as it was sent.
+ * A resume that attaches a session carries the MCP servers a client gave it to the MCP of the run: the resume
+ * handler reads them from the command it was given, and the in-process client hands them to the initialize command
+ * of that run. The MCP bus is in memory here, so the command is read as it was sent.
+ *
+ * The start of a run is walked with them by the process scenario of `AcpCommandTest`, through a real controller.
  */
 final class ClientMcpServersInProcessTest extends PerMethodIsolatedKernelTestCase
 {
-    private const array ECHO = [
-        'name' => 'echo',
-        'command' => 'php',
-        'args' => ['server.php'],
-        'env' => ['TOKEN' => 'the-clients-token'],
+    private const array NOTES = [
+        'name' => 'notes',
+        'url' => 'https://example.test/mcp',
+        'headers' => ['Authorization' => 'Bearer the-clients-header'],
     ];
 
-    public function testAStartRunGivenServersInitializesTheSessionWithThem(): void
+    public function testAResumeGivenTheServersAClientGaveInitializesTheRunWithThem(): void
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('Read notes.txt');
-        $handler = new StartRunHandler(
+
+        (new ResumeHandler(
             self::getContainer()->get(InProcessAgentSessionClient::class),
-            self::getContainer()->get(HatfieldSessionStore::class),
-        );
+            self::getContainer()->get(SessionBootstrapDelivery::class),
+        ))(new ControllerCommandEvent(new RuntimeCommand(
+            id: 'cmd-resume',
+            type: 'resume',
+            runId: $runId,
+            payload: ['mcp_servers' => [self::NOTES]],
+        ), static function (RuntimeEvent $event): void {}));
 
-        $handler(new ControllerCommandEvent(
-            new RuntimeCommand(id: 'cmd-start', type: 'start_run', runId: $runId, payload: [
-                'prompt' => 'Read notes.txt',
-                'cwd' => (string) getcwd(),
-                'mcp_servers' => [self::ECHO],
-            ]),
-            static function (RuntimeEvent $event): void {},
-        ));
-
-        $command = $this->initializeCommandSent();
-        $this->assertSame($runId, $command->runId);
-        $this->assertSame('start_run', $command->reason);
-        $this->assertSame([self::ECHO], $command->clientServers);
-    }
-
-    public function testAnAttachGivenServersInitializesTheSessionWithThem(): void
-    {
-        $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('Read notes.txt');
-
-        self::getContainer()->get(InProcessAgentSessionClient::class)->attach($runId, null, [self::ECHO]);
-
-        $command = $this->initializeCommandSent();
-        $this->assertSame($runId, $command->runId);
-        $this->assertSame('attach', $command->reason);
-        $this->assertSame([self::ECHO], $command->clientServers);
-    }
-
-    private function initializeCommandSent(): McpInitializeSessionCommand
-    {
         $sent = iterator_to_array(self::getContainer()->get('messenger.transport.mcp')->get());
-        $this->assertNotEmpty($sent, 'No MCP session was initialized.');
-        $command = end($sent)->getMessage();
+        $this->assertCount(1, $sent, 'The run was not initialized with its MCP once.');
+        $command = $sent[0]->getMessage();
         $this->assertInstanceOf(McpInitializeSessionCommand::class, $command);
-
-        return $command;
+        $this->assertSame([$runId, 'attach', [self::NOTES]], [$command->runId, $command->reason, $command->clientServers]);
     }
 }

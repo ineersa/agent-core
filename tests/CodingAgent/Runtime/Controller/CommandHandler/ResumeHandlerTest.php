@@ -57,24 +57,6 @@ final class ResumeHandlerTest extends IsolatedKernelTestCase
         $this->assertSame('attached', $emitted[0]->payload['status'] ?? null);
     }
 
-    public function testResumeHandsTheMcpServersAClientGaveToTheClientThatAttaches(): void
-    {
-        $spy = new AttachSpySessionClient();
-        $handler = new ResumeHandler($spy, self::getContainer()->get(SessionBootstrapDelivery::class));
-        $servers = [['name' => 'echo', 'command' => 'php', 'args' => ['server.php']]];
-        $command = new RuntimeCommand(
-            id: 'cmd_resume_servers',
-            type: 'resume',
-            runId: 'run-with-servers',
-            payload: ['mcp_servers' => $servers],
-        );
-
-        $handler(new ControllerCommandEvent($command, static function (RuntimeEvent $event): void {}));
-
-        $this->assertSame(['run-with-servers'], $spy->attachRunIds);
-        $this->assertSame([$servers], $spy->serversAttached);
-    }
-
     public function testEmitsProtocolErrorWhenRunIdMissing(): void
     {
         $spy = new AttachSpySessionClient();
@@ -101,8 +83,6 @@ final class AttachSpySessionClient implements AgentSessionClient
 {
     /** @var list<string> */
     public array $attachRunIds = [];
-    /** @var list<list<array<string, mixed>>> The MCP servers each attach was given */
-    public array $serversAttached = [];
 
     /** @return list<BashBackgroundCandidateDTO> */
     public function foregroundBash(string $runId): array
@@ -142,7 +122,6 @@ final class AttachSpySessionClient implements AgentSessionClient
     public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         $this->attachRunIds[] = $runId;
-        $this->serversAttached[] = $clientMcpServers;
 
         return new RunHandle(runId: $runId, status: 'attached', bootstrapRequestId: 'fixture-attach');
     }

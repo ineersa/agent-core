@@ -806,7 +806,7 @@ JSON;
         ];
     }
 
-    public function testAServerAClientGaveIsValidatedAsAConfiguredOneAndKeepsTheValuesTheClientGave(): void
+    public function testAStdioServerAClientGaveIsSetOverTheEnvironmentAChildNeedsAndValidatedAsAConfiguredOne(): void
     {
         $server = $this->createLoader()->hydrateClientServer('echo', [
             'command' => 'php',
@@ -833,14 +833,20 @@ JSON;
 
         // A server that is no stdio one is started by nobody: it is given no environment.
         $this->assertSame([], $this->createLoader()->hydrateClientServer('notes', ['url' => 'https://example.test/mcp'])->env);
-    }
 
-    public function testAServerAClientGaveThatNoConfiguredServerCouldBeIsRefusedAsOne(): void
-    {
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('MCP server "echo": unknown field "nope".');
-
-        $this->createLoader()->hydrateClientServer('echo', ['command' => 'php', 'nope' => true]);
+        // Validated as a configured one is: what no configured server could be is refused with the words the files get.
+        $refused = [
+            [['command' => 'php', 'nope' => true], 'MCP server "echo": unknown field "nope".'],
+            [['env' => ['TOKEN' => '${MCP_TEST_TOKEN}']], 'MCP server "echo": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.'],
+        ];
+        foreach ($refused as [$definition, $reason]) {
+            try {
+                $this->createLoader()->hydrateClientServer('echo', $definition);
+                $this->fail('A definition no configured server could be was taken: '.$reason);
+            } catch (\RuntimeException $e) {
+                $this->assertSame($reason, $e->getMessage());
+            }
+        }
     }
 
     // ─── Helper ───

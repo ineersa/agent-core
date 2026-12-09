@@ -24,8 +24,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
@@ -42,7 +40,6 @@ use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
@@ -791,106 +788,17 @@ class McpInitializeSessionHandlerTest extends TestCase
     }
 
     /**
-     * A server the client gave for the session joins the configured servers of its run: validated as one of them
-     * and connected after them, with the values the client gave over the environment a stdio child needs.
+     * The servers a client gave run for their session as configured ones do, after them: a stdio one is started and
+     * its tools are the session's, one that fails on start is reported with what it said and costs the rest nothing,
+     * and they are gone once the MCP of that session ends. Real fixture processes, told apart by a token that
+     * nothing else in the test run carries.
      */
-    public function testAServerTheClientGaveIsConnectedAfterTheConfiguredOnesAndListedWithThem(): void
-    {
-        file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
-            'notes' => ['url' => 'https://example.test/mcp'],
-        ]], \JSON_THROW_ON_ERROR));
-        $manager = $this->createMock(McpConnectionManagerInterface::class);
-        $discovered = [];
-        $manager->expects($this->once())
-            ->method('discover')
-            ->willReturnCallback(static function (string $runId, ?callable $onServerDiscovered = null, array $clientServers = []) use (&$discovered): array {
-                $discovered[] = [$runId, $clientServers];
-
-                return ['notes' => self::connectedOver('http'), ...array_map(static fn (): array => self::connectedOver('stdio'), $clientServers)];
-            });
-
-        ($this->handlerWithManager($manager))(new McpInitializeSessionCommand(
-            runId: 'run-with-a-client-server',
-            clientServers: [[
-                'name' => 'client-echo',
-                'command' => \PHP_BINARY,
-                'args' => ['server.php', '--quiet'],
-                'env' => ['TOKEN' => 'the-clients-token'],
-            ]],
-        ));
-
-        $this->assertCount(1, $discovered);
-        [$runId, $clientServers] = $discovered[0];
-        $this->assertSame('run-with-a-client-server', $runId);
-        $server = $clientServers['client-echo'];
-        $this->assertInstanceOf(McpServerDefinitionDTO::class, $server);
-        $this->assertSame('client-echo', $server->name);
-        $this->assertSame(McpTransportTypeEnum::STDIO, $server->transportType);
-        $this->assertSame([\PHP_BINARY, ['server.php', '--quiet'], 'the-clients-token'], [$server->command, $server->args, $server->env['TOKEN'] ?? null]);
-        $this->assertSame(
-            ['HOME' => getenv('HOME'), 'PATH' => getenv('PATH')],
-            array_intersect_key($server->env, ['HOME' => true, 'PATH' => true]),
-            'The environment the server is started with is that of this process, under what the client set',
-        );
-        $servers = $this->catalogStore->lastCatalog->servers;
-        $this->assertSame(['notes', 'client-echo'], array_keys($servers));
-        $this->assertSame('connected', $servers['client-echo']->status->value);
-    }
-
-    #[DataProvider('serversAClientGaveThatCannotBeTaken')]
-    public function testAServerTheClientGaveThatCannotBeTakenIsLoggedWithTheReasonAndLeftOut(array $server, string $reason): void
-    {
-        file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
-            'notes' => ['url' => 'https://example.test/mcp'],
-        ]], \JSON_THROW_ON_ERROR));
-        $taken = null;
-        $manager = $this->createMock(McpConnectionManagerInterface::class);
-        $manager->expects($this->once())
-            ->method('discover')
-            ->willReturnCallback(static function (string $runId, ?callable $onServerDiscovered = null, array $clientServers = []) use (&$taken): array {
-                $taken = $clientServers;
-
-                return ['notes' => self::connectedOver('http')];
-            });
-
-        ($this->handlerWithManager($manager))(new McpInitializeSessionCommand(runId: 'run-untakeable', clientServers: [$server]));
-
-        // The run keeps the servers configured for it, and is not connected to the one refused. That one is in
-        // the log with the reason, as a configured server that fails is, and without the values the client sent.
-        $this->assertSame([], $taken);
-        $this->assertSame(['notes'], array_keys($this->catalogStore->lastCatalog->servers));
-        $refused = array_values(array_filter(
-            $this->logger->records,
-            static fn (array $record): bool => 'warning' === $record['level']
-                && 'client_server.rejected' === ($record['context']['event_type'] ?? null),
-        ));
-        $this->assertCount(1, $refused);
-        $this->assertSame($server['name'], $refused[0]['context']['server_name']);
-        $this->assertSame($reason, $refused[0]['context']['error_message']);
-        $this->assertStringNotContainsString('the-clients-token', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
-    }
-
-    /** @return iterable<string, array{array<string, mixed>, string}> */
-    public static function serversAClientGaveThatCannotBeTaken(): iterable
-    {
-        yield 'no transport at all' => [
-            ['name' => 'client-broken', 'env' => ['TOKEN' => 'the-clients-token']],
-            'MCP server "client-broken": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.',
-        ];
-        yield 'the name of a configured server' => [
-            ['name' => 'notes', 'command' => \PHP_BINARY, 'env' => ['TOKEN' => 'the-clients-token']],
-            'MCP server "notes": a server of this name is configured for this project; the configured one is used.',
-        ];
-    }
-
-    /**
-     * A stdio server the client gave is started for its session alone and is gone once the MCP of that session
-     * ends; one that fails on start is reported with what it said. Real fixture processes, told apart by a token
-     * that nothing else in the test run carries.
-     */
-    public function testAServerTheClientGaveRunsForItsSessionAloneEndsWithItAndSaysHowItFailed(): void
+    public function testAServerTheClientGaveIsStartedAfterTheConfiguredOnesForItsSessionAloneAndOneThatFailsIsReported(): void
     {
         $token = 'client-echo-'.bin2hex(random_bytes(8));
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
+            'notes' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../Fixtures/stdio-echo-server.php']],
+        ]], \JSON_THROW_ON_ERROR));
         $pathResolver = new SettingsPathResolver($this->projectDir, $this->projectDir);
         $manager = new McpConnectionManager(
             TestMcpConfigLoaderFactory::create($pathResolver, $this->projectDir),
@@ -914,8 +822,10 @@ class McpInitializeSessionHandlerTest extends TestCase
                 ],
             ]));
 
+            // The configured one first, then the client's, connected or not.
             $servers = $this->catalogStore->lastCatalog->servers;
-            $this->assertSame(['client-echo', 'client-dead'], array_keys($servers));
+            $this->assertSame(['notes', 'client-echo', 'client-dead'], array_keys($servers));
+            $this->assertSame('connected', $servers['notes']->status->value);
             $this->assertSame('connected', $servers['client-echo']->status->value, (string) $servers['client-echo']->errorMessage);
             $this->assertContains('echo', array_column($servers['client-echo']->tools, 'mcpName'), 'The tools of the server are the session\'s');
             $this->assertSame('failed', $servers['client-dead']->status->value);
@@ -925,23 +835,19 @@ class McpInitializeSessionHandlerTest extends TestCase
             $running = \count(ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token));
             $this->assertGreaterThan(0, $running, 'The server the client gave runs');
 
-            // Another session of the same project, given nothing, has none of it.
+            // Another session of the same project, given nothing, has the configured one alone.
             $handler(new McpInitializeSessionCommand(runId: 'run-without-servers'));
-            $this->assertSame([], $this->catalogStore->lastCatalog->servers);
+            $this->assertSame(['notes'], array_keys($this->catalogStore->lastCatalog->servers));
             $this->assertCount($running, ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The other session started none of it');
 
             // The session that was given the server ends.
+            $handler->onDisconnectSession(new McpDisconnectSessionCommand('run-without-servers'));
             $handler->onDisconnectSession(new McpDisconnectSessionCommand('run-with-servers'));
             $this->awaitNoProcessWith($token);
         } finally {
             $manager->disconnectAll('run-with-servers');
+            $manager->disconnectAll('run-without-servers');
         }
-    }
-
-    /** @return array{status: string, transport: string, tools: list<array<string, mixed>>} */
-    private static function connectedOver(string $transport): array
-    {
-        return ['status' => 'connected', 'transport' => $transport, 'tools' => []];
     }
 
     /**
