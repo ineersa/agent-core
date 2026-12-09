@@ -138,7 +138,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                  *
                  * @return array{task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, relationships: list<array<string, mixed>>, local_workspace: ?array<string, mixed>, artifact?: array<string, mixed>}
                  */
-                function read_task(string $task, ?string $artifact = null, ?string $project = null)
+                function read_task(int|string $task, ?string $artifact = null, ?string $project = null)
                 PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
@@ -163,7 +163,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                  *
                  * @return array{message: string, task: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, comment?: array<string, mixed>}
                  */
-                function update_task(string $task, ?string $title = null, ?string $body = null, ?string $artifact = null, ?string $comment = null)
+                function update_task(int|string $task, ?string $title = null, ?string $body = null, ?string $artifact = null, ?string $comment = null)
                 PHP,
         ));
         $api->registerTool(new ToolRegistrationDTO(
@@ -191,7 +191,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                  *
                  * @return array{message: string, task?: array{number: int, url: string, title: string, body: string, state: string, stateReason: ?string, updatedAt: string, repository: string, status: ?string}, branch?: string, worktree?: string, setup?: string, pr?: string, validated_sha?: string, cleanup?: string, pending?: bool, ...}
                  */
-                function move_task(string $task, string $to, ?string $from = null, ?bool $adopt = null, ?string $pr = null, ?string $branch = null, ?string $acceptedHead = null, ?string $prTitle = null, ?string $prBody = null)
+                function move_task(int|string $task, string $to, ?string $from = null, ?bool $adopt = null, ?string $pr = null, ?string $branch = null, ?string $acceptedHead = null, ?string $prTitle = null, ?string $prBody = null)
                 PHP,
         ));
         foreach ([['tasks', null], ['tasks-todo', TaskStatusEnum::TODO], ['tasks-in-progress', TaskStatusEnum::IN_PROGRESS], ['tasks-code-review', TaskStatusEnum::CODE_REVIEW], ['tasks-done', TaskStatusEnum::DONE]] as [$name, $status]) {

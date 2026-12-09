@@ -32,6 +32,10 @@ final class TaskInputMapper
         if ([] !== $extra) {
             throw new TaskInputException(array_map(static fn (string $key): array => ['path' => $key, 'message' => 'project' === $key ? 'Transitions and edits belong to a session working in that project.' : 'Unsupported task argument.'], array_values($extra)));
         }
+        // Script functions declare int|string $task, so an issue number may arrive as an int.
+        if (\is_int($arguments['task'] ?? null)) {
+            $arguments['task'] = (string) $arguments['task'];
+        }
         $serializer = new Serializer([new ObjectNormalizer(
             classMetadataFactory: new ClassMetadataFactory(new AttributeLoader()),
             propertyTypeExtractor: new ReflectionExtractor(),

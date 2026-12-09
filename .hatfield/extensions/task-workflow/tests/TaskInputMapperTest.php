@@ -23,6 +23,13 @@ final class TaskInputMapperTest extends TestCase
         }
     }
 
+    public function testIntegerTaskNumberIsAccepted(): void
+    {
+        foreach (['read' => [], 'update' => [], 'move' => ['to' => 'TODO']] as $operation => $extra) {
+            $this->assertSame('992', TaskInputMapper::map(['task' => 992] + $extra, $operation)->task);
+        }
+    }
+
     public function testProjectMustBeAnAbsoluteExistingDirectory(): void
     {
         foreach (['.', '', '/nonexistent-hatfield-project-path', 42] as $project) {
