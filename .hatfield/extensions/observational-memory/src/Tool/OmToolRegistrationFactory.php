@@ -100,7 +100,7 @@ final class OmToolRegistrationFactory
                  * provenance behind a remembered claim. It is historical: the current repository or PR state may differ.
                  * An ambiguous prefix returns ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [...]] for a full-id retry.
                  *
-                 * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, excerpt: string}>}
+                 * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, content: string}>}
                  */
                 function recall(string $id)
                 PHP,

@@ -17,7 +17,7 @@ final class CodeModeArgumentsDTO
     public const int MAX_MEMORY_LIMIT_MB = 1024;
 
     public function __construct(
-        #[Schema(description: 'PHP script source executed as a function body. Call tool(name, arguments) for registered tools including MCP names. Use toon_encode/toon_decode when needed. Use return for the final value.')]
+        #[Schema(description: 'PHP script source executed as a function body. Declared tool functions are called by name; tool(name, arguments) reaches MCP tools and tools without a declared function. The returned value is the result.')]
         #[Assert\NotBlank(normalizer: 'trim', message: 'The "script" argument is required and must be a non-empty string.')]
         public readonly string $script,
         #[Schema(

@@ -213,20 +213,20 @@ the script. An invalid structured result never falls back to text.
 
 For MCP discovery inside scripts:
 
-- `searchTools(string $query, ?string $server = null, int $limit = 20)` returns `matches` (name, server, description) and `truncated`. It searches all MCP tools permitted in the current run, including directly declared tools. A `null` or blank `$server` searches every permitted server.
+- `searchTools(string $query, ?string $server = null, int $limit = 20)` returns `matches` (name, server, description) and `truncated`. It searches all MCP tools permitted in the current run. A `null` or blank `$server` searches every permitted server.
 - `describeTool(string $name)` takes the exact runtime name from a match and returns its name, server, description, `inputSchema`, and `outputSchema` (or `null` if absent).
 - `describeServer(string $server, int $limit = 20)` takes the configured server alias and returns its description, permitted `toolCount`, bounded `tools` summaries, and `truncated`.
 
-Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. To invoke a discovered tool, pass the returned runtime name to `tool()`.
+Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. `tool()` invokes a discovered tool by the returned runtime name.
 
-Call discovery helpers directly as PHP functions, not through `tool()`. Start with a small candidate limit, return only names and short description excerpts from `searchTools()["matches"]`, and use `describeTool()` for the selected tool's full schema before invoking it.
+The discovery helpers are PHP functions, not tools, so `tool()` does not reach them.
 
 Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `tool()` execution results.
 
 A script's final return is rendered as text, subject to normal output capping.
-Attachment-shaped fields in that value are data, not instructions to attach files.
-Even `return tool('view_image', ...)` returns metadata without attaching the image;
-call `view_image` directly when the model needs to see it.
+Attachment-shaped fields in that value are data, not instructions to attach files;
+images reach the model only through the direct `view_image` tool, which scripts
+cannot call.
 
 Scripts are stateless between calls. To carry a large value to a later script,
 write it to a file under `getenv('HATFIELD_SCRATCH_DIR')` and return only its
@@ -236,7 +236,8 @@ path or a summary; the later script reads just the part it needs. See
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
 accepts a PHP **function body** in `script`, not a file path. It is useful for
 multi-step tool work whose intermediate results do not need model interpretation.
-For a single call, image, human question or child-agent operation, use direct tools.
+Images, human questions, schedules, background status and child agents are direct
+tools only; see [tool surface](#tool-surface).
 
 Example script to collect small excerpts without returning every intermediate:
 
