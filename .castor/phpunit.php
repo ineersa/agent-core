@@ -241,23 +241,10 @@ function build_check_paratest_command(): string
 
     $processes = check_lane_paratest_processes('unit', 4, 8);
 
-    // Timeout evidence: when this lane is killed at the hard cap, ParaTest's
-    // per-worker files under the report directory survive the kill. Each
-    // worker's PHPUnit writes its teamcity events (testStarted/testFinished
-    // per test) to <tmp-dir>/worker_NN_stdout_*_teamcity while it runs, so
-    // the last testStarted without a matching testFinished in a worker file
-    // names the test that blocked that worker. --log-teamcity additionally
-    // merges the events of every batch that finished before a hang into one
-    // report file.
-    $paratestTmpDir = report_path('paratest-tmp');
-    @mkdir($paratestTmpDir, 0755, true);
-
     return qa_check_run_env_command().' HATFIELD_QA_LANE=unit APP_ENV=test '.$phpBin.' vendor/bin/paratest'
         .' --processes='.$processes
         .' --configuration=phpunit.xml.dist'
         .' --bootstrap='.escapeshellarg($bootstrap)
-        .' --tmp-dir='.escapeshellarg($paratestTmpDir)
-        .' --log-teamcity='.escapeshellarg(report_path('paratest-teamcity.log'))
         .' --exclude-group=tui-e2e-replay --exclude-group=controller-replay --exclude-group=acp-live --exclude-group=phar --exclude-group=native-artifact'
         .' '.$strictFlags.$llmFlags.$junitFlag;
 }
