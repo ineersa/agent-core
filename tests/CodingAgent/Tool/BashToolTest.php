@@ -803,17 +803,15 @@ final class BashToolTest extends IsolatedKernelTestCase
         // Prompt line must NOT advertise a run_in_background parameter
         $this->assertStringNotContainsStringIgnoringCase('run_in_background', $def->promptLine);
 
-        $this->assertStringContainsString('Commands time out after 2 seconds unless timeout sets another value.', $def->description);
-        $this->assertStringContainsString('with backgrounded=true return at once and report its completion later', $def->description);
         $this->assertStringContainsString('[backgrounded=true|false]', $def->promptLine);
 
-        // Prompt guidelines state the timeout, tracked backgrounding and what is reported.
-        $guidelinesText = implode(' ', $def->promptGuidelines);
-        $this->assertStringContainsString('Default timeout 2 seconds; timeout sets another value.', $guidelinesText);
-        $this->assertStringNotContainsString('up to 3600', $guidelinesText);
-        $this->assertStringContainsString('Processes detached with nohup or & are not tracked.', $guidelinesText);
-        $this->assertStringContainsString('bg_status shows or stops it by PID', $guidelinesText);
-        $this->assertStringContainsString('Only completion is reported, not intermediate output.', $guidelinesText);
+        // bash is direct in both modes, so its schema carries the guidance: no prompt guidelines.
+        $this->assertSame([], $def->promptGuidelines);
+        $this->assertStringContainsString('Default timeout 2 seconds.', $def->description);
+        $this->assertStringContainsString('with backgrounded=true start a tracked job and return; only its completion is reported', $def->description);
+        $this->assertStringContainsString('bg_status shows or stops it by PID', $def->description);
+        $this->assertStringContainsString('Processes detached with nohup or & are untracked.', $def->description);
+        $this->assertStringContainsString('Output is capped; full output is saved to a file.', $def->description);
     }
 
     /* ── No-context execution (session-less) ── */

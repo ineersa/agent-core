@@ -34,7 +34,7 @@ final class BashTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'bash';
 
-    public const string DESCRIPTION_TEMPLATE = 'Execute a shell command and wait for it, or with backgrounded=true return at once and report its completion later. Commands time out after %d seconds unless timeout sets another value.';
+    public const string DESCRIPTION_TEMPLATE = 'Execute bash -c and wait, or with backgrounded=true start a tracked job and return; only its completion is reported, and bg_status shows or stops it by PID. Processes detached with nohup or & are untracked. Default timeout %d seconds. Output is capped; full output is saved to a file.';
 
     public function __construct(
         private readonly BackgroundProcessManager $manager,
@@ -221,16 +221,6 @@ final class BashTool implements HatfieldToolProviderInterface
                 null === $this->config->maxTimeoutSeconds ? '' : \sprintf(' (at most %d)', $this->config->maxTimeoutSeconds),
             ),
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
-            promptGuidelines: [
-                \sprintf(
-                    'Default timeout %d seconds; timeout sets another value%s.',
-                    $this->config->defaultTimeoutSeconds,
-                    null === $this->config->maxTimeoutSeconds ? '' : \sprintf(', up to %d', $this->config->maxTimeoutSeconds),
-                ),
-                'With backgrounded=true the command runs as a tracked background job; its completion is reported to you, and bg_status shows or stops it by PID. Processes detached with nohup or & are not tracked.',
-                'Only completion is reported, not intermediate output. A background timeout counts from launch; without one the configured maximum applies, or none.',
-                'Output is capped; very large output is truncated and saved to a file.',
-            ],
         );
     }
 

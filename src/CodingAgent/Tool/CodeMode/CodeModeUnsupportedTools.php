@@ -20,8 +20,9 @@ use Ineersa\CodingAgent\Tool\ViewImageTool;
  * Which tools stay outside code mode scripts.
  *
  * DIRECT lists the tools the model calls directly when code mode is on; scripts
- * refuse them by name before invocation so side effects never start, and
- * providerSurface() narrows a tool set to them. contains() lists the tools that
+ * refuse them by name before invocation so side effects never start.
+ * DIRECT_AND_SCRIPT lists tools offered directly that scripts also call as
+ * functions. providerSurface() narrows a tool set to both lists. contains() lists the tools that
  * start deferred child work or return interrupt payloads the outer agent loop
  * must own, which standalone extension invocations also refuse.
  *
@@ -51,6 +52,7 @@ final class CodeModeUnsupportedTools
     public const array DIRECT_AND_SCRIPT = [
         BashTool::NAME,
     ];
+
     private const array NAMES = [
         SubagentToolHandler::NAME,
         AgentResumeToolHandler::NAME,

@@ -16,8 +16,8 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * Refuses a model's tool call to a tool its requests did not offer.
  *
  * The execution allowlist also holds tools only scripts reach (with code mode
- * on, every tool that is not direct), so it cannot tell a model call from a
- * nested one. A model call runs in the outermost tool context of a model step;
+ * on, every tool that is not offered directly; bash is offered directly and is
+ * also a script function), so it cannot tell a model call from a nested one. A model call runs in the outermost tool context of a model step;
  * nested code mode calls and standalone invocations run deeper or without a
  * step and keep using the allowlist.
  */

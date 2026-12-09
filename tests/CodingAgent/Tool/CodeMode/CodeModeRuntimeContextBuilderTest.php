@@ -39,6 +39,17 @@ final class CodeModeRuntimeContextBuilderTest extends TestCase
         $this->assertStringContainsString("<code_mode_functions>\nreplace match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing.", (new CodeModeRuntimeContextBuilder($registry))->build());
     }
 
+    public function testStatesThatBashIsAlsoDirectWhenItIsAFunction(): void
+    {
+        $this->assertStringNotContainsString('bash is also a direct tool', (new CodeModeRuntimeContextBuilder($this->registry(withCodeMode: true)))->build());
+
+        $registry = new ToolRegistry();
+        $handler = static fn (): string => '';
+        $registry->registerTool(name: 'code_mode', description: 'Run PHP', handler: $handler, promptLine: 'code_mode');
+        $registry->registerTool(name: 'bash', description: 'Bash', handler: $handler, promptLine: 'bash', runtimeDefinition: "/** Bash. */\nfunction bash(string \$command)");
+        $this->assertStringContainsString("<code_mode_functions>\nbash is also a direct tool with the same contract.\n\n```php", (new CodeModeRuntimeContextBuilder($registry))->build());
+    }
+
     public function testCodeModeOffGivesNoMessage(): void
     {
         $this->assertSame('', new CodeModeRuntimeContextBuilder($this->registry(withCodeMode: false))->build());

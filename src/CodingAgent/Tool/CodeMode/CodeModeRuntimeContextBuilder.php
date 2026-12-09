@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
+use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ReplaceTool;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
@@ -86,9 +87,17 @@ final readonly class CodeModeRuntimeContextBuilder
         }
 
         $replace = array_intersect([ReplaceTool::NAME, ReplaceTool::ALL_NAME], array_keys($definitions));
+        $header = [];
+        if ([] !== $replace) {
+            $header[] = implode('/', $replace).' match exact bytes. A missing or empty $old throws without writing; $old === $new succeeds without writing. lines are 1-based starts in the updated file.';
+        }
+        // Every tool set with code_mode offers bash directly too (CodeModeUnsupportedTools::DIRECT_AND_SCRIPT).
+        if (isset($definitions[BashTool::NAME])) {
+            $header[] = 'bash is also a direct tool with the same contract.';
+        }
 
         return "<code_mode_functions>\n"
-            .([] !== $replace ? implode('/', $replace)." match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing. lines are 1-based starts in the updated file.\n\n" : '')
+            .([] !== $header ? implode("\n", $header)."\n\n" : '')
             ."```php\n".implode("\n\n", $definitions)."\n```\n\n"
             .self::HELPERS
             .'</code_mode_functions>';
