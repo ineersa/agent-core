@@ -126,6 +126,11 @@ The client reads the controller through `RuntimeEventPerRunCompactBuffer`,
 which drops the deltas of a block once its completion was buffered before the
 read. A completion therefore delivers what was not streamed: nothing when the
 streamed text is the beginning of the completed one, the whole text otherwise.
+The stream of a message and its completion reach the client by two routes whose
+order is not kept, so what the stream printed can arrive after the completion,
+even after the run ended. The tracker closes a message once its completion was
+reported: a piece of it, or the completion of one of its blocks, that arrives
+later sends nothing.
 
 | Runtime event | Session update |
 |---|---|

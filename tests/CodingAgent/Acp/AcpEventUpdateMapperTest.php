@@ -176,6 +176,41 @@ final class AcpEventUpdateMapperTest extends TestCase
         $this->assertEquals([new AgentThoughtChunk(new Text('A greeting.')), new AgentMessageChunk(new Text('Hello.'))], $message->updates);
     }
 
+    /**
+     * The runtime reports the stream of a message and its completion by two routes and keeps no order between
+     * them, so what the stream printed can reach the session after the completion, even after the run ended. Seen
+     * on the wire: `assistant.message_completed`, `run.completed`, then `assistant.message_started` and
+     * `assistant.text_started`.
+     */
+    #[TestWith([RuntimeEventTypeEnum::AssistantTextStarted, ['block_id' => '1_step-1_text', 'step_id' => 'step-1', 'text' => 'Hello.']])]
+    #[TestWith([RuntimeEventTypeEnum::AssistantTextDelta, ['block_id' => '1_step-1_text', 'step_id' => 'step-1', 'text' => 'Hello.']])]
+    #[TestWith([RuntimeEventTypeEnum::AssistantTextCompleted, ['block_id' => '1_step-1_text', 'step_id' => 'step-1', 'text' => 'Hello.']])]
+    #[TestWith([RuntimeEventTypeEnum::AssistantThinkingDelta, ['block_id' => '1_step-1_thinking', 'step_id' => 'step-1', 'thinking' => 'A greeting.']])]
+    #[TestWith([RuntimeEventTypeEnum::AssistantThinkingCompleted, ['block_id' => '1_step-1_thinking', 'step_id' => 'step-1', 'thinking' => 'A greeting.']])]
+    public function testAStreamThatReachesItsSessionAfterItsMessageCompletedAddsNothing(RuntimeEventTypeEnum $type, array $piece): void
+    {
+        $message = $this->map(RuntimeEventTypeEnum::AssistantMessageCompleted, [
+            'message_id' => 'step-1',
+            'text' => 'Hello.',
+            'stop_reason' => 'stop',
+            'details' => ['thinking' => 'A greeting.'],
+        ]);
+        $this->map(RuntimeEventTypeEnum::RunCompleted);
+        $late = $this->map($type, $piece);
+
+        // The completion delivered the whole message, which nothing had streamed.
+        $this->assertEquals([new AgentThoughtChunk(new Text('A greeting.')), new AgentMessageChunk(new Text('Hello.'))], $message->updates);
+        $this->assertSame([], $late->updates, $type->value);
+    }
+
+    public function testTheStreamOfTheNextMessageIsDeliveredAfterTheOneBeforeItCompleted(): void
+    {
+        $this->map(RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-1', 'text' => 'First.']);
+        $next = $this->map(RuntimeEventTypeEnum::AssistantTextStarted, ['block_id' => '1_step-2_text', 'step_id' => 'step-2', 'text' => 'Second.']);
+
+        $this->assertEquals([new AgentMessageChunk(new Text('Second.'))], $next->updates);
+    }
+
     public function testAToolCallIsAnnouncedOnceAndThenOnlyUpdated(): void
     {
         $announced = $this->map(RuntimeEventTypeEnum::ToolCallStarted, ['tool_call_id' => 'call-1', 'tool_name' => 'read']);

@@ -326,6 +326,10 @@ final class AcpEventUpdateMapper
             $updates[] = new AgentMessageChunk(new Text($text));
         }
 
+        // Closed after the completion reported what the stream did not: from here on the message's own
+        // stream, which may still arrive, reports nothing.
+        $stream->closeMessage($messageId);
+
         return self::updates(...$updates);
     }
 
