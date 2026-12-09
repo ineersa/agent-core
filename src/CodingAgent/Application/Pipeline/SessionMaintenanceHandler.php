@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
+use Ineersa\AgentCore\Domain\Run\GeneratedContext;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
@@ -88,9 +89,18 @@ final readonly class SessionMaintenanceHandler
     public function select(SelectHistoryEntry $command): RuntimeEvent
     {
         try {
-            $this->initialization->initializeForOwner($command->runId, $command);
-            $result = $this->history->selectEntry($command->runId, $command->turnNo, $command->commandId, $command->role);
-            $event = RunHistoryPositionChangedEventFactory::create($command->runId, $result['positionEventSeq'], $result['rebuiltState']->turnNo, $result['selectedPromptTurnNo'], $result['editorPromptText']);
+            $event = $this->locks->synchronized($command->runId, function () use ($command): RuntimeEvent {
+                $this->initialization->initializeForOwner($command->runId, $command);
+                // The context the session runs with now is not part of the conversation a position holds: the
+                // rebuild brings back the one of the selected turn, so it is taken before, and given back after.
+                $context = GeneratedContext::current($this->registry->requireLoaded($command->runId)->messages);
+                $result = $this->history->selectEntry($command->runId, $command->turnNo, $command->commandId, $command->role);
+                if ([] !== $context) {
+                    $this->processor->process('select-history', new RefreshRunContext($command->runId, $context));
+                }
+
+                return RunHistoryPositionChangedEventFactory::create($command->runId, $result['positionEventSeq'], $result['rebuiltState']->turnNo, $result['selectedPromptTurnNo'], $result['editorPromptText']);
+            });
         } catch (\Throwable $exception) {
             $this->logger->warning('history.selection.failed', ['run_id' => $command->runId, 'component' => 'session.maintenance', 'event_type' => 'history.selection.failed', 'exception_class' => $exception::class]);
             $event = new RuntimeEvent(type: RuntimeEventTypeEnum::ProtocolError->value, runId: $command->runId, seq: 0, payload: ['error' => 'History select failed.', 'exception_class' => $exception::class]);

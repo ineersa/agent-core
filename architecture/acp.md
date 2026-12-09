@@ -260,10 +260,17 @@ appended to Hatfield's own system prompt inside the same `system` message, after
 blank line, so every provider still receives one system message: the generic
 completions wire carries two consecutive system entries as they are, which the stock
 Qwen and Llama chat templates reject, and a join at the conversion would have had to
-match each vendor contract. One message also leaves `GeneratedContext` unchanged:
-the context refresh of an attach replaces Hatfield's text and the client's together.
+match each vendor contract. One message also leaves the rule for what is context unchanged:
+a context refresh replaces Hatfield's text and the client's together.
 The method serves `start()` and `attach()`, so the text is read again whenever a
-runtime attaches, in a restarted controller too. `JsonlProcessAgentSessionClient`,
+runtime attaches, in a restarted controller too. A history selection keeps the
+context the session held before it: `SessionMaintenanceHandler::select()` takes
+`GeneratedContext::current()` of the loaded run and, after `HistorySelectionService`
+rebuilt the position, gives that context back through the same `RefreshRunContext`
+refresh an attach makes, under the owner lock. The rebuild of an earlier position
+holds the context of its own turn, and the `context_refreshed` written at the
+selected turn is retained with it, so a runtime that later recovers the session
+there finds the same. `JsonlProcessAgentSessionClient`,
 `HeadlessController` and the runtime protocol do not change: the controller process
 runs this same in-process client, so it builds the system message itself when it
 starts or attaches the run, as the terminal does for a session it resumes. Only this

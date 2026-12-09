@@ -18,7 +18,7 @@ Topology map for AgentCore application handlers. Authoritative routing: `config/
 | `CompactionStepResult` | `agent.command.bus` (transport `run_control`) | `Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler` |
 | `CompleteDeferredToolCall` | `agent.command.bus` (transport `run_control`) | `CompleteDeferredToolCallHandler` |
 | `CommitSubagentProgress` | `agent.command.bus` (transport `run_control`) | `Ineersa\CodingAgent\Application\Pipeline\CommitSubagentProgressHandler` |
-| `RefreshRunContext` | Owner-local `RunMessageProcessor` call from attach, no bus route | `RefreshRunContextHandler` replaces generated messages and commits `context_refreshed` without advancing a turn |
+| `RefreshRunContext` | Owner-local `RunMessageProcessor` call from attach and after a history selection, no bus route | `RefreshRunContextHandler` replaces generated messages and commits `context_refreshed` without advancing a turn |
 | `AcceptSubmissionDTO` | `agent.command.bus` (transport `run_control`) | App `SubmissionHandler` enters owner recovery; `SubmissionRunHandler` accepts a source receipt for a native deferred communication call |
 | `DeliverSubmissionDTO` | `agent.command.bus` (transport `run_control`) | App `SubmissionDeliveryHandler` enters recipient recovery; `SubmissionDeliveryRunHandler` admits a canonical source receipt to the existing mailbox |
 
