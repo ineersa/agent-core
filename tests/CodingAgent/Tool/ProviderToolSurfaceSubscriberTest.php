@@ -39,6 +39,7 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
             context: ['turn_no' => 1, 'tools_ref' => 'registered', 'step_id' => 'step-1'],
         ));
 
+        $this->assertTrue($direct->isError);
         $this->assertTrue($direct->details['refused'] ?? false);
         $this->assertSame('Tool "write" is not a direct tool here: it is the function write() inside code_mode scripts.', $direct->content[0]['text']);
         $this->assertFileDoesNotExist($path);

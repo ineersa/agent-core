@@ -304,7 +304,7 @@ final class ToolExecutorTest extends TestCase
     /**
      * A hook that stops a call wraps its answer in {@see ToolExecutionRefusal}. The executor renders that answer
      * exactly as it renders the bare value, so the model, the transcript and every reader of the result see what they
-     * saw before the mark existed; the mark alone is what tells a refusal from what a call that ran answers.
+     * saw before the mark existed; the mark tells a refusal from what a call that ran answers, and a refusal is an error.
      */
     #[TestWith([
         "denied: true\nreason: safeguard_denied\nmessage: \"Tool \"bash\" was denied by SafeGuard: the human denied the operation.\"",
@@ -342,15 +342,15 @@ final class ToolExecutorTest extends TestCase
         }
         [$bare, $wrapped] = $answers;
 
-        // What the hook wrote reaches the model to the byte it did before the mark, and the call is no error.
+        // What the hook wrote reaches the model to the byte it did before the mark.
         $this->assertSame($rendered, $wrapped->content[0]['text']);
         $this->assertSame($bare->content, $wrapped->content);
-        $this->assertSame($bare->isError, $wrapped->isError);
-        $this->assertFalse($wrapped->isError);
         $this->assertSame($refusal, $wrapped->details['raw_result']);
 
-        // The one difference.
+        // The differences: the mark, and the refused call is an error.
         $this->assertTrue($wrapped->details['refused']);
+        $this->assertTrue($wrapped->isError);
+        $this->assertFalse($bare->isError);
         $this->assertArrayNotHasKey('refused', $bare->details);
     }
 

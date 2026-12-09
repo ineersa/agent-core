@@ -564,7 +564,7 @@ final class ToolExecutor implements ToolExecutorInterface
 
         // A hook that stopped the call answers with its refusal wrapped. Unwrapped here, the answer goes through
         // the same conversion as any other, so the refusal reads exactly as it would set bare; the mark tells it
-        // apart afterwards.
+        // apart afterwards, and the call, which did not run, is reported as an error.
         $refused = $rawResult instanceof ToolExecutionRefusal;
         if ($refused) {
             $rawResult = $rawResult->result;
@@ -608,7 +608,7 @@ final class ToolExecutor implements ToolExecutorInterface
                 'text' => $this->normalizeResultText($rawResult),
             ]],
             details: $details,
-            isError: false,
+            isError: $refused,
         );
 
         return $result;
