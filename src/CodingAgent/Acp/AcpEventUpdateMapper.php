@@ -163,7 +163,10 @@ final class AcpEventUpdateMapper
      */
     public static function noticeAsAgentText(Notice $notice): AgentMessageChunk
     {
-        $text = '' === (string) $notice->description ? $notice->title : $notice->title."\n".$notice->description;
+        // The SDK types the description as one that may also hold a null that was written, which is no
+        // description either: what the member holds decides, not whether it is null.
+        $description = $notice->description;
+        $text = \is_string($description) && '' !== $description ? $notice->title."\n".$description : $notice->title;
 
         return new AgentMessageChunk(new Text($text));
     }
@@ -322,6 +325,10 @@ final class AcpEventUpdateMapper
         if ('' !== $text) {
             $updates[] = new AgentMessageChunk(new Text($text));
         }
+
+        // Closed after the completion reported what the stream did not: from here on the message's own
+        // stream, which may still arrive, reports nothing.
+        $stream->closeMessage($messageId);
 
         return self::updates(...$updates);
     }

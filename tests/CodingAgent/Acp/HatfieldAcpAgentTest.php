@@ -27,8 +27,8 @@ use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
+use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean as BooleanOption;
-use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
@@ -324,6 +324,25 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('The text to keep.', $store->findClientSystemPrompt($kept));
     }
 
+    public function testASystemPromptTheClientWroteAsNullIsAsAnOmittedOne(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $kept = $store->createSession('First');
+        $store->updateMetadata($kept, ['client_system_prompt' => 'The text to keep.']);
+        $textHanded = null;
+        // A session is created and never prompted; the other is loaded.
+        $agent = $this->agentOverRuntimes([$this->attachingClient('draft'), $this->attachingClient($kept, $textHanded)]);
+
+        // Through the SDK's reader, as the agent reads the request. It keeps a null the client wrote apart from an
+        // omitted member; neither is a system prompt.
+        $created = $agent->newSession(NewSessionRequest::fromArray(['cwd' => (string) getcwd(), 'systemPrompt' => null]), new NullCancellation())->sessionId;
+        self::load($agent, LoadSessionRequest::fromArray(['cwd' => (string) getcwd(), 'sessionId' => $kept, 'systemPrompt' => null]));
+
+        $this->assertNull($store->findClientSystemPrompt($created));
+        $this->assertNull($textHanded);
+        $this->assertSame('The text to keep.', $store->findClientSystemPrompt($kept));
+    }
+
     public function testALoadAnotherLiveProcessRefusesLeavesTheStoredSystemPromptAsItWas(): void
     {
         $store = self::getContainer()->get(HatfieldSessionStore::class);
@@ -609,15 +628,21 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(['llama_cpp_test/bare', 'medium'], $this->rowOf($store, $sessionId));
     }
 
-    public function testASetTypedAsAValueIsReadAsOneWhateverTypeTheClientGaveIt(): void
+    #[TestWith(['id'])]
+    #[TestWith(['sideways'])]
+    public function testASetTypedInAWayNoVariantKnowsIsReadAsAValue(string $type): void
     {
         $this->offerAModelWithThinkingLevels();
         $agent = $this->agent();
         $agent->bind($this->connection(), '9.9.9');
         $sessionId = $this->newSession($agent);
 
-        // The SDK's reader names its boolean variant alone and hands a request typed any other way over as it came.
-        $typed = $agent->setSessionConfigOption(new UnknownSetSessionConfigOptionRequest(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => 'llama_cpp_test/thinking', 'type' => 'id']));
+        // Through the SDK's reader, which says so itself: a request typed in a way no variant knows is a value id
+        // when it names a string value, whatever that type is.
+        $request = SetSessionConfigOptionRequest::fromArray(['type' => $type, 'sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => 'llama_cpp_test/thinking']);
+        $this->assertInstanceOf(ValueId::class, $request);
+
+        $typed = $agent->setSessionConfigOption($request);
 
         $this->assertSame('llama_cpp_test/thinking', AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::MODEL]['current']);
         $this->assertSame(['low', 'high'], \array_slice(AcpConfigOptions::of($typed->configOptions)[AcpConfigOptionMapper::EFFORT]['values'], 1));
@@ -671,11 +696,15 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $boolean = $this->refused(static fn () => $agent->setSessionConfigOption(new BooleanOption(sessionId: $sessionId, configId: AcpConfigOptionMapper::MODEL, value: true)));
         $this->assertSame(ErrorCode::InvalidParams, $boolean->error->code);
         $this->assertSame(\sprintf('The option "model" of session "%s" takes a value, not true or false.', $sessionId), $boolean->error->message);
-        // A request that names no value.
-        $shapeless = $this->refused(static fn () => $agent->setSessionConfigOption(new UnknownSetSessionConfigOptionRequest(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL])));
+        // A request that names no value, as the reader hands it over.
+        $shapeless = $this->refused(static fn () => $agent->setSessionConfigOption(SetSessionConfigOptionRequest::fromArray(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL])));
         $this->assertSame(ErrorCode::InvalidParams, $shapeless->error->code);
         // With the reader's reason beside the shape the method takes.
         $this->assertSame('session/set_config_option takes {sessionId, configId, value}: SetSessionConfigOptionRequest.value is required.', $shapeless->error->message);
+        // A value typed as an id that is no string: the reader keeps it as it came, with the reader's reason.
+        $notAString = $this->refused(static fn () => $agent->setSessionConfigOption(SetSessionConfigOptionRequest::fromArray(['type' => 'id', 'sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL, 'value' => true])));
+        $this->assertSame(ErrorCode::InvalidParams, $notAString->error->code);
+        $this->assertSame('session/set_config_option takes {sessionId, configId, value}: SetSessionConfigOptionRequest.value must be a string.', $notAString->error->message);
         // A session this agent does not serve.
         $missing = $this->refused(static fn () => self::set($agent, '424242', AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test'));
         $this->assertSame(ErrorCode::ResourceNotFound, $missing->error->code);

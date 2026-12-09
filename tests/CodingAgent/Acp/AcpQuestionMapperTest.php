@@ -193,6 +193,19 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertSame('Cancelled by user', $this->mapper->answer($question, new CreateElicitationResponse\Accept(content: ['other' => true])));
     }
 
+    #[TestWith(['{"action": "accept"}'])]
+    #[TestWith(['{"action": "accept", "content": null}'])]
+    public function testAnAcceptedFormThatCarriesNoContentAnswersTheCancellation(string $wire): void
+    {
+        // Through the SDK's reader, as the agent reads the client's answer. It keeps a null the client wrote
+        // apart from an omitted member; neither carries an answer.
+        $question = $this->question(['schema' => ['type' => 'boolean']]);
+        $response = CreateElicitationResponse::fromArray(json_decode($wire, true, 512, \JSON_THROW_ON_ERROR));
+        $this->assertInstanceOf(CreateElicitationResponse\Accept::class, $response);
+
+        $this->assertSame('Cancelled by user', $this->mapper->answer($question, $response));
+    }
+
     public function testAValueOfAnotherTypeThanTheQuestionAsksIsACancellation(): void
     {
         $confirm = $this->question(['schema' => ['type' => 'boolean']]);

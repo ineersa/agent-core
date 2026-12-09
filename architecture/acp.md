@@ -126,6 +126,11 @@ The client reads the controller through `RuntimeEventPerRunCompactBuffer`,
 which drops the deltas of a block once its completion was buffered before the
 read. A completion therefore delivers what was not streamed: nothing when the
 streamed text is the beginning of the completed one, the whole text otherwise.
+The stream of a message and its completion reach the client by two routes whose
+order is not kept, so what the stream printed can arrive after the completion,
+even after the run ended. The tracker closes a message once its completion was
+reported: a piece of it, or the completion of one of its blocks, that arrives
+later sends nothing.
 
 | Runtime event | Session update |
 |---|---|
@@ -222,16 +227,24 @@ are `model` and `effort`: Hatfield 360 reads them by name.
 first, so a failed session answers with its own error and a loading one is
 refused. The model is validated as the TUI validates it, and the effort must be
 one the `effort` option offers; a refused value changes nothing. The SDK's reader
-names the boolean variant of the request alone and hands one typed any other way
-over as it came, so the handler reads such a request as a value id when it names a
-string value, as the schema says of that variant. An accepted
-value goes through `ModelSelectionService::changeModel()` or `changeReasoning()`
+gives a request that names a string value its value-id variant when no variant
+knows its type or it has none, as the schema says of that variant, and keeps one
+that fits no variant as it came: the handler refuses that one with the reader's
+reason beside the shape the method takes. A request typed `boolean` is read by
+the boolean variant alone, and the SDK refuses it, before the handler, when its
+value is missing or not a boolean. An accepted value goes through
+`ModelSelectionService::changeModel()` or `changeReasoning()`
 with `writeDefaults` false: they write the session row alone, and skip the
 user's settings and the `AppConfig` sync, which the TUI's callers keep. No
 process is told: the controller resolves the model and the level from the row
 at every model request (`SessionAwareModelResolver`), so the change holds from
 the next request. No agent capability is advertised and no `config_option_update`
 is sent; the response carries the whole list.
+
+A member the SDK types as one that may hold a null the peer wrote is read by what
+it holds, never by whether it is null: the SDK keeps such a null apart from an
+omitted member, and neither is a capability, the answer of a form, a system prompt
+or the description of a notice.
 
 ## Client system prompt
 
