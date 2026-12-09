@@ -59,7 +59,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `enabled` | Include this server | `true` |
 | `command` | STDIO executable (implies STDIO transport) | — |
 | `args` | STDIO argv list | `[]` |
-| `env` | Extra env for STDIO child | `{}` |
+| `env` | The environment of the STDIO child, replacing Hatfield's own; empty inherits it | `{}` |
 | `cwd` | Working directory for STDIO child; relative paths resolve against the project directory | inherit |
 | `url` | HTTP endpoint (implies HTTP transport) | — |
 | `headers` | HTTP request headers | `{}` |

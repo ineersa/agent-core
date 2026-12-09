@@ -39,6 +39,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
+use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -791,7 +792,7 @@ class McpInitializeSessionHandlerTest extends TestCase
 
     /**
      * A server the client gave for the session joins the configured servers of its run: validated as one of them
-     * and connected after them, with the values the client gave.
+     * and connected after them, with the values the client gave over the environment a stdio child needs.
      */
     public function testAServerTheClientGaveIsConnectedAfterTheConfiguredOnesAndListedWithThem(): void
     {
@@ -825,7 +826,12 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertInstanceOf(McpServerDefinitionDTO::class, $server);
         $this->assertSame('client-echo', $server->name);
         $this->assertSame(McpTransportTypeEnum::STDIO, $server->transportType);
-        $this->assertSame([\PHP_BINARY, ['server.php', '--quiet'], ['TOKEN' => 'the-clients-token']], [$server->command, $server->args, $server->env]);
+        $this->assertSame([\PHP_BINARY, ['server.php', '--quiet'], 'the-clients-token'], [$server->command, $server->args, $server->env['TOKEN'] ?? null]);
+        $this->assertSame(
+            ['HOME' => getenv('HOME'), 'PATH' => getenv('PATH')],
+            array_intersect_key($server->env, ['HOME' => true, 'PATH' => true]),
+            'The environment the server is started with is that of this process, under what the client set',
+        );
         $servers = $this->catalogStore->lastCatalog->servers;
         $this->assertSame(['notes', 'client-echo'], array_keys($servers));
         $this->assertSame('connected', $servers['client-echo']->status->value);
@@ -916,13 +922,13 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->assertStringContainsString('no server here', (string) $servers['client-dead']->errorMessage);
             $this->assertStringContainsString('no server here', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));
             // The shell the SDK starts a stdio server through carries the token as well as the server.
-            $running = \count($this->processesStartedWith($token));
+            $running = \count(ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token));
             $this->assertGreaterThan(0, $running, 'The server the client gave runs');
 
             // Another session of the same project, given nothing, has none of it.
             $handler(new McpInitializeSessionCommand(runId: 'run-without-servers'));
             $this->assertSame([], $this->catalogStore->lastCatalog->servers);
-            $this->assertCount($running, $this->processesStartedWith($token), 'The other session started none of it');
+            $this->assertCount($running, ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The other session started none of it');
 
             // The session that was given the server ends.
             $handler->onDisconnectSession(new McpDisconnectSessionCommand('run-with-servers'));
@@ -939,25 +945,6 @@ class McpInitializeSessionHandlerTest extends TestCase
     }
 
     /**
-     * The processes started with the token in their environment, which is how a server this test asked for is told
-     * from every other: this process did not get it.
-     *
-     * @return list<int>
-     */
-    private function processesStartedWith(string $token): array
-    {
-        $pids = [];
-        foreach (glob('/proc/[0-9]*') ?: [] as $process) {
-            $environ = @file_get_contents($process.'/environ');
-            if (false !== $environ && str_contains($environ, 'CLIENT_ECHO_TOKEN='.$token)) {
-                $pids[] = (int) basename($process);
-            }
-        }
-
-        return $pids;
-    }
-
-    /**
      * Waits for what the disconnect set ending to be gone. The SDK terminates and reaps the shell it started a
      * stdio server through; the server under it ends once it reads the end of its input, which is not
      * synchronous with the disconnect.
@@ -965,10 +952,10 @@ class McpInitializeSessionHandlerTest extends TestCase
     private function awaitNoProcessWith(string $token): void
     {
         $deadline = hrtime(true) + 2_000_000_000;
-        while ([] !== $this->processesStartedWith($token) && hrtime(true) < $deadline) {
+        while ([] !== ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token) && hrtime(true) < $deadline) {
             \Amp\delay(0.01);
         }
-        $this->assertSame([], $this->processesStartedWith($token), 'The server ended with the session');
+        $this->assertSame([], ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The server ended with the session');
     }
 
     private function handlerWithManager(McpConnectionManagerInterface $manager, ?McpToolCatalogStoreInterface $store = null, ?RunOperationalStatusReaderInterface $reader = null): McpInitializeSessionHandler

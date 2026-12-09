@@ -16,6 +16,7 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
+use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -24,9 +25,9 @@ use function Amp\delay;
 /**
  * `hatfield acp` with the stdio MCP server a client gives a session, over the real pipes: the agent advertises
  * what it can take, the MCP of the session connects the server, the model is offered its tool and is answered
- * by it, and a second session of the same agent is offered none of it. A declaration the agent cannot take is
- * told to the client and costs the session nothing. The provider is an HTTP fixture answering from a cassette;
- * timeouts are safety caps only.
+ * by it, and a second session of the same agent has none of it. A declaration the agent cannot take is told to
+ * the client and costs the session nothing, and nothing the session wrote keeps a value the client gave. The
+ * provider is an HTTP fixture answering from a cassette; timeouts are safety caps only.
  */
 #[Group('controller-replay')]
 final class AcpClientMcpServersProcessTest extends AcpProcessTestCase
@@ -89,6 +90,8 @@ final class AcpClientMcpServersProcessTest extends AcpProcessTestCase
                 $response = $connection->prompt(new PromptRequest($withoutServer, [new Text(self::PLAIN_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
                 self::assertSame(['done'], self::agentMessages($client->updatesFor($withoutServer)));
+                // What the model of the second session is offered comes from its own catalog.
+                self::assertArrayNotHasKey(self::SERVER, $this->awaitCatalogOf($withoutServer)['servers']);
             });
         });
 
@@ -96,9 +99,29 @@ final class AcpClientMcpServersProcessTest extends AcpProcessTestCase
         $this->assertSame(['user', 'user', 'tool', 'user'], array_column($requests, 'role'));
         $this->assertContains(self::TOOL, $requests[1]['tools'], 'The session was offered the tool of its server');
         $this->assertStringContainsString('echo: from the client', $requests[2]['content'], 'The tool was called on the server the client gave');
-        $this->assertSame([], array_filter($requests[3]['tools'], static fn (string $tool): bool => str_starts_with($tool, self::SERVER.'_')),
-            'Another session of the agent is offered none of it');
         $this->awaitNoProcessCarrying($this->token);
+        $this->assertNoFileKeepsTheToken();
+    }
+
+    /**
+     * The catalog of a session once the MCP of the session wrote it: the state itself, read from where the tools
+     * of the run come from. The deadline only bounds a hang.
+     *
+     * @return array<string, mixed>
+     */
+    private function awaitCatalogOf(string $sessionId): array
+    {
+        $path = $this->tempDir.'/.hatfield/sessions/'.$sessionId.'/mcp-tools.json';
+        $deadline = hrtime(true) + 20_000_000_000;
+        do {
+            $catalog = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+            if (\is_array($catalog)) {
+                return $catalog;
+            }
+            delay(0.02);
+        } while (hrtime(true) < $deadline);
+
+        $this->fail('The MCP of the session wrote no catalog.');
     }
 
     /**
@@ -128,13 +151,7 @@ final class AcpClientMcpServersProcessTest extends AcpProcessTestCase
     {
         $deadline = hrtime(true) + 5_000_000_000;
         do {
-            $left = [];
-            foreach (glob('/proc/[0-9]*') ?: [] as $process) {
-                $environ = @file_get_contents($process.'/environ');
-                if (false !== $environ && str_contains($environ, 'CLIENT_ECHO_TOKEN='.$token)) {
-                    $left[] = (int) basename($process);
-                }
-            }
+            $left = ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token);
             if ([] === $left) {
                 return;
             }
@@ -142,5 +159,28 @@ final class AcpClientMcpServersProcessTest extends AcpProcessTestCase
         } while (hrtime(true) < $deadline);
 
         $this->assertSame([], $left, 'The server the client gave outlived the agent');
+    }
+
+    /**
+     * Nothing the session wrote keeps the value the client gave its server: not its history, its catalog, a log, a
+     * setting or a database. The queue of the session is left out on purpose: the servers cross to the process that
+     * connects them on it, as every command of a session does, and what a taken message leaves in its file is up to
+     * the queue.
+     */
+    private function assertNoFileKeepsTheToken(): void
+    {
+        $keeping = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->tempDir, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            \assert($file instanceof \SplFileInfo);
+            if (!$file->isFile() || str_starts_with($file->getFilename(), 'messenger-queue.sqlite')) {
+                continue;
+            }
+            if (str_contains((string) @file_get_contents($file->getPathname()), $this->token)) {
+                $keeping[] = substr($file->getPathname(), \strlen($this->tempDir));
+            }
+        }
+
+        $this->assertSame([], $keeping, 'A value the client gave its server was kept');
     }
 }

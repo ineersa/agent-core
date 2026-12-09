@@ -420,6 +420,8 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->primaryRunId = $runId;
         $this->extensionEvents->select($runId, true);
         $this->extensionEventsLive = false;
+        // Before the process is made sure of: a controller found gone is replaced and resumes this run itself.
+        $this->clientMcpServers = $clientMcpServers;
         $this->ensureProcessRunning();
 
         // Symmetric with start(): wait for runtime.ready before sending
@@ -447,7 +449,6 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapCommandId);
         }
 
-        $this->clientMcpServers = $clientMcpServers;
         $cmd = new RuntimeCommand(
             id: uniqid('cmd_', true),
             type: 'resume',

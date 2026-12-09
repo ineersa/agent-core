@@ -863,11 +863,11 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 self::refusedServer('notes', 'MCP server "notes": a server of this name is configured for this project; the configured one is used.'),
                 self::refusedServer('broken', 'MCP server "broken": "command": "command" must be a non-empty string.'),
             ], array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
-            // Nothing is merely logged as ignored, and no value the client sent is in the log.
-            $this->assertSame([], array_filter(
+            // Each refusal is logged with its server, and no value the client sent is in the log.
+            $this->assertSame(['stream', 'bridge', 'notes', 'broken'], array_column(array_column(array_values(array_filter(
                 $logger->records,
-                static fn (array $record): bool => 'acp.client_mcp_servers_ignored' === ($record['context']['event_type'] ?? null),
-            ));
+                static fn (array $record): bool => 'acp.client_mcp_server_refused' === ($record['context']['event_type'] ?? null),
+            )), 'context'), 'server_name'));
             $this->assertStringNotContainsString('the-clients-secret', json_encode($logger->records, \JSON_THROW_ON_ERROR));
         } finally {
             TestDirectoryIsolation::removeDirectory($project);
@@ -888,11 +888,24 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $runtime->method('events')->willReturnCallback(static function () use (&$reads): array {
             return array_shift($reads) ?? [];
         });
-        $agent = $this->agentOverRuntimes([$runtime]);
+        $logger = new TestLogger();
+        $agent = $this->agentOverRuntimes([$runtime], logger: $logger);
 
-        self::load($agent, new LoadSessionRequest(mcpServers: [new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: [])], cwd: (string) getcwd(), sessionId: $sessionId));
+        self::load($agent, new LoadSessionRequest(mcpServers: [
+            new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
+            // Refused, and logged against the session loaded.
+            new SseServer(name: 'stream', url: 'https://example.test/sse', headers: []),
+        ], cwd: (string) getcwd(), sessionId: $sessionId));
 
         $this->assertSame([['name' => 'api', 'url' => 'https://example.test/mcp']], $handed);
+        $refusals = array_values(array_filter(
+            $logger->records,
+            static fn (array $record): bool => 'acp.client_mcp_server_refused' === ($record['context']['event_type'] ?? null),
+        ));
+        $this->assertCount(1, $refusals);
+        $this->assertSame('stream', $refusals[0]['context']['server_name'] ?? null);
+        $this->assertSame($sessionId, $refusals[0]['context']['session_id'] ?? null, 'A refusal is logged against the session loaded');
+        $this->assertSame($sessionId, $refusals[0]['context']['run_id'] ?? null);
     }
 
     private static function refusedServer(string $name, string $reason): array

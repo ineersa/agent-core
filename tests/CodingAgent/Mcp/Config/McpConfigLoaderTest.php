@@ -21,6 +21,9 @@ use PHPUnit\Framework\TestCase;
  */
 class McpConfigLoaderTest extends TestCase
 {
+    /** The variables the MCP SDKs give a stdio child when no others are set. */
+    private const array DEFAULT_CHILD_ENVIRONMENT = ['HOME' => true, 'LOGNAME' => true, 'PATH' => true, 'SHELL' => true, 'TERM' => true, 'USER' => true];
+
     private SettingsPathResolver $pathResolver;
     private string $globalDir;
     private string $projectDir;
@@ -808,13 +811,28 @@ JSON;
         $server = $this->createLoader()->hydrateClientServer('echo', [
             'command' => 'php',
             'args' => ['server.php'],
-            'env' => ['TOKEN' => '${MCP_TEST_TOKEN}'],
+            'env' => ['TOKEN' => '${MCP_TEST_TOKEN}', 'PATH' => '/the-client/bin'],
         ]);
 
         $this->assertSame('echo', $server->name);
         $this->assertSame(McpTransportTypeEnum::STDIO, $server->transportType);
-        // The values are the client's: what a configured server would read from this process stays as written.
-        $this->assertSame(['TOKEN' => '${MCP_TEST_TOKEN}'], $server->env);
+        // The values are the client's, and what a configured server would read from this process stays as written.
+        $this->assertSame(['TOKEN' => '${MCP_TEST_TOKEN}'], array_diff_key($server->env, self::DEFAULT_CHILD_ENVIRONMENT));
+        // Set over the environment a stdio child needs to find its command and its home, in the order of its names;
+        // a name the client gives wins.
+        $environment = [];
+        foreach (self::DEFAULT_CHILD_ENVIRONMENT as $name => $_) {
+            if (false !== ($value = getenv($name))) {
+                $environment[$name] = $value;
+            }
+        }
+        $this->assertSame(
+            [...$environment, 'PATH' => '/the-client/bin', 'TOKEN' => '${MCP_TEST_TOKEN}'],
+            $server->env,
+        );
+
+        // A server that is no stdio one is started by nobody: it is given no environment.
+        $this->assertSame([], $this->createLoader()->hydrateClientServer('notes', ['url' => 'https://example.test/mcp'])->env);
     }
 
     public function testAServerAClientGaveThatNoConfiguredServerCouldBeIsRefusedAsOne(): void

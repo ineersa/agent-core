@@ -144,8 +144,11 @@ Servers a client gives a session over ACP arrive in `McpInitializeSessionCommand
 run's servers, and `McpConnectionManager::discover()` connects them after the
 configured ones through the same loop, so they get the same partial catalogs,
 failure reporting and shutdown ([ACP agent](acp.md#mcp-servers-of-the-client)).
-Nothing of them is stored or read from `mcp.json`, and `/mcp` reconnect, a terminal
-command no ACP session receives, rediscovers the configured servers alone.
+They are kept nowhere beyond the command that hands them to this process, which the
+queue deletes once it has taken it; none of them is read from `mcp.json`, and
+`McpConnectionManager` keeps their definitions per run for `reconnectServer()`.
+`/mcp` reconnect, a terminal command no ACP session receives, rediscovers the
+configured servers alone.
 
 Calls use the run cancellation token and the shorter of server `timeoutMs` and
 remaining tool budget. Interrupted connected clients can be reused; disconnected

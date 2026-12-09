@@ -124,6 +124,29 @@ final class JsonlProcessAgentSessionClientClientMcpServersTest extends IsolatedK
         }
     }
 
+    public function testAControllerReplacedByALoadCarriesTheServersThatLoadGives(): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-servers-reloaded');
+        $fixture = new ControlledJsonlControllerFixture($directory);
+        $client = $this->clientOver($fixture->script);
+        try {
+            $client->attach('run-reloaded', null, [self::ECHO]);
+            $fixture->connect();
+            $fixture->emit('', exit: true);
+            $fixture->awaitExit($client);
+
+            // The load finds no controller, replaces it and resumes the session itself: with what this load gives.
+            $client->attach('run-reloaded', null, [self::NOTES]);
+            $fixture->connect();
+
+            $commands = $fixture->commands();
+            $this->assertSame(['spawn', 'resume', 'spawn', 'resume'], array_column($commands, 'type'));
+            $this->assertSame(['mcp_servers' => [self::NOTES]], $commands[3]['payload']);
+        } finally {
+            $this->end($directory, $fixture, $client);
+        }
+    }
+
     private function end(string $directory, ControlledJsonlControllerFixture $fixture, JsonlProcessAgentSessionClient $client): void
     {
         $client->shutdown();

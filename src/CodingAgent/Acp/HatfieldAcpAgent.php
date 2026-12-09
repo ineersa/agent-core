@@ -57,10 +57,11 @@ use Psr\Log\LoggerInterface;
  * The ACP agent of one connection: routes the ACP methods to the sessions of the registry.
  *
  * Every session runs in the project directory of this process; a session/new or session/load for
- * another directory is refused with both directories named. Session-scoped MCP servers sent by the
- * client are not part of this agent yet and are ignored with a warning. What the client said it can
- * show when it initialized is what every session of the connection goes by, and what the options of
- * the process said is what every session it creates starts with.
+ * another directory is refused with both directories named. The MCP servers a client gives a session
+ * ride with it to its runtime; a server this agent cannot take is refused in a notice and costs the
+ * session nothing. What the client said it can show when it initialized is what every session of the
+ * connection goes by, and what the options of the process said is what every session it creates starts
+ * with.
  *
  * Every session carries two session config options, its model and its reasoning effort, which
  * session/set_config_option changes for that session alone: through the row the controller resolves at
@@ -158,7 +159,7 @@ final class HatfieldAcpAgent extends Agent
 
         $this->assertProjectDirectory($request->cwd, 'session/load');
         // Read before anything is attached or replaced: a server this agent cannot take is refused, not the load.
-        [$clientMcpServers, $refusals] = $this->clientServersOf($request->mcpServers);
+        [$clientMcpServers, $refusals] = $this->clientServersOf($request->mcpServers, $request->sessionId);
         // Read before anything is attached, and before a failed session of this connection is replaced.
         $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
@@ -310,17 +311,21 @@ final class HatfieldAcpAgent extends Agent
      * no server this agent can read, the name of a server configured for the directory of the session, and a
      * definition no configured server could have either.
      *
-     * @param list<McpServer> $servers The session-scoped MCP servers of the request
+     * A refusal is logged against the session where the request names one: a load does, and at a session/new
+     * nothing is created before the servers are read.
+     *
+     * @param list<McpServer> $servers   The session-scoped MCP servers of the request
+     * @param string|null     $sessionId The session the request loads, where it is a load
      *
      * @return array{list<array<string, mixed>>, list<Notice>}
      */
-    private function clientServersOf(array $servers): array
+    private function clientServersOf(array $servers, ?string $sessionId = null): array
     {
         if ([] === $servers) {
             return [[], []];
         }
 
-        $configured = $this->configuredServerNames();
+        $configured = $this->configuredServerNames($sessionId);
         $taken = [];
         $refusals = [];
         foreach ($servers as $server) {
@@ -337,6 +342,7 @@ final class HatfieldAcpAgent extends Agent
                 $this->logger->warning('An MCP server of the ACP client was not taken', [
                     'component' => 'acp',
                     'event_type' => 'acp.client_mcp_server_refused',
+                    ...$this->correlationOf($sessionId),
                     'server_name' => $name,
                     'error_class' => $e::class,
                     // The reasons name fields, never values: an env value or a header may be a secret.
@@ -358,7 +364,7 @@ final class HatfieldAcpAgent extends Agent
      *
      * @return array<string, true>
      */
-    private function configuredServerNames(): array
+    private function configuredServerNames(?string $sessionId): array
     {
         try {
             return array_fill_keys(array_keys($this->mcpConfigLoader->load()->servers), true);
@@ -368,12 +374,24 @@ final class HatfieldAcpAgent extends Agent
             $this->logger->warning('The MCP configuration could not be read for the servers of an ACP client.', [
                 'component' => 'acp',
                 'event_type' => 'acp.client_mcp_servers_config_unreadable',
+                ...$this->correlationOf($sessionId),
                 'error_class' => $e::class,
                 'error_message' => McpConnectionManager::sanitizeLogMessage($e->getMessage()),
             ]);
 
             return [];
         }
+    }
+
+    /**
+     * The correlation fields of a log about a session, where the request names one. The id of a session is
+     * the id of its run.
+     *
+     * @return array{session_id?: string, run_id?: string}
+     */
+    private function correlationOf(?string $sessionId): array
+    {
+        return null !== $sessionId ? ['session_id' => $sessionId, 'run_id' => $sessionId] : [];
     }
 
     /**

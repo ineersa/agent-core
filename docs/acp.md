@@ -166,22 +166,30 @@ each declared as an `http` or a `stdio` server.
 }
 ```
 
-A stdio server from a client is a command Hatfield starts on the client's word.
+A stdio server from a client is a command Hatfield starts on the client's word. Its
+`env` variables are set over a default environment (`HOME`, `LOGNAME`, `PATH`,
+`SHELL`, `TERM` and `USER`); the `env` of a configured server replaces the
+environment instead.
 
 - The servers belong to that session alone, beside the ones configured for the
   project in the [MCP settings](mcp.md). Another session of the same agent has
-  none of them. They are not stored: `session/load` takes them the same way, and a
-  session continued without them, by the terminal for example, runs without them.
+  none of them. `session/load` takes them the same way, and a session continued
+  without them, by the terminal for example, runs without them. Nothing of them
+  is kept: their values are in no settings file, no log and no event of the
+  session, and they reach the process that connects them, as every command of a
+  session does, on the session's own command queue.
 - They are connected as configured servers are. Their tools are offered to the
   model once they are discovered, so, like Hatfield's own MCP tools, they may be
   missing from the first request of a new session. A server that fails to start
   is logged with its error and the session runs without it.
 - A declaration the agent cannot take is refused, and the session is created or
   loaded all the same. The client is told in a `warning` notice, one per server,
-  before anything else the session reports: `type: "acp"` (MCP over ACP),
-  `type: "sse"`, a declaration that is no server the agent can read, a definition
-  no configured server could have, or the name of a server configured for the
-  project, which keeps its own server.
+  before anything else the session reports: `type: "sse"`, a declaration that is
+  no server the agent can read, a definition no configured server could have, or
+  the name of a server configured for the project, which keeps its own server.
+  An `acp` server (MCP over ACP) names no command and no URL, so it is refused as
+  no server the agent can read; a declaration that names a `command` is read as
+  a stdio server whatever its `type` says.
 
 ## Temporary sessions
 
@@ -217,8 +225,8 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 ## Limits
 
-- MCP over ACP is not supported: a server declared with `type: "acp"` is refused, as
-  is an `sse` server. See [MCP servers](#mcp-servers).
+- MCP over ACP is not supported: an `acp` server, which names no command and no URL,
+  is refused, as is an `sse` server. See [MCP servers](#mcp-servers).
 - Hatfield's own MCP tools and those of servers the client gave may be missing from
   the model's first request of a new session: their discovery starts with the first
   prompt and is not ordered before it.
