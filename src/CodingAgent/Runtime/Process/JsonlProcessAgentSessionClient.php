@@ -143,6 +143,15 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
     private bool $autoResumed = false;
 
     /**
+     * The MCP servers the client gave the session, in the shape of configured ones. They are not stored: the
+     * controller is given them as the session starts or attaches, and again when this client replaces a controller
+     * that died, so that the session does not lose their tools.
+     *
+     * @var list<array<string, mixed>>
+     */
+    private array $clientMcpServers = [];
+
+    /**
      * Whether runtime.ready has been received from the current controller
      * process. Reset on spawnProcess(). Prevents waitForRuntimeReady()
      * from blocking after the first call consumes the single ready event.
@@ -293,17 +302,25 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             throw $e;
         }
 
+        // The servers of the session are the ones this run was given, never those of the run before it.
+        $this->clientMcpServers = $request->mcpServers;
+        $payload = array_filter([
+            'prompt' => $request->prompt,
+            'cwd' => $request->cwd,
+            'options' => $request->options,
+            'model' => $request->model,
+            'reasoning' => $request->reasoning,
+        ], static fn (mixed $v) => null !== $v);
+        if ([] !== $this->clientMcpServers) {
+            // A run that was given none sends the command as it always did.
+            $payload['mcp_servers'] = $this->clientMcpServers;
+        }
+
         $cmd = new RuntimeCommand(
             id: uniqid('cmd_', true),
             type: 'start_run',
             runId: $runId,
-            payload: array_filter([
-                'prompt' => $request->prompt,
-                'cwd' => $request->cwd,
-                'options' => $request->options,
-                'model' => $request->model,
-                'reasoning' => $request->reasoning,
-            ], static fn (mixed $v) => null !== $v),
+            payload: $payload,
         );
 
         $this->writeCommand($cmd);
@@ -375,7 +392,10 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         throw new RuntimeTransportException('Agent process did not emit run_started event within '.$timeout.'s'."\n".$this->diagnosticOutput());
     }
 
-    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
+     */
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         if (null !== $this->fatalProtocolError) {
             $this->shutdown();
@@ -427,10 +447,12 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapCommandId);
         }
 
+        $this->clientMcpServers = $clientMcpServers;
         $cmd = new RuntimeCommand(
             id: uniqid('cmd_', true),
             type: 'resume',
             runId: $runId,
+            payload: [] !== $this->clientMcpServers ? ['mcp_servers' => $this->clientMcpServers] : [],
         );
 
         $this->bootstrapCommandId = $cmd->id;
@@ -743,6 +765,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
                 id: uniqid('cmd_', true),
                 type: 'resume',
                 runId: $this->activeRunId,
+                payload: [] !== $this->clientMcpServers ? ['mcp_servers' => $this->clientMcpServers] : [],
             );
             $this->writeCommand($resume);
             $this->bootstrapCommandId = $resume->id;

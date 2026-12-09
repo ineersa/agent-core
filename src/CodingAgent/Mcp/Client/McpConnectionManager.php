@@ -40,7 +40,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
     ) {
     }
 
-    public function discover(string $runId, ?callable $onServerDiscovered = null): array
+    public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
     {
         $results = [];
 
@@ -60,7 +60,8 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             return $results;
         }
 
-        foreach ($config->servers as $serverName => $server) {
+        // The servers the client gave follow the configured ones, and are connected and reported the same way.
+        foreach ([...$config->servers, ...$clientServers] as $serverName => $server) {
             $results[$serverName] = $this->discoverServer($runId, $server);
 
             // Callback runs OUTSIDE the discovery try/catch — discovery

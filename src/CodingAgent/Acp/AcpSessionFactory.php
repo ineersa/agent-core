@@ -40,8 +40,10 @@ final class AcpSessionFactory
      * The draft stores the selection the process starts its sessions with, as the draft of the TUI does: the model
      * given or the user's default, and the reasoning level given as far as that model supports it. The controller
      * reads the row when the first prompt starts the run.
+     *
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave the session, in the shape of configured ones
      */
-    public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null): AcpSession
+    public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null, array $clientMcpServers = []): AcpSession
     {
         $options ??= new AcpProcessOptions();
         $model = $options->model ?? $this->modelSelection->resolveInitialModel();
@@ -56,6 +58,7 @@ final class AcpSessionFactory
             true,
             $client,
             $options->temporary,
+            $clientMcpServers,
         );
     }
 
@@ -65,7 +68,10 @@ final class AcpSessionFactory
         return $this->create($connection, $sessionId, false, $client);
     }
 
-    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities, bool $temporary = false): AcpSession
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave the session, in the shape of configured ones
+     */
+    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities, bool $temporary = false, array $clientMcpServers = []): AcpSession
     {
         $client = $this->clients->get(JsonlProcessAgentSessionClient::class);
 
@@ -82,6 +88,7 @@ final class AcpSessionFactory
             transcripts: $this->transcripts,
             sessionStore: $this->sessionStore,
             logger: $this->logger,
+            clientMcpServers: $clientMcpServers,
         );
     }
 }

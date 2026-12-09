@@ -31,10 +31,11 @@ final readonly class McpSessionLifecycleDispatcher
     /**
      * Dispatch an MCP initialize command for the given session.
      *
-     * @param string $runId  the run/session identifier
-     * @param string $reason why initialization was triggered: 'start_run' | 'attach'
+     * @param string                     $runId         the run/session identifier
+     * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach'
+     * @param list<array<string, mixed>> $clientServers MCP servers the client of the session gave, each in the shape of a configured one
      */
-    public function dispatchInitialize(string $runId, string $reason): void
+    public function dispatchInitialize(string $runId, string $reason, array $clientServers = []): void
     {
         $correlationId = bin2hex(random_bytes(12));
 
@@ -43,6 +44,7 @@ final readonly class McpSessionLifecycleDispatcher
                 runId: $runId,
                 reason: $reason,
                 correlationId: $correlationId,
+                clientServers: $clientServers,
             ));
         } catch (\Throwable $e) {
             // Dispatch failure is non-fatal — MCP is optional infrastructure.

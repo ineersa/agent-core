@@ -149,6 +149,40 @@ attached, when its mode is anything but `append`, when a block is not a text blo
 or when no block has text. The text is client content: it is stored with the session
 in the project and is never logged.
 
+## MCP servers
+
+The agent advertises `agentCapabilities.mcpCapabilities` as `http: true` and
+`sse: false`: `session/new` and `session/load` accept MCP servers as `mcpServers`,
+each declared as an `http` or a `stdio` server.
+
+```json
+{
+  "mcpServers": [
+    { "type": "http", "name": "workspace", "url": "http://127.0.0.1:8765/mcp",
+      "headers": [{ "name": "Authorization", "value": "Bearer <token>" }] },
+    { "type": "stdio", "name": "notes", "command": "npx", "args": ["-y", "notes-mcp"],
+      "env": [{ "name": "NOTES_DIR", "value": "/tmp/notes" }] }
+  ]
+}
+```
+
+A stdio server from a client is a command Hatfield starts on the client's word.
+
+- The servers belong to that session alone, beside the ones configured for the
+  project in the [MCP settings](mcp.md). Another session of the same agent has
+  none of them. They are not stored: `session/load` takes them the same way, and a
+  session continued without them, by the terminal for example, runs without them.
+- They are connected as configured servers are. Their tools are offered to the
+  model once they are discovered, so, like Hatfield's own MCP tools, they may be
+  missing from the first request of a new session. A server that fails to start
+  is logged with its error and the session runs without it.
+- A declaration the agent cannot take is refused, and the session is created or
+  loaded all the same. The client is told in a `warning` notice, one per server,
+  before anything else the session reports: `type: "acp"` (MCP over ACP),
+  `type: "sse"`, a declaration that is no server the agent can read, a definition
+  no configured server could have, or the name of a server configured for the
+  project, which keeps its own server.
+
 ## Temporary sessions
 
 `hatfield acp --temporary` makes every session the agent creates a [temporary
@@ -183,10 +217,11 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 ## Limits
 
-- Session-scoped MCP servers sent with `session/new` or `session/load` are ignored with a logged
-  warning. Configure MCP servers in the [settings](mcp.md) instead.
-- Hatfield's own MCP tools may be missing from the model's first request of a new session: their
-  discovery starts with the first prompt and is not ordered before it.
+- MCP over ACP is not supported: a server declared with `type: "acp"` is refused, as
+  is an `sse` server. See [MCP servers](#mcp-servers).
+- Hatfield's own MCP tools and those of servers the client gave may be missing from
+  the model's first request of a new session: their discovery starts with the first
+  prompt and is not ordered before it.
 - A prompt is plain text: terminal slash commands have no effect over ACP.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
   a controller that crashed and while the runtime of a failed session stops, the agent answers

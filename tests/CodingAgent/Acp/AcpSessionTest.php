@@ -12,6 +12,8 @@ use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\ErrorCode;
+use Ineersa\AcpSdk\Schema\NoticeSeverity;
+use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
@@ -126,6 +128,63 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             ],
             $this->transport->sessionUpdates(),
         );
+    }
+
+    public function testTheServersAClientGaveAreSentWithTheRunTheSessionStarts(): void
+    {
+        $sessionId = $this->store->createSession(draft: true);
+        $session = $this->session($sessionId, draft: true, clientMcpServers: [['name' => 'echo', 'command' => 'php']]);
+        $this->client->expects($this->once())->method('start')->with(new StartRunRequest(
+            prompt: 'Read notes.txt',
+            runId: $sessionId,
+            localPromptText: 'Read notes.txt',
+            mcpServers: [['name' => 'echo', 'command' => 'php']],
+        ))->willReturn(new RunHandle($sessionId));
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Read notes.txt'));
+    }
+
+    public function testALoadAttachesTheRuntimeWithTheServersAClientGave(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $servers = [['name' => 'notes', 'url' => 'https://example.test/mcp']];
+        $this->client->expects($this->once())->method('attach')->with($sessionId, null, $servers)->willReturn(new RunHandle($sessionId));
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+        $this->transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+
+        $session->load(new NullCancellation(), null, $servers);
+
+        $this->assertFalse($session->isFailed());
+    }
+
+    public function testWhatTheSessionHasToTellTheClientIsSaidWhenItIsFirstPromptedAndNeverRepeated(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities(formElicitation: true, notices: true));
+        $session->tell([
+            new Notice(NoticeSeverity::Warning, 'MCP server "bridge" was not taken', 'McpServer.command is required.'),
+            new Notice(NoticeSeverity::Warning, 'MCP server "stream" was not taken', 'No transport for an "sse" server.'),
+        ]);
+        // Nothing is said before the client's request that created or loaded the session was answered: that
+        // answer is what names the session.
+        $this->assertSame([], $this->transport->sessionUpdates());
+
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'First'));
+        $this->assertSame([
+            ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'notice', 'severity' => 'warning', 'title' => 'MCP server "bridge" was not taken', 'description' => 'McpServer.command is required.']],
+            ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'notice', 'severity' => 'warning', 'title' => 'MCP server "stream" was not taken', 'description' => 'No transport for an "sse" server.']],
+        ], $this->transport->sessionUpdates());
+
+        // The next prompt is not told again.
+        $this->nothingReportedBeforeTheTurn();
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Second'));
+        $this->assertCount(2, $this->transport->sessionUpdates());
     }
 
     public function testALaterPromptIsSentToTheIdleRuntimeAsAFollowUp(): void
@@ -1162,7 +1221,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     }
 
     /** @param AcpClientCapabilities|null $capabilities What the client can show; by default forms, but no notices */
-    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null, bool $temporary = false): AcpSession
+    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null, bool $temporary = false, array $clientMcpServers = []): AcpSession
     {
         return $this->sessions[] = new AcpSession(
             sessionId: $sessionId,
@@ -1177,6 +1236,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             transcripts: $this->transcripts,
             sessionStore: $this->store,
             logger: $this->logger,
+            clientMcpServers: $clientMcpServers,
         );
     }
 

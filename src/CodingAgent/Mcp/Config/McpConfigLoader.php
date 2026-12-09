@@ -106,6 +106,25 @@ final class McpConfigLoader
     }
 
     /**
+     * A server a client gave a session over its protocol, in the shape of one from the files and validated as one.
+     * Its values are the client's: nothing is read from the environment of this process for it.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @throws \RuntimeException With the wording a configured server that fails gets
+     */
+    public function hydrateClientServer(string $name, array $data): McpServerDefinitionDTO
+    {
+        $server = $this->hydrateServerDefinition($name, $data);
+        if (null === $server->transportType) {
+            // The files are refused a server without one when they are validated, before any server is hydrated.
+            throw new \RuntimeException(\sprintf('MCP server "%s": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.', $name));
+        }
+
+        return $server;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function loadJsonFile(string $pathPattern, string $baseDir): array

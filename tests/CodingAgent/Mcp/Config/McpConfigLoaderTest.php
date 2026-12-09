@@ -803,6 +803,28 @@ JSON;
         ];
     }
 
+    public function testAServerAClientGaveIsValidatedAsAConfiguredOneAndKeepsTheValuesTheClientGave(): void
+    {
+        $server = $this->createLoader()->hydrateClientServer('echo', [
+            'command' => 'php',
+            'args' => ['server.php'],
+            'env' => ['TOKEN' => '${MCP_TEST_TOKEN}'],
+        ]);
+
+        $this->assertSame('echo', $server->name);
+        $this->assertSame(McpTransportTypeEnum::STDIO, $server->transportType);
+        // The values are the client's: what a configured server would read from this process stays as written.
+        $this->assertSame(['TOKEN' => '${MCP_TEST_TOKEN}'], $server->env);
+    }
+
+    public function testAServerAClientGaveThatNoConfiguredServerCouldBeIsRefusedAsOne(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('MCP server "echo": unknown field "nope".');
+
+        $this->createLoader()->hydrateClientServer('echo', ['command' => 'php', 'nope' => true]);
+    }
+
     // ─── Helper ───
 
     private function createLoader(): McpConfigLoader

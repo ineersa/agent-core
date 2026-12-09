@@ -55,7 +55,7 @@ final class RecordingAgentSessionClient implements AgentSessionClient
     {
     }
 
-    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         $this->ops[] = ['op' => 'attach', 'runId' => $runId, 'command' => null];
 

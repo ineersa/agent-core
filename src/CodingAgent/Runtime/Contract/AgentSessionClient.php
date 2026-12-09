@@ -32,8 +32,13 @@ interface AgentSessionClient
      * A front-end that sends a client system prompt passes its text: the client stores it with the session once
      * the controller of the session owns it and before the session is attached, so that the controller builds the
      * system message from it. An attach that is refused stores nothing. Null, the default, keeps what is stored.
+     *
+     * The MCP servers a front-end was given for the session are handed over the same way, each in the shape of a
+     * configured one. They are not stored: the runtime is given them as it attaches, as a start is given them.
+     *
+     * @param list<array<string, mixed>> $clientMcpServers Each server in the shape of a configured one
      */
-    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle;
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle;
 
     /** Confirm that the bounded view was mounted at this exact sealed protocol cut.
      * @param array<string, mixed> $cut */

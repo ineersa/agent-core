@@ -139,6 +139,14 @@ User/project `mcp.json` merge by server name, with whole-entry project replaceme
 Server availability and agent selectors constrain the child toolset; see
 [MCP configuration](../docs/mcp.md).
 
+Servers a client gives a session over ACP arrive in `McpInitializeSessionCommand`.
+`McpInitializeSessionHandler` validates them as configured ones and adds them to the
+run's servers, and `McpConnectionManager::discover()` connects them after the
+configured ones through the same loop, so they get the same partial catalogs,
+failure reporting and shutdown ([ACP agent](acp.md#mcp-servers-of-the-client)).
+Nothing of them is stored or read from `mcp.json`, and `/mcp` reconnect, a terminal
+command no ACP session receives, rediscovers the configured servers alone.
+
 Calls use the run cancellation token and the shorter of server `timeoutMs` and
 remaining tool budget. Interrupted connected clients can be reused; disconnected
 clients and clients that fail otherwise are evicted for reconnect. Cancellation

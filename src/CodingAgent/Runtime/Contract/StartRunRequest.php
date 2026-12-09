@@ -17,7 +17,8 @@ namespace Ineersa\CodingAgent\Runtime\Contract;
 final readonly class StartRunRequest
 {
     /**
-     * @param array<string, mixed> $options
+     * @param array<string, mixed>       $options
+     * @param list<array<string, mixed>> $mcpServers MCP servers a front-end was given for the session, each in the shape of a configured one
      */
     public function __construct(
         public string $prompt,
@@ -28,6 +29,7 @@ final readonly class StartRunRequest
         public ?string $reasoning = null,
         // Original text from an accepted local interactive submission, never sent over the wire.
         public ?string $localPromptText = null,
+        public array $mcpServers = [],
     ) {
     }
 }

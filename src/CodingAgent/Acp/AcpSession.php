@@ -97,7 +97,14 @@ final class AcpSession
     private bool $cancelWhenRunning = false;
     private readonly AcpToolCallTracker $toolCalls;
     private readonly AcpStreamTracker $stream;
+    /** @var list<array<string, mixed>> The MCP servers the client gave, in the shape of configured ones: sent as the run starts or the session attaches */
+    private array $clientMcpServers = [];
+    /** @var list<Notice> What the client is to be told once it is first prompted */
+    private array $untold = [];
 
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave, in the shape of configured ones
+     */
     public function __construct(
         private readonly string $sessionId,
         bool $draft,
@@ -111,8 +118,10 @@ final class AcpSession
         private readonly SessionTranscriptProviderInterface $transcripts,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly LoggerInterface $logger,
+        array $clientMcpServers = [],
     ) {
         $this->state = $draft ? AcpSessionStateEnum::Draft : AcpSessionStateEnum::Idle;
+        $this->clientMcpServers = $clientMcpServers;
         $this->toolCalls = new AcpToolCallTracker();
         $this->stream = new AcpStreamTracker();
     }
@@ -148,6 +157,18 @@ final class AcpSession
     }
 
     /**
+     * What the client is to be told. It is said when the session is first prompted, and once: a notice sent while
+     * the request that created or loaded the session is still being answered would name a session the client was
+     * not told of yet, as that answer is written only once the request is handled.
+     *
+     * @param list<Notice> $notices
+     */
+    public function tell(array $notices): void
+    {
+        $this->untold = [...$this->untold, ...$notices];
+    }
+
+    /**
      * Sends the prompt and returns when its turn ends.
      *
      * The first prompt of a session created by session/new starts the run. A later one is a follow-up, the
@@ -166,6 +187,11 @@ final class AcpSession
         $cancelled = false;
 
         try {
+            // The client's request that created or loaded the session was answered by now.
+            foreach ($this->untold as $notice) {
+                $this->push($notice);
+            }
+            $this->untold = [];
             if (AcpSessionStateEnum::Draft === $this->state) {
                 $this->start($text);
             } else {
@@ -226,10 +252,15 @@ final class AcpSession
      * The text of a client system prompt is stored by the runtime as it attaches, once the session is owned and
      * before the session is attached: a load that is refused stores nothing.
      *
+     * The MCP servers the client gives are handed to the runtime as it attaches. They are not stored, so this is
+     * where a session that is to have them is given them.
+     *
+     * @param list<array<string, mixed>> $clientMcpServers Each server in the shape of a configured one
+     *
      * @throws JsonRpcException   when the runtime cannot attach the session or fails while loading it
      * @throws CancelledException when the request is cancelled
      */
-    public function load(Cancellation $cancellation, ?string $clientSystemPrompt = null): void
+    public function load(Cancellation $cancellation, ?string $clientSystemPrompt = null, array $clientMcpServers = []): void
     {
         $this->state = AcpSessionStateEnum::Loading;
         $this->beginPolling();
@@ -237,7 +268,8 @@ final class AcpSession
         try {
             // Attaching blocks until the controller is up, so nothing observes the session meanwhile: the load is
             // awaited only once it attached. A load nothing waits for is never failed, or its error would go unhandled.
-            $this->client->attach($this->sessionId, $clientSystemPrompt);
+            $this->clientMcpServers = $clientMcpServers;
+            $this->client->attach($this->sessionId, $clientSystemPrompt, $this->clientMcpServers);
 
             $this->loaded = new DeferredFuture();
             $this->loaded->getFuture()->await($cancellation);
@@ -334,7 +366,7 @@ final class AcpSession
     {
         $this->sessionStore->promoteDraft($this->sessionId, $text);
         $this->client->start(
-            new StartRunRequest(prompt: $text, runId: $this->sessionId, localPromptText: $text),
+            new StartRunRequest(prompt: $text, runId: $this->sessionId, localPromptText: $text, mcpServers: $this->clientMcpServers),
         );
         $this->sessionStore->updateMetadata($this->sessionId, ['run_id' => $this->sessionId, 'prompt' => $text]);
     }
