@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
-use Amp\DeferredFuture;
-use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Events;
 use Doctrine\ORM\Query;
@@ -31,7 +29,6 @@ use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
 use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
-use Ineersa\CodingAgent\Runtime\Messenger\SerializedBrokerSendersLocator;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Session\Event\RunOperationalProjectionControllerSessionLifecycleListener;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -46,27 +43,16 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BgStatusTool;
-use Ineersa\SqliteQueue\Messenger\TransportFactory;
-use Ineersa\SqliteQueue\Protocol\Frame;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Revolt\EventLoop;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Messenger\Middleware\SendMessageMiddleware;
-use Symfony\Component\Messenger\Transport\Sender\SendersLocator;
-use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
-
-use function Amp\async;
-use function Amp\Socket\listen;
 
 /**
  * Integration tests for BackgroundProcessCompletionPoller.
@@ -303,77 +289,50 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $log = $this->tmpDir.'/completion.log';
         file_put_contents($log, 'completed');
         $process = $this->persistProcess(10002, $log, 'echo completed', $now, $now, 0, BackgroundProcessStatusEnum::Finished);
-        $dir = TestDirectoryIsolation::createOsTempDir('sq');
-        $server = listen('unix://'.$dir.'/s');
-        $transport = (new TransportFactory())->createTransport('sqlite-queue://run_control?endpoint='.rawurlencode($dir.'/s'), [], new PhpSerializer());
-        $locator = new SerializedBrokerSendersLocator(new SendersLocator(['*' => ['queue']], new ServiceLocator(['queue' => static fn () => $transport])));
-        $this->commandBus = new MessageBus([new SendMessageMiddleware($locator)]);
+
+        // A broker reply can suspend a pass past another tick, so the poller
+        // guards re-entry with its polling flag. Re-enter poll() from inside the
+        // first pass's own dispatch - the window a suspended broker reply would
+        // expose - and assert the guard makes the second pass return without
+        // queueing a duplicate publish. Synchronous by construction: no event
+        // loop and no wall clock, so a broken run fails on an assertion, not a hang.
+        $poller = null;
+        $reentered = 0;
+        $this->commandBus = $this->createStub(MessageBusInterface::class);
+        $this->commandBus->method('dispatch')->willReturnCallback(function (DeliverBackgroundCompletionDTO $message) use (&$poller, &$reentered, $rejectFirst): Envelope {
+            $this->sentCommands[] = [$message->runId(), $message];
+            if (0 === $reentered) {
+                ++$reentered;
+                (new \ReflectionMethod($poller, 'poll'))->invoke($poller);
+            }
+            if ($rejectFirst && 1 === \count($this->sentCommands)) {
+                throw new \RuntimeException('broker rejected the publish');
+            }
+
+            return new Envelope($message);
+        });
+
         $store = self::getContainer()->get(ProcessStore::class);
         $config = $this->createBgConfig();
         $poller = $this->createPoller($store, new BackgroundProcessManager($store, new ProcessLifecycle($config, new NullLogger(), new LockFactory(new FlockStore()), TestProcessRuntime::source()), $config, new NullLogger()));
         $poll = new \ReflectionMethod($poller, 'poll');
-        $pending = new DeferredFuture();
-        $release = new DeferredFuture();
-        $entered = new DeferredFuture();
-        $requests = [];
-        $cancel = new TimeoutCancellation(2);
-        $peer = async(static function () use ($server, $pending, $release, $rejectFirst, &$requests, $cancel): void {
-            $socket = $server->accept($cancel);
-            try {
-                $hello = Frame::read($socket, $cancel);
-                $socket->write((new Frame(['v' => 1, 'id' => $hello->control['id'], 'ok' => true, 'result' => ['max_payload' => 1040000, 'max_connections' => 64]]))->encode());
-                while (null !== ($request = Frame::read($socket, $cancel))) {
-                    $requests[] = $request;
-                    if (1 === \count($requests)) {
-                        $pending->complete();
-                        $release->getFuture()->await($cancel);
-                    }
-                    $result = $rejectFirst && 1 === \count($requests)
-                        ? ['ok' => false, 'error' => ['code' => 'invalid_queue_name']]
-                        : ['ok' => true, 'result' => \count($requests)];
-                    $socket->write((new Frame(['v' => 1, 'id' => $request->control['id']] + $result))->encode());
-                }
-            } finally {
-                $socket->close();
-            }
-        });
-        try {
-            $first = async(static fn () => $poll->invoke($poller));
-            $pending->getFuture()->await($cancel);
-            $overlap = async(static function () use ($entered, $poll, $poller): void {
-                $entered->complete();
-                $poll->invoke($poller);
-            });
-            $entered->getFuture()->await($cancel);
-            $skippedWhilePending = $overlap->isComplete();
-            $this->assertFalse($first->isComplete());
-            $this->assertNull($process->completionNotifiedAt);
-            $release->complete();
-            $first->await($cancel);
-            $overlap->await($cancel);
-            $this->assertTrue($skippedWhilePending, 'Another pass must return instead of queueing a duplicate publish.');
-            $this->assertCount(1, $requests);
-            $this->assertStringContainsString('[BG_PROCESS_DONE]', $requests[0]->body);
-            $this->assertNull($store->snapshot($process->id)?->completionNotifiedAt, 'Enqueue is not durable owner admission.');
-            // Success and rejection must both release the pass guard. Until
-            // owner admission acknowledges delivery, another pass may retry.
-            $poll->invoke($poller);
-            $this->assertCount(2, $requests);
-            $store->markCompletionNotified($process->id, $process->sessionId);
-            $poll->invoke($poller);
-            $this->assertCount(2, $requests, 'Owner-acknowledged completions remain suppressed.');
-        } finally {
-            if (!$release->isComplete()) {
-                $release->complete();
-            }
-            $transport->close();
-            $server->close();
-            $peer->await($cancel);
-            // Finish the owned loop, not just its suspended main-Fiber await,
-            // before following tests exercise synchronous stdout shutdown.
-            EventLoop::run();
-            TestDirectoryIsolation::removeDirectory($dir);
-        }
+
+        $poll->invoke($poller);
+
+        $this->assertSame(1, $reentered, 'The overlapping pass must run while the first is still in flight.');
+        $this->assertCount(1, $this->sentCommands, 'Another pass must return instead of queueing a duplicate publish.');
+        $this->assertStringContainsString('[BG_PROCESS_DONE]', $this->sentCommands[0][1]->text ?? '');
+        // Enqueue is not durable owner admission; the owner acknowledges delivery separately.
+        $this->assertNull($store->snapshot($process->id)?->completionNotifiedAt);
+
+        // Success and rejection both release the pass guard; until the owner
+        // acknowledges delivery, another pass may retry.
+        $poll->invoke($poller);
+        $this->assertCount(2, $this->sentCommands);
+
+        $store->markCompletionNotified($process->id, $process->sessionId);
+        $poll->invoke($poller);
+        $this->assertCount(2, $this->sentCommands, 'Owner-acknowledged completions remain suppressed.');
     }
 
     public function testPollSkipsNonBackgrounded(): void
