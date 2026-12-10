@@ -69,6 +69,8 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $builder = $this->builder(['foo' => [], 'foo_bar' => [], 'odd.alias' => []]);
         $this->assertSame('', $builder->build(['foo_bar_read']));
         $this->assertStringContainsString('odd.alias: use describeServer()', $builder->build(['odd_alias_read']));
+        // A `direct` alias is not listed, but still makes a grant ambiguous: `foo_bar_read` may be `foo_bar`'s.
+        $this->assertSame('', $this->builder(['foo' => ['availability' => 'specific'], 'foo_bar' => ['discovery' => 'direct']])->build(['foo_bar_read']));
     }
 
     public function testInvalidConfigIsLoggedWithoutBlockingLaunch(): void

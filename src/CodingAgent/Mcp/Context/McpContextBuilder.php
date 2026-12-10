@@ -64,8 +64,9 @@ final readonly class McpContextBuilder
         try {
             $servers = [];
             foreach ($this->config->load()->servers as $alias => $server) {
-                if ($server->enabled && McpServerDiscoveryEnum::CodeMode === $server->discovery) {
-                    $servers[$alias] = ['description' => $server->description ?? '', 'forAll' => McpServerAvailabilityEnum::All === $server->availability];
+                // Every enabled alias, `direct` ones included, so that a grant's prefix matching sees them all.
+                if ($server->enabled) {
+                    $servers[$alias] = ['description' => $server->description ?? '', 'forAll' => McpServerAvailabilityEnum::All === $server->availability, 'listed' => McpServerDiscoveryEnum::CodeMode === $server->discovery];
                 }
             }
         } catch (\RuntimeException $exception) {
@@ -99,7 +100,8 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            if ($parentScope && !$server['forAll']) {
+            // Only `codemode` servers are listed: a `direct` server's tools are declared to the model.
+            if (!$server['listed'] || ($parentScope && !$server['forAll'])) {
                 continue;
             }
             if (null !== $allowedMcpTools && !isset($permitted[$alias])) {
