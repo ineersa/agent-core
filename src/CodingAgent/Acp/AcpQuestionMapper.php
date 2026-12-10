@@ -126,7 +126,10 @@ final class AcpQuestionMapper
         }
 
         if ($response instanceof CreateElicitationResponse\Accept) {
-            $value = ($response->content ?? [])[self::ANSWER_PROPERTY] ?? null;
+            // What the content holds decides, not whether it is null: the SDK keeps a null the client wrote apart
+            // from an omitted member, and neither carries an answer.
+            $content = $response->content ?? [];
+            $value = \is_array($content) ? ($content[self::ANSWER_PROPERTY] ?? null) : null;
             $property = $request->requestedSchema->properties[self::ANSWER_PROPERTY] ?? null;
             if ($property instanceof Boolean && \is_bool($value)) {
                 return $value;

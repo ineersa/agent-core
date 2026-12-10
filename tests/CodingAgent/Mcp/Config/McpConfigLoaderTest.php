@@ -21,6 +21,9 @@ use PHPUnit\Framework\TestCase;
  */
 class McpConfigLoaderTest extends TestCase
 {
+    /** The variables the MCP SDKs give a stdio child when no others are set. */
+    private const array DEFAULT_CHILD_ENVIRONMENT = ['HOME' => true, 'LOGNAME' => true, 'PATH' => true, 'SHELL' => true, 'TERM' => true, 'USER' => true];
+
     private SettingsPathResolver $pathResolver;
     private string $globalDir;
     private string $projectDir;
@@ -801,6 +804,51 @@ JSON;
                 self::assertSame([], $srv->headers);
             },
         ];
+    }
+
+    public function testAStdioServerAClientGaveIsSetOverTheEnvironmentAChildNeedsAndValidatedAsAConfiguredOne(): void
+    {
+        $server = $this->createLoader()->hydrateClientServer('echo', [
+            'command' => 'php',
+            'args' => ['server.php'],
+            'env' => ['TOKEN' => '${MCP_TEST_TOKEN}', 'PATH' => '/the-client/bin'],
+        ]);
+
+        $this->assertSame('echo', $server->name);
+        $this->assertSame(McpTransportTypeEnum::STDIO, $server->transportType);
+        // The values are the client's, and what a configured server would read from this process stays as written.
+        $this->assertSame(['TOKEN' => '${MCP_TEST_TOKEN}'], array_diff_key($server->env, self::DEFAULT_CHILD_ENVIRONMENT));
+        // Set over the environment a stdio child needs to find its command and its home, in the order of its names;
+        // a name the client gives wins.
+        $environment = [];
+        foreach (self::DEFAULT_CHILD_ENVIRONMENT as $name => $_) {
+            if (false !== ($value = getenv($name))) {
+                $environment[$name] = $value;
+            }
+        }
+        $this->assertSame(
+            [...$environment, 'PATH' => '/the-client/bin', 'TOKEN' => '${MCP_TEST_TOKEN}'],
+            $server->env,
+        );
+
+        // A server that is no stdio one is started by nobody: it is given no environment.
+        $this->assertSame([], $this->createLoader()->hydrateClientServer('notes', ['url' => 'https://example.test/mcp'])->env);
+
+        // Validated as a configured one is: what no configured server could be is refused with the words the files get.
+        $refused = [
+            ['echo', ['command' => 'php', 'nope' => true], 'MCP server "echo": unknown field "nope".'],
+            ['echo', ['env' => ['TOKEN' => '${MCP_TEST_TOKEN}']], 'MCP server "echo": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.'],
+            // A name that is a whole number is no name here: servers are kept by name, as the keys of an array.
+            ['123', ['command' => 'php'], 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.'],
+        ];
+        foreach ($refused as [$name, $definition, $reason]) {
+            try {
+                $this->createLoader()->hydrateClientServer($name, $definition);
+                $this->fail('A definition no configured server could be was taken: '.$reason);
+            } catch (\RuntimeException $e) {
+                $this->assertSame($reason, $e->getMessage());
+            }
+        }
     }
 
     // ─── Helper ───

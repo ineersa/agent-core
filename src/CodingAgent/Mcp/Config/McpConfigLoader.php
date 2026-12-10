@@ -30,6 +30,12 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  */
 final class McpConfigLoader
 {
+    /**
+     * The variables a stdio child is given when a client sets others: those the MCP SDKs give by default, which
+     * let it find its command and its home.
+     */
+    private const array DEFAULT_CHILD_ENVIRONMENT = ['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER'];
+
     public function __construct(
         private readonly SettingsPathResolver $pathResolver,
         private readonly string $projectCwd,
@@ -103,6 +109,56 @@ final class McpConfigLoader
         }
 
         return new McpConfigDTO(servers: $servers);
+    }
+
+    /**
+     * A server a client gave a session over its protocol, in the shape of one from the files and validated as one.
+     * Its values are the client's: nothing is read for it from the environment of this process but the
+     * environment a stdio child starts with, under the variables the client sets, which is how a configured
+     * server without an env of its own starts as well.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @throws \RuntimeException When the server cannot be taken, its reason said as a configured server's is
+     */
+    public function hydrateClientServer(string $name, array $data): McpServerDefinitionDTO
+    {
+        // Servers are kept by name, as the keys of an array, and PHP turns a key that is a whole number into an
+        // integer. Such a name would not stay one, and the catalog of the whole run was lost over it once. Read
+        // here, the refusal reaches the client as a notice and leaves the other servers alone.
+        if (\is_int(array_keys([$name => true])[0])) {
+            throw new \RuntimeException(\sprintf('MCP server "%s": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.', $name));
+        }
+
+        if (\array_key_exists('command', $data) && \is_array($data['env'] ?? null)) {
+            // A configured server's env is the whole environment of its child; the variables a client sets are
+            // added, and win by name.
+            $data['env'] = [...$this->defaultChildEnvironment(), ...$data['env']];
+        }
+
+        $server = $this->hydrateServerDefinition($name, $data);
+        if (null === $server->transportType) {
+            // The files are refused a server without one when they are validated, before any server is hydrated.
+            throw new \RuntimeException(\sprintf('MCP server "%s": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.', $name));
+        }
+
+        return $server;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function defaultChildEnvironment(): array
+    {
+        $environment = [];
+        foreach (self::DEFAULT_CHILD_ENVIRONMENT as $name) {
+            $value = getenv($name);
+            if (false !== $value) {
+                $environment[$name] = $value;
+            }
+        }
+
+        return $environment;
     }
 
     /**

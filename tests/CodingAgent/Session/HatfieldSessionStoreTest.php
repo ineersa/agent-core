@@ -428,6 +428,38 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertNull($this->store->findModelMetadata('2147483647'));
     }
 
+    public function testClientSystemPromptIsStoredByMetadataAndReadOutsideTheIdentityMap(): void
+    {
+        $id = $this->store->createSession('Client system prompt');
+        $this->assertNull($this->store->findClientSystemPrompt($id));
+
+        $this->store->updateMetadata($id, ['client_system_prompt' => "Answer in French.\nKeep it short."]);
+
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        $entityManager->clear();
+
+        $alias = $this->store->findSession($id);
+        $this->assertSame("Answer in French.\nKeep it short.", $this->store->findClientSystemPrompt($id));
+        $this->assertNotSame([], $entityManager->getUnitOfWork()->getIdentityMap(), 'The alias is managed; the finder must not depend on it.');
+        $entityManager->clear();
+        $this->assertSame("Answer in French.\nKeep it short.", $this->store->findClientSystemPrompt($id));
+        $this->assertSame([], $entityManager->getUnitOfWork()->getIdentityMap());
+
+        // Another process's write, made behind a managed alias, is what the controller reads when it attaches.
+        $entityManager->getConnection()->executeStatement(
+            'UPDATE hatfield_session SET client_system_prompt = NULL WHERE id = ?',
+            [(int) $id],
+        );
+        $this->assertNull($this->store->findClientSystemPrompt($id));
+        $this->assertSame("Answer in French.\nKeep it short.", $alias?->clientSystemPrompt);
+        $this->assertSame([], $entityManager->getUnitOfWork()->getIdentityMap());
+
+        // The empty string is no client text.
+        $this->store->updateMetadata($id, ['client_system_prompt' => '']);
+        $this->assertNull($this->store->findClientSystemPrompt($id));
+        $this->assertNull($this->store->findClientSystemPrompt('child-run'));
+    }
+
     public function testExistsReturnsFalseForMissingSession(): void
     {
         $this->assertFalse($this->store->exists('nonexistent-session-id'));

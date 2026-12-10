@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
@@ -88,6 +89,9 @@ final class McpInitializeSessionHandler
 
         try {
             $config = $this->configLoader->load();
+            // The servers the client of the session gave are this run's alone, beside the configured ones.
+            $clientServers = $this->clientServersOf($message, $config);
+            $config = new McpConfigDTO(servers: [...$config->servers, ...$clientServers]);
             $enabledCount = \count($config->servers);
             $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
@@ -98,7 +102,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
+            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration, $clientServers);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -265,7 +269,10 @@ final class McpInitializeSessionHandler
         );
     }
 
-    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration): McpToolCatalogDTO
+    /**
+     * @param array<string, McpServerDefinitionDTO> $clientServers The servers the client of the session gave, connected after the configured ones
+     */
+    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
     {
         if ([] === $config->servers) {
             return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
@@ -287,9 +294,45 @@ final class McpInitializeSessionHandler
                 'generation' => $partial->generation,
             ]);
         };
-        $results = $this->connectionManager->discover($runId, $onServerDiscovered);
+        $results = $this->connectionManager->discover($runId, $onServerDiscovered, $clientServers);
 
         return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration);
+    }
+
+    /**
+     * The servers the client gave this session, by name, validated as configured ones are. One that cannot be
+     * taken is logged with the reason and left out, as a configured server that fails is, and the run keeps the
+     * others. A name a configured server has is not taken even though the agent that read the declarations refuses
+     * it already: a configured server is never replaced from outside.
+     *
+     * @return array<string, McpServerDefinitionDTO>
+     */
+    private function clientServersOf(McpInitializeSessionCommand $message, McpConfigDTO $config): array
+    {
+        $servers = [];
+        foreach ($message->clientServers as $data) {
+            $name = \is_string($data['name'] ?? null) ? $data['name'] : '';
+            try {
+                if (isset($config->servers[$name])) {
+                    throw new \RuntimeException(\sprintf('MCP server "%s": a server of this name is configured for this project; the configured one is used.', $name));
+                }
+                $servers[$name] = $this->configLoader->hydrateClientServer($name, $data);
+            } catch (\RuntimeException $e) {
+                // Logged with the reason, never with what the client sent: an env value or a header may be a secret.
+                $this->logger->warning('MCP server of the client was not taken', [
+                    'component' => 'mcp',
+                    'event_type' => 'client_server.rejected',
+                    'mcp_event' => 'client_server.rejected',
+                    'run_id' => $message->runId,
+                    'session_id' => $message->runId,
+                    'server_name' => $name,
+                    'error_class' => $e::class,
+                    'error_message' => $this->sanitizeErrorMsg($e),
+                ]);
+            }
+        }
+
+        return $servers;
     }
 
     /** @param array<string, mixed> $logContext */

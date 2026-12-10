@@ -163,6 +163,24 @@ final class HatfieldSessionStore
     }
 
     /**
+     * The system prompt text a client asked to append, or null when the session has none.
+     *
+     * Read with a scalar query for the same reason as findModelMetadata(): the
+     * controller process that builds the system message must see the write another
+     * process made at session/load, which Doctrine's identity map would hide.
+     */
+    public function findClientSystemPrompt(string $sessionId): ?string
+    {
+        $id = $this->parsePositiveSessionId($sessionId);
+        if (null === $id) {
+            return null;
+        }
+        $text = $this->entityManager->getConnection()->fetchOne('SELECT client_system_prompt FROM hatfield_session WHERE id = ?', [$id]);
+
+        return \is_string($text) && '' !== $text ? $text : null;
+    }
+
+    /**
      * Update session metadata fields on the database row.
      *
      * Creates a new HatfieldSession entity when one does not yet exist
@@ -203,6 +221,11 @@ final class HatfieldSessionStore
         }
         if (\array_key_exists('reasoning', $meta) && \is_string($meta['reasoning'])) {
             $entity->reasoning = $meta['reasoning'];
+            $dirty = true;
+        }
+        if (\array_key_exists('client_system_prompt', $meta) && \is_string($meta['client_system_prompt'])) {
+            // The empty string is no client text.
+            $entity->clientSystemPrompt = '' !== $meta['client_system_prompt'] ? $meta['client_system_prompt'] : null;
             $dirty = true;
         }
         if (\array_key_exists('parent_id', $meta)) {

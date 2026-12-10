@@ -112,6 +112,55 @@ after a refused cancel, and is logged with the controller's reason.
 `session/cancel` is the cancel of the session client, for a running turn; one
 that comes while a prompt is still starting reaches the turn once it runs.
 
+### A turn nobody prompted
+
+The runtime also runs a turn that no prompt asked for: background work ended
+and its completion continues the run. `AcpSession` keeps one fact for it,
+`continuing`: a turn of the run is running that is not the prompt's. It is set
+when a `turn.started` is handled and the message of the pending prompt was not
+taken yet, with no prompt pending or with one pending, so it covers a
+continuation that started before the prompt was sent and one that started in
+the instant after it. It is cleared at the next stop reason or failure, whether
+or not a prompt is pending by then, and when the session ends; left set, it
+would send a later `session/cancel` to a runtime that runs nothing. At a
+`turn.started` handled with no prompt pending, the first of a continuation, the
+session pushes one `notice` (info), "Background work finished, the agent
+continues by itself", with the text of the `model.notification` the runtime
+reported right before, when there was one. A run that calls a tool starts a
+turn per step, so the steps after the first are not announced. The updates of
+the turn are mapped like those of any other.
+
+A prompt that comes meanwhile is a follow-up like any other, and the runtime
+keeps its message for the next boundary of the turn. The session keeps
+`promptSubmitted`: true from the start for a prompt that starts the run, whose
+message rides in the start of the run and is never reported as submitted, and
+set by the first `user.message_submitted` handled while a follow-up is pending,
+whatever its text. The text is not compared: the runtime expands a prompt
+template before it reports the message, and what it appends by itself is
+reported as a notification. Both markers are cleared where the turn of the
+prompt ends, not where the prompt is answered: one read can hold the end of the
+prompt and the `turn.started` of the next turn, and the whole read is handled
+before the prompt's own code runs again. `run.completed` ends the prompt unless
+`continuing` is set and the message was not taken: then the end is of a turn
+nobody prompted, the prompt stays pending, and the turn of the prompt follows.
+`run.cancelled` and `run.failed` end the prompt whenever they come.
+
+`session/cancel` reaches such a turn as it reaches a prompted one. Asked while
+the runtime has not taken the message of the pending prompt
+(`cancelWhileQueued`), it makes the runtime refuse that message when it takes
+the cancel ("Rejected because cancel command was accepted.") and then cancel
+the run. That refusal reaches the session as a `status.updated` that carries
+`agent_command_rejected` for a follow-up, which
+`AcpEventUpdateMapper::commandRejected()` maps to the failure of the prompt
+with `refusedFollowUp` set. The session logs it, as the runtime refused the
+command, instead of failing the prompt, and the `run.cancelled` ends the
+prompt.
+
+A failure that arrives with no prompt pending would reach nobody: the client
+gets a `notice` (error), "The agent failed as it continued by itself", with
+the original error first, and the session then fails as it does when a
+prompted turn fails, so `session/load` replaces it.
+
 ## Runtime events to session updates
 
 `AcpEventUpdateMapper` maps one event at a time; `AcpToolCallTracker` announces
@@ -126,6 +175,11 @@ The client reads the controller through `RuntimeEventPerRunCompactBuffer`,
 which drops the deltas of a block once its completion was buffered before the
 read. A completion therefore delivers what was not streamed: nothing when the
 streamed text is the beginning of the completed one, the whole text otherwise.
+The stream of a message and its completion reach the client by two routes whose
+order is not kept, so what the stream printed can arrive after the completion,
+even after the run ended. The tracker closes a message once its completion was
+reported: a piece of it, or the completion of one of its blocks, that arrives
+later sends nothing.
 
 | Runtime event | Session update |
 |---|---|
@@ -142,9 +196,12 @@ streamed text is the beginning of the completed one, the whole text otherwise.
 | `human_input.answered` | `tool_call_update`: the answer completes the call that asked |
 | `llm.request_retrying` | `notice` (warning) with the provider's reason |
 | `protocol.error` | A `notice`, or the failure of the turn when the error is fatal |
-| `status.updated` carrying a rejected follow-up or answer | The failure of the prompt turn with the rejection reason |
+| The first `turn.started` of a turn nobody prompted | One `notice` (info) that the agent continues by itself, with the text of the notification reported right before |
+| A failure with no prompt pending | A `notice` (error) with the original error, then the failure of the session |
+| `status.updated` carrying a rejected follow-up or answer | The failure of the prompt turn with the rejection reason; a follow-up refused because the session asked for a cancel is logged instead |
 | `session.restoring`, `command.rejected` | The failure of the turn, or nothing; see above |
-| Compaction, model notifications, child runs, background work, other status traffic | Nothing |
+| Compaction, child runs, background work, other status traffic | Nothing |
+| `model.notification` | Nothing of itself; it is the text of the notice of a turn nobody prompted when one follows right after |
 
 A `notice` goes to the client as one only when it advertised
 `clientCapabilities.session.notices` (`AcpClientCapabilities`, read at
@@ -222,16 +279,140 @@ are `model` and `effort`: Hatfield 360 reads them by name.
 first, so a failed session answers with its own error and a loading one is
 refused. The model is validated as the TUI validates it, and the effort must be
 one the `effort` option offers; a refused value changes nothing. The SDK's reader
-names the boolean variant of the request alone and hands one typed any other way
-over as it came, so the handler reads such a request as a value id when it names a
-string value, as the schema says of that variant. An accepted
-value goes through `ModelSelectionService::changeModel()` or `changeReasoning()`
+gives a request that names a string value its value-id variant when no variant
+knows its type or it has none, as the schema says of that variant, and keeps one
+that fits no variant as it came: the handler refuses that one with the reader's
+reason beside the shape the method takes. A request typed `boolean` is read by
+the boolean variant alone, and the SDK refuses it, before the handler, when its
+value is missing or not a boolean. An accepted value goes through
+`ModelSelectionService::changeModel()` or `changeReasoning()`
 with `writeDefaults` false: they write the session row alone, and skip the
 user's settings and the `AppConfig` sync, which the TUI's callers keep. No
 process is told: the controller resolves the model and the level from the row
 at every model request (`SessionAwareModelResolver`), so the change holds from
 the next request. No agent capability is advertised and no `config_option_update`
 is sent; the response carries the whole list.
+
+A member the SDK types as one that may hold a null the peer wrote is read by what
+it holds, never by whether it is null: the SDK keeps such a null apart from an
+omitted member, and neither is a capability, the answer of a form, a system prompt
+or the description of a notice.
+
+## Client system prompt
+
+A client's system prompt is a property of the session, not of the process.
+`HatfieldAcpAgent` reads `systemPrompt` at `session/new` and `session/load`
+(`clientSystemPromptOf()`: append mode and text blocks only, the blocks joined by
+newlines) and stores the text in the session row,
+`hatfield_session.client_system_prompt`. At `session/new` the agent writes it
+through `HatfieldSessionStore::updateMetadata()` once the session is registered. At
+`session/load` the agent hands the text to `AgentSessionClient::attach()`, and the
+session client stores it through the same `updateMetadata()` once it owns the
+session and before the session is attached: `JsonlProcessAgentSessionClient` after
+its controller reported `runtime.ready`, which a controller does only after it took
+the lock of the session, so a load another live process refuses stores nothing and
+the session keeps the text it ran with; `InProcessAgentSessionClient` before it
+builds the context of the attach. A load without the field writes nothing, so the
+stored text stays. The text is read and refused before anything is created or
+attached, and before a failed session of the connection is replaced at a load. The
+capability is advertised as `systemPrompt: {}`, which names no mode besides append.
+
+The text is used at one point, `InProcessAgentSessionClient::buildContextMessages()`.
+It is read with `HatfieldSessionStore::findClientSystemPrompt()`, a scalar query that
+bypasses Doctrine's identity map as `findModelMetadata()` does, because the
+controller process must see the write the ACP process made. The client's text is
+appended to Hatfield's own system prompt inside the same `system` message, after a
+blank line, so every provider still receives one system message: the generic
+completions wire carries two consecutive system entries as they are, which the stock
+Qwen and Llama chat templates reject, and a join at the conversion would have had to
+match each vendor contract. One message also leaves the rule for what is context unchanged:
+a context refresh replaces Hatfield's text and the client's together.
+The method serves `start()` and `attach()`, so the text is read again whenever a
+runtime attaches, in a restarted controller too. A history selection keeps the
+context the session held before it: `SessionMaintenanceHandler::select()` takes
+`GeneratedContext::current()` of the loaded run and, after `HistorySelectionService`
+rebuilt the position, gives that context back through the same `RefreshRunContext`
+refresh an attach makes, under the owner lock. Both refreshes are committed with
+the after-turn hooks off: attaching and selecting are maintenance, not turns, so
+no after-turn work such as automatic compaction runs on them. The rebuild of an
+earlier position holds the context of its own turn, and the `context_refreshed`
+written at the selected turn is retained with it, so a runtime that later
+recovers the session there finds the same. `JsonlProcessAgentSessionClient`,
+`HeadlessController` and the runtime protocol do not change: the controller process
+runs this same in-process client, so it builds the system message itself when it
+starts or attaches the run, as the terminal does for a session it resumes. Only this
+client builds the main agent's system message; forks and subagents build their own.
+The text is client content and is never logged.
+
+## MCP servers of the client
+
+The MCP servers a client gives a session ride the route of the client system prompt
+to the process that connects them, and to its replacement when that process is
+replaced.
+`HatfieldAcpAgent::clientServersOf()` reads `mcpServers` at
+`session/new` and `session/load` and turns each `McpServer\Stdio` or `McpServer\Http`
+into an array in the shape of a configured server (`clientServerDefinition()`:
+`env` and `headers` as name to value), validated through
+`McpConfigLoader::hydrateClientServer()` as a configured one is. That includes the
+refusal of a definition with neither `command` nor `url`, which the files get when
+they are validated. For a stdio server the loader sets the variables of the client
+over the default environment of a stdio child (`HOME`, `LOGNAME`, `PATH`, `SHELL`,
+`TERM`, `USER`: the names the MCP SDKs give by default), so that `npx` is found;
+the `env` of a configured server is the whole environment of its child instead, and
+a client server given no `env` inherits ours as that one does. Refused with a
+reason: an `Sse` server, since
+`McpTransportTypeEnum` has no transport for it; an `UnknownMcpServer`, read again as
+a stdio server for the SDK's own reason; and the name of a server configured for the
+directory of the session (`McpConfigLoader::load()`), so a configured server is never
+replaced from outside; and a name that is a whole number, which PHP keeps as an
+integer and not as a name: the servers of a run are kept by name, as the keys of an
+array. The capability is advertised as
+`McpCapabilities(http: true, sse: false)`, and the warning that the servers were
+ignored is gone.
+
+The taken servers are state of `AcpSession`. A load hands them to
+`AgentSessionClient::attach()`; the first prompt of a draft hands them to
+`StartRunRequest::$mcpServers`. `JsonlProcessAgentSessionClient` puts them in the
+`mcp_servers` key of the payload of the `start_run` and `resume` commands, leaving a
+command without them as it always was, and remembers them so that the `resume` it
+sends after replacing a crashed controller carries them too. The controller's
+`StartRunHandler` and `ResumeHandler` read the key and pass it to
+`InProcessAgentSessionClient`, which hands it to `McpInitializeSessionCommand` through
+`McpSessionLifecycleDispatcher::dispatchInitialize()`.
+
+`McpInitializeSessionHandler` adds the servers to the configured ones of the run;
+`clientServersOf()` validates each again and refuses a configured name again,
+because the command is the boundary of the consumer. `McpConnectionManager::discover()`
+connects them after the configured ones through its one loop, so partial catalogs,
+failures and `disconnectAll()` treat them as any other server
+([MCP lifecycle](tools-and-mcp.md#mcp-lifecycle)). `McpConnectionManager` keeps
+their definitions per run, because `reconnectServer()` reads the files otherwise:
+the call after a failed one, and a call from a child run, connect the server again,
+and `disconnectAll()` forgets them with the run. Nothing of them is written beyond
+the hand-over: `McpInitializeSessionCommand` carries them across the session's
+command queue to the `mcp` consumer, which deletes a message once it has taken it,
+and a session that another front-end continues initializes the MCP of its
+controller without them.
+
+A consumer launched in place of one that ended is a new process and holds none of
+them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the
+controller after every launch (`onConsumerLaunched()`, once the consumer is the
+supervisor's), and the controller has
+`McpSessionLifecycleDispatcher::dispatchInitializeAgainForAReplacedConsumer()` send
+the initialize of each run that was given servers again, with the reason
+`worker_replaced`. That connects them, and the configured servers of the run, again
+and writes the catalog again. The first launch finds no run and sends nothing. The
+dispatcher is where the controller keeps the definitions, in memory, for as long as
+it lives.
+
+A refusal is a `Notice` the agent hands to `AcpSession::tell()`. It is said when the
+session is first prompted, before anything else the turn reports, and once: a
+`session/update` sent while `session/new` or `session/load` is still being answered
+would name a session the client was not told of yet, as that answer is written only
+once the request is handled. Each refusal is logged as `acp.client_mcp_server_refused`
+with its reason, never with a value the client sent, and with the session where the
+request names one: a load does, and at a `session/new` nothing exists before the
+servers are read.
 
 ## Shutdown
 

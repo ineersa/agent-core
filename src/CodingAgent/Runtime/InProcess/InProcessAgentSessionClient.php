@@ -145,10 +145,18 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         return !$this->backgroundProcesses->stopByRecordId($recordId, $runId, waitForExit: false)->alreadyFinished;
     }
 
-    public function attach(string $runId): RunHandle
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
+     */
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         if (!$this->sessionMetaStore->exists($runId)) {
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $runId));
+        }
+
+        if (null !== $clientSystemPrompt) {
+            // Before the context of the session is built for this attach, from the row.
+            $this->sessionMetaStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
         }
 
         $this->bootstrapRequestId = Uuid::v4()->toRfc4122();
@@ -164,7 +172,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Dispatch MCP session initialize on attach so reopened sessions
         // also benefit from MCP tools (Phase 3+).
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'attach');
+        $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
 
         return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapRequestId);
     }
@@ -387,7 +395,14 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // Its tool lines are those of the tool definitions the run's requests send:
         // the top-level set resolve() gives once the run exists, which is not yet
         // the case when a new session starts.
+        // A client's instructions (an ACP systemPrompt) ride inside this same message,
+        // after a blank line: every provider still receives one system message, and the
+        // context refresh on attach replaces Hatfield's text and the client's together.
         $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($this->toolSets->resolveForLaunch('registered', null, null))->toolNames);
+        $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
+        if (null !== $clientSystemPrompt) {
+            $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;
+        }
         if ('' !== $systemPromptText) {
             $messages[] = new AgentMessage(
                 role: 'system',
@@ -522,7 +537,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Dispatch MCP session initialize after the run has started.
         // Failure is non-fatal — MCP is optional infrastructure.
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run');
+        $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run', $request->mcpServers);
 
         return new RunHandle(runId: $runId, status: 'running');
     }

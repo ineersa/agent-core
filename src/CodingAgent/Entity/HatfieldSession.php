@@ -83,6 +83,13 @@ class HatfieldSession
     #[ORM\Column(type: 'string', nullable: true)]
     public ?string $reasoning = null;
 
+    /**
+     * Instructions an ACP client asked to append to the system prompt of the session's
+     * main agent; null for every other session. Client content, so it is never logged.
+     */
+    #[ORM\Column(name: 'client_system_prompt', type: 'text', nullable: true)]
+    public ?string $clientSystemPrompt = null;
+
     /** User-visible session display name, initialized from the first user message
      * and later renameable via /rename. Capped at 200 characters. */
     #[ORM\Column(type: 'string', length: 200, options: ['default' => ''])]

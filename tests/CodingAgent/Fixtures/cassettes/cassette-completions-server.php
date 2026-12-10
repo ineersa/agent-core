@@ -13,7 +13,7 @@ declare(strict_types=1);
  * Environment:
  * - HATFIELD_TEST_LLM_CASSETTE    path of the cassette, required
  * - HATFIELD_TEST_LLM_REQUEST_LOG file a line about every request body is appended to, optional: the path, the
- *   last message, the tools and the model and reasoning options it names
+ *   last message, every system message, the tools and the model and reasoning options it names
  */
 $cassettePath = getenv('HATFIELD_TEST_LLM_CASSETTE') ?: '';
 $requestLog = getenv('HATFIELD_TEST_LLM_REQUEST_LOG') ?: '';
@@ -34,10 +34,14 @@ $lastContent = is_array($last) ? ($last['content'] ?? '') : '';
 $lastContent = is_string($lastContent) ? $lastContent : json_encode($lastContent, \JSON_THROW_ON_ERROR);
 
 if ('' !== $requestLog) {
+    $messages = is_array($request) && is_array($request['messages'] ?? null) ? $request['messages'] : [];
+    $text = static fn (mixed $content): string => is_string($content) ? $content : (string) json_encode($content, \JSON_THROW_ON_ERROR);
     file_put_contents($requestLog, json_encode([
         'path' => $path,
         'role' => $lastRole,
-        'content' => substr((string) $lastContent, 0, 200),
+        'content' => substr($text($lastContent), 0, 200),
+        // Whole, and in order: a scenario asserts on the system prompt the provider is given.
+        'system' => array_values(array_map(static fn (array $message): string => $text($message['content'] ?? ''), array_filter($messages, static fn (array $message): bool => 'system' === ($message['role'] ?? null)))),
         'tools' => is_array($request) ? array_values(array_map(static fn (array $tool): string => (string) ($tool['function']['name'] ?? ''), is_array($request['tools'] ?? null) ? $request['tools'] : [])) : [],
         'model' => is_array($request) ? ($request['model'] ?? null) : null,
         'reasoning_effort' => is_array($request) ? ($request['reasoning_effort'] ?? null) : null,

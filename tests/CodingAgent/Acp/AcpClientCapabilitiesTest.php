@@ -38,4 +38,28 @@ final class AcpClientCapabilitiesTest extends TestCase
         yield 'elicitation without forms' => [new ClientCapabilities(elicitation: new ElicitationCapabilities()), false, false];
         yield 'session capabilities without notices' => [new ClientCapabilities(session: new ClientSessionCapabilities()), false, false];
     }
+
+    #[DataProvider('writtenClients')]
+    public function testACapabilityTheClientWroteAsNullIsAsAnOmittedOne(array $wire, bool $forms, bool $notices): void
+    {
+        // Through the SDK's reader, as the agent reads what the client sent at initialize. It keeps a null the
+        // client wrote apart from an omitted member; neither is a capability.
+        $capabilities = AcpClientCapabilities::fromClientCapabilities(ClientCapabilities::fromArray($wire));
+
+        $this->assertSame($forms, $capabilities->formElicitation);
+        $this->assertSame($notices, $capabilities->notices);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, bool, bool}> */
+    public static function writtenClients(): iterable
+    {
+        yield 'nothing written' => [[], false, false];
+        yield 'elicitation written as null' => [['elicitation' => null], false, false];
+        yield 'form written as null' => [['elicitation' => ['form' => null]], false, false];
+        yield 'session written as null' => [['session' => null], false, false];
+        yield 'notices written as null' => [['session' => ['notices' => null]], false, false];
+        // What a client that can show them sends: an empty object for each.
+        yield 'forms' => [['elicitation' => ['form' => []]], true, false];
+        yield 'notices' => [['session' => ['notices' => []]], false, true];
+    }
 }

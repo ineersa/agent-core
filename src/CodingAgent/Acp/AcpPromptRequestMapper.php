@@ -35,6 +35,18 @@ final class AcpPromptRequestMapper
         return implode("\n", array_filter($parts, static fn (string $part): bool => '' !== $part));
     }
 
+    /** The type name of a content block, for the messages that refuse one. */
+    public static function type(ContentBlock $block): string
+    {
+        if ($block instanceof UnknownContentBlock) {
+            $type = $block->data['type'] ?? null;
+
+            return \is_string($type) ? $type : 'unknown';
+        }
+
+        return strtolower((new \ReflectionClass($block))->getShortName());
+    }
+
     private function resourcePath(string $uri): string
     {
         $scheme = parse_url($uri, \PHP_URL_SCHEME);
@@ -55,16 +67,5 @@ final class AcpPromptRequestMapper
         }
 
         return $path;
-    }
-
-    private static function type(ContentBlock $block): string
-    {
-        if ($block instanceof UnknownContentBlock) {
-            $type = $block->data['type'] ?? null;
-
-            return \is_string($type) ? $type : 'unknown';
-        }
-
-        return strtolower((new \ReflectionClass($block))->getShortName());
     }
 }

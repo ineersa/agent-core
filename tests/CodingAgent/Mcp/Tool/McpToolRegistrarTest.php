@@ -694,7 +694,7 @@ final class McpToolRegistrarTest extends TestCase
             {
             }
 
-            public function discover(string $runId, ?callable $onServerDiscovered = null): array
+            public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
             {
                 return [];
             }

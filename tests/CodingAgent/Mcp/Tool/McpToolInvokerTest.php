@@ -94,7 +94,7 @@ final class McpToolInvokerTest extends TestCase
             public mixed $cancellationToken = null;
             public ?int $timeoutSeconds = null;
 
-            public function discover(string $runId, ?callable $onServerDiscovered = null): array
+            public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
             {
                 return [];
             }
@@ -199,7 +199,7 @@ final class McpToolInvokerTest extends TestCase
     public function testInvokeKeepsInvocationFailuresRetryable(): void
     {
         $manager = new class implements McpConnectionManagerInterface {
-            public function discover(string $runId, ?callable $onServerDiscovered = null): array
+            public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
             {
                 return [];
             }

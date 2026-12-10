@@ -277,6 +277,42 @@ class McpConnectionManagerTest extends TestCase
         $this->assertSame('target', $disconnects[0]['context']['server_name']);
     }
 
+    public function testAServerAClientGaveIsConnectedAgainForALaterCallOfItsRunAndOfAChildRun(): void
+    {
+        // No file holds this server: it was given with the run.
+        $server = new McpServerDefinitionDTO('client', command: \PHP_BINARY, args: [$this->fixturePath]);
+
+        try {
+            $this->assertSame('connected', $this->manager->discover('7', null, ['client' => $server])['client']['status']);
+            $this->assertSame('echo: first', $this->manager->callTool('7', 'client', 'echo', ['text' => 'first'])['content'][0]['text']);
+
+            // A call the server cannot answer ends its connection, as every failed call does.
+            $failure = null;
+            try {
+                $this->manager->callTool('7', 'client', 'no-such-tool');
+            } catch (\Throwable $failure) {
+            }
+            $this->assertNotNull($failure, 'A call to a tool the server does not have fails');
+            $this->assertNotInstanceOf(McpClientInterruptedException::class, $failure);
+
+            $this->assertSame('echo: again', $this->manager->callTool('7', 'client', 'echo', ['text' => 'again'])['content'][0]['text']);
+            // The tools a child run calls are those its parent was given.
+            $this->assertSame('echo: child', $this->manager->callTool('8', 'client', 'echo', ['text' => 'child'])['content'][0]['text']);
+
+            // Once its run is disconnected the server is gone for good: no file holds it to bring it back from.
+            $this->manager->disconnectAll('7');
+            $late = null;
+            try {
+                $this->manager->callTool('7', 'client', 'echo', ['text' => 'late']);
+            } catch (McpClientInvocationException $late) {
+            }
+            $this->assertSame('MCP server "client" is not connected after reconnect attempt.', $late?->getMessage());
+        } finally {
+            $this->manager->disconnectAll('7');
+            $this->manager->disconnectAll('8');
+        }
+    }
+
     public function testDiscoverFailedServerReturnsFailedStatus(): void
     {
         // Use an unused TCP port on localhost for an HTTP connection that

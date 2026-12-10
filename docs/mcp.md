@@ -59,7 +59,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `enabled` | Include this server | `true` |
 | `command` | STDIO executable (implies STDIO transport) | — |
 | `args` | STDIO argv list | `[]` |
-| `env` | Extra env for STDIO child | `{}` |
+| `env` | The environment of the STDIO child, replacing Hatfield's own; empty inherits it | `{}` |
 | `cwd` | Working directory for STDIO child; relative paths resolve against the project directory | inherit |
 | `url` | HTTP endpoint (implies HTTP transport) | — |
 | `headers` | HTTP request headers | `{}` |
@@ -89,6 +89,8 @@ keep tokens out of `mcp.json`; prefer least-privilege env vars and do not commit
 | `specific` | Tools are **not** in the global set; only explicit child selectors can add them |
 
 When an agent definition **omits** `tools`, or lists tools **without** any `mcp:` selector, the child inherits the **global** MCP set (`availability: all` servers only).
+
+A server the client of an [ACP](acp.md#mcp-servers) session gave is in that global set: it declares no availability of its own, and its tools reach a child as an `all` server's do.
 
 When the definition includes one or more `mcp:` selectors:
 

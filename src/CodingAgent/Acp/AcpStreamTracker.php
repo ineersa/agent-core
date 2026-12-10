@@ -11,6 +11,10 @@ namespace Ineersa\CodingAgent\Acp;
  * complete text each time. And what buffers the events on the way may deliver a block by its
  * completion only, without the pieces that were streamed before it. So the text a completion
  * carries is compared with what the client got already, and only what is missing from it goes out.
+ *
+ * The stream of a message and its completion travel by two routes whose order is not kept, so what
+ * the stream printed can arrive after the completion. A message is closed once its completion was
+ * reported: a piece of it, or the completion of one of its blocks, that arrives later reports nothing.
  */
 final class AcpStreamTracker
 {
@@ -26,17 +30,25 @@ final class AcpStreamTracker
     /** @var array<string, string> Thinking the client got, per message by its id */
     private array $thinkingMessages = [];
 
+    /** @var array<string, true> Messages whose completion was reported, by their id */
+    private array $closedMessages = [];
+
     public function reset(): void
     {
         $this->textBlocks = [];
         $this->thinkingBlocks = [];
         $this->textMessages = [];
         $this->thinkingMessages = [];
+        $this->closedMessages = [];
     }
 
     /** Notes a piece of the text of a block as streamed, and returns it: it is what the client got. */
     public function streamText(string $blockId, string $messageId, string $text): string
     {
+        if (isset($this->closedMessages[$messageId])) {
+            return '';
+        }
+
         $this->textBlocks[$blockId] = ($this->textBlocks[$blockId] ?? '').$text;
         $this->textMessages[$messageId] = ($this->textMessages[$messageId] ?? '').$text;
 
@@ -46,6 +58,10 @@ final class AcpStreamTracker
     /** Notes a piece of the thinking of a block as streamed, and returns it: it is what the client got. */
     public function streamThinking(string $blockId, string $messageId, string $thinking): string
     {
+        if (isset($this->closedMessages[$messageId])) {
+            return '';
+        }
+
         $this->thinkingBlocks[$blockId] = ($this->thinkingBlocks[$blockId] ?? '').$thinking;
         $this->thinkingMessages[$messageId] = ($this->thinkingMessages[$messageId] ?? '').$thinking;
 
@@ -61,6 +77,10 @@ final class AcpStreamTracker
     /** The part of the complete text of a block the client did not get yet; empty when it got all of it. */
     public function completeText(string $blockId, string $messageId, string $text): string
     {
+        if (isset($this->closedMessages[$messageId])) {
+            return '';
+        }
+
         $missing = self::missing($this->textBlocks[$blockId] ?? '', $text);
         if ('' !== $missing) {
             $this->textBlocks[$blockId] = ($this->textBlocks[$blockId] ?? '').$missing;
@@ -73,6 +93,10 @@ final class AcpStreamTracker
     /** The part of the complete thinking of a block the client did not get yet; empty when it got all of it. */
     public function completeThinking(string $blockId, string $messageId, string $thinking): string
     {
+        if (isset($this->closedMessages[$messageId])) {
+            return '';
+        }
+
         $missing = self::missing($this->thinkingBlocks[$blockId] ?? '', $thinking);
         if ('' !== $missing) {
             $this->thinkingBlocks[$blockId] = ($this->thinkingBlocks[$blockId] ?? '').$missing;
@@ -80,6 +104,17 @@ final class AcpStreamTracker
         }
 
         return $missing;
+    }
+
+    /**
+     * Closes a message once its completion was reported, which is what delivers the rest of it. It is closed
+     * after that, not before: the completion itself goes through the per-block completions.
+     */
+    public function closeMessage(string $messageId): void
+    {
+        if ('' !== $messageId) {
+            $this->closedMessages[$messageId] = true;
+        }
     }
 
     /**
