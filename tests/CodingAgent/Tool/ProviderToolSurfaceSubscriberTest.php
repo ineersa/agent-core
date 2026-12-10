@@ -59,7 +59,6 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         $this->assertSame("x\n", file_get_contents($path));
     }
 
-    /** A tool that is neither offered, a function nor MCP gets no mcp_tool() advice: mcp_tool() would refuse it. */
     /** An extension tool without a script function stays executable for its extension, but mcp_tool() refuses it too. */
     public function testAModelCallToAnExtensionToolWithoutAFunctionIsRefusedAsUnavailableWhileCodeModeIsOn(): void
     {
