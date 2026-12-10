@@ -13,6 +13,8 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
@@ -255,7 +257,10 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
 
     private function hatfieldSystemPrompt(): string
     {
-        return self::getContainer()->get(SystemPromptBuilder::class)->build();
+        // The tool lines are those of the top-level set a new session's first request sends.
+        $toolNames = McpDiscoveryToolSetResolver::surface(self::getContainer()->get(SubagentToolSetResolver::class)->resolveForLaunch('registered', null, null))->toolNames;
+
+        return self::getContainer()->get(SystemPromptBuilder::class)->build($toolNames);
     }
 
     /** @return list<array<string, mixed>> The messages the last start handed the runner */
