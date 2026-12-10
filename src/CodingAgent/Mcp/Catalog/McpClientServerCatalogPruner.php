@@ -23,10 +23,18 @@ final readonly class McpClientServerCatalogPruner
     }
 
     /**
-     * @param list<string> $clientServerNames The names of the servers the attaching client gives the session
+     * @param list<array<string, mixed>> $clientServers The servers the attaching client gives the session, in the shape of configured ones
      */
-    public function keepOnlyClientServers(string $runId, array $clientServerNames): void
+    public function keepOnlyClientServers(string $runId, array $clientServers): void
     {
+        $clientServerNames = [];
+        foreach ($clientServers as $definition) {
+            $name = $definition['name'] ?? null;
+            // A whole-number name would not stay a name as an array key, and MCP refuses it.
+            if (\is_string($name) && '' !== $name && !\is_int(array_key_first([$name => true]))) {
+                $clientServerNames[] = $name;
+            }
+        }
         $catalog = $this->catalogStore->read($runId);
         if (null === $catalog) {
             return;

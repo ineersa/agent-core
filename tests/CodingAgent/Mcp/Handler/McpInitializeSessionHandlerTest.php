@@ -24,6 +24,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
@@ -826,6 +827,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->assertSame('connected', $servers['notes']->status->value);
             $this->assertSame('connected', $servers['client-echo']->status->value, (string) $servers['client-echo']->errorMessage);
             $this->assertContains('echo', array_column($servers['client-echo']->tools, 'mcpName'), 'The tools of the server are the session\'s');
+            // A client's definition has no discovery setting, so its tools are direct provider tools under code mode.
+            $this->assertSame(McpServerDiscoveryEnum::Direct, $servers['client-echo']->discovery);
             $this->assertSame('failed', $servers['client-dead']->status->value);
             $this->assertStringContainsString('no server here', (string) $servers['client-dead']->errorMessage);
             $this->assertStringContainsString('no server here', json_encode($this->logger->records, \JSON_THROW_ON_ERROR));

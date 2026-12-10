@@ -74,8 +74,7 @@ final class SubagentChildLaunchInputFactory
     /**
      * @param list<string>                                 $allowedTools
      * @param array<string, mixed>                         $mcp
-     * @param array{model: string, reasoning: string}|null $launch           Launch identity already resolved and reserved for this child; null resolves it from the definition
-     * @param array<string, string>                        $mcpClientServers The parent's client MCP servers by name, with their description, for the child's mcp_servers context
+     * @param array{model: string, reasoning: string}|null $launch       Launch identity already resolved and reserved for this child; null resolves it from the definition
      */
     public function buildPrepared(
         ChildRunIdentityDTO $identity,
@@ -85,7 +84,6 @@ final class SubagentChildLaunchInputFactory
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
         ?array $launch = null,
-        array $mcpClientServers = [],
     ): PreparedAgentChildRunDTO {
         $effectiveExtensions = $this->childExtensionSelection->resolveForSubagent($definition);
         $this->childExtensionSelection->assertSelectedAvailable(
@@ -108,7 +106,7 @@ final class SubagentChildLaunchInputFactory
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
-            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true), $mcpClientServers),
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
         );
         $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
         if ('' !== $codeModeContext) {

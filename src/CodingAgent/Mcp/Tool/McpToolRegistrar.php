@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
 
@@ -158,6 +159,8 @@ final class McpToolRegistrar
                 foreach ($serverEntry->tools as $tool) {
                     $content[] = [
                         $serverEntry->serverName,
+                        // The setting decides the provider surface, so a change must re-register.
+                        $serverEntry->discovery->value,
                         $tool->mcpName,
                         $tool->hatfieldName,
                         $tool->description,
@@ -215,7 +218,7 @@ final class McpToolRegistrar
         string $runId,
     ): void {
         foreach ($serverEntry->tools as $toolDef) {
-            $this->registerOneTool($toolDef, $serverEntry->serverName, $runId);
+            $this->registerOneTool($toolDef, $serverEntry->serverName, $runId, $serverEntry->discovery);
         }
     }
 
@@ -232,6 +235,7 @@ final class McpToolRegistrar
         McpToolDefinitionDTO $toolDef,
         string $serverName,
         string $runId,
+        McpServerDiscoveryEnum $discovery,
     ): void {
         $hatfieldName = $toolDef->hatfieldName;
 
@@ -277,6 +281,7 @@ final class McpToolRegistrar
             serverName: $serverName,
             mcpName: $toolDef->mcpName,
             outputSchema: $toolDef->outputSchema,
+            discovery: $discovery,
         );
 
         try {

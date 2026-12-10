@@ -397,16 +397,15 @@ controller without them.
 The catalog marks each entry the client gave (`McpServerCatalogEntryDTO::$client`, set
 by `McpToolCatalogBuilder::build()` from the handler's client server names, partial
 catalogs included). That mark, not the absence from the files, is what makes a server
-the client's: `AgentMcpToolsResolver` gives children such a server as an `all` one and
-its name and description for their `mcp_servers` context, and
+the client's: `AgentMcpToolsResolver` gives children such a server as an `all` one, and
 `McpServerToolAvailability` hides from the parent the tools of an unmarked server no
 file configures any more, as it hides a `specific` one, until the catalog is written
 again. The catalog outlives the client's servers, and the initialize of an attach
 rewrites it only once its first server is discovered on the `mcp` queue, so
 `InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
 synchronously and with a new generation, the marked entries the attaching client does
-not give again. The session's own `mcp_servers` context is built from the definitions
-`start()` and `attach()` were given (`McpContextBuilder::clientServers()`).
+not give again. Client servers are `direct`, so they appear in no `mcp_servers`
+context: their tools are declared directly, with their schemas.
 
 A consumer launched in place of one that ended is a new process and holds none of
 them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the

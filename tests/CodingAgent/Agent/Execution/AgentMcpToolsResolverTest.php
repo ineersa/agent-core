@@ -152,8 +152,6 @@ final class AgentMcpToolsResolverTest extends TestCase
             $inherited['catalog_mcp_runtime_tools'],
             'Known as MCP by name, so that a child that omits its tools gets it through the policy and not around it',
         );
-        // Named, with its description, for the child's mcp_servers context.
-        $this->assertSame(['datadog' => 'Given by the client'], $inherited['client_servers']);
     }
 
     /**
@@ -167,7 +165,6 @@ final class AgentMcpToolsResolverTest extends TestCase
         foreach ([null, ['bash'], ['mcp:*']] as $tools) {
             $result = $resolver->resolve($tools, '123');
             $this->assertSame(['context7_resolve'], $result['mcp_runtime_tools']);
-            $this->assertSame([], $result['client_servers']);
         }
         $this->assertContains('removed_lookup', $resolver->resolve(['bash'], '123')['catalog_mcp_runtime_tools'], 'Still known as MCP by name, so it cannot leak around the policy');
     }

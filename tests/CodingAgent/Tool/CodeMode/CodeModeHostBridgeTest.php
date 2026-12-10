@@ -699,6 +699,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             'toon_encode' => 'function toon_encode(mixed $value)',
             'broken' => 'function broken(',
             'probe' => "/** Docblock kept. */\n".'function probe(string $path, ?int $limit = null)',
+            // A name PHP cannot declare even as the stand-in for a broken declaration: the script still runs.
+            'list' => 'function list(string $path)',
+            // A tool name no PHP function can have, with a declaration that names none: no file is written for it.
+            'bad-name' => 'function bad-name(',
+            // A declaration whose own name is taken, under another tool name: redefining would be an uncatchable fatal.
+            'lengths' => 'function strlen(string $value)',
         ];
         $script = 'require '.var_export($bootstrap, true).'; hatfield_code_mode_define_functions('.var_export($declarations, true).');'
             .' $reflection = new ReflectionFunction("probe");'
@@ -714,6 +720,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertSame([1, 'limit', false], [$required, $parameter, $returnType]);
         $this->assertStringContainsString('Function toon_encode() is not defined because the name is already taken.', $process->getErrorOutput());
         $this->assertStringContainsString('Function broken() could not be defined: its declaration is invalid', $process->getErrorOutput());
+        $this->assertStringContainsString('Function list() is not defined: ', $process->getErrorOutput());
+        $this->assertStringContainsString('Function bad-name() is not defined because its name is not a valid PHP function name.', $process->getErrorOutput());
+        $this->assertStringContainsString('Function strlen() is not defined because the name is already taken.', $process->getErrorOutput());
         $this->assertStringContainsString("return hatfield_code_mode_function('probe', get_defined_vars());", (string) file_get_contents($this->tmpDir.'/functions/2.php'));
     }
 
@@ -725,12 +734,14 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             'strlen' => 'function strlen(string $value)',
             'broken' => 'function broken(',
             'probe' => 'function probe(string $path, ?bool $flag = null)',
+            // A function is named by its declaration, not by a name in its docblock, and forwards to the tool name.
+            'search-docs' => "/** Search (function search_wrong()). */\n".'function search_docs(string $query)',
         ];
         // A transport that records each request and stops the call there.
         $script = 'require '.var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true).'; require '.var_export($bootstrap, true).';'
             .' $invocationId = "invocation"; $sent = []; $requests = new class { public function send($envelope) { global $sent; $request = $envelope->getMessage(); $sent[] = [$request->operation, $request->name, $request->arguments]; throw new LogicException("sent"); } };'
             .' hatfield_code_mode_define_functions('.var_export($declarations, true).');'
-            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => mcp_tool("strlen", ["value" => "x"]), static fn () => mcp_tool("other", [])] as $call) {'
+            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => mcp_tool("strlen", ["value" => "x"]), static fn () => mcp_tool("other", []), static fn () => search_docs("php")] as $call) {'
             .' try { $call(); } catch (Throwable $error) { $errors[] = $error::class.": ".$error->getMessage(); } }'
             .' echo json_encode([$errors, $sent]);';
         $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir, ['HATFIELD_CODE_MODE_RUN' => 'run']);
@@ -740,7 +751,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertSame([
             [
                 'ArgumentCountError: probe() accepts at most 2 arguments, 3 given.',
-                'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
+                'LogicException: sent', 'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
             ],
             // The refused call sent nothing; mcp_tool() sends a tool request even for a
             // skipped function's name, which the host refuses unless it is an MCP tool.
@@ -748,6 +759,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 ['function', 'probe', ['path' => 'a', 'flag' => false]],
                 ['tool', 'strlen', ['value' => 'x']],
                 ['tool', 'other', []],
+                ['function', 'search-docs', ['query' => 'php']],
             ],
         ], json_decode($process->getOutput(), true));
     }

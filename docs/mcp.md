@@ -67,7 +67,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
-| `discovery` | `direct` or `codemode`; currently has no effect (see below) | `direct` |
+| `discovery` | `direct` (declared tool schemas under code mode) or `codemode` (`<mcp_servers>` listing and discovery helpers); see below | `direct` |
 | `description` | Optional configured server introduction (string or null) | Alias plus `use describeServer()` in generated context |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
@@ -158,15 +158,23 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 
 ### Discover MCP tools in code mode
 
-When the invoking agent can use `code_mode`, no MCP tool is declared directly:
-every permitted server is reached from scripts through `mcp_tool()`, whatever its
-`discovery` value (see [tools](tools.md#tool-surface)). If code mode is disabled
-or outside the agent's tool scope, every server's permitted tools are declared
-directly. The `discovery` field is still accepted but currently changes nothing.
-None of this grants or revokes tool permissions.
+When the invoking agent can use `code_mode`, `discovery` decides how the model
+reaches a server's tools:
 
-The `<mcp_servers>` generated context comes from configuration, without waiting for
-servers to connect. Each permitted server appears as its alias and
+| Code mode | `discovery` | What the model gets |
+|---|---|---|
+| On | `direct` | Each permitted tool declared directly, with its schema; no `<mcp_servers>` entry |
+| On | `codemode` | No declared tools: the server in `<mcp_servers>`, found from scripts with `searchTools()`, `describeTool()` and `describeServer()` |
+| Off, or outside the agent's tool scope | either | Every permitted tool declared directly, with its schema |
+
+`mcp_tool(name, arguments)` calls any permitted MCP tool from a script in either
+mode (see [tools](tools.md#tool-surface)). Servers a client gives through ACP are
+`direct`. None of this grants or revokes tool permissions; server availability and
+child grants decide which tools a run has. Declared tools follow the catalog: a
+new session's first request may lack them until discovery has written it.
+
+The `<mcp_servers>` generated context lists only `codemode` servers. It comes from
+configuration, without waiting for servers to connect. Each permitted server appears as its alias and
 configured `description`; omitted, null or blank descriptions produce the alias
 plus `use describeServer()`. There is no protocol-description or tool-name fallback
 in this initial listing, and no new description length cap.

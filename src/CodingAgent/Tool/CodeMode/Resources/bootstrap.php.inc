@@ -114,13 +114,23 @@ function hatfield_code_mode_function(string $name, array $arguments): mixed
  * Defines one function per declaration. Each loads on its own, so a taken name
  * or a broken declaration only loses that function, reported on stderr. A broken
  * declaration leaves a function of that name that throws the reason when called.
+ * The function's name is the one its declaration gives; it forwards to the tool
+ * name. A name PHP cannot declare, or one already taken, is skipped before any
+ * file is written, since redefining a function is a fatal error.
  *
  * @param array<string, string> $declarations tool name => declaration without body
  */
 function hatfield_code_mode_define_functions(array $declarations): void
 {
     $index = 0;
-    foreach ($declarations as $name => $declaration) {
+    foreach ($declarations as $tool => $declaration) {
+        $name = 1 === preg_match('/^\s*function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/m', preg_replace('#/\*\*.*?\*/#s', '', $declaration) ?? '', $match) ? $match[1] : $tool;
+        // Neither file may be written for a name PHP cannot parse: the stand-in would fail too.
+        if (1 !== preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) {
+            fwrite(\STDERR, \sprintf("Function %s() is not defined because its name is not a valid PHP function name.\n", $name));
+            continue;
+        }
+        // Redefining a function is a fatal error no catch reaches, so a taken name is skipped first.
         if (\function_exists($name)) {
             fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken.\n", $name));
             continue;
@@ -135,7 +145,7 @@ function hatfield_code_mode_define_functions(array $declarations): void
             ."    if (\\func_num_args() > \\count(get_defined_vars())) {\n"
             ."        throw new \\ArgumentCountError(\\sprintf('%s() accepts at most %d arguments, %d given.', ".var_export($name, true).", \\count(get_defined_vars()), \\func_num_args()));\n"
             ."    }\n\n"
-            ."    return hatfield_code_mode_function(".var_export($name, true).", get_defined_vars());\n}\n");
+            ."    return hatfield_code_mode_function(".var_export($tool, true).", get_defined_vars());\n}\n");
         try {
             require $file;
         } catch (\Throwable $error) {
@@ -144,7 +154,12 @@ function hatfield_code_mode_define_functions(array $declarations): void
             if (!\function_exists($name)) {
                 $file = __DIR__.'/functions/'.$index++.'.php';
                 file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\nfunction ".$name."(mixed ...\$arguments): never\n{\n    throw new \\ToolError(".var_export($reason, true).");\n}\n");
-                require $file;
+                try {
+                    require $file;
+                } catch (\Throwable $fallbackError) {
+                    // A name PHP cannot declare at all: the script runs without it, as the stderr line says.
+                    fwrite(\STDERR, \sprintf("Function %s() is not defined: %s\n", $name, $fallbackError->getMessage()));
+                }
             }
         }
     }

@@ -139,8 +139,8 @@ this directory; it is a convention.
 When code mode is on, the model is given only the direct tools: `code_mode`,
 `ask_human`, `schedule`, `bg_status`, `view_image`, `subagent`, `agent_resume`,
 `agent_steer`, `agent_retrieve`, `agent_cancel` and `notify_parent`, and also
-`bash`, which stays the function `bash()` in scripts too. Every other tool stays
-available, but only from scripts. The same applies to a subagent whose
+`bash`, which stays the function `bash()` in scripts too, and the MCP tools of
+`direct` servers. Every other tool stays available, but only from scripts. The same applies to a subagent whose
 tool set includes `code_mode`. With code mode off, nothing changes.
 
 Inside a script:
@@ -157,9 +157,12 @@ Inside a script:
   `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
   `edit` is not reachable from scripts.
 - `mcp_tool(name, arguments)` calls MCP tools only, of any `discovery`
-  setting. Every other tool is a function, a direct tool, or not reachable from
+  setting; MCP tools have no functions. See
+  [MCP](mcp.md#discover-mcp-tools-in-code-mode). Every other tool is a function, a direct tool, or not reachable from
   scripts, such as an extension tool that supplies no runtime definition. `edit`
-  is not executable at all with code mode on.
+  is not executable by the model or scripts with code mode on; an extension's
+  own `tools()->invoke()` call still runs it, and a subagent whose `tools` list
+  `edit` gets `replace` and `replace_all` instead.
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`

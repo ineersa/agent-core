@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
@@ -637,6 +638,27 @@ final class McpToolRegistrarTest extends TestCase
         } finally {
             TestDirectoryIsolation::removeDirectory($project);
         }
+    }
+
+    /** The handler carries its server's discovery setting, which decides the code mode surface; changing it re-registers. */
+    public function testEachHandlerCarriesItsServersDiscoverySetting(): void
+    {
+        $tool = static fn (string $server): McpToolDefinitionDTO => new McpToolDefinitionDTO($server.'_lookup', $server, 'lookup', 'Tool', ['type' => 'object']);
+        $data = ['123' => new McpToolCatalogDTO(runId: '123', servers: [
+            'docs' => new McpServerCatalogEntryDTO('docs', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('docs')]),
+            'catalog' => new McpServerCatalogEntryDTO('catalog', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('catalog')], discovery: McpServerDiscoveryEnum::CodeMode),
+        ])];
+        $registrar = new McpToolRegistrar($this->makeMutableStore($data), $this->registry, $this->makeHandlerFactory(), $this->logger);
+
+        $registrar->registerUsingCatalogFrom('123', '123');
+        $this->assertSame(McpServerDiscoveryEnum::Direct, $this->registry->toolDefinition('docs_lookup')?->handler->discovery);
+        $this->assertSame(McpServerDiscoveryEnum::CodeMode, $this->registry->toolDefinition('catalog_lookup')?->handler->discovery);
+
+        $data['123'] = new McpToolCatalogDTO(runId: '123', servers: [
+            'docs' => new McpServerCatalogEntryDTO('docs', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('docs')], discovery: McpServerDiscoveryEnum::CodeMode),
+        ]);
+        $registrar->registerUsingCatalogFrom('123', '123');
+        $this->assertSame(McpServerDiscoveryEnum::CodeMode, $this->registry->toolDefinition('docs_lookup')?->handler->discovery);
     }
 
     public function testMissingCatalogAfterRegistrationRemovesOwnedTools(): void
