@@ -264,8 +264,16 @@ failed, no other subagent is read for that turn.
 
 A failure of a turn nobody prompted is told to the client there as the end of
 a run is (`AcpSession::recordFailureOfATurn`), whether it comes from the run
-of the session or from the question of a subagent: a prompt carries its own
-error, and a session that failed already is told nothing twice.
+of the session, from the question of a subagent, or from the controller, which
+reports a turn interrupted by the controller that took over or refuses the
+command of the turn at its own protocol level: a prompt carries its own error,
+and a session that failed already is told nothing twice. A turn the agent
+started by itself does not make the session `Running`, so `handle()` reads such
+a report as the end of that turn on `continuing` as well. Two failures still
+fail the session telling nobody, and are known gaps: a poll that fails
+(`acp.session.poll_failed` in `AcpSession::drain()`), whose notice would be
+wrong while the session is idle, and a view the runtime offers that cannot be
+acknowledged.
 
 A subagent's run is observed while the session waits for it, from the report
 that it waits until the session forgets it (`beginObservingChildRun`,

@@ -1732,6 +1732,110 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         await([$reader]);
     }
 
+    /** How the controller ends a turn the agent started by itself, at its own protocol level. */
+    public static function howAControllerEndsATurnNobodyPromptedFor(): array
+    {
+        return [
+            'the controller that took over reports the session restored' => ['restored', self::RUNTIME_RESTARTED],
+            'the controller refuses the answer the client gave' => ['refused', 'The tool transport is unavailable.'],
+        ];
+    }
+
+    /**
+     * The controller ends a turn the agent started by itself at its own protocol level: the one that took over
+     * after a crash reports the session restored, or it refuses to dispatch the answer of the client. Nobody
+     * prompts, so no prompt carries the error: the client is told as it is of any failure of such a turn.
+     */
+    #[DataProvider('howAControllerEndsATurnNobodyPromptedFor')]
+    public function testATurnTheAgentStartsByItselfThatTheControllerEndsIsToldToTheClient(string $how, string $reason): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities(formElicitation: true, notices: true));
+        $stopped = false;
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            $stopped = true;
+        });
+        $answered = false;
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$answered, $how, $sessionId): void {
+            if ('refused' === $how && UserCommandTypeEnum::AnswerHuman === $command->type) {
+                // The controller refuses to dispatch the answer of the client, and says so at its own level.
+                $answered = true;
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+                    'commandId' => 'cmd_3',
+                    'commandType' => UserCommandTypeEnum::AnswerHuman->value,
+                    'status' => 'rejected',
+                    'reason' => 'The tool transport is unavailable.',
+                ]);
+            }
+        });
+        // The client answers the approval only where the controller refuses that answer.
+        $this->transport->answer = 'refused' === $how ? ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']] : null;
+        // The reader of the connection delivers the answers the transport holds.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'First'));
+
+        // The turn the agent starts by itself waits for an approval.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::ModelNotification, ['text' => self::COMPLETION]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 3]);
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The approval was not asked to the client.',
+        );
+
+        if ('restored' === $how) {
+            // The client restarted a controller that crashed mid-turn, and the one that took over offers its view.
+            $this->endRead();
+            $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+            $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+            $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        } else {
+            $this->observed->awaitState(
+                static function () use (&$answered): bool {
+                    return $answered;
+                },
+                'The answer of the client was not handed over.',
+            );
+        }
+
+        $session->drain();
+        $this->observed->awaitState(
+            static fn (): bool => $session->isFailed(),
+            'The turn the agent started by itself was not ended by what the controller reported.',
+        );
+        // What the client was told, in order, and nothing said twice.
+        $notices = function (): array {
+            return array_map(
+                static fn (array $sent): array => $sent['update'],
+                array_values(array_filter(
+                    $this->transport->sessionUpdates(),
+                    static fn (array $sent): bool => 'notice' === ($sent['update']['sessionUpdate'] ?? null),
+                )),
+            );
+        };
+        $this->assertSame([
+            ['sessionUpdate' => 'notice', 'severity' => 'info', 'title' => self::CONTINUATION_NOTICE, 'description' => self::COMPLETION],
+            ['sessionUpdate' => 'notice', 'severity' => 'error', 'title' => self::FAILED_CONTINUATION_NOTICE, 'description' => $reason],
+        ], $notices(), 'The client was not told of the failure, or was told of something else too.');
+        $this->observed->awaitState(
+            static function () use (&$stopped): bool {
+                return $stopped;
+            },
+            'The runtime of the failed session kept running.',
+        );
+        // Failed as a prompted turn fails it: a prompt is answered with the original error.
+        $this->assertTrue($session->isFailed());
+        self::assertError($this->promptError($session, 'And now?'), $reason);
+        $this->transport->close();
+        await([$reader]);
+    }
+
     public function testAClientThatCannotShowNoticesGetsWhatOneSaysAsTheTextOfTheAgent(): void
     {
         $sessionId = $this->store->createSession('First');

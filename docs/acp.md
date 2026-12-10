@@ -261,6 +261,9 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - A subagent that already waits for a human when a session is loaded is not asked: the runtime
   reports that a subagent waits when it starts waiting and does not report it again. A turn that
   then waits for that subagent waits until the client cancels it.
+- A question a subagent raises as its turn is cancelled may be asked once more, first, when that
+  subagent is resumed and asks again. The runtime ignores the answer to it, and the turn waits
+  until the client cancels it.
 - No ACP session publishes the `SessionClosingEvent` extension event when the connection
   closes. A temporary session is deleted without it.
 

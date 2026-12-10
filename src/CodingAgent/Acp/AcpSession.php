@@ -460,10 +460,11 @@ final class AcpSession
 
         // A turn whose controller restarted is reported by nobody from here on: it fails rather than wait for
         // an end that does not come. So does a turn whose command, or whose answer, the controller refused.
-        if (AcpSessionStateEnum::Running === $this->state) {
+        // A turn the agent started by itself is one too, though the session is not Running while it runs.
+        if (AcpSessionStateEnum::Running === $this->state || $this->continuing) {
             $interrupted = $this->mapper->interruptedTurn($event) ?? $this->mapper->refusedTurnCommand($event);
             if (null !== $interrupted) {
-                $this->recordFailure($interrupted);
+                $this->recordFailureOfATurn($interrupted);
 
                 return;
             }
