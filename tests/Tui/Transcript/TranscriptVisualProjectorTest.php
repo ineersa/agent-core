@@ -175,6 +175,76 @@ final class TranscriptVisualProjectorTest extends TestCase
         $this->assertEquals($nodes->getValue($fresh), $nodes->getValue($projector));
     }
 
+    public function testCompactStreamedChunksRebuildOnlyTheirNodeAndMatchAFreshProjection(): void
+    {
+        $meta = static fn (string $id): array => ['tool_name' => 'read', 'tool_call_id' => $id];
+        $history = new TranscriptBlock('history-call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'read', $meta('history'));
+        $historyResult = new TranscriptBlock('history-result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 2, 'done', [...$meta('history'), 'is_error' => false]);
+        $answer = new TranscriptBlock('history-answer', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 3, 'Earlier answer');
+        $user = new TranscriptBlock('user', TranscriptBlockKindEnum::UserMessage, self::SESSION_ID, 4, 'next');
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 5, 'Thinking', streaming: true);
+        $callA = new TranscriptBlock('call-a', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 6, 'read', $meta('a'), true);
+        $callB = new TranscriptBlock('call-b', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 7, 'read', $meta('b'));
+        $resultB = new TranscriptBlock('result-b', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 8, 'partial', $meta('b'), true);
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $projector->replaceAll([$history, $historyResult, $answer, $user, $thinking, $callA, $callB, $resultB]);
+
+        $thinking = $thinking->with(text: 'Thinking more');
+        $this->assertContentChunkMatchesFreshProjection($projector, [$thinking], ['activity:thinking']);
+        $thinking = $thinking->with(streaming: false);
+        $this->assertContentChunkMatchesFreshProjection($projector, [$thinking], ['activity:thinking']);
+        $callA = $callA->with(text: 'read more arguments');
+        $this->assertContentChunkMatchesFreshProjection($projector, [$callA], ['activity:thinking']);
+        $resultB = $resultB->with(text: 'partial output');
+        $this->assertContentChunkMatchesFreshProjection($projector, [$resultB], ['activity:thinking']);
+        // One poll can carry chunks of several members, and a result finishing successfully stays grouped.
+        $callA = $callA->with(streaming: false);
+        $resultB = $resultB->with(meta: [...$resultB->meta, 'is_error' => false], streaming: false);
+        $this->assertContentChunkMatchesFreshProjection($projector, [$resultB, $callA], ['activity:thinking']);
+
+        // The streaming answer is the tail; the group before it is closed.
+        $reply = new TranscriptBlock('reply', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 9, 'Partial', streaming: true);
+        $projector->applyChangeSet(TranscriptChangeSet::incremental([$reply]));
+        $reply = $reply->with(text: 'Partial answer');
+        $this->assertContentChunkMatchesFreshProjection($projector, [$reply], ['reply']);
+        $reply = $reply->with(streaming: false);
+        $this->assertContentChunkMatchesFreshProjection($projector, [$reply], ['reply']);
+        // A message far from the tail is a top-level node too.
+        $answer = $answer->with(text: 'Earlier answer, edited');
+        $this->assertContentChunkMatchesFreshProjection($projector, [$answer], ['history-answer']);
+    }
+
+    public function testCompactUpdatesOutsideTheStreamedChunkPathKeepTheFullPolicy(): void
+    {
+        $meta = static fn (string $id): array => ['tool_name' => 'read', 'tool_call_id' => $id];
+        $thinking = new TranscriptBlock('thinking', TranscriptBlockKindEnum::AssistantThinking, self::SESSION_ID, 1, 'Thinking');
+        $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 2, 'read', $meta('call'));
+        $result = new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 3, 'partial', $meta('call'), true);
+        $placeholder = new TranscriptBlock('placeholder', TranscriptBlockKindEnum::AssistantMessage, self::SESSION_ID, 4, '', streaming: true);
+        $projector = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $projector->replaceAll([$thinking, $call, $result]);
+
+        // A result that fails leaves the open group and splits it.
+        $failed = $result->with(meta: [...$result->meta, 'is_error' => true], streaming: false);
+        $this->assertFalse($this->assertMatchesFreshProjection($projector, [$failed])->isContentOnly());
+
+        // An empty assistant message is not shown in compact view; its first text adds a node.
+        $projector->replaceAll([$thinking, $call, $result, $placeholder]);
+        $visible = $placeholder->with(text: 'Visible');
+        $this->assertSame(['activity:thinking', 'placeholder'], $this->assertMatchesFreshProjection($projector, [$visible])->order);
+
+        // A member of an earlier, closed group and a node that loses its text.
+        $this->assertMatchesFreshProjection($projector, [$thinking->with(text: 'Thinking, revised')]);
+        $this->assertFalse($this->assertMatchesFreshProjection($projector, [$visible->with(text: '')])->isContentOnly());
+
+        // A result before its call shows twice: as its own node and in the exchange.
+        $projector->replaceAll([$result, $call]);
+        $this->assertMatchesFreshProjection($projector, [$result->with(text: 'more output')]);
+
+        // A chunk that arrives with a removal.
+        $this->assertMatchesFreshProjection($projector, [$call->with(text: 'read more')], ['result']);
+    }
+
     public function testStructuralTailsRetainHistoricalNodesAndMatchFullProjection(): void
     {
         foreach ([10, 1000] as $size) {
@@ -459,6 +529,61 @@ final class TranscriptVisualProjectorTest extends TestCase
         $removed = $projector->applyChangeSet(TranscriptChangeSet::incremental([], ['second']));
         $this->assertFalse($removed->isContentOnly());
         $this->assertNull($removed->upserts[0]->secondary);
+    }
+
+    /**
+     * Applies a fast-path chunk: the patch carries the changed nodes of a fresh
+     * projection, and every node and member whose sources did not change is the
+     * same instance as before. A full reprojection would rebuild all of them.
+     *
+     * @param list<TranscriptBlock> $chunk
+     * @param list<string>          $changedKeys
+     */
+    private function assertContentChunkMatchesFreshProjection(TranscriptVisualProjector $projector, array $chunk, array $changedKeys): void
+    {
+        $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
+        $before = $nodes->getValue($projector);
+        $patch = $this->assertMatchesFreshProjection($projector, $chunk);
+        $after = $nodes->getValue($projector);
+
+        $this->assertTrue($patch->isContentOnly());
+        $this->assertSame($changedKeys, array_map(static fn (TranscriptVisualNode $node): string => $node->key, $patch->upserts));
+        foreach ($patch->upserts as $node) {
+            $this->assertSame($after[$node->key], $node);
+        }
+        foreach ($after as $key => $node) {
+            $old = $before[$key];
+            if ($old->sameSources($node)) {
+                $this->assertSame($old, $node, 'An unchanged node must not be rebuilt.');
+                continue;
+            }
+            foreach ($node->members as $index => $member) {
+                if ($old->members[$index]->sameSources($member)) {
+                    $this->assertSame($old->members[$index], $member, 'An unchanged member must not be rebuilt.');
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<TranscriptBlock> $changes
+     * @param list<string>          $removals
+     */
+    private function assertMatchesFreshProjection(TranscriptVisualProjector $projector, array $changes, array $removals = []): TranscriptVisualPatch
+    {
+        $nodes = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodesByKey');
+        $order = new \ReflectionProperty(TranscriptVisualProjector::class, 'nodeOrder');
+        $before = $nodes->getValue($projector);
+        $patch = $projector->applyChangeSet(TranscriptChangeSet::incremental($changes, $removals));
+
+        $reference = new TranscriptVisualProjector(displayState: new TranscriptDisplayState(compactGroups: true));
+        $reference->replaceAll($projector->exportBlocks());
+        $this->assertEquals($nodes->getValue($reference), $nodes->getValue($projector));
+        $this->assertSame($order->getValue($reference), $order->getValue($projector));
+        $expected = array_values(array_filter($nodes->getValue($reference), static fn (TranscriptVisualNode $node): bool => !($before[$node->key] ?? null)?->sameSources($node)));
+        $this->assertEquals($expected, $patch->upserts, 'The patch carries exactly the nodes a full reprojection changes.');
+
+        return $patch;
     }
 
     /**
