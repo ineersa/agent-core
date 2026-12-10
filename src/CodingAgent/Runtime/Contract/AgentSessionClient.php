@@ -78,10 +78,12 @@ interface AgentSessionClient
     public function events(string $runId, int $afterSeq = 0): iterable;
 
     /**
-     * Begin retaining cross-run JSONL events for a child run opened in subagent live view.
+     * Begin retaining cross-run JSONL events for a child run a front-end reads: the subagent live
+     * view of the terminal, or the questions a subagent of an ACP session raises.
      *
      * Must be called before canonical child snapshot replay so parent-poll half-race events
-     * are not lost. Pair with {@see endObservingChildRun()} on live-view exit or child switch.
+     * are not lost. Pair with {@see endObservingChildRun()} on live-view exit or child switch,
+     * or wherever a session forgets the run.
      */
     public function beginObservingChildRun(string $childRunId): void;
 

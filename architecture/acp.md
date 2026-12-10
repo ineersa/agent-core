@@ -246,6 +246,14 @@ carrying its rejection (`AcpEventUpdateMapper::refusedAnswerOfAnotherRun`).
 The refusal of any other command of that run decides nothing. Once the turn
 failed, no other subagent is read for that turn.
 
+A subagent's run is observed while the session waits for it, from the report
+that it waits until the session forgets it (`beginObservingChildRun`,
+`endObservingChildRun`). The process client keeps the durable events of a run
+nobody observes only while they are protected controls, and the runtime's
+refusal of an answer is a durable status update: without the observation the
+second shape of the refusal would never reach the session. Of everything else
+an observed run reports the session takes nothing.
+
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|
 | `continuation_kind: tool_call`, a tool approval | `session/request_permission`, one option per approval wording | The chosen option, or `Cancelled by user` |

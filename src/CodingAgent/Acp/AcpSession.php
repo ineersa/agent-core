@@ -810,8 +810,8 @@ final class AcpSession
 
     /**
      * Leaves every question of the turn without an answer: the client is asked none anymore, and the request
-     * of the one it was asked is cancelled. The subagents the turn waited for are forgotten with it: none
-     * outlives the run it was started by, so none is read again.
+     * of the one it was asked is cancelled. The subagents the turn waited for are forgotten with it, and their
+     * runs are not observed anymore: none outlives the run it was started by, so none is read again.
      */
     private function abandonQuestions(): void
     {
@@ -819,6 +819,9 @@ final class AcpSession
         $this->openQuestions = [];
         $this->pendingQuestions = [];
         $this->asked = null;
+        foreach ($this->waitingSubagents as $subagent) {
+            $this->client->endObservingChildRun($subagent['run']);
+        }
         $this->waitingSubagents = [];
         foreach ($open as $cancellation) {
             $cancellation->cancel();
@@ -841,6 +844,11 @@ final class AcpSession
         }
 
         if (RunStatus::WaitingHuman === $status) {
+            if (!isset($this->waitingSubagents[$runId])) {
+                // The process client keeps what another run reported, beyond its questions and answers, only
+                // while the run is observed, and the refusal of an answer the runtime reports is such an event.
+                $this->client->beginObservingChildRun($runId);
+            }
             $name = $progress['agent_name'] ?? null;
             $this->waitingSubagents[$runId] = [
                 'run' => $runId,
@@ -854,6 +862,7 @@ final class AcpSession
 
         if ($status->isTerminal() && isset($this->waitingSubagents[$runId])) {
             unset($this->waitingSubagents[$runId]);
+            $this->client->endObservingChildRun($runId);
             $this->withdrawQuestionsOf($runId, $status->value);
         }
     }
