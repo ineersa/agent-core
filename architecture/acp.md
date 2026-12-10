@@ -215,6 +215,11 @@ fiber, so the other events of the run keep flowing (`AcpQuestionMapper`). The
 runtime takes answers in the order of its questions and refuses any other, so
 one question is with the client at a time: the next one is asked once
 `human_input.answered` reported that the answer of the one before was applied.
+A question id is not unique in a run: two requests that share one are two
+questions, each asked and answered in turn. The requests the client holds are
+kept by question id (`AcpSession::$openQuestions`), and the cleanup of a
+request leaves the entry alone once another request took it, so a question
+asked under the id of one taken back can be taken back too.
 
 A subagent's question is asked the same way. The run of the session reports
 the subagent behind one of its calls as waiting for a human (`subagent_progress`
@@ -235,7 +240,11 @@ Only the read of a subagent's run is guarded: a run that cannot be read is
 read again on the next poll and the failure is logged once, and the turn is
 not failed by it. What was read is handled like the events of the session
 itself, so an answer to a subagent that cannot be handed over ends the turn
-with its error.
+with its error, and so does a refusal of that answer, whether the controller
+reports it at its own protocol level or the runtime as a status update
+carrying its rejection (`AcpEventUpdateMapper::refusedAnswerOfAnotherRun`).
+The refusal of any other command of that run decides nothing. Once the turn
+failed, no other subagent is read for that turn.
 
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|

@@ -676,16 +676,19 @@ final class AcpSession
 
     /**
      * The runtime applied the answer of the question it was asked: the next one goes to the client. The
-     * runtime refuses the answer of any other question, so nothing is asked before that.
+     * runtime refuses the answer of any other question, so nothing is asked before that. Says whether the
+     * answer was the one of the question with the client.
      */
-    private function questionAnswered(string $questionId, string $runId): void
+    private function questionAnswered(string $questionId, string $runId): bool
     {
         if (null === $this->asked || $questionId !== $this->asked->questionId || $runId !== $this->asked->runId) {
-            return;
+            return false;
         }
 
         $this->asked = null;
         $this->askNext();
+
+        return true;
     }
 
     /** Asks the client from the question's own fiber, and answers the runtime with what the client answered. */
@@ -723,8 +726,13 @@ final class AcpSession
             // with the error of the answer that could not be delivered.
             $this->logger->error('acp.session.question_failed', $this->logContext('acp.session.question_failed', ['exception' => $e]));
             $this->recordFailure($this->internalError($e->getMessage()));
-        })->finally(function () use ($question): void {
-            unset($this->openQuestions[$question->questionId]);
+        })->finally(function () use ($question, $cancellation): void {
+            // Only while the entry is this request's own. A request taken back is given up after the next
+            // question went out, and a question id is not unique: the entry may be that of a request still
+            // with the client, which must stay able to be taken back too.
+            if (($this->openQuestions[$question->questionId] ?? null) === $cancellation) {
+                unset($this->openQuestions[$question->questionId]);
+            }
         })->ignore();
     }
 
@@ -879,21 +887,37 @@ final class AcpSession
 
             $this->waitingSubagents[$runId]['unreadable'] = false;
             $this->takeQuestionsOf($subagent['run'], $events);
+
+            if (AcpSessionStateEnum::Failed === $this->state) {
+                // The turn failed on what that run reported: nothing is asked for the others anymore.
+                return;
+            }
         }
     }
 
     /**
      * Takes what a subagent's run reported since the read before. A question it raised goes to the client in the
-     * order of its run, and one its run reports as answered ends the wait for that answer.
+     * order of its run, and one its run reports as answered ends the wait for that answer. A question id is not
+     * unique in a run: two requests that share one are two questions.
      *
      * @param list<RuntimeEvent> $events What the run reported since the read before, in its order
      */
     private function takeQuestionsOf(string $runId, array $events): void
     {
+        /** @var list<RuntimeEvent> $raised What the run raised in this read, in its order */
         $raised = [];
         foreach ($events as $event) {
             if ($event->seq > $this->waitingSubagents[$runId]['seq']) {
                 $this->waitingSubagents[$runId]['seq'] = $event->seq;
+            }
+
+            // The answer the session gave to that run was refused: the run keeps waiting for it, so the turn
+            // ends here with the reason, as it does for a question of the session itself.
+            $refused = $this->mapper->refusedAnswerOfAnotherRun($event);
+            if (null !== $refused) {
+                $this->recordFailure($refused);
+
+                return;
             }
 
             $questionId = $event->payload['question_id'] ?? null;
@@ -901,19 +925,38 @@ final class AcpSession
                 continue;
             }
             if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
-                $raised[$questionId] = $event;
+                $raised[] = $event;
 
                 continue;
             }
-            if (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type) {
-                unset($raised[$questionId]);
-                $this->questionAnswered($questionId, $runId);
+            if (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type && !$this->questionAnswered($questionId, $runId)) {
+                // The run answered a request raised in this read, which never reached the client: that one is
+                // gone, and no other one with that id. One raised behind the question with the client stays.
+                $raised = self::withoutFirstOf($raised, $questionId);
             }
         }
 
         foreach ($raised as $event) {
             $this->ask($event, $this->waitingSubagents[$runId]['name']);
         }
+    }
+
+    /**
+     * @param list<RuntimeEvent> $raised What a run raised, in its order
+     *
+     * @return list<RuntimeEvent> The same without the first request raised with that question id
+     */
+    private static function withoutFirstOf(array $raised, string $questionId): array
+    {
+        foreach ($raised as $index => $event) {
+            if ($questionId === ($event->payload['question_id'] ?? null)) {
+                unset($raised[$index]);
+
+                return array_values($raised);
+            }
+        }
+
+        return $raised;
     }
 
     /**

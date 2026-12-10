@@ -243,7 +243,8 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
   same way while the session's run waits for that subagent. The request names the session, and its
   text or title says which subagent asks, as `Subagent scout asks`, unless the question brings its
   own header. The answer goes to the subagent. When the subagent ends before the client answered,
-  nothing is sent for its question.
+  nothing is sent for its question. When the runtime refuses that answer, the prompt fails with the
+  reason of the refusal, as it does for a question of the session itself.
 
 ## Limits
 
