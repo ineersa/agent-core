@@ -67,6 +67,14 @@ does not resolve it.
   `session/cancel`. A session takes one prompt at a time: a prompt for a session whose turn is running
   or still starting is refused with `invalid params`. A prompt carries text blocks and resource links;
   other block types are refused.
+- The agent also works without a prompt: when background work it started ends, the run continues by
+  itself. The client is told once, with a `notice` titled "Background work finished, the agent
+  continues by itself" whose text says which work ended, and the turn's updates follow as for any
+  turn. A prompt sent meanwhile is accepted: the runtime keeps its message for the next boundary of
+  that turn, and the prompt is answered when the turn that takes the message ends. `session/cancel`
+  cancels such a turn too, and ends a prompt waiting for it as `cancelled`. One that fails is told
+  first with a `notice` carrying the original error, and the session then fails as it does when a
+  prompted turn fails.
 - A client can give a session a system prompt of its own, which is appended to Hatfield's (see
   [Client system prompt](#client-system-prompt)).
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
