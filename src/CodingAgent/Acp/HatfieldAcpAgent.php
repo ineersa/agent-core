@@ -20,13 +20,20 @@ use Ineersa\AcpSdk\Schema\InitializeRequest;
 use Ineersa\AcpSdk\Schema\InitializeResponse;
 use Ineersa\AcpSdk\Schema\LoadSessionRequest;
 use Ineersa\AcpSdk\Schema\LoadSessionResponse;
+use Ineersa\AcpSdk\Schema\McpCapabilities;
 use Ineersa\AcpSdk\Schema\McpServer;
+use Ineersa\AcpSdk\Schema\McpServer\Http;
+use Ineersa\AcpSdk\Schema\McpServer\Sse;
+use Ineersa\AcpSdk\Schema\McpServer\Stdio;
+use Ineersa\AcpSdk\Schema\McpServer\UnknownMcpServer;
 use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\NewSessionResponse;
+use Ineersa\AcpSdk\Schema\NoticeSeverity;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
+use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\UnknownSetSessionConfigOptionRequest;
@@ -38,6 +45,8 @@ use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
+use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -48,10 +57,11 @@ use Psr\Log\LoggerInterface;
  * The ACP agent of one connection: routes the ACP methods to the sessions of the registry.
  *
  * Every session runs in the project directory of this process; a session/new or session/load for
- * another directory is refused with both directories named. Session-scoped MCP servers sent by the
- * client are not part of this agent yet and are ignored with a warning. What the client said it can
- * show when it initialized is what every session of the connection goes by, and what the options of
- * the process said is what every session it creates starts with.
+ * another directory is refused with both directories named. The MCP servers a client gives a session
+ * ride with it to its runtime; a server this agent cannot take is refused in a notice and costs the
+ * session nothing. What the client said it can show when it initialized is what every session of the
+ * connection goes by, and what the options of the process said is what every session it creates starts
+ * with.
  *
  * Every session carries two session config options, its model and its reasoning effort, which
  * session/set_config_option changes for that session alone: through the row the controller resolves at
@@ -80,6 +90,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly AcpConfigOptionMapper $configOptions,
         private readonly ModelSelectionService $modelSelection,
         private readonly LoggerInterface $logger,
+        private readonly McpConfigLoader $mcpConfigLoader,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
     }
@@ -110,6 +121,8 @@ final class HatfieldAcpAgent extends Agent
             agentCapabilities: new AgentCapabilities(
                 // A temporary session cannot be loaded: the agent that serves only those offers none to load.
                 loadSession: !$this->options?->temporary,
+                // The MCP servers a client may give: those Hatfield's MCP client has a transport for.
+                mcpCapabilities: new McpCapabilities(http: true, sse: false),
                 // Append only, which is what an empty object says; override is not offered and is refused.
                 sessionCapabilities: new SessionCapabilities(systemPrompt: new SessionSystemPromptCapabilities()),
             ),
@@ -120,14 +133,16 @@ final class HatfieldAcpAgent extends Agent
     public function newSession(NewSessionRequest $request, Cancellation $cancellation): NewSessionResponse
     {
         $this->assertProjectDirectory($request->cwd, 'session/new');
-        $this->warnAboutClientServers($request->mcpServers);
+        // Read before anything is created: a server this agent cannot take is refused, not the session.
+        [$clientMcpServers, $refusals] = $this->clientServersOf($request->mcpServers);
         // Read before anything is created: a refused system prompt leaves no session behind.
         $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
-        $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options);
+        $session = $this->factory->draft($this->connection(), $this->clientCapabilities, $this->options, $clientMcpServers);
         // Added before its text is written: should that write fail, what is left is a draft the client was never
         // told of, which the shutdown of the agent deletes like every session that was never prompted.
         $this->sessions->add($session);
+        $session->tell($refusals);
         if (null !== $clientSystemPrompt) {
             $this->sessionStore->updateMetadata($session->sessionId(), ['client_system_prompt' => $clientSystemPrompt]);
         }
@@ -143,7 +158,8 @@ final class HatfieldAcpAgent extends Agent
         }
 
         $this->assertProjectDirectory($request->cwd, 'session/load');
-        $this->warnAboutClientServers($request->mcpServers);
+        // Read before anything is attached or replaced: a server this agent cannot take is refused, not the load.
+        [$clientMcpServers, $refusals] = $this->clientServersOf($request->mcpServers, $request->sessionId);
         // Read before anything is attached, and before a failed session of this connection is replaced.
         $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt);
 
@@ -164,11 +180,12 @@ final class HatfieldAcpAgent extends Agent
 
         $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->clientCapabilities);
         $this->sessions->add($session);
+        $session->tell($refusals);
 
         try {
             // The runtime stores the text as it attaches, once it owns the session: a load another live process
             // refuses leaves the session as it was.
-            $session->load($cancellation, $clientSystemPrompt);
+            $session->load($cancellation, $clientSystemPrompt, $clientMcpServers);
         } catch (\Throwable $e) {
             // A session that did not load is not kept: the client may load it again.
             $this->sessions->remove($session);
@@ -288,22 +305,144 @@ final class HatfieldAcpAgent extends Agent
     }
 
     /**
-     * @param list<McpServer> $servers The session-scoped MCP servers of the request
+     * The MCP servers of the request this agent can take, in the shape of a configured server, and a notice for
+     * each one it refuses. A refusal costs the session nothing else: it is created or loaded all the same, and
+     * runs without that server. Refused is a transport Hatfield's MCP client has none for, a declaration that is
+     * no server this agent can read, the name of a server configured for the directory of the session, and a
+     * definition no configured server could have either.
+     *
+     * A refusal is logged against the session where the request names one: a load does, and at a session/new
+     * nothing is created before the servers are read.
+     *
+     * @param list<McpServer> $servers   The session-scoped MCP servers of the request
+     * @param string|null     $sessionId The session the request loads, where it is a load
+     *
+     * @return array{list<array<string, mixed>>, list<Notice>}
      */
-    private function warnAboutClientServers(array $servers): void
+    private function clientServersOf(array $servers, ?string $sessionId = null): array
     {
         if ([] === $servers) {
-            return;
+            return [[], []];
         }
 
-        $this->logger->warning(
-            'Session-scoped MCP servers of the ACP client are not supported and were ignored.',
-            [
+        $configured = $this->configuredServerNames($sessionId);
+        $taken = [];
+        $refusals = [];
+        foreach ($servers as $server) {
+            $name = self::clientServerName($server);
+            try {
+                if (isset($configured[$name])) {
+                    throw new \RuntimeException(\sprintf('MCP server "%s": a server of this name is configured for this project; the configured one is used.', $name));
+                }
+                $definition = $this->clientServerDefinition($server);
+                // Validated as a configured one is, so that what no configured server could be is refused with its reason.
+                $this->mcpConfigLoader->hydrateClientServer($name, $definition);
+                $taken[] = $definition;
+            } catch (\RuntimeException $e) {
+                $this->logger->warning('An MCP server of the ACP client was not taken', [
+                    'component' => 'acp',
+                    'event_type' => 'acp.client_mcp_server_refused',
+                    ...$this->correlationOf($sessionId),
+                    'server_name' => $name,
+                    'error_class' => $e::class,
+                    // The reasons name fields, never values: an env value or a header may be a secret.
+                    'error_message' => McpConnectionManager::sanitizeLogMessage($e->getMessage()),
+                ]);
+                $refusals[] = new Notice(
+                    NoticeSeverity::Warning,
+                    '' === $name ? 'An MCP server without a name was not taken' : \sprintf('MCP server "%s" was not taken', $name),
+                    $e->getMessage(),
+                );
+            }
+        }
+
+        return [$taken, $refusals];
+    }
+
+    /**
+     * The names of the servers configured for the directory of the session.
+     *
+     * @return array<string, true>
+     */
+    private function configuredServerNames(?string $sessionId): array
+    {
+        try {
+            return array_fill_keys(array_keys($this->mcpConfigLoader->load()->servers), true);
+        } catch (\RuntimeException $e) {
+            // A configuration that cannot be read is reported where it disables MCP, when the session initializes.
+            // It refuses no session here, and no server of its client either.
+            $this->logger->warning('The MCP configuration could not be read for the servers of an ACP client.', [
                 'component' => 'acp',
-                'event_type' => 'acp.client_mcp_servers_ignored',
-                'server_count' => \count($servers),
-            ],
-        );
+                'event_type' => 'acp.client_mcp_servers_config_unreadable',
+                ...$this->correlationOf($sessionId),
+                'error_class' => $e::class,
+                'error_message' => McpConnectionManager::sanitizeLogMessage($e->getMessage()),
+            ]);
+
+            return [];
+        }
+    }
+
+    /**
+     * The correlation fields of a log about a session, where the request names one. The id of a session is
+     * the id of its run.
+     *
+     * @return array{session_id?: string, run_id?: string}
+     */
+    private function correlationOf(?string $sessionId): array
+    {
+        return null !== $sessionId ? ['session_id' => $sessionId, 'run_id' => $sessionId] : [];
+    }
+
+    /**
+     * The declaration in the shape of a configured server. What Hatfield's MCP client has no transport for, and
+     * what is no server this agent can read, is refused with its reason; for the latter the SDK's own.
+     *
+     * @return array<string, mixed>
+     */
+    private function clientServerDefinition(McpServer $server): array
+    {
+        if ($server instanceof Stdio) {
+            $definition = ['name' => $server->name, 'command' => $server->command, 'args' => $server->args];
+            if ([] !== $server->env) {
+                $definition['env'] = array_column($server->env, 'value', 'name');
+            }
+
+            return $definition;
+        }
+        if ($server instanceof Http) {
+            $definition = ['name' => $server->name, 'url' => $server->url];
+            if ([] !== $server->headers) {
+                $definition['headers'] = array_column($server->headers, 'value', 'name');
+            }
+
+            return $definition;
+        }
+        if ($server instanceof Sse) {
+            throw new \RuntimeException(\sprintf('MCP server "%s": Hatfield has no transport for an "sse" server; declare it as "http" or "stdio".', $server->name));
+        }
+        if ($server instanceof UnknownMcpServer) {
+            // Read again as the stdio server it would have to be: that is where the SDK says what is missing.
+            $name = self::clientServerName($server);
+            try {
+                Stdio::fromArray($server->data);
+            } catch (\InvalidArgumentException $e) {
+                throw new \RuntimeException(\sprintf('MCP server "%s": %s', $name, $e->getMessage()), 0, $e);
+            }
+        }
+
+        return throw new \RuntimeException(\sprintf('MCP server "%s": neither an "http" nor a "stdio" server.', self::clientServerName($server)));
+    }
+
+    private static function clientServerName(McpServer $server): string
+    {
+        $name = match (true) {
+            $server instanceof Stdio, $server instanceof Http, $server instanceof Sse => $server->name,
+            $server instanceof UnknownMcpServer => $server->data['name'] ?? null,
+            default => null,
+        };
+
+        return \is_string($name) ? $name : '';
     }
 
     /**

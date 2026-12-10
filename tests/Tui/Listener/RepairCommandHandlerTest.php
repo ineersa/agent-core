@@ -196,7 +196,7 @@ final class RepairCommandSpyClient implements AgentSessionClient
     {
     }
 
-    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         throw new \RuntimeException('Unexpected attach()');
     }

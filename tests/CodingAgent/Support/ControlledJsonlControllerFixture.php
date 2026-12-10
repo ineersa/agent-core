@@ -29,7 +29,7 @@ file_put_contents(__DIR__.'/commands.jsonl', json_encode(['type' => 'spawn', 'pi
 fwrite(STDOUT, json_encode(['type' => 'runtime.ready', 'runId' => '', 'seq' => 0, 'payload' => []])."\n");
 fflush(STDOUT);
 $command = json_decode(fgets(STDIN), true);
-file_put_contents(__DIR__.'/commands.jsonl', json_encode(['type' => $command['type'], 'runId' => $command['runId']])."\n", FILE_APPEND);
+file_put_contents(__DIR__.'/commands.jsonl', json_encode(['type' => $command['type'], 'runId' => $command['runId'], 'payload' => $command['payload'] ?? null])."\n", FILE_APPEND);
 if ('start_run' === $command['type']) {
     $tail = is_file(__DIR__.'/start-tail.jsonl') ? file_get_contents(__DIR__.'/start-tail.jsonl') : '';
     fwrite(STDOUT, json_encode(['type' => 'run.started', 'runId' => $command['runId'], 'seq' => 1, 'payload' => []])."\n".$tail);
@@ -93,6 +93,20 @@ PHP);
         Assert::assertIsArray($lines);
 
         return array_map(static fn (string $line): string => json_decode($line, true, 512, \JSON_THROW_ON_ERROR)['type'], $lines);
+    }
+
+    /**
+     * Every command the controller was given, as it read them: type, runId and payload. The spawn line carries no
+     * payload.
+     *
+     * @return list<array{type: string, runId: string, payload?: mixed}>
+     */
+    public function commands(): array
+    {
+        $lines = file($this->directory.'/commands.jsonl', \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES);
+        Assert::assertIsArray($lines);
+
+        return array_map(static fn (string $line): array => json_decode($line, true, 512, \JSON_THROW_ON_ERROR), $lines);
     }
 
     public function close(): void

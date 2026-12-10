@@ -33,6 +33,13 @@ final class McpConnectionManager implements McpConnectionManagerInterface
      */
     private array $clients = [];
 
+    /**
+     * The servers a client gave a run, by run and name. No file holds them, so a reconnect reads them here.
+     *
+     * @var array<string, array<string, McpServerDefinitionDTO>>
+     */
+    private array $clientServers = [];
+
     public function __construct(
         private readonly McpConfigLoader $configLoader,
         private readonly McpSdkClientFactory $clientFactory,
@@ -40,7 +47,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
     ) {
     }
 
-    public function discover(string $runId, ?callable $onServerDiscovered = null): array
+    public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
     {
         $results = [];
 
@@ -60,7 +67,9 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             return $results;
         }
 
-        foreach ($config->servers as $serverName => $server) {
+        // The servers the client gave follow the configured ones, and are connected and reported the same way.
+        $this->clientServers[$runId] = $clientServers;
+        foreach ([...$config->servers, ...$clientServers] as $serverName => $server) {
             $results[$serverName] = $this->discoverServer($runId, $server);
 
             // Callback runs OUTSIDE the discovery try/catch — discovery
@@ -183,6 +192,9 @@ final class McpConnectionManager implements McpConnectionManagerInterface
 
     public function disconnectAll(string $runId): void
     {
+        // A server the client gave ends with the run as well: only a new start or attach brings it back.
+        unset($this->clientServers[$runId]);
+
         $prefix = $runId.':';
 
         foreach ($this->clients as $key => $client) {
@@ -329,7 +341,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
 
         $config = $this->configLoader->load();
 
-        $server = $config->servers[$serverName] ?? null;
+        $server = $config->servers[$serverName] ?? $this->clientServerNamed($serverName);
         if (null === $server) {
             $this->logger->warning('MCP server not found in config during reconnect', [
                 'component' => 'mcp',
@@ -355,5 +367,20 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             'session_id' => $runId,
             'server_name' => $serverName,
         ]);
+    }
+
+    /**
+     * A server a client gave, of this run or of another: the tools a child run calls are those its parent
+     * was given, and this process serves one session.
+     */
+    private function clientServerNamed(string $serverName): ?McpServerDefinitionDTO
+    {
+        foreach ($this->clientServers as $servers) {
+            if (isset($servers[$serverName])) {
+                return $servers[$serverName];
+            }
+        }
+
+        return null;
     }
 }

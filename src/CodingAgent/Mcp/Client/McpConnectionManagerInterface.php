@@ -35,12 +35,17 @@ interface McpConnectionManagerInterface
      * publish partial catalogs incrementally so successful servers
      * are visible before slow or failing servers finish.
      *
+     * The servers a client gave the session, by name, are connected after
+     * the configured ones and reported the same way: the manager knows the
+     * configured ones from the files, these only from the caller.
+     *
      * @param string                                                                                                                                                                                                                                                          $runId              Session/run identifier
      * @param ?callable(array<string, array{status: 'connected'|'failed'|'needs_auth', transport: string, tools: list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>, errorMessage?: string}>): void $onServerDiscovered Called after each server result is known with cumulative results
+     * @param array<string, McpServerDefinitionDTO>                                                                                                                                                                                                                           $clientServers      Servers the client of the session gave, by name
      *
      * @return array<string, array{status: 'connected'|'failed'|'needs_auth', transport: string, tools: list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>, errorMessage?: string}>
      */
-    public function discover(string $runId, ?callable $onServerDiscovered = null): array;
+    public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array;
 
     /**
      * Reconnect and discover one enabled server without touching other clients.

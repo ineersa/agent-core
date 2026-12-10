@@ -140,7 +140,10 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         return !$this->backgroundProcesses->stopByRecordId($recordId, $runId, waitForExit: false)->alreadyFinished;
     }
 
-    public function attach(string $runId, ?string $clientSystemPrompt = null): RunHandle
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
+     */
+    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
     {
         if (!$this->sessionMetaStore->exists($runId)) {
             throw new \RuntimeException(\sprintf('Session "%s" not found.', $runId));
@@ -164,7 +167,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Dispatch MCP session initialize on attach so reopened sessions
         // also benefit from MCP tools (Phase 3+).
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'attach');
+        $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
 
         return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapRequestId);
     }
@@ -521,7 +524,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Dispatch MCP session initialize after the run has started.
         // Failure is non-fatal — MCP is optional infrastructure.
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run');
+        $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run', $request->mcpServers);
 
         return new RunHandle(runId: $runId, status: 'running');
     }

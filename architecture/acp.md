@@ -344,6 +344,76 @@ starts or attaches the run, as the terminal does for a session it resumes. Only 
 client builds the main agent's system message; forks and subagents build their own.
 The text is client content and is never logged.
 
+## MCP servers of the client
+
+The MCP servers a client gives a session ride the route of the client system prompt
+to the process that connects them, and to its replacement when that process is
+replaced.
+`HatfieldAcpAgent::clientServersOf()` reads `mcpServers` at
+`session/new` and `session/load` and turns each `McpServer\Stdio` or `McpServer\Http`
+into an array in the shape of a configured server (`clientServerDefinition()`:
+`env` and `headers` as name to value), validated through
+`McpConfigLoader::hydrateClientServer()` as a configured one is. That includes the
+refusal of a definition with neither `command` nor `url`, which the files get when
+they are validated. For a stdio server the loader sets the variables of the client
+over the default environment of a stdio child (`HOME`, `LOGNAME`, `PATH`, `SHELL`,
+`TERM`, `USER`: the names the MCP SDKs give by default), so that `npx` is found;
+the `env` of a configured server is the whole environment of its child instead, and
+a client server given no `env` inherits ours as that one does. Refused with a
+reason: an `Sse` server, since
+`McpTransportTypeEnum` has no transport for it; an `UnknownMcpServer`, read again as
+a stdio server for the SDK's own reason; and the name of a server configured for the
+directory of the session (`McpConfigLoader::load()`), so a configured server is never
+replaced from outside; and a name that is a whole number, which PHP keeps as an
+integer and not as a name: the servers of a run are kept by name, as the keys of an
+array. The capability is advertised as
+`McpCapabilities(http: true, sse: false)`, and the warning that the servers were
+ignored is gone.
+
+The taken servers are state of `AcpSession`. A load hands them to
+`AgentSessionClient::attach()`; the first prompt of a draft hands them to
+`StartRunRequest::$mcpServers`. `JsonlProcessAgentSessionClient` puts them in the
+`mcp_servers` key of the payload of the `start_run` and `resume` commands, leaving a
+command without them as it always was, and remembers them so that the `resume` it
+sends after replacing a crashed controller carries them too. The controller's
+`StartRunHandler` and `ResumeHandler` read the key and pass it to
+`InProcessAgentSessionClient`, which hands it to `McpInitializeSessionCommand` through
+`McpSessionLifecycleDispatcher::dispatchInitialize()`.
+
+`McpInitializeSessionHandler` adds the servers to the configured ones of the run;
+`clientServersOf()` validates each again and refuses a configured name again,
+because the command is the boundary of the consumer. `McpConnectionManager::discover()`
+connects them after the configured ones through its one loop, so partial catalogs,
+failures and `disconnectAll()` treat them as any other server
+([MCP lifecycle](tools-and-mcp.md#mcp-lifecycle)). `McpConnectionManager` keeps
+their definitions per run, because `reconnectServer()` reads the files otherwise:
+the call after a failed one, and a call from a child run, connect the server again,
+and `disconnectAll()` forgets them with the run. Nothing of them is written beyond
+the hand-over: `McpInitializeSessionCommand` carries them across the session's
+command queue to the `mcp` consumer, which deletes a message once it has taken it,
+and a session that another front-end continues initializes the MCP of its
+controller without them.
+
+A consumer launched in place of one that ended is a new process and holds none of
+them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the
+controller after every launch (`onConsumerLaunched()`, once the consumer is the
+supervisor's), and the controller has
+`McpSessionLifecycleDispatcher::dispatchInitializeAgainForAReplacedConsumer()` send
+the initialize of each run that was given servers again, with the reason
+`worker_replaced`. That connects them, and the configured servers of the run, again
+and writes the catalog again. The first launch finds no run and sends nothing. The
+dispatcher is where the controller keeps the definitions, in memory, for as long as
+it lives.
+
+A refusal is a `Notice` the agent hands to `AcpSession::tell()`. It is said when the
+session is first prompted, before anything else the turn reports, and once: a
+`session/update` sent while `session/new` or `session/load` is still being answered
+would name a session the client was not told of yet, as that answer is written only
+once the request is handled. Each refusal is logged as `acp.client_mcp_server_refused`
+with its reason, never with a value the client sent, and with the session where the
+request names one: a load does, and at a `session/new` nothing exists before the
+servers are read.
+
 ## Shutdown
 
 `run()` ends when the client disconnects, after the SDK answered the handlers

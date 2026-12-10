@@ -74,6 +74,56 @@
         "body_format": "sse",
         "body": "data: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_acp_wait\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"command\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"read -r rele\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ase < releas\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"e.fifo\\\",\\\"tim\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"eout\\\":60}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":[],\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12,\"total_tokens\":52}}\n\ndata: [DONE]\n\n"
       }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://completions.fixture.invalid/v1/chat/completions",
+        "headers": {
+          "content-type": [
+            "application/json"
+          ]
+        },
+        "body": "{\"model\":\"test\",\"messages\":[{\"role\":\"user\",\"content\":\"Call the echo tool of the client server with the text \\\"from the client\\\", then tell me what it answered.\"}]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": [
+            "text/event-stream"
+          ],
+          "cache-control": [
+            "no-cache"
+          ]
+        },
+        "body_format": "sse",
+        "body": "data: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_client_echo\",\"type\":\"function\",\"function\":{\"name\":\"client-echo_echo\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"text\\\":\\\"from \"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"the client\\\"}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":[],\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12,\"total_tokens\":52}}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://completions.fixture.invalid/v1/chat/completions",
+        "headers": {
+          "content-type": [
+            "application/json"
+          ]
+        },
+        "body": "{\"model\":\"test\",\"messages\":[{\"role\":\"user\",\"content\":\"Call the echo tool of the client server with the text \\\"from the client\\\", then tell me what it answered.\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_client_echo\",\"type\":\"function\",\"function\":{\"name\":\"client-echo_echo\",\"arguments\":\"{\\\"text\\\":\\\"from the client\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_client_echo\",\"content\":\"echo: from the client\"}]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": [
+            "text/event-stream"
+          ],
+          "cache-control": [
+            "no-cache"
+          ]
+        },
+        "body_format": "sse",
+        "body": "data: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"The server echoed it.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[{\"index\":0,\"delta\":[],\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-acp-fixture\",\"object\":\"chat.completion.chunk\",\"created\":1796589880,\"model\":\"test\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12,\"total_tokens\":52}}\n\ndata: [DONE]\n\n"
+      }
     }
   ]
 }

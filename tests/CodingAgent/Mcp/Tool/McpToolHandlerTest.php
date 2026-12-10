@@ -124,7 +124,7 @@ final class McpToolHandlerTest extends TestCase
             {
             }
 
-            public function discover(string $runId, ?callable $onServerDiscovered = null): array
+            public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
             {
                 return [];
             }
@@ -162,7 +162,7 @@ final class McpToolHandlerTest extends TestCase
             {
             }
 
-            public function discover(string $runId, ?callable $onServerDiscovered = null): array
+            public function discover(string $runId, ?callable $onServerDiscovered = null, array $clientServers = []): array
             {
                 return [];
             }

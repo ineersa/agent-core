@@ -54,6 +54,8 @@ final readonly class StartRunHandler
             cwd: $cwd,
             model: '' !== $model ? $model : null,
             reasoning: '' !== $reasoning ? $reasoning : null,
+            // The MCP servers a front-end gave the session, in the shape of configured ones.
+            mcpServers: \is_array($command->payload['mcp_servers'] ?? null) ? array_values($command->payload['mcp_servers']) : [],
         ));
 
         $event->emit(new RuntimeEvent(

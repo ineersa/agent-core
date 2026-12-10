@@ -38,8 +38,8 @@ final readonly class AgentMcpToolsResolver
     {
         $config = $this->configLoader->load();
         $catalog = $this->catalogStore->read($catalogRunId);
-        $exposedByServer = $this->indexExposedToolsByServer($catalog, $config);
-        // Catalog-advertised Hatfield runtime names from connected servers with config.
+        $exposedByServer = $this->indexExposedToolsByServer($catalog);
+        // Catalog-advertised Hatfield runtime names from connected servers, configured or given by the client.
         // Child inheritance strips these before re-adding only the selected MCP set. If MCP
         // registration was skipped because a permanent/unrelated dynamic tool already owns the
         // name, that name is still treated as MCP here so it cannot leak via omitted-tools inherit.
@@ -183,9 +183,12 @@ final readonly class AgentMcpToolsResolver
     }
 
     /**
+     * By server name. A connected server that no file configures is one the client gave the run, and counts as
+     * well: no file lists it, and only the catalog lists both kinds.
+     *
      * @return array<string, list<string>>
      */
-    private function indexExposedToolsByServer(?McpToolCatalogDTO $catalog, McpConfigDTO $config): array
+    private function indexExposedToolsByServer(?McpToolCatalogDTO $catalog): array
     {
         if (null === $catalog) {
             return [];
@@ -194,9 +197,6 @@ final readonly class AgentMcpToolsResolver
         $byServer = [];
         foreach ($catalog->servers as $serverEntry) {
             if (McpServerCatalogStatusEnum::CONNECTED !== $serverEntry->status) {
-                continue;
-            }
-            if (!isset($config->servers[$serverEntry->serverName])) {
                 continue;
             }
             $names = [];
@@ -241,11 +241,10 @@ final readonly class AgentMcpToolsResolver
     ): array {
         $filtered = [];
         foreach ($byServer as $serverName => $names) {
+            // A server no file configures is one the client gave the run, which can declare no availability of its
+            // own: it is for every agent, as a configured one marked for all.
             $server = $config->servers[$serverName] ?? null;
-            if (null === $server) {
-                continue;
-            }
-            if ($server->availability === $availability) {
+            if (null === $server || $server->availability === $availability) {
                 $filtered[$serverName] = $names;
             }
         }
