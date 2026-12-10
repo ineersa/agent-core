@@ -78,7 +78,7 @@ final class HatfieldDocsToolTest extends TestCase
         $this->assertSame(['list', 'read'], $args['operation']['enum']);
         $this->assertArrayNotHasKey('enum', $args['id']);
         $this->assertSame(
-            ['Use hatfield_docs for questions about Hatfield behavior, configuration, or usage; call list first when the relevant document ID is unknown.'],
+            ['hatfield_docs lists and reads the bundled Hatfield documentation (behaviour, configuration, usage).'],
             $def->promptGuidelines,
         );
 

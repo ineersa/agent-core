@@ -15,10 +15,13 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\StartRunPayload;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
@@ -27,11 +30,14 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestSerializerFactory;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -104,9 +110,16 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
             return;
         }
-        // The scratch directory message sits between MCP context and the user message.
+        // MCP context, then the code mode functions when the tool set has any,
+        // then the scratch directory and the user message.
         $this->assertSame('scratch_directory', $canonical[\count($canonical) - 2]->metadata['source']);
-        $context = $canonical[\count($canonical) - 3];
+        $withFunctions = 'code_mode_runtime' === $canonical[\count($canonical) - 3]->metadata['source'];
+        $this->assertSame('' === $allowed, $withFunctions);
+        if ($withFunctions) {
+            $this->assertStringContainsString('function read(string $path', PromptContractTestSupport::messageText($canonical[\count($canonical) - 3]));
+        }
+        $offset = $withFunctions ? 4 : 3;
+        $context = $canonical[\count($canonical) - $offset];
         $this->assertSame('mcp_servers', $context->metadata['source']);
         $this->assertSame('user-context', $context->role);
         $this->assertSame('user', $canonical[array_key_last($canonical)]->role);
@@ -115,7 +128,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $capture = ProviderBoundaryCaptureSupport::create($container->get(ToolboxInterface::class));
         $capture->captureForRun($run, $canonical);
         $provider = $capture->capturedProviderMessages();
-        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - 3]['text']);
+        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - $offset]['text']);
         $started = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $run);
         $this->assertNotNull($started);
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
@@ -141,6 +154,38 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         yield 'parent cannot grant specific server' => ['code_mode,specialist_read', '', false];
     }
 
+    public function testParentPromptCarriesGuidelinesOfExactlyTheResolvedProviderToolsExceptMcp(): void
+    {
+        $container = self::getContainer();
+        $bus = new TestMessageBus();
+        $container->set('agent.command.bus', $bus);
+        $run = $container->get(HatfieldSessionStore::class)->createSession('tool list');
+        $client = $container->get(InProcessAgentSessionClient::class);
+        $client->start(new StartRunRequest('tool list', $run));
+        $started = PromptContractTestSupport::messageText($this->pipelineRunner->lastStartInput->messages[0]);
+        $client->attach($run);
+        $attachments = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AttachRun));
+        $this->assertCount(1, $attachments);
+        $attached = PromptContractTestSupport::messageText($attachments[0]->messages[0]);
+
+        // The set the run's requests declare, once the run exists. This runner
+        // does not project, so record the run's state as the projection would.
+        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
+        $registry = $container->get(ToolRegistryInterface::class);
+        $provider = array_values(array_filter(
+            $container->get(ToolSetResolverInterface::class)->resolve('registered', null, $run)->toolNames,
+            static fn (string $name): bool => !$registry->toolDefinition($name)?->handler instanceof McpToolHandler,
+        ));
+        $this->assertNotContains(NotifyParentTool::NAME, $provider);
+        foreach (['new session' => $started, 'attached session' => $attached] as $case => $prompt) {
+            foreach ($registry->activeToolDefinitions() as $tool) {
+                if ([] !== $tool->promptGuidelines) {
+                    $this->assertSame(\in_array($tool->name, $provider, true), str_contains($prompt, '<tool name="'.$tool->name.'">'), \sprintf('%s: %s', $case, $tool->name));
+                }
+            }
+        }
+    }
+
     public function testParentStartRunPreservesMessageOrderAndProviderRepresentation(): void
     {
         $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent user task');
@@ -163,11 +208,11 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → scratch_directory → user.',
+            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → code_mode_runtime → scratch_directory → user.',
         );
-        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[3]));
+        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[4]));
 
         $skillsText = PromptContractTestSupport::messageText($canonical[1]);
         $this->assertStringContainsString('gf05-test-skill', $skillsText);
@@ -214,9 +259,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → scratch_directory → user.',
+            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → code_mode_runtime → scratch_directory → user.',
         );
 
         $capture = ProviderBoundaryCaptureSupport::create(self::getContainer()->get(ToolboxInterface::class));

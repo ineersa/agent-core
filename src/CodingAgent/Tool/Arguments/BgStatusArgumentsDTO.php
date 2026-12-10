@@ -16,11 +16,11 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class BgStatusArgumentsDTO
 {
     public function __construct(
-        #[Schema(description: "Action: list session processes, log a process's output tail, or stop a process.")]
+        #[Schema(description: 'list: processes; log: output tail and full-log path; stop: terminate a process.')]
         #[Assert\NotBlank(message: 'The "action" argument is required and must be a non-empty string.')]
         #[Assert\Choice(choices: ['list', 'log', 'stop'], message: 'Invalid action "{{ value }}". Use one of: list, log, stop.')]
         public readonly string $action,
-        #[Schema(description: 'Process PID (required for log and stop actions)')]
+        #[Schema(description: 'Process ID; required for log and stop.')]
         #[Assert\Range(min: 1, minMessage: 'The "pid" argument must be a positive integer.')]
         #[Assert\When(
             expression: 'this.action === "log"',

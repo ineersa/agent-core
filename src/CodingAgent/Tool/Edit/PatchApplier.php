@@ -37,6 +37,46 @@ final class PatchApplier
      */
     public function apply(string $targetPath, string $rawPatch, \Closure $checkpoint): array
     {
+        $stats = ['additions' => 0, 'deletions' => 0];
+        $changedLineNumbers = [];
+        $result = $this->mutate($targetPath, function (string $originalContent) use ($targetPath, $rawPatch, &$stats, &$changedLineNumbers): string {
+            try {
+                $chunks = $this->parser->parse($rawPatch);
+                $replacements = $this->patchApplicator->computeReplacements($chunks, $originalContent);
+            } catch (ToolCallException $e) {
+                throw $this->wrapApplyFailure($e, $targetPath, $originalContent);
+            }
+
+            [$lines, $hadTrailingNewline] = $this->patchApplicator->splitFileLines($originalContent);
+            $patchedContent = $this->patchApplicator->applyReplacements($lines, $replacements, $hadTrailingNewline);
+            if ($patchedContent !== $originalContent) {
+                $stats = $this->countPatchLineStatsFromChunks($chunks);
+                $changedLineNumbers = $this->computeChangedLineNumbers($replacements);
+            }
+
+            return $patchedContent;
+        }, $checkpoint);
+
+        return [
+            'patchedContent' => $result['content'],
+            'originalContent' => $result['originalContent'],
+            'additions' => $stats['additions'],
+            'deletions' => $stats['deletions'],
+            'changedLineNumbers' => $changedLineNumbers,
+        ];
+    }
+
+    /**
+     * Rewrites a file in place under its inode lock. The transform receives the
+     * current content and returns the new content or throws; on a throw, or when
+     * it returns the content unchanged, the file is not written.
+     *
+     * @param \Closure(string): string $transform
+     *
+     * @return array{originalContent: string, content: string}
+     */
+    public function mutate(string $targetPath, \Closure $transform, \Closure $checkpoint): array
+    {
         $stream = false;
         $fileLocked = false;
 
@@ -74,37 +114,12 @@ final class PatchApplier
                 throw $this->infraError('Failed to read target file under lock.', $targetPath);
             }
 
-            try {
-                $chunks = $this->parser->parse($rawPatch);
-                $replacements = $this->patchApplicator->computeReplacements($chunks, $originalContent);
-            } catch (ToolCallException $e) {
-                throw $this->wrapApplyFailure($e, $targetPath, $originalContent);
+            $content = $transform($originalContent);
+            if ($content !== $originalContent) {
+                $this->writeBytesInPlace($stream, $targetPath, $content, $originalContent);
             }
 
-            [$lines, $hadTrailingNewline] = $this->patchApplicator->splitFileLines($originalContent);
-            $stats = $this->countPatchLineStatsFromChunks($chunks);
-            $changedLineNumbers = $this->computeChangedLineNumbers($replacements);
-            $patchedContent = $this->patchApplicator->applyReplacements($lines, $replacements, $hadTrailingNewline);
-
-            if ($patchedContent === $originalContent) {
-                return [
-                    'patchedContent' => $originalContent,
-                    'originalContent' => $originalContent,
-                    'additions' => 0,
-                    'deletions' => 0,
-                    'changedLineNumbers' => [],
-                ];
-            }
-
-            $this->writeBytesInPlace($stream, $targetPath, $patchedContent, $originalContent);
-
-            return [
-                'patchedContent' => $patchedContent,
-                'originalContent' => $originalContent,
-                'additions' => $stats['additions'],
-                'deletions' => $stats['deletions'],
-                'changedLineNumbers' => $changedLineNumbers,
-            ];
+            return ['originalContent' => $originalContent, 'content' => $content];
         } finally {
             if (false !== $stream) {
                 if ($fileLocked) {

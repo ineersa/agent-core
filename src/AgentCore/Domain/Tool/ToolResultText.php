@@ -15,6 +15,15 @@ final class ToolResultText
 
     public const string INSPECTION_FAILURE_MESSAGE = 'Tool call failed: its result could not be safely inspected.';
 
+    /**
+     * The text of a failed tool call: its message, then the hint and whether
+     * to retry. A code_mode script's uncaught failure is rendered the same way.
+     */
+    public static function failure(string $error, ?string $hint, ?bool $retryable): string
+    {
+        return $error.(null !== $hint ? "\nHint: ".$hint : '').(true === $retryable ? "\nRetryable: yes" : '');
+    }
+
     public static function isValid(mixed $value): bool
     {
         return null === self::failureMessage($value);

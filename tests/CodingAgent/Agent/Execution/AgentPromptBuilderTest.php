@@ -35,7 +35,7 @@ final class AgentPromptBuilderTest extends TestCase
         TestDirectoryIsolation::removeDirectory($this->tmpDir);
     }
 
-    public function testBuildIncludesChildHarnessToolsGuidelinesDateAndCwd(): void
+    public function testBuildIncludesChildHarnessGuidelinesDateAndCwd(): void
     {
         $builder = $this->createPromptBuilder(['read', 'bash']);
         $def = $this->definition();
@@ -49,16 +49,14 @@ final class AgentPromptBuilderTest extends TestCase
         );
         $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringContainsString('<available_tools>', $systemPrompt);
-        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
-        $this->assertStringContainsString('CHILD_BASH_LINE_UNIQUE', $systemPrompt);
-        $this->assertStringContainsString('<guidelines>', $systemPrompt);
+        // Tool lines are the schemas' to carry; guidelines stay, grouped by tool.
+        $this->assertStringNotContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
         $this->assertStringContainsString('<tool name="read">', $systemPrompt);
         $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $systemPrompt);
         $this->assertStringContainsString('<tool name="bash">', $systemPrompt);
         $this->assertStringContainsString('CHILD_BASH_GUIDE_UNIQUE', $systemPrompt);
-        $this->assertStringContainsString('Current date:', $systemPrompt);
-        $this->assertStringContainsString('Current working directory: '.$this->tmpDir, $systemPrompt);
+        $this->assertStringContainsString('Date:', $systemPrompt);
+        $this->assertStringContainsString('Working directory: '.$this->tmpDir, $systemPrompt);
         $this->assertStringNotContainsString('<available_agents>', $systemPrompt);
         $this->assertStringNotContainsString('PARENT_ONLY_TOOL', $systemPrompt);
         $this->assertStringNotContainsString('PARENT_SYSTEM_UNIQUE', $systemPrompt);
@@ -82,10 +80,8 @@ final class AgentPromptBuilderTest extends TestCase
         );
         $systemPrompt = (string) $messages[0]->content[0]['text'];
 
-        $this->assertStringContainsString('CHILD_READ_LINE_UNIQUE', $systemPrompt);
         $this->assertStringContainsString('<tool name="read">', $systemPrompt);
         $this->assertStringContainsString('CHILD_READ_GUIDE_UNIQUE', $systemPrompt);
-        $this->assertStringNotContainsString('CHILD_BASH_LINE_UNIQUE', $systemPrompt);
         $this->assertStringNotContainsString('<tool name="bash">', $systemPrompt);
         $this->assertStringNotContainsString('CHILD_BASH_GUIDE_UNIQUE', $systemPrompt);
         $this->assertStringNotContainsString('- subagent:', $systemPrompt);

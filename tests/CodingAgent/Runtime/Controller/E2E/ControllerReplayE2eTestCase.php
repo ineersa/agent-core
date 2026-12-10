@@ -13,6 +13,9 @@ use PHPUnit\Framework\Assert;
 /** Offline source-controller harness for protocol and process lifecycle tests. */
 abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
 {
+    /** @var array{async: bool, handlers: array<int, callable|int>}|null signal handling to restore in tearDown() */
+    private ?array $signalHandlingBeforeSpawn = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -37,6 +40,7 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
     protected function tearDown(): void
     {
         $this->stopProcess();
+        $this->restoreSignalHandling();
         // Keep failing isolated controller artifacts when requested.
         // Parent tearDown always removes tempDir; clear it first when keeping
         // so the parent lifecycle cannot delete retained artifacts.
@@ -150,6 +154,7 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
 
         $this->sqliteQueueDatabasePath = (string) ($env['HATFIELD_SQLITE_QUEUE_DATABASE'] ?? '');
         $this->trackControllerProcessTree($process);
+        $this->stopProcessOnTermination();
     }
 
     protected function collectDiagnostics(array $events): string
@@ -162,5 +167,43 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
         ];
 
         return $parentDiag."\n".implode("\n", $ownershipLines)."\n";
+    }
+
+    /**
+     * A lane's `timeout` stops PHPUnit with SIGTERM, and PHP then exits without
+     * tearDown(). The controller runs in its own session, so once orphaned no lane
+     * reaper finds it: stop the owned tree here first, then exit as the signal would.
+     */
+    private function stopProcessOnTermination(): void
+    {
+        if (null !== $this->signalHandlingBeforeSpawn) {
+            return;
+        }
+
+        $this->signalHandlingBeforeSpawn = [
+            'async' => pcntl_async_signals(),
+            'handlers' => [\SIGTERM => pcntl_signal_get_handler(\SIGTERM), \SIGINT => pcntl_signal_get_handler(\SIGINT)],
+        ];
+        pcntl_async_signals(true);
+        foreach ([\SIGTERM, \SIGINT] as $signal) {
+            // No syscall restart: a blocking read must not delay the teardown.
+            pcntl_signal($signal, function (int $signal): never {
+                $this->stopProcess();
+                exit(128 + $signal);
+            }, false);
+        }
+    }
+
+    private function restoreSignalHandling(): void
+    {
+        if (null === $this->signalHandlingBeforeSpawn) {
+            return;
+        }
+
+        foreach ($this->signalHandlingBeforeSpawn['handlers'] as $signal => $handler) {
+            pcntl_signal($signal, $handler);
+        }
+        pcntl_async_signals($this->signalHandlingBeforeSpawn['async']);
+        $this->signalHandlingBeforeSpawn = null;
     }
 }

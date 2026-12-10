@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\CodeMode;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
@@ -18,8 +19,10 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
@@ -46,6 +49,7 @@ final readonly class CodeModeCallRequestHandler
         private CodeModeReplyTransportFactory $replies,
         private McpDiscoveryService $discovery,
         private NormalizerInterface $normalizer,
+        private ToolRegistryInterface $registry,
     ) {
     }
 
@@ -92,7 +96,11 @@ final readonly class CodeModeCallRequestHandler
             if ($process['fenced'] || isset($process['interruption']) || null !== $metadata?->interruptionReason) {
                 $reply = ['ok' => false, 'error' => 'Code-mode launch is no longer admitted.'];
             } else {
-                $reply = ['ok' => true];
+                // Admission carries the declarations the script defines as functions,
+                // for the same tool set its nested calls are checked against.
+                $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
+                $names = array_values(array_filter($active->allowListNames, static fn (string $name): bool => !CodeModeUnsupportedTools::isDirect($name)));
+                $reply = ['ok' => true, 'result' => ['functions' => $this->registry->runtimeDefinitions($names)]];
             }
             $respond($reply);
 
@@ -131,7 +139,7 @@ final readonly class CodeModeCallRequestHandler
 
                     return ['ok' => true, 'result' => ['status' => 'submitted', 'notice_id' => $identity]];
                 }
-                if ('tool' !== $request->operation) {
+                if ('tool' !== $request->operation && 'function' !== $request->operation) {
                     $arguments = $this->discoveryArguments($request);
                     $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
                     $result = match ($request->operation) {
@@ -152,11 +160,23 @@ final readonly class CodeModeCallRequestHandler
 
                     return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'MCP discovery result')];
                 }
-                if (CodeModeTool::NAME === $request->name || CodeModeUnsupportedTools::contains($request->name)) {
+                if (CodeModeUnsupportedTools::isDirect($request->name)) {
                     return ['ok' => false, 'error' => CodeModeUnsupportedTools::rejectionMessage($request->name)];
                 }
                 $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
-                if (!\in_array($request->name, $active->allowListNames, true)) {
+                $allowed = \in_array($request->name, $active->allowListNames, true);
+                // A tool with a function is called as that function; mcp_tool() reaches MCP tools only.
+                $definition = $this->registry->toolDefinition($request->name);
+                $hasFunction = null !== $definition?->runtimeDefinition;
+                if ('tool' === $request->operation && !$definition?->handler instanceof McpToolHandler) {
+                    return $allowed && $hasFunction
+                        ? ['ok' => false, 'error' => \sprintf('Tool "%s" is not an MCP tool.', $request->name), 'hint' => \sprintf('Call %s(...) instead of mcp_tool().', $request->name)]
+                        : ['ok' => false, 'error' => \sprintf('Tool "%s" is not available in code_mode: mcp_tool() reaches MCP tools only.', $request->name)];
+                }
+                if ('function' === $request->operation && !$hasFunction) {
+                    return ['ok' => false, 'error' => \sprintf('Tool "%s" has no code mode function.', $request->name)];
+                }
+                if (!$allowed) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
                 }
                 $owner = new ToolContext($runId, $turn, $ownerId, 'code_mode', $token, null, $call->orderIndex ?? 0, stepId: $call?->stepId(), parentModel: $call?->parentModel, retainOutput: $policy['retainOutput'], attachmentOwnerToolCallId: $policy['attachmentOwner']);
@@ -168,9 +188,10 @@ final readonly class CodeModeCallRequestHandler
 
                 return ['ok' => true, 'result' => CodeModeValueCodec::assertEncodable($value, 'Nested tool result')];
             } catch (\Throwable $error) {
-                $message = $error->getMessage();
+                // The same fields a direct call's failure carries; the script's ToolError keeps them.
+                $failure = ToolCallFailure::describe($error);
 
-                return ['ok' => false, 'error' => mb_check_encoding($message, 'UTF-8') ? $message : CodeModeValueCodec::MALFORMED_MESSAGE];
+                return ['ok' => false, ...$failure, 'error' => mb_check_encoding($failure['error'], 'UTF-8') ? $failure['error'] : CodeModeValueCodec::MALFORMED_MESSAGE];
             }
         };
         $respond($execute());

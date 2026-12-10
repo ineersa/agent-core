@@ -304,7 +304,7 @@ final class ToolExecutorTest extends TestCase
     /**
      * A hook that stops a call wraps its answer in {@see ToolExecutionRefusal}. The executor renders that answer
      * exactly as it renders the bare value, so the model, the transcript and every reader of the result see what they
-     * saw before the mark existed; the mark alone is what tells a refusal from what a call that ran answers.
+     * saw before the mark existed; the mark tells a refusal from what a call that ran answers, and a refusal is an error.
      */
     #[TestWith([
         "denied: true\nreason: safeguard_denied\nmessage: \"Tool \"bash\" was denied by SafeGuard: the human denied the operation.\"",
@@ -342,15 +342,15 @@ final class ToolExecutorTest extends TestCase
         }
         [$bare, $wrapped] = $answers;
 
-        // What the hook wrote reaches the model to the byte it did before the mark, and the call is no error.
+        // What the hook wrote reaches the model to the byte it did before the mark.
         $this->assertSame($rendered, $wrapped->content[0]['text']);
         $this->assertSame($bare->content, $wrapped->content);
-        $this->assertSame($bare->isError, $wrapped->isError);
-        $this->assertFalse($wrapped->isError);
         $this->assertSame($refusal, $wrapped->details['raw_result']);
 
-        // The one difference.
+        // The differences: the mark, and the refused call is an error.
         $this->assertTrue($wrapped->details['refused']);
+        $this->assertTrue($wrapped->isError);
+        $this->assertFalse($bare->isError);
         $this->assertArrayNotHasKey('refused', $bare->details);
     }
 
@@ -422,7 +422,62 @@ final class ToolExecutorTest extends TestCase
         $this->assertTrue($result->details['denied']);
         $this->assertSame('not_in_active_allowlist', $result->details['reason']);
         $this->assertSame(['allowed_tool'], $result->details['available_tools']);
-        $this->assertStringContainsString('is not in the active execution allowlist', $result->content[0]['text']);
+        $this->assertSame('Tool "evil_tool" is not in the active execution allowlist. Offered tools: allowed_tool', $result->content[0]['text']);
+    }
+
+    public function testRefusalNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void
+    {
+        // Script-only tools are executable but not offered: a direct call cannot use them.
+        $resolver = new class implements ToolSetResolverInterface {
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(toolNames: ['bash', 'code_mode'], allowListNames: ['bash', 'code_mode', 'read', 'write']);
+            }
+        };
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: new CountingToolbox(),
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: $resolver,
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+        );
+        $call = static fn (string $name) => $executor->execute(ToolCallBuilder::create('call-'.$name)
+            ->withToolName($name)
+            ->withContext(['tools_ref' => 'toolset:run:r1:turn:1'])
+            ->build());
+
+        $this->assertSame(
+            "Tool \"Bash\" is not in the active execution allowlist. Offered tools: bash, code_mode\nHint: Did you mean \"bash\"?",
+            $call('Bash')->content[0]['text'],
+        );
+        $this->assertSame('Tool "grep" is not in the active execution allowlist. Offered tools: bash, code_mode', $call('grep')->content[0]['text']);
+    }
+
+    public function testMissingToolNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void
+    {
+        // The registered tool set allows the name, but the toolbox has no such tool.
+        $resolver = new class implements ToolSetResolverInterface {
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(toolNames: ['web_search'], allowListNames: ['web_search', 'Web_Search', 'hidden']);
+            }
+        };
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: new Toolbox([new SymfonySearchTool()]),
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: $resolver,
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+        );
+        $result = $executor->execute(ToolCallBuilder::create('call-missing')
+            ->withToolName('Web_Search')
+            ->withContext(['tools_ref' => 'toolset:run:r1:turn:1'])
+            ->build());
+
+        $this->assertSame(ToolNotFoundException::class, $result->details['error_type']);
+        $this->assertSame("Tool \"Web_Search\" was not found. Offered tools: web_search\nHint: Did you mean \"web_search\"?", $result->content[0]['text']);
     }
 
     public function testAllowlistAllowsToolInList(): void
@@ -595,7 +650,7 @@ final class ToolExecutorTest extends TestCase
         $reused = $executor->execute($call);
 
         $this->assertTrue($result->isError);
-        $this->assertSame('Tool "missing" was not found, please use one of these: web_search', $result->content[0]['text']);
+        $this->assertSame('Tool "missing" was not found. Offered tools: web_search', $result->content[0]['text']);
         $this->assertSame(ToolNotFoundException::class, $result->details['error_type']);
         $this->assertTrue($reused->isError);
         $this->assertSame($result->content, $reused->content);
@@ -849,8 +904,10 @@ final class ToolExecutorTest extends TestCase
 
         $this->assertTrue($result->isError);
         $this->assertIsArray($result->details);
-        $this->assertSame(InvalidToolCallArgumentsException::class, $result->details['error_type']);
+        // Invalid arguments are a tool error like any other, with a hint naming the arguments.
+        $this->assertSame(ToolCallException::class, $result->details['error_type']);
         $this->assertFalse($result->details['retryable']);
+        $this->assertSame('Call it as "read" with arguments {path: string, offset?: integer|null, limit?: integer|null}.', $result->details['hint']);
         $this->assertStringContainsString($message, $result->content[0]['text']);
     }
 
@@ -886,10 +943,9 @@ final class ToolExecutorTest extends TestCase
             ->build());
 
         $this->assertTrue($result->isError);
-        $this->assertSame(InvalidToolCallArgumentsException::class, $result->details['error_type']);
+        $this->assertSame(ToolCallException::class, $result->details['error_type']);
         $this->assertFalse($result->details['retryable']);
-        $this->assertStringContainsString('label', $result->content[0]['text']);
-        $this->assertStringContainsString('too short', $result->content[0]['text']);
+        $this->assertSame("Invalid arguments for \"label\": label: This value is too short. It should have 1 character or more.\nHint: Call it as \"label\" with arguments {label: string}.", $result->content[0]['text']);
     }
 
     #[DataProvider('toolExecutionFailureMessageBounds')]
@@ -912,7 +968,8 @@ final class ToolExecutorTest extends TestCase
             $this->assertStringContainsString('provider/model-60 (bearer <redacted> END-OF-LIST', $text);
         } else {
             $this->assertStringNotContainsString('END-OF-LIST', $text);
-            $this->assertLessThanOrEqual(500, mb_strlen($text));
+            // The bound is the message's; a validation failure's hint follows it.
+            $this->assertLessThanOrEqual(500, mb_strlen(explode("\nHint: ", $text)[0]));
         }
     }
 

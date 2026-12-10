@@ -14,6 +14,20 @@ declare(strict_types=1);
  * The host materializes a real filesystem copy before spawning PHP CLI.
  */
 
+if (!class_exists('ToolError', false)) {
+    /** A failed tool call, with the hint and retry advice a direct call's failure carries. */
+    final class ToolError extends RuntimeException
+    {
+        public function __construct(
+            string $message,
+            public readonly ?string $hint = null,
+            public readonly bool $retryable = false,
+        ) {
+            parent::__construct($message);
+        }
+    }
+}
+
 /** @param array<string, mixed> $arguments */
 function hatfield_code_mode_broker_call(string $operation, string $name, array $arguments): mixed
 {
@@ -60,7 +74,11 @@ function hatfield_code_mode_broker_call(string $operation, string $name, array $
 
                     return $value;
                 }
-                throw new RuntimeException($reply['error'] ?? 'Code-mode call failed.');
+                throw new ToolError(
+                    \is_string($reply['error'] ?? null) ? $reply['error'] : 'Code-mode call failed.',
+                    \is_string($reply['hint'] ?? null) ? $reply['hint'] : null,
+                    true === ($reply['retryable'] ?? null),
+                );
             }
             $broker->wait(1000, new \Amp\NullCancellation());
         }
@@ -79,6 +97,57 @@ function hatfield_code_mode_terminal(array $frame): void
         $runId, 0, $id, 0, $id, $id, 0, $frame, true !== $frame['ok'],
     ), $identity);
 
+}
+
+/**
+ * Body of every generated tool function: forwards the declared parameters by
+ * name. A null argument means omitted, so the tool applies its own default.
+ *
+ * @param array<string, mixed> $arguments
+ */
+function hatfield_code_mode_function(string $name, array $arguments): mixed
+{
+    return hatfield_code_mode_broker_call('function', $name, array_filter($arguments, static fn (mixed $value): bool => null !== $value));
+}
+
+/**
+ * Defines one function per declaration. Each loads on its own, so a taken name
+ * or a broken declaration only loses that function, reported on stderr. A broken
+ * declaration leaves a function of that name that throws the reason when called.
+ *
+ * @param array<string, string> $declarations tool name => declaration without body
+ */
+function hatfield_code_mode_define_functions(array $declarations): void
+{
+    $index = 0;
+    foreach ($declarations as $name => $declaration) {
+        if (\function_exists($name)) {
+            fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken.\n", $name));
+            continue;
+        }
+        $file = __DIR__.'/functions/'.$index++.'.php';
+        if (!is_dir(\dirname($file))) {
+            mkdir(\dirname($file));
+        }
+        // PHP silently drops arguments beyond the declared ones; refuse them before the call,
+        // as mcp_tool() does. get_defined_vars() holds only the parameters at that point.
+        file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\n".$declaration."\n{\n"
+            ."    if (\\func_num_args() > \\count(get_defined_vars())) {\n"
+            ."        throw new \\ArgumentCountError(\\sprintf('%s() accepts at most %d arguments, %d given.', ".var_export($name, true).", \\count(get_defined_vars()), \\func_num_args()));\n"
+            ."    }\n\n"
+            ."    return hatfield_code_mode_function(".var_export($name, true).", get_defined_vars());\n}\n");
+        try {
+            require $file;
+        } catch (\Throwable $error) {
+            $reason = \sprintf('Function %s() could not be defined: its declaration is invalid (%s).', $name, $error->getMessage());
+            fwrite(\STDERR, $reason."\n");
+            if (!\function_exists($name)) {
+                $file = __DIR__.'/functions/'.$index++.'.php';
+                file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\nfunction ".$name."(mixed ...\$arguments): never\n{\n    throw new \\ToolError(".var_export($reason, true).");\n}\n");
+                require $file;
+            }
+        }
+    }
 }
 
 if (!\function_exists('notify_owner')) {
@@ -114,16 +183,16 @@ if (!\function_exists('describeServer')) {
     }
 }
 
-if (!\function_exists('tool')) {
+if (!\function_exists('mcp_tool')) {
     /**
-     * Invoke an existing Hatfield tool through the host bridge.
+     * Invoke a permitted MCP tool through the host bridge. MCP tools only.
      *
      * @param array<string, mixed> $arguments
      */
-    function tool(string $name, array $arguments = []): mixed
+    function mcp_tool(string $name, array $arguments = []): mixed
     {
         if (\func_num_args() > 2) {
-            throw new InvalidArgumentException('tool() accepts at most two arguments: tool(string $name, array $arguments = []).');
+            throw new InvalidArgumentException('mcp_tool() accepts at most two arguments: mcp_tool(string $name, array $arguments = []).');
         }
 
         if ('' === trim($name)) {
@@ -133,7 +202,7 @@ if (!\function_exists('tool')) {
         $unsupported = /* @unsupported-tools@ */ [];
         if (in_array($name, $unsupported, true)) {
             throw new RuntimeException(sprintf(
-                'Tool "%s" is not supported inside code_mode. Child launches, agent communication, and interactive ask_human calls must run outside the script.',
+                'Tool "%s" is not supported inside code_mode. Call it directly, outside the script.',
                 $name,
             ));
         }
@@ -237,7 +306,8 @@ $payloads = new \Ineersa\CodingAgent\Session\SessionToolPayloadStore(
     new \Symfony\Component\Filesystem\Filesystem(),
 );
 $replyPayloads = $payloads->forWorkspaceReplies($runId, __DIR__);
-hatfield_code_mode_broker_call('admit', 'admit', []);
+$admission = hatfield_code_mode_broker_call('admit', 'admit', []);
+hatfield_code_mode_define_functions(\is_array($admission['functions'] ?? null) ? $admission['functions'] : []);
 
 register_shutdown_function(static function (): void {
     $error = error_get_last();
@@ -265,15 +335,26 @@ try {
     $frame = ['ok' => true, 'result' => $result];
 } catch (Throwable $exception) {
     $message = $exception->getMessage();
-    $file = $exception->getFile();
-    $line = $exception->getLine();
-    if (\is_string($file) && '' !== $file && $line > 0) {
-        $message .= $file === $scriptPath
-            ? ' in '.\Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnostics::scriptLocation($line)
-            : \sprintf(' in %s on line %d', $file, $line);
+    // Name only the script line that raised or called into the failure; host files
+    // (bootstrap, generated functions, vendor code) are not the model's to read.
+    $line = $exception->getFile() === $scriptPath ? $exception->getLine() : 0;
+    foreach (0 === $line ? $exception->getTrace() : [] as $frame) {
+        if (($frame['file'] ?? null) === $scriptPath && ($frame['line'] ?? 0) > 0) {
+            $line = $frame['line'];
+            break;
+        }
+    }
+    if ($line > 0) {
+        $message .= ' in '.\Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnostics::scriptLocation($line);
     }
     if (!mb_check_encoding($message, 'UTF-8') || $exception->getMessage() === \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::MALFORMED_MESSAGE) {
         $message = \Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec::MALFORMED_MESSAGE;
+    } elseif ($exception instanceof ToolError) {
+        // Rendered as a direct call's failure is.
+        $message = \Ineersa\AgentCore\Domain\Tool\ToolResultText::failure($message, $exception->hint, $exception->retryable);
+    } elseif ($exception instanceof ParseError) {
+        // Beside the parser's own message: the usual slips are other languages' syntax.
+        $message = \Ineersa\AgentCore\Domain\Tool\ToolResultText::failure($message, "code_mode runs PHP: join strings with `.`; heredoc is `<<<'TAG'`.", false);
     }
     $frame = ['ok' => false, 'error' => $message];
 }

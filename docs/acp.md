@@ -194,6 +194,10 @@ environment instead.
   session. A server that fails to start is logged with its error and the session
   runs without it. They are connected again when the process that holds them is
   replaced after it ended, so the session keeps their tools without a restart.
+- With code mode on, they are listed in the `mcp_servers` context beside the
+  configured ones, by name and description, for the session and for subagents
+  that inherit them. A `session/load` that does not give a server again removes
+  it, and its tools, before the session runs a turn.
 - A declaration the agent cannot take is refused, and the session is created or
   loaded all the same. The client is told in a `warning` notice, one per server,
   before anything else the session reports: `type: "sse"`, a declaration that is

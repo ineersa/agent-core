@@ -80,7 +80,7 @@ final class AskHumanToolTest extends IsolatedKernelTestCase
         $this->assertArrayNotHasKey('allow_other', $args);
         $this->assertNotEmpty($definition->promptLine);
         $this->assertStringContainsString('ask_human', $definition->promptLine);
-        $this->assertNotEmpty($definition->promptGuidelines);
+        $this->assertSame([], $definition->promptGuidelines);
         $this->assertSame(['type' => 'string'], $args['choices']['items']);
     }
 

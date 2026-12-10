@@ -23,12 +23,10 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
         $definition = (new AgentResumeToolDefinitionProvider($handler))->definition();
 
         $this->assertSame(AgentResumeToolHandler::NAME, $definition->name);
-        $this->assertStringContainsString('terminal subagent', $definition->description);
-        $this->assertStringContainsString('you will be notified when it finishes. Do not poll for completion.', $definition->description);
+        $this->assertStringContainsString('Resume a completed, failed or cancelled child', $definition->description);
         $this->assertStringContainsString('terminal subagent', $definition->promptLine);
-        $guidelines = implode("\n", $definition->promptGuidelines);
-        $this->assertStringNotContainsString('checkout ownership', $guidelines);
-        $this->assertStringNotContainsString('update_task', $guidelines);
+        $this->assertSame([], $definition->promptGuidelines);
+        $this->assertStringNotContainsString('update_task', $definition->description);
     }
 
     public function testResumeOffersNoModelOrReasoningChoice(): void

@@ -182,6 +182,7 @@ final class McpToolCatalogBuilderTest extends TestCase
             'errorMessage' => 'Connection refused',
             'description' => null,
             'discovery' => 'direct',
+            'client' => false,
             'tools' => [],
         ], $array['servers']['broken']);
     }

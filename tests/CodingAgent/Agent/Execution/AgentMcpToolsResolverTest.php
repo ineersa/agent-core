@@ -135,7 +135,7 @@ final class AgentMcpToolsResolverTest extends TestCase
     public function testAServerTheClientGaveTheRunIsExposedToAChildAsAConfiguredOne(): void
     {
         // datadog is in the catalog and in no file: the catalog of a run whose client gave that server.
-        $resolver = $this->createResolver(['datadog' => ['datadog_logs_search']]);
+        $resolver = $this->createResolver(['datadog' => ['datadog_logs_search']], clientServers: ['datadog']);
 
         $selected = $resolver->resolve(['bash', 'mcp:datadog_*'], 'parent-run');
         $this->assertSame(['bash'], $selected['non_mcp_tools']);
@@ -152,12 +152,30 @@ final class AgentMcpToolsResolverTest extends TestCase
             $inherited['catalog_mcp_runtime_tools'],
             'Known as MCP by name, so that a child that omits its tools gets it through the policy and not around it',
         );
+        // Named, with its description, for the child's mcp_servers context.
+        $this->assertSame(['datadog' => 'Given by the client'], $inherited['client_servers']);
+    }
+
+    /**
+     * A configured server taken out of the files while the run's catalog still lists it is neither configured
+     * nor the client's: a child gets none of its tools, as before clients could give servers.
+     */
+    public function testAServerNoLongerConfiguredIsNotTakenForOneTheClientGave(): void
+    {
+        $resolver = $this->createResolver(['removed' => ['removed_lookup']], runId: '123');
+
+        foreach ([null, ['bash'], ['mcp:*']] as $tools) {
+            $result = $resolver->resolve($tools, '123');
+            $this->assertSame(['context7_resolve'], $result['mcp_runtime_tools']);
+            $this->assertSame([], $result['client_servers']);
+        }
+        $this->assertContains('removed_lookup', $resolver->resolve(['bash'], '123')['catalog_mcp_runtime_tools'], 'Still known as MCP by name, so it cannot leak around the policy');
     }
 
     /**
      * @param array<string, list<string>>|null $extraServerTools When non-null, provided server entries replace that server's default catalog runtime-name list (array_replace top-level semantics)
      */
-    private function createResolver(?array $extraServerTools = null): AgentMcpToolsResolver
+    private function createResolver(?array $extraServerTools = null, array $clientServers = [], string $runId = 'parent-run'): AgentMcpToolsResolver
     {
         $defaultServerTools = [
             'context7' => ['context7_resolve'],
@@ -179,16 +197,18 @@ final class AgentMcpToolsResolverTest extends TestCase
                     inputSchema: ['type' => 'object'],
                 );
             }
-            $servers[$serverName] = new McpServerCatalogEntryDTO(
-                serverName: $serverName,
-                transport: 'http',
-                status: McpServerCatalogStatusEnum::CONNECTED,
-                tools: $toolDefs,
-            );
+            $servers[$serverName] = McpServerCatalogEntryDTO::fromArray([
+                'serverName' => $serverName,
+                'transport' => 'http',
+                'status' => McpServerCatalogStatusEnum::CONNECTED->value,
+                'tools' => array_map(static fn (McpToolDefinitionDTO $tool): array => $tool->toArray(), $toolDefs),
+                'description' => \in_array($serverName, $clientServers, true) ? 'Given by the client' : null,
+                'client' => \in_array($serverName, $clientServers, true),
+            ]);
         }
 
         $catalog = new McpToolCatalogDTO(
-            runId: 'parent-run',
+            runId: $runId,
             generatedAt: '2026-01-01T00:00:00Z',
             configHash: 'hash',
             servers: $servers,

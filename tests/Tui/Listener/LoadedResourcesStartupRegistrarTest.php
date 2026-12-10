@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplateFrontmatterParser;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\LoadedResources\LoadedResourcesSummaryBuilder;
+use Ineersa\CodingAgent\Runtime\Process\SourceTreeExecutableLocator;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
@@ -29,6 +30,7 @@ use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Tui\Listener\LoadedResourcesStartupRegistrar;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -188,6 +190,7 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
                 new AppResourceLocator(ProjectDir::get()),
                 new NullLogger(),
             ),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: new ExtensionManager(
                 config: new AppConfig(
                     cwd: $this->tmpDir,

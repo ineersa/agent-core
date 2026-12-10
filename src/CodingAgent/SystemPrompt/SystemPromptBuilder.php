@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\SystemPrompt;
 
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
@@ -30,11 +32,12 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  * placeholder substitution.
  *
  * Supported placeholders:
- *   {available_tools_list} — deduped permanent tool prompt lines
+ *   {available_tools_list} — deduped prompt lines of the run's provider tools (permanent only)
  *   {registered_guidelines} — permanent tool guidelines grouped by owning tool
  *     as <tool name="..."> blocks (registration order; tools with no guidelines
  *     emit no group)
- *   {background_coordination} — main-agent background waiting guidance
+ *   {background_coordination} — main-agent background lifecycle, plus child lifecycle
+ *     when the run can launch or resume children
  *   {appends_part} — rendered append template content
  *   {date} — current date (Y-m-d)
  *   {cwd} — current working directory
@@ -47,13 +50,9 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  */
 final readonly class SystemPromptBuilder
 {
-    private const string BACKGROUND_COORDINATION = <<<'PROMPT'
-After starting background work, continue with independent work if any remains. Otherwise, end your turn. Background work continues, and its notifications will resume the conversation. Do not use sleeps, dummy commands, or repeated status checks to wait for completion.
+    private const string BACKGROUND_COORDINATION = 'Background work survives turn end; completion resumes the conversation.';
 
-Do not read or tail background logs merely to check completion or fetch results that will arrive automatically. Inspect in-flight output when needed for a concrete decision, diagnosis, or user-requested progress check.
-
-Act on child notices when they require a decision or correction, and send steering when needed. Otherwise, continue independent work or end your turn rather than inventing work or repeating progress updates.
-PROMPT;
+    private const string CHILD_COORDINATION = 'Subagents share files and cannot launch or resume children. Separate launch/resume calls can run concurrently. Their results contain the latest handoff, or artifact references above 50,000 characters.';
 
     private string $projectDir;
 
@@ -74,11 +73,14 @@ PROMPT;
      * CWD is sourced from AppConfig (bootstrap-resolved working directory).
      * Falls back to projectDir when AppConfig.cwd is empty.
      *
+     * @param list<string> $toolNames the run's provider tool names (its resolved ActiveToolSet::toolNames);
+     *                                MCP tools are dynamic and get no prompt line
+     *
      * @return string Fully rendered system prompt
      *
      * @throws \RuntimeException When the built-in template is missing or CWD is not configured
      */
-    public function build(): string
+    public function build(array $toolNames): string
     {
         if ('' === $this->appConfig->cwd) {
             throw new \RuntimeException('CWD is not configured. Ensure AppConfig::$cwd is set.');
@@ -90,10 +92,10 @@ PROMPT;
         $baseContent = $this->loadBaseTemplate($cwd);
 
         // Resolve and render append templates (with empty appends_part to avoid recursion).
-        $appendsContent = $this->buildAppendsContent($cwd);
+        $appendsContent = $this->buildAppendsContent($cwd, $toolNames);
 
         // Build the variable map shared by both base and append rendering.
-        $variables = $this->buildVariables($cwd, $appendsContent);
+        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent);
 
         return $this->render($baseContent, $variables);
     }
@@ -104,7 +106,7 @@ PROMPT;
      * Uses config/SUBAGENT_SYSTEM.md (no available_agents / subagent guidance).
      * Tool lines and guidelines are limited to {@see $allowedToolNames}.
      *
-     * @param list<string> $allowedToolNames runtime tool names for the child
+     * @param list<string> $allowedToolNames the child's provider tool names (from its resolved tool set)
      */
     public function buildChildHarnessFragment(array $allowedToolNames): string
     {
@@ -201,7 +203,8 @@ PROMPT;
      * concatenates with blank-line separator, and renders with the same variable
      * set except {appends_part} is empty.
      */
-    private function buildAppendsContent(string $cwd): string
+    /** @param list<string> $toolNames */
+    private function buildAppendsContent(string $cwd, array $toolNames): string
     {
         $parts = [];
 
@@ -240,7 +243,7 @@ PROMPT;
         $concatenated = implode("\n\n", $parts);
 
         // Render append content with empty {appends_part} to avoid recursion.
-        $appendVariables = $this->buildVariables($cwd, '');
+        $appendVariables = $this->buildVariables($cwd, $toolNames, '');
 
         return $this->render($concatenated, $appendVariables);
     }
@@ -248,31 +251,23 @@ PROMPT;
     /**
      * Build the template variable map.
      *
-     * @param string $cwd            Current working directory
-     * @param string $appendsContent Already-rendered append content (or empty string)
+     * @param string       $cwd            Current working directory
+     * @param list<string> $toolNames      The run's provider tool names
+     * @param string       $appendsContent Already-rendered append content (or empty string)
      *
      * @return array<string, string>
      */
-    private function buildVariables(string $cwd, string $appendsContent): array
+    private function buildVariables(string $cwd, array $toolNames, string $appendsContent): array
     {
         return [
-            'available_tools_list' => $this->buildToolsList(),
-            'registered_guidelines' => $this->buildGuidelines(),
-            'background_coordination' => self::BACKGROUND_COORDINATION,
+            'available_tools_list' => $this->buildToolsListForNames($toolNames),
+            'registered_guidelines' => $this->buildGuidelinesForNames($toolNames),
+            'background_coordination' => self::BACKGROUND_COORDINATION
+                .([] !== array_intersect([SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], $toolNames) ? "\n".self::CHILD_COORDINATION : ''),
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,
         ];
-    }
-
-    /**
-     * Build the deduped available-tools list from permanent tool prompt lines.
-     */
-    private function buildToolsList(): string
-    {
-        $lines = $this->toolRegistry->permanentToolLines();
-
-        return implode("\n", $lines);
     }
 
     /**
@@ -297,22 +292,6 @@ PROMPT;
         }
 
         return implode("\n\n", $contributions);
-    }
-
-    /**
-     * Build permanent tool guidelines grouped by owning tool for {registered_guidelines}.
-     *
-     * Output shape (registration order; empty-guideline tools omitted):
-     *   <tool name="bash">
-     *   ...guidelines...
-     *   </tool>
-     *
-     * Tool-name attributes are XML-escaped. Guideline body text is trusted
-     * registry content and is not rewritten.
-     */
-    private function buildGuidelines(): string
-    {
-        return $this->renderGroupedGuidelines($this->toolRegistry->permanentGuidelinesByTool());
     }
 
     /**
@@ -424,6 +403,7 @@ PROMPT;
      */
     private function render(string $template, array $variables): string
     {
-        return $this->templateRenderer->render(Template::string($template), $variables);
+        // An empty slot, such as no tool with guidelines, leaves no run of blank lines.
+        return preg_replace("/\n{3,}/", "\n\n", $this->templateRenderer->render(Template::string($template), $variables)) ?? throw new \RuntimeException('Failed to collapse blank lines in the system prompt.');
     }
 }

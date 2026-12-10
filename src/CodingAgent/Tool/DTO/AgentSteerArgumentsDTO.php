@@ -11,14 +11,12 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class AgentSteerArgumentsDTO
 {
     public function __construct(
-        #[Schema(description: 'Agent-authored UTF-8 text, nonblank and at most 8192 bytes.', minLength: 1, maxLength: 8192)]
+        #[Schema(description: 'Nonblank UTF-8 text, at most 8192 bytes.', minLength: 1, maxLength: 8192)]
         #[Assert\NotBlank(normalizer: 'trim')]
         #[Assert\Length(max: 8192, countUnit: Assert\Length::COUNT_BYTES)]
         #[Assert\Charset('UTF-8')]
         public string $text,
-        #[Schema(description: 'Current direct child artifact id. Supply exactly one child handle.')]
         #[Assert\NotBlank(allowNull: true)] public ?string $artifact_id = null,
-        #[Schema(description: 'Current direct child run id. Supply exactly one child handle.')]
         #[Assert\NotBlank(allowNull: true)] public ?string $agent_run_id = null,
     ) {
     }

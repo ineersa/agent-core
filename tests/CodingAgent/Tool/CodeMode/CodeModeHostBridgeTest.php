@@ -28,6 +28,7 @@ use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Extension\ExtensionRegistrationContext;
 use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
@@ -144,14 +145,17 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $supervisor->start($paths);
             $_SERVER[$endpoint] = $paths->endpointPath;
             $bridge = $container->get(ExtensionToolRegistryBridge::class);
-            $bridge->registerTool(new ToolRegistrationDTO(
-                name: 'read_task', description: 'Read offline GitHub task fixture.',
-                parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
-                handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings, new TaskProjectResolver($tasks, $tasks->workspace->root)),
-            ));
             $memory = $this->offlineMemory($tasks->workspace->root);
-            $bridge->registerTool(OmToolRegistrationFactory::search($memory));
-            $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            // Extension tools register under their owner, as ExtensionManager does.
+            ExtensionRegistrationContext::withOwner(self::class, static function () use ($bridge, $tasks, $memory): void {
+                $bridge->registerTool(new ToolRegistrationDTO(
+                    name: 'read_task', description: 'Read offline GitHub task fixture.',
+                    parametersJsonSchema: ['type' => 'object', 'properties' => ['task' => ['type' => 'string'], 'artifact' => ['type' => 'string']], 'required' => ['task']],
+                    handler: new ReadTaskHandler($tasks->store, $tasks->states, $tasks->settings, new TaskProjectResolver($tasks, $tasks->workspace->root)),
+                ));
+                $bridge->registerTool(OmToolRegistrationFactory::search($memory));
+                $bridge->registerTool(OmToolRegistrationFactory::recall($memory));
+            });
             $catalog = $container->get(McpToolCatalogStoreInterface::class);
             $catalog->write($runId, new McpToolCatalogDTO(runId: $runId, servers: [
                 'fixture' => new McpServerCatalogEntryDTO('fixture', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
@@ -167,6 +171,13 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             ]));
             $registry = $container->get(ToolRegistry::class);
             $this->assertNotContains('fixture_echo', $registry->activeToolNames());
+            // A function whose tool fails as tools do: with a hint, retryable.
+            $registry->registerTool(name: 'hinted', description: 'Hinted failure fixture.', handler: new class {
+                public function __invoke(string $path): string
+                {
+                    throw new ToolCallException(\sprintf('Fixture "%s" is busy.', $path), retryable: true, hint: 'Wait for the fixture, then call it again.');
+                }
+            }, promptLine: 'hinted', scriptOnly: true, runtimeDefinition: 'function hinted(string $path)');
             $client = Client::connect($paths->endpointPath);
             $accessor = $container->get(StackToolExecutionContextAccessor::class);
             $context = new ToolContext($runId, 1, 'broker-launch', 'code_mode', new NullCancellationToken(), 5, 0, null, stepId: 'code-mode-bridge-test-step', retainOutput: true, attachmentOwnerToolCallId: 'attachment-owner');
@@ -199,15 +210,15 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
                 .' if ($refuse("unknown_operation", []) !== "Invalid code-mode call request.") { throw new LogicException("Unknown discovery operation was not rejected"); }'
                 .' foreach ([["describe_tool","name","denied_echo","MCP tool not available."],["describe_server","server","denied","MCP server not available."]] as [$op,$key,$denied,$expected]) { if ($refuse($op,[$key=>$denied]) !== $expected || $refuse($op,[$key=>"missing"]) !== $expected) { throw new LogicException("Discovery disclosed permission state"); } }'
-                .' try { $mcp = tool($definition["name"], ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
-                .' $structured = tool("fixture_echo", ["text" => "structured-object"]);'
-                .' try { tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
-                .' try { tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
-                .' try { tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
-                .' $first = \Amp\async(static fn () => tool("read", ["path" => '.var_export($fixture, true).']));'
+                .' try { $mcp = mcp_tool($definition["name"], ["text" => "cold worker fixture"]); } catch (RuntimeException $error) { $mcp = $error->getMessage(); } try { mcp_tool("read", ["invalid list"]); } catch (RuntimeException $error) { $refusal = $error->getMessage(); }'
+                .' $structured = mcp_tool("fixture_echo", ["text" => "structured-object"]);'
+                .' try { mcp_tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
+                .' try { mcp_tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
+                .' try { mcp_tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
+                .' $first = \Amp\async(static fn () => read('.var_export($fixture, true).'));'
                 .' $second = \Amp\async(static function () {'
                 .' \Revolt\EventLoop::queue(static fn () => file_put_contents('.var_export($ready, true).', "C"));'
-                .' return tool("read", ["path" => '.var_export($otherFixture, true).']); });'
+                .' return read('.var_export($otherFixture, true).'); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' file_put_contents('.var_export($ready, true).', "S"); fread(fopen('.var_export($shutdownRelease, true).', "r"), 1); echo "late-shutdown-diagnostics"; }); });'
                 .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null];';
@@ -253,7 +264,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest, 17 => $outerRequest] = $consume(18);
+            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest] = $consume(17);
             $this->assertSame('search_tools', $search->operation);
             $this->assertSame('describe_tool', $describe->operation);
             $this->assertSame('describe_server', $server->operation);
@@ -261,15 +272,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame(['text' => 'cold worker fixture'], $mcpRequest->arguments);
             $this->assertSame('read', $invalidRequest->name);
             $this->assertSame(['invalid list'], $invalidRequest->arguments);
-            $this->assertSame('code_mode', $outerRequest->name);
-            // Do not handle either read until both Fibers entered tool(). The
+            // Do not handle either read until both Fibers entered read(). The
             // queued marker runs only once the second Fiber has yielded.
             $await('C');
             [$readRequest] = $consume(2);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $invalidRequest);
-            $this->assertInstanceOf(CodeModeCallRequestDTO::class, $outerRequest);
             $this->assertInstanceOf(CodeModeCallRequestDTO::class, $readRequest);
-            $this->assertSame($outcome->deferredId, $outerRequest->invocationId);
             $this->assertSame($outcome->deferredId, $readRequest->invocationId);
             $this->assertSame($outcome->deferredId, $readRequest->rootId);
             $record = $owner->invocation($runId, $readRequest->invocationId);
@@ -372,16 +380,55 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $runId, $container->get(ToolSetResolverInterface::class),
             );
             $container->get(AgentArtifactRegistry::class)->create($runId, 'bridge-artifact', 'bridge-child', 'fixture');
-            $standaloneScript = 'if (!str_contains(tool("read", ["path" => '.var_export($fixture, true).']), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } tool("session_store", ["action" => "save", "key" => "prior", "value" => 42]); $artifact = tool("agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]); if ($artifact["artifact_id"] !== "bridge-artifact" || $artifact["metadata_path"] !== "artifacts/agents/bridge-artifact/metadata.json") { throw new RuntimeException("Unexpected retrieve result"); } $task = tool("read_task", ["task" => "7"]); $matches = tool("memory_search", ["query" => "retained"]); $memory = tool("recall", ["id" => $matches["matches"][0]["id"]]); if ($task["task"]["body"] !== "Specification" || $memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected typed task or memory result"); }';
+            $standaloneScript = 'if (!str_contains(read('.var_export($fixture, true).'), "broker nested read")) { throw new RuntimeException("Unexpected read result"); } session_store("save", "prior", 42); $refused = []; foreach ([["agent_retrieve", ["artifact_id" => "bridge-artifact", "mode" => "debug"]], ["read", ["path" => "x"]], ["edit", ["path" => "x", "edits" => []]], ["read_task", ["task" => "7"]]] as [$name, $args]) { try { mcp_tool($name, $args); $refused[] = "accepted " . $name; } catch (RuntimeException $error) { $refused[] = [$error->getMessage(), $error instanceof ToolError ? $error->hint : null]; } } if ($refused !== [["Tool \"agent_retrieve\" is not supported inside code_mode. Call it directly, outside the script.", null], ["Tool \"read\" is not an MCP tool.", "Call read(...) instead of mcp_tool()."], ["Tool \"edit\" is not available in code_mode: mcp_tool() reaches MCP tools only.", null], ["Tool \"read_task\" is not available in code_mode: mcp_tool() reaches MCP tools only.", null]]) { throw new RuntimeException("Unexpected mcp_tool() reach: " . json_encode($refused)); } $matches = memory_search("retained"); $memory = recall($matches["matches"][0]["id"]); if ($memory["content"] !== "Retained memory") { throw new RuntimeException("Unexpected memory result"); }';
+            $functionFixture = $this->tmpDir.'/functions.txt';
+            $standaloneScript .= ' $fixture = '.var_export($functionFixture, true).';';
             $standaloneScript .= <<<'PHP'
-                $errors = [];
-                $expect = static function ($name, $args, $expected) use (&$errors): void {
-                    try {
-                        if (tool($name, $args) !== $expected) { $errors[] = $name . ' returned unexpected data'; }
-                    } catch (RuntimeException $e) { $errors[] = $name . ': ' . $e->getMessage(); }
-                };
-                $expect('recall', ['id' => str_repeat('b', 12)], ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]);
-                if ($errors !== []) { throw new RuntimeException(implode('; ', $errors)); }
+                $written = write(path: $fixture, content: "alpha\nbeta");
+                $replaced = replace($fixture, 'beta', 'gamma');
+                $read = read($fixture, limit: 1);
+                $shell = bash(command: 'printf function-bash; exit 3');
+                $typeErrors = [];
+                foreach ([static fn () => read(), static fn () => read(path: 5), static fn () => replace(path: $fixture, old: 'x')] as $call) {
+                    try { $call(); } catch (ArgumentCountError|TypeError $error) { $typeErrors[] = $error::class; }
+                }
+                try { replace($fixture, 'missing', 'x'); $missing = null; } catch (RuntimeException $error) { $missing = $error->getMessage(); }
+                try { hatfield_code_mode_broker_call('function', 'edit', []); } catch (RuntimeException $error) { $typeErrors[] = $error->getMessage(); }
+                $failures = [];
+                foreach ([static fn () => replace($fixture, '', 'x'), static fn () => hinted('a')] as $call) {
+                    try { $call(); } catch (ToolError $error) { $failures[] = [$error->getMessage(), $error->hint, $error->retryable]; }
+                }
+                $expected = [
+                    ['Invalid arguments for replace(): old: The "old" argument must not be empty.', 'Call it as replace(string $path, string $old, string $new).', false],
+                    ['Fixture "a" is busy.', 'Wait for the fixture, then call it again.', true],
+                ];
+                if ($failures !== $expected) {
+                    throw new RuntimeException('Unexpected structured failures: '.json_encode($failures));
+                }
+                $unchanged = replace($fixture, 'gamma', 'gamma');
+                if ($unchanged !== ['replacements' => 1, 'lines' => [2]]) {
+                    throw new RuntimeException('Unexpected identical replacement: '.json_encode($unchanged));
+                }
+                if (!str_starts_with($written, 'Successfully wrote 11 bytes') || $replaced !== ['replacements' => 1, 'lines' => [2]]
+                    || !str_starts_with($read, "alpha\n") || str_contains($read, 'gamma')
+                    || [$shell['state'], $shell['exit_code'], $shell['output']] !== ['completed', 3, 'function-bash']
+                    || $typeErrors !== ['ArgumentCountError', 'TypeError', 'ArgumentCountError', 'Tool "edit" has no code mode function.'] || !str_contains((string) $missing, 'was not found')) {
+                    throw new RuntimeException('Unexpected function results: '.json_encode([$written, $replaced, $read, $shell, $typeErrors, $missing]));
+                }
+                $stored = session_store(action: 'save', key: 'fn', value: ['x' => 1]);
+                $loaded = session_store('load', 'fn');
+                $search = memory_search(query: 'retained', limit: 5);
+                $docs = toon_decode(hatfield_docs('list'));
+                if ($stored !== ['key' => 'fn', 'value_bytes' => 7, 'used_bytes' => $stored['used_bytes']] || $loaded !== ['x' => 1]
+                    || true !== $search['ok'] || [] === $search['matches'] || !is_array($docs['documents'] ?? null)
+                    || function_exists('read_task') || !function_exists('recall')) {
+                    // The read_task fixture is registered without a runtime definition, so it has no function.
+                    throw new RuntimeException('Unexpected extension or built-in function results: '.json_encode([$stored, $loaded, $search]));
+                }
+                $ambiguous = recall(str_repeat('b', 12));
+                if ($ambiguous !== ['ok' => false, 'error' => 'ambiguous_id', 'candidates' => [['id' => str_repeat('b', 64), 'excerpt' => 'Retained excerpt']], 'retryable' => true, 'isError' => true]) {
+                    throw new RuntimeException('recall returned unexpected data: '.json_encode($ambiguous));
+                }
                 if (json_encode(describeTool('fixture_empty')['outputSchema'], JSON_THROW_ON_ERROR) !== '{}' ||
                     json_encode(describeTool('fixture_numeric')['outputSchema'], JSON_THROW_ON_ERROR) !== '{"0":true}') {
                     throw new LogicException('Schema root object was converted into a list');
@@ -406,7 +453,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $receiver = $replies->open('tool-test');
             try {
                 $standalone = \Amp\async(static fn () => $scheduler->handle($api, $job->payload, 'scheduled-occurrence', null));
-                $consume(13, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
+                $consume(27, [CodeModeStandaloneRepliesService::RECEIVER => $receiver]);
                 $standalone->await();
             } finally {
                 $replies->close();
@@ -428,9 +475,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame('', $direct->text);
             $this->assertSame('Specification', $direct->structuredContent['task']['body']);
 
-            $failingScript = 'if (42 !== tool("session_store", ["action" => "load", "key" => "prior"])) { throw new LogicException("Missing prior working value"); }'
-                .' try { tool("session_store", ["action" => "load", "key" => "missing"]); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
-                .' tool("session_store", ["action" => "save", "key" => "prior", "value" => 43]); throw new RuntimeException("after committed save");';
+            $failingScript = 'if (42 !== session_store("load", "prior")) { throw new LogicException("Missing prior working value"); }'
+                .' try { session_store("load", "missing"); throw new LogicException("Missing key did not fail"); } catch (RuntimeException $e) { if (!str_contains($e->getMessage(), "not found")) { throw $e; } }'
+                .' session_store("save", "prior", 43); throw new RuntimeException("after committed save");';
             $previousSlot = getenv('HATFIELD_CODE_MODE_REPLY_SLOT');
             putenv('HATFIELD_CODE_MODE_REPLY_SLOT=extension_agent');
             try {
@@ -441,6 +488,62 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $failure = $standalone->await(new TimeoutCancellation(3));
                 $this->assertTrue($failure->isError);
                 $this->assertStringContainsString('after committed save', $failure->text);
+                // Uncaught, a failed call renders as it would as a direct call, plus the script line.
+                foreach ([
+                    'replace('.var_export($functionFixture, true).", '', 'x');" => "Invalid arguments for replace(): old: The \"old\" argument must not be empty. in script.php(1)\nHint: Call it as replace(string \$path, string \$old, string \$new).",
+                    "\$value = 1;\nhinted('b');" => "Fixture \"b\" is busy. in script.php(2)\nHint: Wait for the fixture, then call it again.\nRetryable: yes",
+                ] as $uncaughtScript => $text) {
+                    $uncaught = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'uncaught-'.md5($uncaughtScript), 'code_mode', ['script' => $uncaughtScript, 'timeout_seconds' => 5],
+                    )));
+                    $consume(3);
+                    $result = $uncaught->await(new TimeoutCancellation(3));
+                    $this->assertTrue($result->isError);
+                    $this->assertSame($text, $result->text);
+                }
+                // A parse error keeps the parser's message and adds a hint for other languages' syntax.
+                $parseError = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                    $runId, 'parse-error', 'code_mode', ['script' => 'return "a" "b";', 'timeout_seconds' => 5],
+                )));
+                $consume(2);
+                $result = $parseError->await(new TimeoutCancellation(3));
+                $this->assertTrue($result->isError);
+                $this->assertSame("syntax error, unexpected double-quoted string \"b\", expecting \";\" in script.php(1)\nHint: code_mode runs PHP: join strings with `.`; heredoc is `<<<'TAG'`.", $result->text);
+                // A script written as a file runs as its body: the open and close tags are dropped,
+                // and lines are still counted from the model's own source.
+                foreach ([
+                    "\xEF\xBB\xBF\n<?php\nreturn 'tagged';" => [false, 'tagged'],
+                    "return 'closed';\n?>\n" => [false, 'closed'],
+                    "<?php\n\$value = 1;\nthrow new \\RuntimeException('after the tag');" => [true, 'script.php(3)'],
+                ] as $taggedScript => [$isError, $text]) {
+                    $tagged = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'tagged-'.md5($taggedScript), 'code_mode', ['script' => $taggedScript, 'timeout_seconds' => 5],
+                    )));
+                    $consume(2);
+                    $result = $tagged->await(new TimeoutCancellation(3));
+                    $this->assertSame($isError, $result->isError, $result->text);
+                    $this->assertStringContainsString($text, $result->text);
+                }
+                // bash() over its timeout throws the timeout result, also where no ps can run
+                // (slim container images ship without it; the stop's ownership check must not need it).
+                $stubDir = $this->tmpDir.'/no-ps';
+                $this->assertTrue(mkdir($stubDir, 0o777, true));
+                file_put_contents($stubDir.'/ps', "#!/bin/sh\nexit 127\n");
+                chmod($stubDir.'/ps', 0o755);
+                $path = getenv('PATH');
+                putenv('PATH='.$stubDir.':'.$path);
+                try {
+                    $timeoutScript = "bash(command: 'echo partial; exec sleep 30', timeout: 1);";
+                    $timedOut = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'bash-timeout', 'code_mode', ['script' => $timeoutScript, 'timeout_seconds' => 10],
+                    )));
+                    $consume(3);
+                    $result = $timedOut->await(new TimeoutCancellation(10));
+                } finally {
+                    putenv(false === $path ? 'PATH' : 'PATH='.$path);
+                }
+                $this->assertTrue($result->isError);
+                $this->assertStringStartsWith("Command timed out after 1 seconds.\n\nPartial output:\npartial", $result->text);
                 $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
                 $this->assertFalse($saved->isError, $saved->text);
                 $this->assertSame('43', trim($saved->text));
@@ -587,13 +690,66 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertSame('["search","tool","server"]', $process->getOutput());
     }
 
-    public function testDefinitionShowsBoundedMcpDiscoveryWithDirectPhpHelpers(): void
+    public function testBootstrapDefinesEachFunctionOnItsOwnAndSkipsTakenOrBrokenOnes(): void
     {
-        $tool = self::getContainer()->get(CodeModeTool::class);
-        $guidance = implode(' ', $tool->definition()->promptGuidelines);
-        $this->assertStringContainsString("PHP functions, never tool('searchTools'", $guidance);
-        $this->assertStringContainsString('searchTools("metrics", "server_alias", 3)["matches"]', $guidance);
-        $this->assertStringContainsString('exact selected tool and full schema', $guidance);
+        // The host runs a workspace copy of the bootstrap; stubs are written beside it.
+        $bootstrap = $this->tmpDir.'/bootstrap.php';
+        copy(\dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc', $bootstrap);
+        $declarations = [
+            'toon_encode' => 'function toon_encode(mixed $value)',
+            'broken' => 'function broken(',
+            'probe' => "/** Docblock kept. */\n".'function probe(string $path, ?int $limit = null)',
+        ];
+        $script = 'require '.var_export($bootstrap, true).'; hatfield_code_mode_define_functions('.var_export($declarations, true).');'
+            .' $reflection = new ReflectionFunction("probe");'
+            .' try { broken(1); $brokenCall = "accepted"; } catch (ToolError $error) { $brokenCall = $error->getMessage(); }'
+            .' echo json_encode([$brokenCall, $reflection->getNumberOfRequiredParameters(), $reflection->getParameters()[1]->getName(), $reflection->hasReturnType()]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        [$brokenCall, $required, $parameter, $returnType] = json_decode($process->getOutput(), true);
+        // A broken declaration surfaces its reason when the script calls the function.
+        $this->assertStringStartsWith('Function broken() could not be defined: its declaration is invalid (', $brokenCall);
+        $this->assertSame([1, 'limit', false], [$required, $parameter, $returnType]);
+        $this->assertStringContainsString('Function toon_encode() is not defined because the name is already taken.', $process->getErrorOutput());
+        $this->assertStringContainsString('Function broken() could not be defined: its declaration is invalid', $process->getErrorOutput());
+        $this->assertStringContainsString("return hatfield_code_mode_function('probe', get_defined_vars());", (string) file_get_contents($this->tmpDir.'/functions/2.php'));
+    }
+
+    public function testFunctionsRefuseExtraArgumentsAndMcpToolSendsOnlyToolRequests(): void
+    {
+        $bootstrap = $this->tmpDir.'/bootstrap.php';
+        copy(\dirname(__DIR__, 4).'/src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc', $bootstrap);
+        $declarations = [
+            'strlen' => 'function strlen(string $value)',
+            'broken' => 'function broken(',
+            'probe' => 'function probe(string $path, ?bool $flag = null)',
+        ];
+        // A transport that records each request and stops the call there.
+        $script = 'require '.var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true).'; require '.var_export($bootstrap, true).';'
+            .' $invocationId = "invocation"; $sent = []; $requests = new class { public function send($envelope) { global $sent; $request = $envelope->getMessage(); $sent[] = [$request->operation, $request->name, $request->arguments]; throw new LogicException("sent"); } };'
+            .' hatfield_code_mode_define_functions('.var_export($declarations, true).');'
+            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => mcp_tool("strlen", ["value" => "x"]), static fn () => mcp_tool("other", [])] as $call) {'
+            .' try { $call(); } catch (Throwable $error) { $errors[] = $error::class.": ".$error->getMessage(); } }'
+            .' echo json_encode([$errors, $sent]);';
+        $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir, ['HATFIELD_CODE_MODE_RUN' => 'run']);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame([
+            [
+                'ArgumentCountError: probe() accepts at most 2 arguments, 3 given.',
+                'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
+            ],
+            // The refused call sent nothing; mcp_tool() sends a tool request even for a
+            // skipped function's name, which the host refuses unless it is an MCP tool.
+            [
+                ['function', 'probe', ['path' => 'a', 'flag' => false]],
+                ['tool', 'strlen', ['value' => 'x']],
+                ['tool', 'other', []],
+            ],
+        ], json_decode($process->getOutput(), true));
     }
 
     public function testRefusesMissingSessionInvocation(): void

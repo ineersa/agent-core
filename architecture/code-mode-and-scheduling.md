@@ -35,10 +35,10 @@ sequenceDiagram
     PHP->>Broker: admit request on code_mode_requests
     Broker->>Worker: Reject if launch is fenced or interrupted
     Worker->>Broker: Reply on code_mode_reply.{invocationId}
-    loop Each tool() call
+    loop Each function or mcp_tool() call
         PHP->>Broker: CodeModeCallRequestDTO with call ID
         Broker->>Worker: CodeModeCallRequestHandler
-        Worker->>Worker: Check deadline, unsupported names, allowlist, then run toolbox
+        Worker->>Worker: Check deadline, direct names, allowlist, reach rule, then run toolbox
         Worker->>Broker: Write reply body, send CodeModeReplyDTO reference
         Broker-->>PHP: Reply matching call ID
     end
@@ -69,6 +69,57 @@ or immediately for a timeout, interruption or unknown launch outcome; it does no
 process normal success. For canonical calls only the shared worker delivers
 completion to `run_control`.
 
+### Tool surface and script functions
+
+When `code_mode` is in a tool set, `McpDiscoveryToolSetResolver` (the outermost
+tool set resolver) narrows the provider-facing `toolNames` to the direct tools in
+`CodeModeUnsupportedTools::DIRECT`, plus `DIRECT_AND_SCRIPT` (`bash`), which
+stays a script function too; `allowListNames` is unchanged, so every other
+tool stays executable from scripts. Children resolve through the same chain, so a
+child whose tool set includes `code_mode` switches too. `McpContextBuilder`
+lists every enabled MCP server whatever its `discovery` setting.
+
+A run's system prompt carries guidelines for exactly the tools its requests
+declare, MCP tools aside (they have none); the built-in template lists no tool
+lines, since the tool schemas declare the tools. The prompt is built before the run exists,
+so `SubagentToolSetResolver::resolveForLaunch()` gives the set from the launch
+scope (none for a top-level run, the child's allowed tools and extensions for a
+child) with the rules `resolve()` applies later, and
+`McpDiscoveryToolSetResolver::surface()` applies the code-mode switch. Tool
+guidelines, and prompt lines for a custom template's `{available_tools_list}`,
+come from that set's `toolNames`.
+
+Code mode is effectively off when no PHP CLI can run scripts:
+`CodeModePhpBinary::effectiveConfig()` is the DI factory for `CodeModeConfig`,
+so `code_mode` is excluded from the registry like a disabled tool, a structured
+warning is logged, and `LoadedResourcesSummaryBuilder` shows a startup notice.
+
+A tool has a script function when its `ToolDefinitionDTO::runtimeDefinition`
+(for extensions, `ToolRegistrationDTO::runtimeDefinition`) holds a hand-written
+declaration: a docblock and a `function name(...)` line without body or return
+type. Definitions are not generated from schemas or checked against them; the
+author keeps them in step with the tool. `scriptOnly` tools (`replace`,
+`replace_all`) have a definition but no provider schema at all.
+
+- The `admit` reply carries the definitions of the invocation's allowlisted,
+  non-direct tools. The bootstrap writes each one with a generated body into the
+  workspace and `require`s it on its own, so a taken name only loses that
+  function, and a declaration that fails to compile is replaced by a function
+  that throws the compile error (both reported on stderr). A compile error
+  that PHP raises as a fatal error rather than an exception still ends the script.
+- The generated body refuses more arguments than declared, drops `null`
+  arguments and sends a `function` operation. `CodeModeCallRequestHandler` runs
+  it like `tool`, after checking that the tool has a definition.
+- The `tool` operation, sent by the bootstrap's `mcp_tool()`, accepts MCP tools
+  only (`McpToolHandler`). Others are refused with a hint to call the function
+  when the tool has one. `McpDiscoveryToolSetResolver` also drops from the
+  execution allowlist every built-in tool that is neither direct, a function nor
+  MCP (`edit`); extension tools stay in it for their extensions' own calls.
+- `CodeModeRuntimeContextBuilder` renders the declarations of the parent's or
+  child's tool set as generated `code_mode_runtime` context. The `code_mode`
+  guidelines describe the runtime and name no functions, so the system prompt
+  does not change with the tool set.
+
 ### Budgets
 
 The script budget defaults to **1,800 seconds** with no tool-specific cap; memory
@@ -96,8 +147,11 @@ Nested calls are refused at two layers:
 
 | Layer | Refused names |
 |---|---|
-| PHP bootstrap `tool()`, before any broker request | `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`, `notify_parent`, `ask_human` |
-| Host `CodeModeCallRequestHandler` | `code_mode`, plus `CodeModeUnsupportedTools` (`subagent`, `agent_resume`, `ask_human`) |
+| PHP bootstrap `mcp_tool()`, before any broker request | `CodeModeUnsupportedTools::DIRECT` (the tools the model calls directly) |
+| Host `CodeModeCallRequestHandler` | The same list, then the reach rule above |
+
+Standalone extension invocations refuse `subagent`, `agent_resume` and
+`ask_human` (`CodeModeUnsupportedTools::contains()`).
 
 The host also rejects names outside the invocation's active allowlist and any
 nested result that is a deferred outcome or human-input suspension.
@@ -141,7 +195,7 @@ flowchart TD
 ```
 
 Native Bash returns plain text for the model and its structured outcome for
-scripts in one result; `tool('bash', ...)` receives the outcome through the
+scripts in one result; `bash()` receives the outcome through the
 nested toolbox. A known nonzero exit stays a result the script can branch on;
 supervision, log-writer, timeout and cancellation failures still surface as
 exceptions. Before constructing the result, Bash bounds the inlined command

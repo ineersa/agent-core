@@ -394,6 +394,20 @@ command queue to the `mcp` consumer, which deletes a message once it has taken i
 and a session that another front-end continues initializes the MCP of its
 controller without them.
 
+The catalog marks each entry the client gave (`McpServerCatalogEntryDTO::$client`, set
+by `McpToolCatalogBuilder::build()` from the handler's client server names, partial
+catalogs included). That mark, not the absence from the files, is what makes a server
+the client's: `AgentMcpToolsResolver` gives children such a server as an `all` one and
+its name and description for their `mcp_servers` context, and
+`McpServerToolAvailability` hides from the parent the tools of an unmarked server no
+file configures any more, as it hides a `specific` one, until the catalog is written
+again. The catalog outlives the client's servers, and the initialize of an attach
+rewrites it only once its first server is discovered on the `mcp` queue, so
+`InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
+synchronously and with a new generation, the marked entries the attaching client does
+not give again. The session's own `mcp_servers` context is built from the definitions
+`start()` and `attach()` were given (`McpContextBuilder::clientServers()`).
+
 A consumer launched in place of one that ended is a new process and holds none of
 them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the
 controller after every launch (`onConsumerLaunched()`, once the consumer is the

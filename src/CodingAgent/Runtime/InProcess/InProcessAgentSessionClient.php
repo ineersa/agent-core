@@ -12,15 +12,18 @@ use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
@@ -46,6 +49,7 @@ use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
@@ -93,7 +97,10 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
+        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly SubagentToolSetResolver $toolSets,
         private readonly SessionScratchDirectory $scratch,
+        private readonly McpClientServerCatalogPruner $mcpClientServers,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
@@ -107,7 +114,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             ? new RunMetadata(reasoning: $request->reasoning)
             : null;
 
-        $messages = $this->buildContextMessages(trim($request->runId));
+        $messages = $this->buildContextMessages(trim($request->runId), $request->mcpServers);
 
         return $this->startWithContext($request, $metadata, $messages);
     }
@@ -154,12 +161,16 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             $this->sessionMetaStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
         }
 
+        // Before the attach can make the session run a turn: the catalog must not offer the tools of a server an
+        // earlier client gave until MCP discovery, on its own queue, writes the catalog again.
+        $this->mcpClientServers->keepOnlyClientServers($runId, array_map(strval(...), array_keys(McpContextBuilder::clientServers($clientMcpServers))));
+
         $this->bootstrapRequestId = Uuid::v4()->toRfc4122();
         $this->bootstrapRunId = $runId;
         $this->bootstrapDescriptor = null;
         $this->bootstrapStream = null;
         $this->bootstrapEnded = false;
-        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
+        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId, $clientMcpServers), $this->bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
         // but agent_resume must not continue children launched before /resume.
@@ -379,18 +390,25 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         throw new McpRefreshRefusedException('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.');
     }
 
-    /** @return list<AgentMessage> */
-    private function buildContextMessages(string $runId): array
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
+     *
+     * @return list<AgentMessage>
+     */
+    private function buildContextMessages(string $runId, array $clientMcpServers = []): array
     {
         $messages = [];
 
         // Build and prepend the system prompt as the first message.
         // This ensures the model receives system instructions before user input.
         // CWD is sourced from AppConfig (bootstrap-resolved working directory).
+        // Its tool lines are those of the tool definitions the run's requests send:
+        // the top-level set resolve() gives once the run exists, which is not yet
+        // the case when a new session starts.
         // A client's instructions (an ACP systemPrompt) ride inside this same message,
         // after a blank line: every provider still receives one system message, and the
         // context refresh on attach replaces Hatfield's text and the client's together.
-        $systemPromptText = $this->systemPromptBuilder->build();
+        $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($this->toolSets->resolveForLaunch('registered', null, null))->toolNames);
         $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
         if (null !== $clientSystemPrompt) {
             $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;
@@ -442,9 +460,14 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             );
         }
 
-        $mcpContext = $this->mcpContext->build();
+        $mcpContext = $this->mcpContext->build(clientServers: McpContextBuilder::clientServers($clientMcpServers));
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
+        }
+
+        $codeModeContext = $this->codeModeContext->build();
+        if ('' !== $codeModeContext) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);
         }
 
         // Generated context, so it is rebuilt on attach (recreating a directory

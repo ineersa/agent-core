@@ -15,12 +15,15 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\AgentChildLaunchContex
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
@@ -35,6 +38,8 @@ final class SubagentChildLaunchInputFactory
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
+        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly SubagentToolSetResolver $childToolSets,
         private readonly SessionScratchDirectory $scratch,
     ) {
     }
@@ -69,7 +74,8 @@ final class SubagentChildLaunchInputFactory
     /**
      * @param list<string>                                 $allowedTools
      * @param array<string, mixed>                         $mcp
-     * @param array{model: string, reasoning: string}|null $launch       Launch identity already resolved and reserved for this child; null resolves it from the definition
+     * @param array{model: string, reasoning: string}|null $launch           Launch identity already resolved and reserved for this child; null resolves it from the definition
+     * @param array<string, string>                        $mcpClientServers The parent's client MCP servers by name, with their description, for the child's mcp_servers context
      */
     public function buildPrepared(
         ChildRunIdentityDTO $identity,
@@ -79,6 +85,7 @@ final class SubagentChildLaunchInputFactory
         ?string $parentModel = null,
         ?ToolLaunchContextDTO $launchContext = null,
         ?array $launch = null,
+        array $mcpClientServers = [],
     ): PreparedAgentChildRunDTO {
         $effectiveExtensions = $this->childExtensionSelection->resolveForSubagent($definition);
         $this->childExtensionSelection->assertSelectedAvailable(
@@ -90,16 +97,23 @@ final class SubagentChildLaunchInputFactory
         $resolvedLaunchContext = $this->resolveChildLaunchContext($identity, $definition, $launchContext);
         /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
         $mcpTools = $mcp['tools'] ?? [];
+        // The child's tool set as resolve() will give it once its run_started exists;
+        // its prompt lists the tools its requests will declare.
+        $childTools = $this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions);
         $messages = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
-            allowedTools: $allowedTools,
+            allowedTools: McpDiscoveryToolSetResolver::surface($childTools)->toolNames,
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
-            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true), $mcpClientServers),
         );
+        $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
+        if ('' !== $codeModeContext) {
+            array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE])]);
+        }
         // Children share their parent's scratch directory; say so before the task message.
         array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($identity->parentRunId)]], metadata: ['source' => 'scratch_directory'])]);
 

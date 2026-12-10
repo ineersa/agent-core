@@ -38,7 +38,7 @@ final class BgStatusTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'bg_status';
 
-    public const string DESCRIPTION = 'List background processes in the current session, inspect their logs, or stop them.';
+    public const string DESCRIPTION = 'Inspect or stop this session\'s tracked background Bash jobs.';
 
     public function __construct(
         private readonly BackgroundProcessManager $manager,
@@ -83,10 +83,6 @@ final class BgStatusTool implements HatfieldToolProviderInterface
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
             promptLine: 'bg_status action [pid] — list, view logs for, or stop background processes',
-            promptGuidelines: [
-                'The log action returns a bounded tail; use the returned log path to inspect the full file.',
-                'Background processes run independently and survive across tool calls.',
-            ],
         );
     }
 
@@ -102,7 +98,7 @@ final class BgStatusTool implements HatfieldToolProviderInterface
         if ([] === $entities) {
             return Toon::encode([
                 'processes' => [],
-                'hint' => 'No background processes tracked. Use bg_status with action=log or action=stop and pid=<pid> when processes are running.',
+                'hint' => 'No background processes tracked. action=log and action=stop take a pid.',
             ]);
         }
 
@@ -131,7 +127,7 @@ final class BgStatusTool implements HatfieldToolProviderInterface
 
         return Toon::encode([
             'processes' => $processes,
-            'hint' => 'Use bg_status with action=log or action=stop and pid=<pid>.',
+            'hint' => 'action=log and action=stop take a pid.',
         ]);
     }
 

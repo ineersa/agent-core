@@ -34,7 +34,7 @@ final class BashTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'bash';
 
-    public const string DESCRIPTION_TEMPLATE = 'Execute a shell command. By default, wait for completion. Set backgrounded=true to continue other work; you will be notified when the command finishes. Do not poll for completion. Commands time out after %d seconds by default. Provide the timeout argument with an explicit higher value when a command needs more time.';
+    public const string DESCRIPTION_TEMPLATE = 'Execute bash -c and wait, or with backgrounded=true start a tracked job and return; only its completion is reported, and bg_status shows or stops it by PID. Processes detached with nohup or & are untracked. Default timeout %d seconds. Output is capped; full output is saved to a file.';
 
     public function __construct(
         private readonly BackgroundProcessManager $manager,
@@ -116,6 +116,7 @@ final class BashTool implements HatfieldToolProviderInterface
             // Keep the native handle through output/metadata consumption, then
             // release once at this invocation boundary — including when output
             // reading throws (invalid UTF-8). Accepted detach already released.
+            $stopFailure = null;
             try {
                 while (true) {
                     $record = $this->manager->observeNativeByStatusPath($statusPath, $sessionId);
@@ -144,10 +145,24 @@ final class BashTool implements HatfieldToolProviderInterface
                     }
 
                     if (hrtime(true) > $deadline) {
-                        if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
-                            return $this->backgroundAcknowledgment($pid);
+                        try {
+                            if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
+                                return $this->backgroundAcknowledgment($pid);
+                            }
+                        } catch (\RuntimeException $error) {
+                            // The command still timed out: report that, with the reason it
+                            // could not be stopped beside it rather than in its place.
+                            $stopFailure = $error;
+                            $this->logger->warning('bash_tool.timeout_stop_failed', [
+                                'component' => 'tool.bash',
+                                'event_type' => 'bash_tool.timeout_stop_failed',
+                                'process_pid' => $pid,
+                                'session_id' => $sessionId ?? '',
+                                'exception' => $error,
+                            ]);
                         }
-                        $renderTimeout = static fn (string $text): string => \sprintf("Command timed out after %d seconds.\n\nPartial output:\n%s", $timeout, $text);
+                        $stopNote = null === $stopFailure ? '' : ' It could not be stopped: '.$stopFailure->getMessage();
+                        $renderTimeout = static fn (string $text): string => \sprintf("Command timed out after %d seconds.%s\n\nPartial output:\n%s", $timeout, $stopNote, $text);
                         $partialOutput = $this->readOutputForNativePaths(
                             $logPath,
                             $statusPath,
@@ -190,7 +205,21 @@ final class BashTool implements HatfieldToolProviderInterface
                     delay($this->config->pollIntervalMicros / 1_000_000);
                 }
             } finally {
-                $this->manager->releaseNativeInvocation($statusPath);
+                try {
+                    $this->manager->releaseNativeInvocation($statusPath);
+                } catch (\RuntimeException $error) {
+                    if (null === $stopFailure) {
+                        throw $error;
+                    }
+                    // Release retries the stop that already failed; the timeout result reports it.
+                    $this->logger->warning('bash_tool.release_failed', [
+                        'component' => 'tool.bash',
+                        'event_type' => 'bash_tool.release_failed',
+                        'process_pid' => $pid,
+                        'session_id' => $sessionId ?? '',
+                        'exception' => $error,
+                    ]);
+                }
             }
         });
     }
@@ -205,18 +234,22 @@ final class BashTool implements HatfieldToolProviderInterface
             ),
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
+            runtimeDefinition: \sprintf(<<<'PHP'
+                /**
+                 * Execute bash -c. $timeout: seconds, default %d while awaited%s.
+                 * Nonzero exit codes are returned; timeouts and supervision failures throw.
+                 * Replies over 8 MiB contain the last 768 output bytes and a full-output file path.
+                 * $backgrounded starts a tracked job and returns immediately. Its timeout counts
+                 * from launch; omitted timeout uses the configured maximum, or none.
+                 * Scheduled and standalone scripts cannot start background jobs. Shell-detached processes are untracked.
+                 * @return array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: ?string}|array{state: 'backgrounded', pid: int}
+                 */
+                function bash(string $command, ?int $timeout = null, bool $backgrounded = false)
+                PHP,
+                $this->config->defaultTimeoutSeconds,
+                null === $this->config->maxTimeoutSeconds ? '' : \sprintf(' (at most %d)', $this->config->maxTimeoutSeconds),
+            ),
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
-            promptGuidelines: [
-                \sprintf(
-                    'Bash commands time out after %d seconds by default. Always provide the timeout argument with an explicit higher value when a command needs more time%s.',
-                    $this->config->defaultTimeoutSeconds,
-                    null === $this->config->maxTimeoutSeconds ? '' : \sprintf(', up to the %d-second maximum', $this->config->maxTimeoutSeconds),
-                ),
-                'For file operations such as reading, writing, editing, or viewing files, prefer the dedicated read/write/edit/view_image tools instead of bash cat/echo/editor pipelines.',
-                'Set backgrounded=true when you can continue other work without the command\'s result. The default, false, waits for completion. Background commands notify you when they finish; do not poll for completion. Use bg_status with the returned PID to inspect output or stop the command. Inside code_mode scripts, use tool(\'bash\', [..., \'backgrounded\' => true]) for long-running commands, never nohup or & (not in scheduled or standalone scripts).',
-                'If you only need to know when one operation finishes, run its native wait or watch command once in the background. Only completion notifies you, not intermediate output or status changes. After acceptance, the explicit timeout applies from launch. If omitted, the configured maximum applies from launch, or there is no deadline if no maximum is configured.',
-                'Output is capped to prevent excessively large responses. Very large output may be truncated and saved to a file for inspection.',
-            ],
         );
     }
 

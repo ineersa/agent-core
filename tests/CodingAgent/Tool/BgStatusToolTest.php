@@ -144,6 +144,23 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $this->assertNotSame($private->pid, $data['processes'][0]['pid']);
     }
 
+    public function testBackgroundScriptsAreNotBgStatusEntries(): void
+    {
+        // bg_status covers background Bash only; background code mode scripts are
+        // listed and stopped from /bg. A script's process row is never accepted
+        // on its own (the background flag lives on its deferred completion), so
+        // its pid is unknown to list, log and stop. No process is started here.
+        self::getContainer()->get(ProcessStore::class)->insertRecord([
+            'pid' => 999998, 'code_mode_id' => 'script-invocation', 'session_id' => self::TEST_SESSION,
+            'command' => 'code_mode', 'log_path' => $this->tmpDir.'/script.log', 'status_path' => $this->tmpDir.'/script.status',
+        ]);
+
+        $listed = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $this->assertSame([], Toon::decode($listed)['processes']);
+        $this->expectExceptionMessage('No background process found with PID 999998 for this session.');
+        $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'log', pid: 999998)));
+    }
+
     public function testListEmpty(): void
     {
         $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));

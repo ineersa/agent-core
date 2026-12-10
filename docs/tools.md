@@ -21,7 +21,7 @@ bypass approvals or sandbox it.
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. |
 | `session_store` | Keep small JSON working values for this conversation and its subagents. |
-| `code_mode` | Opt-in PHP scripts calling tools through `tool(name, arguments)`. |
+| `code_mode` | Opt-in PHP scripts calling tools as PHP functions. When on, the model sees only direct tools; see [tool surface](#tool-surface). |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |
@@ -134,13 +134,61 @@ this directory; it is a convention.
 
 ## code_mode
 
+### Tool surface
+
+When code mode is on, the model is given only the direct tools: `code_mode`,
+`ask_human`, `schedule`, `bg_status`, `view_image`, `subagent`, `agent_resume`,
+`agent_steer`, `agent_retrieve`, `agent_cancel` and `notify_parent`, and also
+`bash`, which stays the function `bash()` in scripts too. Every other tool stays
+available, but only from scripts. The same applies to a subagent whose
+tool set includes `code_mode`. With code mode off, nothing changes.
+
+Inside a script:
+
+- Built-in tools other than the direct ones are PHP functions: `read()`,
+  `write()`, `bash()`, `replace()`, `replace_all()`, `session_store()` and
+  `hatfield_docs()`. The bundled extensions add functions for their tools
+  (task workflow, observational memory, Hatfield 360) when installed. A context
+  message declares the functions of the conversation's tool set, with a docblock
+  and `@return` shape for each.
+- `replace($path, $old, $new)` replaces one exact occurrence and fails, leaving
+  the file unchanged, when the text is missing or occurs more than once.
+  `replace_all()` replaces every occurrence. Both return
+  `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
+  `edit` is not reachable from scripts.
+- `mcp_tool(name, arguments)` calls MCP tools only, of any `discovery`
+  setting. Every other tool is a function, a direct tool, or not reachable from
+  scripts, such as an extension tool that supplies no runtime definition. `edit`
+  is not executable at all with code mode on.
+- Functions take positional or named arguments as declared. A `null` argument
+  counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
+  Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
+  before the tool runs, including more arguments than declared. A failed call
+  throws `ToolError`, a `RuntimeException` with the tool's error as its message
+  and readonly `$hint` and `$retryable`, as a direct call's error has them.
+  Invalid arguments name each failing argument, with the function's signature as
+  the hint. Uncaught, it reads as the direct call's error does, plus the script
+  line. A script that does not parse fails with PHP's parser message and a hint
+  about common syntax from other languages. A function whose name PHP already defines is left out, and one whose
+  declaration is invalid throws that reason when called; both are reported on
+  stderr.
+
+If code mode is enabled but no PHP CLI can run scripts (a fused binary with no
+`php` on PATH), Hatfield keeps the normal tool surface, logs a warning and shows
+a notice in the startup summary.
+
+`bg_status` covers background Bash only. Background scripts are listed and
+stopped from `/bg`; their completion is reported automatically.
+
+### Results and errors
+
 Broker delivery can repeat a nested tool request. Individual tools own idempotency if they need it.
 
-`tool()` preserves native tool values: strings stay strings (even if they look
+Functions and `mcp_tool()` preserve native tool values: strings stay strings (even if they look
 like JSON), and scalars and arrays keep their types. A status field inside a
 successful value is data, not an exception.
 
-For a tool result, `tool()` returns its structured content when the tool supplies
+For a tool result, functions return its structured content when the tool supplies
 any, or when the tool declares an output schema and the call succeeds (then
 `null` is returned as `null`). Otherwise it returns the tool's text, joined from
 its text parts.
@@ -152,7 +200,7 @@ Read `$result['content']` for the ordered protocol content blocks and
 (including an explicit `null`). For example:
 
 ```php
-$result = tool('catalog_lookup', ['id' => 'example']);
+$result = mcp_tool('catalog_lookup', ['id' => 'example']);
 return $result['isError'] ? $result['content'] : ($result['structuredContent'] ?? $result['content']);
 ```
 
@@ -172,20 +220,20 @@ the script. An invalid structured result never falls back to text.
 
 For MCP discovery inside scripts:
 
-- `searchTools(string $query, ?string $server = null, int $limit = 20)` returns `matches` (name, server, description) and `truncated`. It searches all MCP tools permitted in the current run, including directly declared tools. A `null` or blank `$server` searches every permitted server.
+- `searchTools(string $query, ?string $server = null, int $limit = 20)` returns `matches` (name, server, description) and `truncated`. It searches all MCP tools permitted in the current run. A `null` or blank `$server` searches every permitted server.
 - `describeTool(string $name)` takes the exact runtime name from a match and returns its name, server, description, `inputSchema`, and `outputSchema` (or `null` if absent).
 - `describeServer(string $server, int $limit = 20)` takes the configured server alias and returns its description, permitted `toolCount`, bounded `tools` summaries, and `truncated`.
 
-Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. To invoke a discovered tool, pass the returned runtime name to `tool()`.
+Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. `mcp_tool()` invokes a discovered tool by the returned runtime name.
 
-Call discovery helpers directly as PHP functions, not through `tool()`. Start with a small candidate limit, return only names and short description excerpts from `searchTools()["matches"]`, and use `describeTool()` for the selected tool's full schema before invoking it.
+The discovery helpers are PHP functions, not tools, so `mcp_tool()` does not reach them.
 
-Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `tool()` execution results.
+Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `mcp_tool()` execution results.
 
 A script's final return is rendered as text, subject to normal output capping.
-Attachment-shaped fields in that value are data, not instructions to attach files.
-Even `return tool('view_image', ...)` returns metadata without attaching the image;
-call `view_image` directly when the model needs to see it.
+Attachment-shaped fields in that value are data, not instructions to attach files;
+images reach the model only through the direct `view_image` tool, which scripts
+cannot call.
 
 Scripts are stateless between calls. To carry a large value to a later script,
 write it to a file under `getenv('HATFIELD_SCRATCH_DIR')` and return only its
@@ -193,35 +241,36 @@ path or a summary; the later script reads just the part it needs. See
 [Scratch directory](#scratch-directory).
 
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
-accepts a PHP **function body** in `script`, not a file path. It is useful for
+accepts a PHP **function body** in `script`, not a file path; a leading `<?php`
+and a trailing `?>` are dropped, and script line numbers still count from the
+source as written. It is useful for
 multi-step tool work whose intermediate results do not need model interpretation.
-For a single call, image, human question or child-agent operation, use direct tools.
+Images, human questions, schedules, background status and child agents are direct
+tools only; see [tool surface](#tool-surface).
 
 Example script to collect small excerpts without returning every intermediate:
 
 ```php
 $excerpts = [];
 foreach (['composer.json', 'config/bundles.php'] as $path) {
-    $text = tool('read', ['path' => $path, 'offset' => 1, 'limit' => 10]);
-    $excerpts[$path] = $text;
+    $excerpts[$path] = read($path, offset: 1, limit: 10);
 }
 return $excerpts;
 ```
 
-`tool()` accepts a registered runtime name and argument array, including MCP names.
-Values stay as returned; strings are not implicitly decoded. Nested `read`
-returns text. Nested `bash` returns the completed map described above; check
+Values stay as returned; strings are not implicitly decoded. `read()` returns
+text. `bash()` returns the completed map described above; check
 `$result['exit_code']` and read `$result['output']`, even for a nonzero exit.
 Nested Bash uses the 8 MiB serialized reply limit rather than the model's
 presentation cap, and retains a command log when the output cannot fit.
-`tool('bash', ['command' => ..., 'backgrounded' => true])` starts a tracked
+`bash($command, backgrounded: true)` starts a tracked
 background job and returns `['state' => 'backgrounded', 'pid' => N]` (or the
 completed map if the command finished first). The job belongs to the session,
 outlives the script, appears in `bg_status` and `/bg`, and sends one completion
 notice. Use it instead of `nohup` or `&`. Scheduled scripts cannot start
 background Bash. Use `json_decode()`,
 `toon_decode()` or `toon_encode()` explicitly when appropriate. Nested failures
-throw `RuntimeException`; catch only when you can handle/report the failure.
+throw `ToolError` (a `RuntimeException`); catch only when you can handle/report the failure.
 Return JSON-compatible scalars/arrays. Objects, resources, closures, non-finite
 floats, invalid UTF-8 and cycles fail. Missing/null returns show `null`;
 `exit`/`die` without a return is not successful completion.
@@ -260,14 +309,14 @@ or a scalar. A result with no text reaches the model as the JSON of its
 structured content, so results recorded by earlier versions resume unchanged.
 
 Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
-structured content, and `tool()` returns it as native PHP data. Read fields
+structured content, and their functions return it as native PHP data. Read fields
 directly; do not decode JSON or TOON. For example,
-`return tool('read_task', ['task' => '711'])['task']['title'];`.
+`return read_task('711')['task']['title'];`.
 Registered extension invocations expose the same field. For MCP calls, this field
 holds the complete normalized result envelope; the server value, when supplied,
 is nested inside it as `structuredContent`.
 
-`tool()` returns structured content as data even when the tool marks the outcome
+A call returns structured content as data even when the tool marks the outcome
 as an error. For example, an ambiguous `recall` result can carry candidate IDs
 for a retry, and a failed Bash command still returns its exit code. Execution
 exceptions and error results without structured content still throw with the
@@ -287,12 +336,11 @@ second uncapped inline value.
 ### Trust and unsupported operations
 
 Raw PHP filesystem/process functions bypass toolbox hooks and approvals. Use
-`tool()` for audited operations. Code mode inherits a launcher sandbox such as
+the tool functions for audited operations. Code mode inherits a launcher sandbox such as
 bubblewrap; it does not create one. Checkout/PHAR use their launching PHP CLI;
 fused native builds require `php` on PATH.
 
-`code_mode`, `subagent`, `agent_resume`, `agent_cancel`, `agent_steer`,
-`notify_parent` and `ask_human` are unsupported inside code mode. Call them directly.
+The direct tools are unsupported inside code mode. Call them directly.
 Canonical PHP scripts in the session runtime use the broker for nested tool
 calls and do not depend on the worker that launched them. A script that loses
 its PHP process cannot resume, and an interrupted tool call may have an unknown

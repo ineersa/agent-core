@@ -13,25 +13,18 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
-use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
-use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
-use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
 use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
-use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\SqliteQueue\Client;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Uid\UuidV7;
 
@@ -49,6 +42,7 @@ final readonly class CodeModeHostBridge
         private ToolBatchRunStoragePathsInterface $paths,
         private CodeModeStandaloneRepliesService $standaloneReplies,
         private SessionScratchDirectory $scratch,
+        private CodeModePhpBinary $php,
         private Filesystem $filesystem = new Filesystem(),
         private LoggerInterface $logger = new NullLogger(),
     ) {
@@ -165,12 +159,28 @@ final readonly class CodeModeHostBridge
 
     private function writeScript(string $path, string $script): void
     {
-        $body = "<?php\ndeclare(strict_types=1);\nreturn (static function () {\n".$script."\n})();\n";
+        $body = "<?php\ndeclare(strict_types=1);\nreturn (static function () {\n".self::withoutPhpTags($script)."\n})();\n";
         try {
             $this->filesystem->dumpFile($path, $body);
         } catch (\Throwable $exception) {
             throw new ToolCallException(\sprintf('Failed to write code-mode script "%s".', $path), retryable: true, previous: $exception);
         }
+    }
+
+    /**
+     * Scripts are function bodies, but models often write them as files. Drop a leading
+     * `<?php` (after an optional BOM and whitespace) and a trailing `?>`, keeping the newlines
+     * around the opening tag so reported script lines still match the model's source.
+     */
+    private static function withoutPhpTags(string $script): string
+    {
+        $script = preg_replace_callback(
+            '/\A(?:\xEF\xBB\xBF)?(\s*)<\?php(?=\s|\z)/i',
+            static fn (array $match): string => str_repeat("\n", substr_count($match[1], "\n")),
+            $script,
+        ) ?? $script;
+
+        return preg_replace('/\?>\s*\z/', '', $script) ?? $script;
     }
 
     private function materializeBootstrap(string $workspaceDir): string
@@ -183,14 +193,7 @@ final readonly class CodeModeHostBridge
             if (false === $contents) {
                 throw new \RuntimeException(\sprintf('Unable to read code-mode bootstrap from "%s".', $source));
             }
-            $this->filesystem->dumpFile($target, str_replace('/* @unsupported-tools@ */ []', var_export([
-                SubagentToolHandler::NAME,
-                AgentResumeToolHandler::NAME,
-                AgentCancelTool::NAME,
-                AgentSteerTool::NAME,
-                NotifyParentTool::NAME,
-                AskHumanTool::NAME,
-            ], true), $contents));
+            $this->filesystem->dumpFile($target, str_replace('/* @unsupported-tools@ */ []', var_export(CodeModeUnsupportedTools::DIRECT, true), $contents));
         } catch (\Throwable $exception) {
             throw new ToolCallException('Failed to materialize code-mode bootstrap for subprocess execution.', retryable: true, previous: $exception);
         }
@@ -275,29 +278,12 @@ final readonly class CodeModeHostBridge
     }
 
     /**
-     * Resolve a PHP CLI interpreter that can execute a materialized bootstrap file.
-     *
-     * Checkout/PHAR packaging reuses argv[0] from
-     * {@see RuntimeProcessConfig::executableCommand()}. Fused native/static
-     * builds resolve `php` from PATH instead of requiring a hardcoded absolute
-     * path. The fused binary itself is not a general PHP CLI.
+     * Resolve a PHP CLI interpreter that can execute a materialized bootstrap file
+     * (see {@see CodeModePhpBinary}). Code mode is off without one, so this throws
+     * only if the interpreter disappears while Hatfield runs.
      */
     private function phpCliBinary(): string
     {
-        $command = $this->runtimeProcessConfig->executableCommand();
-        if (\count($command) >= 2) {
-            $binary = $command[0];
-            if ('' !== $binary) {
-                return $binary;
-            }
-        }
-
-        $finder = new ExecutableFinder();
-        $fromPath = $finder->find('php');
-        if (\is_string($fromPath) && '' !== $fromPath) {
-            return $fromPath;
-        }
-
-        throw new ToolCallException('code_mode requires an installed PHP CLI on PATH (command `php`) to run script subprocesses. Fused native/static Hatfield binaries do not provide that interpreter.', retryable: false);
+        return $this->php->path() ?? throw new ToolCallException('code_mode requires an installed PHP CLI on PATH (command `php`) to run script subprocesses. Fused native/static Hatfield binaries do not provide that interpreter.', retryable: false);
     }
 }

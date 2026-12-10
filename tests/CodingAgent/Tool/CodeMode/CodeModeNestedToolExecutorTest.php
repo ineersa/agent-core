@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Tool\CodeMode;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -120,11 +121,17 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         yield 'opaque details' => [new ToolResult('nested-call', 'fixture', self::CONTENT, ['opaque' => $opaque], structuredContent: 42), ToolResultText::INSPECTION_FAILURE_MESSAGE];
     }
 
-    public function testExecutionExceptionPreservesOriginalDiagnostic(): void
+    public function testExecutionExceptionReachesTheReplyAsADirectCallFailure(): void
     {
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('Original handler diagnostic');
-        $this->execute(new \RuntimeException('Original handler diagnostic'));
+        try {
+            $this->execute(new \RuntimeException('Original handler diagnostic'));
+            $this->fail('Expected the execution failure.');
+        } catch (ToolExecutionException $exception) {
+            $this->assertSame(
+                ['error' => 'Original handler diagnostic', 'hint' => null, 'retryable' => null, 'error_type' => ToolExecutionException::class],
+                ToolCallFailure::describe($exception),
+            );
+        }
     }
 
     /** @param array<string, mixed>|null $outputSchema */

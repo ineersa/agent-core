@@ -31,7 +31,8 @@ final readonly class AgentMcpToolsResolver
      *     non_mcp_tools: list<string>,
      *     mcp_runtime_tools: list<string>,
      *     catalog_mcp_runtime_tools: list<string>,
-     *     mcp_policy: array{mode: string, tools: list<string>}
+     *     mcp_policy: array{mode: string, tools: list<string>},
+     *     client_servers: array<string, string>
      * }
      */
     public function resolve(?array $tools, string $catalogRunId): array
@@ -39,13 +40,21 @@ final readonly class AgentMcpToolsResolver
         $config = $this->configLoader->load();
         $catalog = $this->catalogStore->read($catalogRunId);
         $exposedByServer = $this->indexExposedToolsByServer($catalog);
+        // The parent's connected client servers by name and description, for the child's mcp_servers context:
+        // those the catalog marks as the client's, the same servers the grant below counts as the client's.
+        $clientServers = [];
+        foreach ($catalog->servers ?? [] as $serverEntry) {
+            if ($serverEntry->client && isset($exposedByServer[$serverEntry->serverName])) {
+                $clientServers[$serverEntry->serverName] = $serverEntry->description ?? '';
+            }
+        }
         // Catalog-advertised Hatfield runtime names from connected servers, configured or given by the client.
         // Child inheritance strips these before re-adding only the selected MCP set. If MCP
         // registration was skipped because a permanent/unrelated dynamic tool already owns the
         // name, that name is still treated as MCP here so it cannot leak via omitted-tools inherit.
         $allExposed = $this->flattenExposed($exposedByServer);
         $globalExposed = $this->flattenExposed(
-            $this->filterServersByAvailability($exposedByServer, $config, McpServerAvailabilityEnum::All),
+            $this->filterServersByAvailability($exposedByServer, $config, McpServerAvailabilityEnum::All, $clientServers),
         );
 
         if (null === $tools) {
@@ -57,6 +66,7 @@ final readonly class AgentMcpToolsResolver
                     'mode' => 'inherited_global',
                     'tools' => $globalExposed,
                 ],
+                'client_servers' => $clientServers,
             ];
         }
 
@@ -87,6 +97,7 @@ final readonly class AgentMcpToolsResolver
                     'mode' => 'inherited_global',
                     'tools' => $globalExposed,
                 ],
+                'client_servers' => $clientServers,
             ];
         }
 
@@ -117,6 +128,7 @@ final readonly class AgentMcpToolsResolver
                 'mode' => $policyMode,
                 'tools' => $mcpTools,
             ],
+            'client_servers' => $clientServers,
         ];
     }
 
@@ -183,8 +195,8 @@ final readonly class AgentMcpToolsResolver
     }
 
     /**
-     * By server name. A connected server that no file configures is one the client gave the run, and counts as
-     * well: no file lists it, and only the catalog lists both kinds.
+     * By server name, every connected server of the catalog: configured ones, those the client gave the run,
+     * and configured ones since taken out of the files, which the catalog lists until it is written again.
      *
      * @return array<string, list<string>>
      */
@@ -231,6 +243,7 @@ final readonly class AgentMcpToolsResolver
 
     /**
      * @param array<string, list<string>> $byServer
+     * @param array<string, string>       $clientServers The connected servers the catalog marks as the client's
      *
      * @return array<string, list<string>>
      */
@@ -238,13 +251,16 @@ final readonly class AgentMcpToolsResolver
         array $byServer,
         McpConfigDTO $config,
         McpServerAvailabilityEnum $availability,
+        array $clientServers,
     ): array {
         $filtered = [];
         foreach ($byServer as $serverName => $names) {
-            // A server no file configures is one the client gave the run, which can declare no availability of its
-            // own: it is for every agent, as a configured one marked for all.
+            // A server the client gave the run can declare no availability of its own: it is for every agent, as a
+            // configured one marked for all. Any other server counts only as its file configures it, so one taken
+            // out of the files while the catalog still lists it is for no agent.
             $server = $config->servers[$serverName] ?? null;
-            if (null === $server || $server->availability === $availability) {
+            $serverAvailability = isset($clientServers[$serverName]) ? McpServerAvailabilityEnum::All : $server?->availability;
+            if ($serverAvailability === $availability) {
                 $filtered[$serverName] = $names;
             }
         }

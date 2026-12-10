@@ -87,7 +87,7 @@ final class RegistryBackedToolboxTest extends TestCase
     {
         $schema = NativeToolSchemaProbe::schemaFactory()->buildParameters($handler, '__invoke');
         $this->assertSame('boolean', $schema['properties']['backgrounded']['type']);
-        $this->assertSame('Run in the background so you can continue other work without waiting for completion. Default false.', $schema['properties']['backgrounded']['description']);
+        $this->assertSame('Default false; true returns on acceptance and the result arrives on completion.', $schema['properties']['backgrounded']['description']);
         $this->assertNotContains('backgrounded', $schema['required'] ?? []);
         $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
         $this->assertFalse($serializer->denormalize($arguments, $dto)->backgrounded);
@@ -163,7 +163,7 @@ final class RegistryBackedToolboxTest extends TestCase
             $registry = new ToolRegistry();
             $registry->addDynamicTool('fixture', 'Fixture', new McpToolHandler('server', 'fixture', $invoker, $schema), [], outputJsonSchema: $schema);
             $description = (new ToolNormalizer())->normalize($this->createToolbox($registry)->getTools()[0])['function']['description'];
-            $this->assertStringContainsString('tool() returns the complete MCP result envelope', $description);
+            $this->assertStringContainsString('mcp_tool() returns the complete MCP result envelope', $description);
             $this->assertStringContainsString('isError', $description);
             $this->assertStringNotContainsString('returns null', $description);
             if (null !== $schema) {
@@ -183,7 +183,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $description = $normalizer->normalize($original)['function']['description'];
         $this->assertStringStartsWith("Fixture\n\n", $description);
         $this->assertStringContainsString("Output schema (applies only when structured content is supplied): {}\n", $description);
-        $this->assertStringContainsString('tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.', $description);
+        $this->assertStringContainsString('its function returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.', $description);
 
         $schema = ['properties' => ['object' => ['const' => new \stdClass()], 'list' => ['const' => []]]];
         $registry->addDynamicTool('mcp_fixture', 'Fixture', $handler, [], outputJsonSchema: $schema);
@@ -313,7 +313,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertArrayHasKey('path', $parameters['properties']);
         $this->assertSame('string', $parameters['properties']['path']['type']);
         $this->assertSame(
-            'Path to the image file (absolute, or relative to the working directory)',
+            'Absolute path or path relative to the working directory.',
             $parameters['properties']['path']['description'],
         );
         // The constructor requires path; its nullable, defaulted fields are optional.
@@ -869,7 +869,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $filters->applyFromCli('code_mode,subagent,agent_resume', '', $registry);
 
         $this->assertSame(['subagent', 'agent_resume'], $registry->activeToolNames());
-        $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLines());
+        $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLinesForNames($registry->activeToolNames()));
         $this->assertSame(['subagent', 'agent_resume'], array_keys($registry->permanentGuidelinesByTool()));
 
         try {

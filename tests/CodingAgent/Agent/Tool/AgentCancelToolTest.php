@@ -15,6 +15,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
@@ -94,9 +95,15 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
             $this->assertInstanceOf(ConstraintViolationListInterface::class, $this->execute($f->parent, $arguments));
         }
 
+        // A child's model call is refused before the handler: the child is not offered the tool.
+        $refusal = $this->execute($f->child, ['agent_run_id' => $f->child]);
+        $this->assertInstanceOf(ToolExecutionRefusal::class, $refusal);
+        $this->assertStringStartsWith('Tool "agent_cancel" is not among the tools offered to this run.', $refusal->result);
+
+        // The handler refuses a child on its own too, for a call outside a model step.
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('requires an active main run');
-        $this->execute($f->child, ['agent_run_id' => $f->child]);
+        $this->execute($f->child, ['agent_run_id' => $f->child], null);
     }
 
     public function testRefusesTerminalForeignAndPriorLifetimeTargetsWithoutDispatching(): void
@@ -129,11 +136,11 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
     }
 
     /** @param array<string, string> $arguments */
-    private function execute(string $runId, array $arguments): mixed
+    private function execute(string $runId, array $arguments, ?string $stepId = 'step'): mixed
     {
         $c = self::getContainer();
         $toolbox = new FaultTolerantToolbox($c->get(ToolboxInterface::class));
-        $context = new ToolContext($runId, 1, 'cancel-child', AgentCancelTool::NAME, new NullCancellationToken(), null, stepId: 'step');
+        $context = new ToolContext($runId, 1, 'cancel-child', AgentCancelTool::NAME, new NullCancellationToken(), null, stepId: $stepId);
 
         return $c->get(StackToolExecutionContextAccessor::class)->with($context, static fn () => $toolbox->execute(new ToolCall('cancel-child', AgentCancelTool::NAME, $arguments))->getResult());
     }

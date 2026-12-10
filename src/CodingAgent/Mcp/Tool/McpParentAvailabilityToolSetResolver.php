@@ -10,7 +10,8 @@ use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 
 /**
- * Hides MCP tools from availability=specific servers on parent/main runs.
+ * Hides MCP tools from availability=specific servers on parent/main runs, and those of a
+ * configured server taken out of the files that the catalog still lists.
  *
  * Child agent runs pass through unchanged; {@see SubagentToolSetResolver}
  * intersects the active toolset with per-child allowed_tools afterward.
@@ -41,7 +42,7 @@ final readonly class McpParentAvailabilityToolSetResolver implements ToolSetReso
 
         $config = $this->configLoader->load();
         [$catalog] = $this->registrar->registeredCatalog($runId);
-        $hidden = $this->availability->specificRuntimeToolNames($catalog, $config);
+        $hidden = $this->availability->hiddenFromParentRuntimeToolNames($catalog, $config);
         if ([] === $hidden) {
             return $inner;
         }

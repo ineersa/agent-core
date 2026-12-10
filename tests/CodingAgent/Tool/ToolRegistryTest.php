@@ -29,7 +29,7 @@ final class ToolRegistryTest extends TestCase
         ]);
 
         $this->assertSame(['read'], $registry->activeToolNames());
-        $this->assertSame(['read: Read'], $registry->permanentToolLines());
+        $this->assertSame(['read: Read'], $registry->permanentToolLinesForNames($registry->activeToolNames()));
         $this->assertSame(['G1'], $this->flattenGuidelines($registry->permanentGuidelinesByTool()));
 
         $definition = $registry->toolDefinition('read');
@@ -47,7 +47,7 @@ final class ToolRegistryTest extends TestCase
         ]);
 
         $this->assertSame(['a', 'b', 'c'], $registry->activeToolNames());
-        $this->assertSame(['a: A', 'b: B', 'c: C'], $registry->permanentToolLines());
+        $this->assertSame(['a: A', 'b: B', 'c: C'], $registry->permanentToolLinesForNames($registry->activeToolNames()));
     }
 
     /* ───────── Permanent tool registration ───────── */
@@ -63,12 +63,28 @@ final class ToolRegistryTest extends TestCase
             promptGuidelines: ['Use read for files', 'Output is truncated at 2000 lines'],
         );
 
-        $this->assertSame(['- read: Read file contents'], $this->registry->permanentToolLines());
+        $this->assertSame(['- read: Read file contents'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(
             ['Use read for files', 'Output is truncated at 2000 lines'],
             $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()),
         );
         $this->assertSame(['read'], $this->registry->activeToolNames());
+    }
+
+    public function testRuntimeDefinitionsFollowRequestedVisibleToolsInRegistrationOrder(): void
+    {
+        $this->registry->registerTool(name: 'write', description: 'w', handler: $this->dummyHandler(), promptLine: 'write', runtimeDefinition: 'function write(string $path, string $content)');
+        $this->registry->registerTool(name: 'edit', description: 'e', handler: $this->dummyHandler(), promptLine: 'edit');
+        $this->registry->registerTool(name: 'replace', description: 'r', handler: $this->dummyHandler(), promptLine: '', scriptOnly: true, runtimeDefinition: 'function replace(string $path, string $old, string $new)');
+        $this->registry->registerTool(name: 'read', description: 'r', handler: $this->dummyHandler(), promptLine: 'read', runtimeDefinition: 'function read(string $path)');
+        $this->registry->setExcludedToolNames(['read']);
+
+        $this->assertSame(
+            ['write' => 'function write(string $path, string $content)', 'replace' => 'function replace(string $path, string $old, string $new)'],
+            $this->registry->runtimeDefinitions(['replace', 'read', 'edit', 'write', 'unknown']),
+        );
+        // A tool without a prompt line (script-only) adds no empty available-tools line.
+        $this->assertSame(['write', 'edit'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
     }
 
     public function testRegisterMultiplePermanentToolsPreservesOrder(): void
@@ -77,7 +93,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'write', description: 'Write', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'write: Write', promptGuidelines: ['G2']);
         $this->registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'bash: Bash', promptGuidelines: ['G3']);
 
-        $this->assertSame(['read: Read', 'write: Write', 'bash: Bash'], $this->registry->permanentToolLines());
+        $this->assertSame(['read: Read', 'write: Write', 'bash: Bash'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(['G1', 'G2', 'G3'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
         $this->assertSame(['read', 'write', 'bash'], $this->registry->activeToolNames());
     }
@@ -101,7 +117,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'a', description: 'A', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'same line', promptGuidelines: ['G1']);
         $this->registry->registerTool(name: 'b', description: 'B', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'same line', promptGuidelines: ['G2']);
 
-        $this->assertSame(['same line'], $this->registry->permanentToolLines());
+        $this->assertSame(['same line'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
     }
 
     public function testDedupesDuplicateGuidelinesAcrossTools(): void
@@ -160,7 +176,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read line', promptGuidelines: ['Guideline']);
         $this->registry->addDynamicTool(name: 'bg', description: 'Bg', parametersJsonSchema: [], handler: $this->dummyHandler());
 
-        $this->assertSame(['read line'], $this->registry->permanentToolLines());
+        $this->assertSame(['read line'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(['Guideline'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
     }
 
@@ -270,7 +286,7 @@ final class ToolRegistryTest extends TestCase
 
     public function testEmptyRegistryReturnsEmptyLists(): void
     {
-        $this->assertSame([], $this->registry->permanentToolLines());
+        $this->assertSame([], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame([], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
         $this->assertSame([], $this->registry->activeToolNames());
     }
@@ -292,7 +308,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->setAllowedToolNames(['read', 'write']);
 
         $this->assertSame(['read', 'write'], $this->registry->activeToolNames());
-        $this->assertSame(['read: Read', 'write: Write'], $this->registry->permanentToolLines());
+        $this->assertSame(['read: Read', 'write: Write'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(['G1', 'G2'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
     }
 
@@ -314,7 +330,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->setExcludedToolNames(['bash']);
 
         $this->assertSame(['read'], $this->registry->activeToolNames());
-        $this->assertSame(['read: Read'], $this->registry->permanentToolLines());
+        $this->assertSame(['read: Read'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(['G1'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
     }
 
@@ -339,7 +355,7 @@ final class ToolRegistryTest extends TestCase
         $this->registry->setExcludedToolNames(['bash', 'edit']);
 
         $this->assertSame(['read', 'write'], $this->registry->activeToolNames());
-        $this->assertSame(['read: Read', 'write: Write'], $this->registry->permanentToolLines());
+        $this->assertSame(['read: Read', 'write: Write'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
         $this->assertSame(['G1', 'G2'], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
     }
 

@@ -20,7 +20,10 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentCh
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentLaunchDefinitionPolicyService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
+use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
+use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
 final class SubagentExecutionServiceFactory
@@ -87,6 +90,8 @@ final class SubagentExecutionServiceFactory
                 $args['metadataReader'],
                 $args['modelResolver'],
                 $args['mcpContext'],
+                new CodeModeRuntimeContextBuilder($args['toolRegistry']),
+                $args['childToolSets'] ?? new SubagentToolSetResolver(new CodingAgentToolSetResolver($args['toolRegistry']), $args['metadataReader'], $args['toolRegistry']),
                 $args['scratch'],
             );
         $launchPreparation = new SubagentLaunchPreparationService(

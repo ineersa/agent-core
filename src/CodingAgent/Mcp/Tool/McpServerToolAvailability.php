@@ -15,33 +15,26 @@ use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 final readonly class McpServerToolAvailability
 {
     /**
-     * @return list<string> hatfield MCP tool names from servers marked availability=specific
+     * The tools a parent run is not offered: those of servers marked availability=specific, and those of a
+     * configured server taken out of the files that the catalog lists until it is written again. A server the
+     * client gave the run declares no availability and is for every agent.
+     *
+     * @return list<string> hatfield MCP tool names
      */
-    public function specificRuntimeToolNames(?McpToolCatalogDTO $catalog, McpConfigDTO $config): array
+    public function hiddenFromParentRuntimeToolNames(?McpToolCatalogDTO $catalog, McpConfigDTO $config): array
     {
-        return $this->runtimeToolNamesForAvailability($catalog, $config, McpServerAvailabilityEnum::Specific);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function runtimeToolNamesForAvailability(
-        ?McpToolCatalogDTO $catalog,
-        McpConfigDTO $config,
-        McpServerAvailabilityEnum $availability,
-    ): array {
         if (null === $catalog) {
             return [];
         }
 
         $names = [];
         foreach ($catalog->servers as $serverEntry) {
-            if (McpServerCatalogStatusEnum::CONNECTED !== $serverEntry->status) {
+            if (McpServerCatalogStatusEnum::CONNECTED !== $serverEntry->status || $serverEntry->client) {
                 continue;
             }
 
             $serverDef = $config->servers[$serverEntry->serverName] ?? null;
-            if (null === $serverDef || $serverDef->availability !== $availability) {
+            if (null !== $serverDef && McpServerAvailabilityEnum::Specific !== $serverDef->availability) {
                 continue;
             }
 

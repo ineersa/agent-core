@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\Validation\EditFile;
 
 use Ineersa\CodingAgent\Tool\Arguments\EditFileArgumentsDTO;
+use Ineersa\CodingAgent\Tool\Arguments\ReplaceArgumentsDTO;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\ConstraintValidator;
 use Symfony\Component\Validator\Exception\UnexpectedTypeException;
 
 /**
- * Validates {@see EditFileTarget} on EditFileArgumentsDTO.
+ * Validates {@see EditFileTarget} on EditFileArgumentsDTO and ReplaceArgumentsDTO.
  *
  * Replaces the tool's resolveAndVerifyTarget() precheck: the target must
  * exist and be readable before execution. Writability is deliberately not
@@ -26,7 +27,7 @@ final class EditFileTargetValidator extends ConstraintValidator
             throw new UnexpectedTypeException($constraint, EditFileTarget::class);
         }
 
-        if (!$value instanceof EditFileArgumentsDTO) {
+        if (!$value instanceof EditFileArgumentsDTO && !$value instanceof ReplaceArgumentsDTO) {
             throw new UnexpectedTypeException($value, EditFileArgumentsDTO::class);
         }
 

@@ -114,25 +114,17 @@ final class SchedulingExtension implements ConfigurableExtensionInterface, TuiEx
         $this->picker = new SchedulePicker($this->schedules, $api->session());
         $api->registerTool(new ToolRegistrationDTO(
             name: 'schedule',
-            description: 'Schedule recurring Bash commands or code-mode scripts in the current session, or list and cancel schedules. Results arrive automatically. Schedules end when Hatfield closes.',
+            description: 'Create, list or cancel recurring work in this live main session. The first run is immediately eligible; next identifies the next recurring occurrence. Every execution reports its result. Cancellation stops future runs only. Scheduled work cannot background, request human input or perform approval-required actions. Schedules end when Hatfield closes.',
             parametersJsonSchema: ['type' => 'object', 'properties' => [
-                'action' => ['type' => 'string', 'enum' => ['create', 'list', 'cancel'], 'description' => 'Create, list, or cancel schedules.'],
-                'tool' => ['type' => 'string', 'enum' => ['bash', 'code_mode'], 'description' => 'Tool to run for action=create.'],
-                'arguments' => ['type' => 'object', 'additionalProperties' => true, 'description' => 'Target tool arguments for action=create. Defaults to an empty object.'],
-                'every' => ['type' => 'string', 'description' => 'Repeat interval for action=create, e.g. 30 seconds, 5 minutes, or PT1H.'],
-                'for_seconds' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Optional lifetime in seconds for action=create.'],
-                'id' => ['type' => 'string', 'description' => 'Schedule id returned by create or list, for action=cancel.'],
+                'action' => ['type' => 'string', 'enum' => ['create', 'list', 'cancel']],
+                'tool' => ['type' => 'string', 'enum' => ['bash', 'code_mode'], 'description' => 'Execution tool; required for create.'],
+                'arguments' => ['type' => 'object', 'additionalProperties' => true, 'description' => 'Execution arguments for create. Default {}.'],
+                'every' => ['type' => 'string', 'description' => 'Human-readable or ISO 8601 duration; required for create.'],
+                'for_seconds' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Schedule lifetime in seconds, for create.'],
+                'id' => ['type' => 'string', 'description' => 'Schedule ID; required for cancel.'],
             ], 'required' => ['action'], 'additionalProperties' => false],
             handler: $this,
             promptSummary: 'schedule action [tool] [arguments] [every] [for_seconds] [id] — create, list, or cancel recurring work',
-            promptGuidelines: [
-                'Create with action=create, tool, arguments, and every. Use intervals such as 30 seconds, 5 minutes, or PT1H. Optional for_seconds limits the lifetime.',
-                'The first execution is immediately eligible; next reports the next recurring occurrence.',
-                'Use action=list to inspect schedules or action=cancel with the returned id. Cancellation prevents future executions, not work already running.',
-                'Scheduled work is already asynchronous. Do not pass backgrounded=true or sleep/poll to wait for results; notifications arrive automatically.',
-                'Use a schedule when you want a report from every run, even if nothing changed. For checks less than 10 minutes apart, prefer one bounded background watcher unless every report is wanted.',
-                'Approval-required actions and requests for human input are denied.',
-            ],
             mainOnly: true,
         ));
         $api->registerCommand(new CommandDefinitionDTO('schedule', [], 'List and cancel recurring work', '/schedule', false), $this->picker);

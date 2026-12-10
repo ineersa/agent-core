@@ -20,7 +20,7 @@ final class AgentResumeToolHandler
 {
     public const string NAME = 'agent_resume';
 
-    public const string DESCRIPTION_TEMPLATE = 'Continue an existing terminal subagent with a follow-up task, using artifact_id or agent_run_id. By default, wait for completion and return its latest handoff. Set backgrounded=true to continue other work while the child runs; you will be notified when it finishes. Do not poll for completion. Responses over 50,000 characters return artifact references instead. Use agent_retrieve for omitted handoffs or mode=handoff_history for earlier handoffs.';
+    public const string DESCRIPTION_TEMPLATE = 'Resume a completed, failed or cancelled child with retained context. Requires artifact_id and/or agent_run_id; both must identify the same child. Children from before a parent /resume are ineligible.';
 
     private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
 

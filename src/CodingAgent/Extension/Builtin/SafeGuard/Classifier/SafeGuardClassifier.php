@@ -23,6 +23,8 @@ use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardConfig;
  */
 final class SafeGuardClassifier
 {
+    private const array REPLACE_TOOL_NAMES = ['replace', 'replace_all'];
+
     /**
      * @param string $bashToolName  Tool name that triggers bash classification (from config)
      * @param string $writeToolName Tool name that triggers write classification (from config)
@@ -72,7 +74,9 @@ final class SafeGuardClassifier
             return $this->classifyBash($arguments, $policy);
         }
 
-        if ($toolName === $this->writeToolName || $toolName === $this->editToolName) {
+        // Code mode's script-only replace tools change files like edit; their names are not configurable.
+        if ($toolName === $this->writeToolName || $toolName === $this->editToolName
+            || \in_array($toolName, self::REPLACE_TOOL_NAMES, true)) {
             return $this->classifyWrite($arguments, $cwd, $policy);
         }
 

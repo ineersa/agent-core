@@ -31,6 +31,7 @@ declare(strict_types=1);
 use Castor\Attribute\AsTask;
 
 use function CastorTasks\acquire_castor_check_lock;
+use function CastorTasks\castor_check_lane_spawn;
 use function CastorTasks\castor_check_lock_is_busy;
 use function CastorTasks\collect_qa_check_run_leaked_processes;
 use function CastorTasks\collect_qa_check_run_leaked_tmux_sessions;
@@ -114,12 +115,13 @@ function run_test_db_migrate_bounded(string $command, int $timeoutSeconds = 60):
  * stream_get_contents hang after the direct child exits.
  *
  * @param array<string,array{cmd:string,log?:string|null}> $commands
- * @param array<string,int>                                $timeouts Optional per-step timeout in seconds.
- *                                                                   Defaults to empty (no Castor-enforced timeout).
+ * @param array<string,int>                                $timeouts   Optional per-step timeout in seconds.
+ *                                                                     Defaults to empty (no Castor-enforced timeout).
+ * @param resource|null                                    $lockHandle the held `castor check` lock, kept by each lane leader
  *
  * @return array<string,array{exitCode:int,output:string,duration:float}>
  */
-function run_commands_parallel(array $commands, array $timeouts = []): array
+function run_commands_parallel(array $commands, array $timeouts = [], mixed $lockHandle = null): array
 {
     $processes = [];
     $results = [];
@@ -127,11 +129,7 @@ function run_commands_parallel(array $commands, array $timeouts = []): array
 
     // Start every process immediately.
     foreach ($commands as $step => $info) {
-        $descriptors = [
-            0 => ['pipe', 'r'],  // stdin
-            1 => ['pipe', 'w'],  // stdout
-            2 => ['pipe', 'w'],  // stderr
-        ];
+        [$argv, $descriptors] = castor_check_lane_spawn($info['cmd'], $lockHandle);
 
         // Spawn inside an isolated session via setsid -w.
         // setsid -w does NOT fork: it calls setsid() in-process then
@@ -143,7 +141,7 @@ function run_commands_parallel(array $commands, array $timeouts = []): array
         // the same SID but have different PGIDs.  Session-based cleanup
         // via _reap_session() catches ALL processes in the SID.
         $process = @proc_open(
-            ['setsid', '-w', 'sh', '-lc', $info['cmd']],
+            $argv,
             $descriptors,
             $pipes,
             $cwd,
@@ -626,7 +624,7 @@ function _reap_session(?int $sid): void
  *    create their own session) are NOT supported once reparented to
  *    init/systemd after the parent exits — see the NOTE below.
  */
-#[AsTask(name: 'test:timeout-hardstop', description: 'Verify Castor hard timeout + normal-exit session cleanup (smoke proofs A–H incl. PHAR + source + QA tmux ownership) without hangs')]
+#[AsTask(name: 'test:timeout-hardstop', description: 'Verify Castor hard timeout + normal-exit session cleanup (smoke proofs A–K incl. PHAR + source + QA tmux ownership + check lock inheritance) without hangs')]
 function test_timeout_hardstop(string $cmdOverride = ''): void
 {
     echo "=== Castor timeout hard-stop + normal-exit cleanup smoke proof ===\n\n";
@@ -1199,11 +1197,15 @@ PHPCODE;
             if ($holderReadyF2 && $ok) {
                 $timeoutCaught = false;
                 $timeoutMessage = '';
+                // fail_quality() throws only while aggregating; otherwise it exits the task.
+                $GLOBALS['CASTOR_CHECK_AGGREGATING'] = true;
                 try {
                     acquire_castor_check_lock($altRootF2);
                 } catch (RuntimeException $e) {
                     $timeoutCaught = true;
                     $timeoutMessage = $e->getMessage();
+                } finally {
+                    unset($GLOBALS['CASTOR_CHECK_AGGREGATING']);
                 }
                 if (!$timeoutCaught) {
                     echo "FAIL: acquire_castor_check_lock did not fail while holder still active\n";
@@ -1232,6 +1234,58 @@ PHPCODE;
     }
     putenv('HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT');
     unset($_ENV['HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT']);
+
+    // ── Test F3: only the check and its lane leaders hold the lock ──
+    // A leaked test process that inherited the lock kept every later check waiting.
+    echo "\n── Test F3: castor check lock is held by lane leaders, not by what they start ──\n\n";
+    $lockIdentityF3 = 'castor-check-lock-inherit-'.(string) getmypid();
+    putenv('HATFIELD_CASTOR_CHECK_LOCK_IDENTITY='.$lockIdentityF3);
+    $_ENV['HATFIELD_CASTOR_CHECK_LOCK_IDENTITY'] = $lockIdentityF3;
+    $lockF3 = acquire_castor_check_lock($root);
+    $lockPrefixF3 = \CastorTasks\castor_check_lock_directory().'/sf.'.substr(\CastorTasks\castor_check_lock_resource_name($root), 0, 50);
+    $lockPathF3 = null;
+    $fdsF3 = glob('/proc/self/fd/*');
+    foreach (false === $fdsF3 ? [] : $fdsF3 as $fdF3) {
+        $targetF3 = (string) @readlink($fdF3);
+        if (str_starts_with($targetF3, $lockPrefixF3)) {
+            $lockPathF3 = $targetF3;
+        }
+    }
+    if (null === $lockPathF3) {
+        echo "FAIL: the check does not hold the lock file open\n";
+        $ok = false;
+    } else {
+        // `ls` lists the descriptors it was started with.
+        $childFdsF3 = (string) shell_exec('ls -l /proc/self/fd');
+        if (str_contains($childFdsF3, $lockPathF3)) {
+            echo "FAIL: a process the check starts inherits the lock\n";
+            $ok = false;
+        } else {
+            echo "PASS: a process the check starts does not inherit the lock\n";
+        }
+
+        $laneF3 = run_commands_parallel(
+            ['f3' => ['cmd' => 'ls -l /proc/self/fd; echo LANE-LEADER; ls -l /proc/$$/fd', 'log' => null]],
+            ['f3' => 10],
+            \CastorTasks\castor_check_lock_handle($root),
+        )['f3'];
+        [$laneCommandF3, $laneLeaderF3] = explode('LANE-LEADER', $laneF3['output'], 2) + [1 => ''];
+        if (0 !== $laneF3['exitCode']) {
+            echo "FAIL: lane exited {$laneF3['exitCode']}: {$laneF3['output']}\n";
+            $ok = false;
+        } elseif (str_contains($laneCommandF3, $lockPathF3)) {
+            echo "FAIL: a lane command inherits the lock\n";
+            $ok = false;
+        } elseif (!str_contains($laneLeaderF3, $lockPathF3)) {
+            echo "FAIL: the lane leader does not hold the lock, so a lane could outlive a killed check unlocked\n";
+            $ok = false;
+        } else {
+            echo "PASS: the lane leader holds the lock and its command does not\n";
+        }
+    }
+    release_castor_check_lock($lockF3, $root);
+    putenv('HATFIELD_CASTOR_CHECK_LOCK_IDENTITY');
+    unset($_ENV['HATFIELD_CASTOR_CHECK_LOCK_IDENTITY']);
 
     // ── Test G: QA run id leak detection (no auto-kill) ──
     echo "\n── Test G: QA run leak detection via /proc environ ──\n\n";

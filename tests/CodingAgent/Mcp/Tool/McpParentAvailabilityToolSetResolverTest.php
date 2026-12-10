@@ -41,6 +41,20 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
         $this->assertNotContains('websearch_search', $result->toolNames);
     }
 
+    /**
+     * A configured server taken out of the files is hidden as a specific one is, while the catalog still lists it;
+     * one the client gave the run is offered to it.
+     */
+    public function testParentRunHidesAServerNoLongerConfiguredAndOffersOneTheClientGave(): void
+    {
+        $resolver = $this->createResolver('123', StubRunRelationshipReader::topLevel('123'), unconfigured: ['removed' => false, 'given' => true]);
+
+        $result = $resolver->resolve('toolset:run:123', runId: '123');
+
+        $this->assertSame(['read', 'context7_resolve', 'given_lookup'], $result->toolNames);
+        $this->assertSame(['read', 'context7_resolve', 'given_lookup'], $result->allowListNames);
+    }
+
     public function testChildRunPassesThroughBeforeSubagentIntersection(): void
     {
         $parentRunId = 'parent-run-2';
@@ -63,18 +77,32 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
         $resolver->resolve('toolset:run:unknown-run', runId: 'unknown-run');
     }
 
-    private function createResolver(string $parentRunId, StubRunRelationshipReader $relationshipReader): McpParentAvailabilityToolSetResolver
+    /**
+     * @param array<string, bool> $unconfigured Catalog servers no file configures, by name, each marked as the client's or not
+     */
+    private function createResolver(string $parentRunId, StubRunRelationshipReader $relationshipReader, array $unconfigured = []): McpParentAvailabilityToolSetResolver
     {
-        $inner = new class implements ToolSetResolverInterface {
+        $names = ['read', 'context7_resolve', 'websearch_search'];
+        foreach ($unconfigured as $server => $_) {
+            $names[] = $server.'_lookup';
+        }
+        $inner = new readonly class($names) implements ToolSetResolverInterface {
+            /** @param list<string> $names */
+            public function __construct(private array $names)
+            {
+            }
+
             public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
             {
-                return new ActiveToolSet(
-                    toolNames: ['read', 'context7_resolve', 'websearch_search'],
-                    allowListNames: ['read', 'context7_resolve', 'websearch_search'],
-                    executionModes: [],
-                );
+                return new ActiveToolSet(toolNames: $this->names, allowListNames: $this->names, executionModes: []);
             }
         };
+        $extra = [];
+        foreach ($unconfigured as $server => $client) {
+            $extra[$server] = new McpServerCatalogEntryDTO($server, 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
+                new McpToolDefinitionDTO($server.'_lookup', $server, 'lookup', 'd', ['type' => 'object']),
+            ], client: $client);
+        }
 
         $catalog = new McpToolCatalogDTO(
             runId: $parentRunId,
@@ -87,6 +115,7 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
                 'websearch' => new McpServerCatalogEntryDTO('websearch', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('websearch_search', 'websearch', 'search', 'd', ['type' => 'object']),
                 ]),
+                ...$extra,
             ],
         );
 

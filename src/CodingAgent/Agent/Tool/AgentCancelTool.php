@@ -47,7 +47,7 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
     {
         return new ToolDefinitionDTO(
             name: self::NAME,
-            description: 'Stop a running subagent in this session. Provide either its artifact ID or its run ID, not both. The result confirms the request, not that the agent has stopped.',
+            description: 'Request cancellation of an active direct child in the current main session. Exactly one of artifact_id/agent_run_id is required. The receipt confirms the request, not termination.',
             handler: $this,
             promptLine: 'agent_cancel artifact_id=<id>|agent_run_id=<uuid> — stop a running subagent',
             mainOnly: true,

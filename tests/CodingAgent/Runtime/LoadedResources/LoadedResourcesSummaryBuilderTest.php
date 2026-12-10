@@ -26,6 +26,7 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceSectionDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
 use Ineersa\CodingAgent\Runtime\LoadedResources\LoadedResourcesSummaryBuilder;
+use Ineersa\CodingAgent\Runtime\Process\SourceTreeExecutableLocator;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
@@ -33,6 +34,7 @@ use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\Test;
@@ -101,6 +103,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
         );
 
@@ -145,6 +148,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $promptLoader,
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistryForCwd($cwd),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManagerForCwd($cwd),
         );
 
@@ -175,6 +179,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
             aiCatalog: new AiCatalog($catalogPath, $home),
         );
@@ -211,6 +216,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
             appConfig: $appConfig,
         );
@@ -240,6 +246,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
             appConfig: $appConfig,
         );
@@ -261,6 +268,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
         );
 
@@ -283,6 +291,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
             themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManager(),
             aiCatalog: new AiCatalog($catalogPath, $home),
         );
@@ -324,6 +333,7 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             promptTemplateLoader: $this->emptyPromptLoaderForCwd($cwd),
             agentDefinitionDiscovery: $agentDiscovery,
             themeLoadedResourcesProvider: $this->emptyThemeRegistryForCwd($cwd),
+            codeModePhp: new CodeModePhpBinary(new SourceTreeExecutableLocator($this->tmpDir), new NullLogger()),
             extensionManager: $this->emptyExtensionManagerForCwd($cwd),
         );
 

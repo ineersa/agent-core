@@ -354,6 +354,57 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame(0, $orphanCount, 'Timeout must reap the setsid process group, including descendants');
     }
 
+    public function testTimeoutStillReportsTheTimeoutWhenTheStopIsRefused(): void
+    {
+        $this->createManager();
+        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, pollIntervalMicros: 50_000, logTailChars: 20000);
+        // The command rewrites its wrapper's PID file to a PID above any pid_max,
+        // so ownership cannot be confirmed and the stop is refused.
+        $foreignPid = '2147483647';
+        $command = \sprintf('for f in %s/*.pid; do echo %s > "$f"; done; echo partial; exec sleep 30', escapeshellarg($this->bgConfig->storageDir), $foreignPid);
+        try {
+            $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+            $this->fail('Expected native timeout.');
+        } catch (ToolCallException $exception) {
+            $this->assertSame(
+                "Command timed out after 1 seconds. It could not be stopped: Refusing to signal a process without its owned native group.\n\nPartial output:\npartial",
+                rtrim($exception->getMessage()),
+            );
+        } finally {
+            // Put the wrapper's own PID back, so teardown stops only the process this test started.
+            $started = array_find($this->logger->records, static fn (array $record): bool => 'bash_tool.started' === $record['message']);
+            $this->assertNotNull($started);
+            foreach (glob($this->bgConfig->storageDir.'/*.pid') ?: [] as $pidFile) {
+                if ($foreignPid === trim((string) file_get_contents($pidFile))) {
+                    file_put_contents($pidFile, $started['context']['process_pid']."\n");
+                }
+            }
+        }
+        $this->assertNotNull(array_find($this->logger->records, static fn (array $record): bool => 'bash_tool.timeout_stop_failed' === $record['message']
+            && 'Refusing to signal a process without its owned native group.' === $record['context']['exception']->getMessage()));
+    }
+
+    public function testTimeoutReturnsTheTimeoutResultWhereNoPsCanRun(): void
+    {
+        $this->createManager();
+        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, pollIntervalMicros: 50_000, logTailChars: 20000);
+        // Slim container images ship without ps; the stop's ownership check must not need it.
+        $stubDir = $this->tmpDir.'/no-ps';
+        $this->assertTrue(mkdir($stubDir, 0o777, true));
+        file_put_contents($stubDir.'/ps', "#!/bin/sh\nexit 127\n");
+        chmod($stubDir.'/ps', 0o755);
+        $path = getenv('PATH');
+        putenv('PATH='.$stubDir.':'.$path);
+        try {
+            $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: 'echo partial; exec sleep 30')));
+            $this->fail('Expected native timeout.');
+        } catch (ToolCallException $exception) {
+            $this->assertSame("Command timed out after 1 seconds.\n\nPartial output:\npartial", rtrim($exception->getMessage()));
+        } finally {
+            putenv(false === $path ? 'PATH' : 'PATH='.$path);
+        }
+    }
+
     /* ── Cancellation ── */
 
     /**
@@ -803,23 +854,15 @@ final class BashToolTest extends IsolatedKernelTestCase
         // Prompt line must NOT advertise a run_in_background parameter
         $this->assertStringNotContainsStringIgnoringCase('run_in_background', $def->promptLine);
 
-        $this->assertStringContainsString('Commands time out after 2 seconds by default.', $def->description);
-        $this->assertStringContainsString('Provide the timeout argument with an explicit higher value', $def->description);
-        $this->assertStringContainsString('backgrounded=true', $def->description);
-        $this->assertStringContainsString('Do not poll for completion.', $def->description);
         $this->assertStringContainsString('[backgrounded=true|false]', $def->promptLine);
 
-        // Prompt guidelines must describe timeout selection, model-selected
-        // backgrounding, and no-poll completion.
-        $guidelinesText = implode(' ', $def->promptGuidelines);
-        $this->assertStringContainsStringIgnoringCase('time out after 2 seconds by default', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('always provide the timeout argument with an explicit higher value', $guidelinesText);
-        $this->assertStringNotContainsStringIgnoringCase('3600-second maximum', $guidelinesText);
-        $this->assertStringContainsString('never nohup or &', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('bg_status', $guidelinesText);
-        $this->assertStringContainsString('backgrounded=true', $guidelinesText);
-        $this->assertStringContainsString('notify you when they finish', $guidelinesText);
-        $this->assertStringContainsStringIgnoringCase('do not poll', $guidelinesText);
+        // bash is direct in both modes, so its schema carries the guidance: no prompt guidelines.
+        $this->assertSame([], $def->promptGuidelines);
+        $this->assertStringContainsString('Default timeout 2 seconds.', $def->description);
+        $this->assertStringContainsString('with backgrounded=true start a tracked job and return; only its completion is reported', $def->description);
+        $this->assertStringContainsString('bg_status shows or stops it by PID', $def->description);
+        $this->assertStringContainsString('Processes detached with nohup or & are untracked.', $def->description);
+        $this->assertStringContainsString('Output is capped; full output is saved to a file.', $def->description);
     }
 
     /* ── No-context execution (session-less) ── */
@@ -1512,7 +1555,7 @@ final class BashToolTest extends IsolatedKernelTestCase
 
     /**
      * Run a backgrounded Bash call the way CodeModeCallRequestHandler runs a
-     * script's tool() call: under the code_mode owner, through the nested executor.
+     * script's bash() call: under the code_mode owner, through the nested executor.
      *
      * @return array<string, mixed>
      */

@@ -25,10 +25,11 @@ final readonly class ToolRegistrationDTO
      * @param string                                                                $description          short description for the provider schema
      * @param array<string, mixed>                                                  $parametersJsonSchema JSON Schema describing tool parameters
      * @param ExtensionToolHandlerInterface|ContextualExtensionToolHandlerInterface $handler              extension-facing tool execution handler
-     * @param string|null                                                           $promptSummary        optional one-line summary for the system prompt available-tools section
+     * @param string|null                                                           $promptSummary        optional one-line summary, listed where a system prompt template uses {available_tools_list}
      * @param string[]                                                              $promptGuidelines     optional bullet-point guidelines for the system prompt guidelines section
      * @param int|null                                                              $timeoutSeconds       optional cooperative timeout budget for this tool; null means no ambient deadline
      * @param array<string, mixed>|null                                             $outputSchema         optional JSON Schema for the structured content the tool returns to scripts
+     * @param string|null                                                           $runtimeDefinition    optional PHP declaration of the tool's code mode function: a docblock plus `function <name>(...)` with no body and no return type; null means no function
      */
     public function __construct(
         public readonly string $name,
@@ -40,6 +41,7 @@ final readonly class ToolRegistrationDTO
         public readonly ?int $timeoutSeconds = null,
         public readonly bool $mainOnly = false,
         public readonly ?array $outputSchema = null,
+        public readonly ?string $runtimeDefinition = null,
     ) {
         if (null !== $this->timeoutSeconds && $this->timeoutSeconds <= 0) {
             throw new \InvalidArgumentException('ToolRegistrationDTO timeoutSeconds must be null or a positive integer.');
