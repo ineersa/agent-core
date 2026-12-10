@@ -25,21 +25,23 @@ final class McpSessionLifecycleDispatcherTest extends TestCase
      * The MCP consumer that connected the servers a client gave can be replaced while the controller lives on. The
      * new process keeps nothing, and no file keeps them: the controller does, since it dispatched them, and
      * dispatches the initialize of each run that was given some again. A run that was given none is left alone.
+     * The ids are numeric strings, as real ones are: session ids are database integers in string form, and an id
+     * kept as an array key does not stay a string.
      */
     public function testARunGivenServersIsInitializedAgainForAConsumerLaunchedInPlaceOfTheOneThatTookThem(): void
     {
         $bus = new TestMessageBus();
         $dispatcher = new McpSessionLifecycleDispatcher($bus, new TestLogger());
 
-        $dispatcher->dispatchInitialize('run-with-servers', 'start_run', [self::ECHO]);
-        $dispatcher->dispatchInitialize('run-without-servers', 'attach');
+        $dispatcher->dispatchInitialize('123', 'start_run', [self::ECHO]);
+        $dispatcher->dispatchInitialize('124', 'attach');
 
         $dispatcher->dispatchInitializeAgainForAReplacedConsumer();
 
         $this->assertSame([
-            ['run-with-servers', 'start_run', [self::ECHO]],
-            ['run-without-servers', 'attach', []],
-            ['run-with-servers', 'worker_replaced', [self::ECHO]],
+            ['123', 'start_run', [self::ECHO]],
+            ['124', 'attach', []],
+            ['123', 'worker_replaced', [self::ECHO]],
         ], array_map(
             static fn (McpInitializeSessionCommand $command): array => [$command->runId, $command->reason, $command->clientServers],
             $bus->messages,

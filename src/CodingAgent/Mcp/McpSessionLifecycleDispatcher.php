@@ -29,7 +29,10 @@ final class McpSessionLifecycleDispatcher
      * The servers the client gave each run, as last dispatched. A consumer launched in place of one that ended
      * keeps nothing, and no file keeps them.
      *
-     * @var array<string, list<array<string, mixed>>>
+     * A numeric id is kept as an integer key, as PHP keeps any key that is a whole number: session ids are database
+     * integers in string form, so every real one is. It is made a string again where it is read.
+     *
+     * @var array<int|string, list<array<string, mixed>>>
      */
     private array $clientServers = [];
 
@@ -89,7 +92,8 @@ final class McpSessionLifecycleDispatcher
     {
         foreach ($this->clientServers as $runId => $clientServers) {
             if ([] !== $clientServers) {
-                $this->dispatchInitialize($runId, 'worker_replaced', $clientServers);
+                // The key is an integer for a numeric id, and a string is what the command takes.
+                $this->dispatchInitialize((string) $runId, 'worker_replaced', $clientServers);
             }
         }
     }
