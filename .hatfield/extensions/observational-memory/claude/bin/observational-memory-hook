@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__).'/bootstrap.php';
 
-['dataDir' => $dataDir, 'projectDir' => $projectDir] = observationalMemoryBootstrap();
+['dataDir' => $dataDir, 'projectDir' => $projectDir] = observationalMemoryBootstrap($argv);
 
 use Ineersa\HatfieldExt\ObservationalMemory\Claude\ClaudeObserveHook;
 use Ineersa\HatfieldExt\ObservationalMemory\Claude\ClaudeOmSettingsProvider;
@@ -22,4 +22,4 @@ use Ineersa\HatfieldExt\ObservationalMemory\Claude\StderrLogger;
 
 $logger = new StderrLogger();
 (new ClaudeObserveHook(new ClaudeOmSettingsProvider(getenv('HOME') ?: null), new ClaudeTranscriptLineCounter($dataDir.'/transcript-cursors', $logger), new ProcessExec(), $logger))
-    ->handle((string) stream_get_contents(STDIN), $projectDir);
+    ->handle((string) stream_get_contents(STDIN), (string) $projectDir);

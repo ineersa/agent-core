@@ -161,3 +161,57 @@ Set up:
   memories returns `session_deleted`.
 - Start Claude Code in the checkout root. The server starts once per session;
   after changing settings, reconnect it with `/mcp`.
+
+## Antigravity (AGY) plugin
+
+The same package is a native Google Antigravity (`agy`) plugin (`plugin.json`,
+`mcp_config.json`, `hooks.json`). It shares the Librarian settings in
+`~/.hatfield/settings.yaml` < `<project>/.hatfield/settings.yaml` with Hatfield
+and Claude Code so all three agents share the same project memory.
+
+Install directly from GitHub or register a local checkout in
+`~/.gemini/config/plugins.json`:
+
+```sh
+agy plugin install https://github.com/ineersa/agent-core/tree/main/.hatfield/extensions/observational-memory
+# or from the split package mirror:
+agy plugin install https://github.com/ineersa/hatfield-ext-observational-memory
+```
+
+Requirements: `php` (8.5+, with `curl`) and `composer` on `PATH`. On first
+start per plugin version, Composer installs dependencies into `PLUGIN_DATA` (or
+`ANTIGRAVITY_APP_DATA_DIR/plugin-data/observational-memory` for workspace-local
+plugins). Reconnect with `/mcp` if that first start times out or after changing
+settings.
+
+- **Memory generation:** the root `hooks.json` registers a synchronous `Stop`
+  hook (`claude/bin/observational-memory-agy-hook`) that sends a content-free
+  `POST /api/om/v1/observe` (`source_kind: "agy"`, `session_id`, incremental
+  `end_seq`) with a 5s HTTP timeout cap, always emitting `{}` on stdout and
+  exiting 0 so it never blocks a turn. Subagent conversations
+  (`rootConversationId !== conversationId`), subdirectories below a Git root,
+  and linked Git worktrees are skipped. Stale transcript cursors (>30 days) are
+  pruned at most once per day on `Stop`.
+- **Retrieval:** the `om` stdio MCP server exposes `memory_search` and `recall`
+  (under `observational-memory_om` in AGY), resolving the project from inherited
+  `PWD` (or `--project-dir`).
+- **Limitations vs Hatfield:** AGY has no `SessionEnd` hook, no compaction
+  projection (`/om-view`), and no automatic session-deletion hook.
+
+Set up:
+
+- **Librarian:** deploy a Librarian with AGY transcript support and mount
+  `~/.gemini/antigravity-cli/brain` read-only as `AGY_BRAIN_PATH`.
+- **AGY permissions:** to auto-approve memory retrieval in
+  `~/.gemini/antigravity-cli/settings.json` (or via `/permissions`):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp(observational-memory_om/memory_search)",
+      "mcp(observational-memory_om/recall)"
+    ]
+  }
+}
+```

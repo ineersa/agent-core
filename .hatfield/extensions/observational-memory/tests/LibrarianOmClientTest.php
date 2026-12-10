@@ -54,6 +54,22 @@ final class LibrarianOmClientTest extends TestCase
         $this->assertSame([], $logger->records);
     }
 
+    public function testAgyObserveIsContentFree(): void
+    {
+        $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+            self::assertSame('POST', $method);
+            self::assertSame('https://librarian.test/api/om/v1/observe', $url);
+            self::assertContains('X-Librarian-Project: /started/here', $options['headers']);
+            self::assertSame(['contract_version' => 1, 'source_kind' => 'agy', 'session_id' => 'session-uuid', 'end_seq' => 19], json_decode($options['body'], true, flags: \JSON_THROW_ON_ERROR));
+
+            return new MockResponse('{"ok":true,"contract_version":1,"status":"queued"}', ['http_code' => 202]);
+        });
+        $logger = new TestLogger();
+        (new LibrarianOmClient(new LibrarianSettingsDTO('https://librarian.test/_mcp', 5), '/started/here', $logger, $http))->observeAgy('session-uuid', 19);
+        $this->assertSame(1, $http->getRequestsCount());
+        $this->assertSame([], $logger->records);
+    }
+
     #[DataProvider('deletionResponses')]
     public function testDeletionContract(string $json, int $status, bool $fails): void
     {

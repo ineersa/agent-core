@@ -104,6 +104,24 @@ final readonly class ClaudeTranscriptLineCounter
         }
     }
 
+    /**
+     * Throttled prune for hosts without a SessionEnd hook (such as AGY).
+     * Runs at most once per $intervalSeconds based on a stamp file mtime.
+     */
+    public function pruneIfStale(int $maxAgeSeconds, int $intervalSeconds = 86_400): void
+    {
+        if (!is_dir($this->cursorDirectory)) {
+            return;
+        }
+        $stamp = $this->cursorDirectory.'/.last-prune';
+        $lastPruned = is_file($stamp) ? filemtime($stamp) : false;
+        if (false !== $lastPruned && (time() - $lastPruned) < $intervalSeconds) {
+            return;
+        }
+        $this->prune($maxAgeSeconds);
+        (new Filesystem())->touch($stamp);
+    }
+
     private function cursor(string $sessionId): ?ClaudeTranscriptCursorDTO
     {
         $file = $this->cursorPath($sessionId);

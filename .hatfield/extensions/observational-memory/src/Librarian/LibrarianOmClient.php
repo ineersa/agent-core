@@ -54,6 +54,20 @@ final readonly class LibrarianOmClient
         ]);
     }
 
+    /**
+     * Librarian reads the AGY transcript itself under AGY_BRAIN_PATH: end_seq is
+     * the count of complete transcript lines, and no conversation content is sent.
+     */
+    public function observeAgy(string $sessionId, int $endSeq): void
+    {
+        $this->request('POST', '/observe', 202, 'observe', $sessionId, $endSeq, [
+            'contract_version' => 1,
+            'source_kind' => 'agy',
+            'session_id' => $sessionId,
+            'end_seq' => $endSeq,
+        ]);
+    }
+
     public function deleteSession(string $runId): void
     {
         $this->request('DELETE', '/sessions/hatfield/'.rawurlencode($runId), 200, 'delete', $runId);

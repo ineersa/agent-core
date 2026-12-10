@@ -4,12 +4,12 @@
 declare(strict_types=1);
 
 /*
- * Claude Code stdio MCP entry point: memory_search and recall over Librarian.
+ * Stdio MCP entry point for Claude Code and AGY: memory_search and recall over Librarian.
  */
 
 require dirname(__DIR__).'/bootstrap.php';
 
-['pluginRoot' => $pluginRoot, 'projectDir' => $projectDir] = observationalMemoryBootstrap();
+['pluginRoot' => $pluginRoot, 'projectDir' => $projectDir] = observationalMemoryBootstrap($argv);
 
 use Ineersa\HatfieldExt\ObservationalMemory\Claude\ClaudeOmSettingsProvider;
 use Ineersa\HatfieldExt\ObservationalMemory\Claude\ObservationalMemoryMcpServerFactory;
@@ -18,7 +18,7 @@ use Ineersa\HatfieldExt\ObservationalMemory\Claude\StderrLogger;
 use Mcp\Server\Transport\StdioTransport;
 
 $logger = new StderrLogger();
-$manifest = json_decode((string) file_get_contents($pluginRoot.'/.claude-plugin/plugin.json'), true);
+$runId = false !== getenv('PLUGIN_ROOT') || false !== getenv('PLUGIN_DATA') ? 'agy' : ObservationalMemoryMcpServerFactory::RUN_ID;
 $server = (new ObservationalMemoryMcpServerFactory(new ClaudeOmSettingsProvider(getenv('HOME') ?: null), new ProcessExec(), $logger))
-    ->create($projectDir, (string) ($manifest['version'] ?? 'dev'));
+    ->create((string) $projectDir, observationalMemoryManifestVersion($pluginRoot), $runId);
 $server->run(new StdioTransport(logger: $logger));

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "om": {
+      "command": "php",
+      "args": [
+        "${PLUGIN_ROOT}/claude/bin/observational-memory-mcp"
+      ]
+    }
+  }
+}

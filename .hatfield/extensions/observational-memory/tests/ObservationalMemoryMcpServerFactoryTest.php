@@ -76,11 +76,31 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
 
         $this->assertSame($isError, $responses[2]['result']['isError'] ?? false);
         if (!$isError) {
-            $this->assertSame([], $responses[2]['result']['content']);
             $this->assertSame($searchResult + ['isError' => false], $responses[2]['result']['structuredContent']);
+            $this->assertSame(
+                $responses[2]['result']['structuredContent'],
+                json_decode($responses[2]['result']['content'][0]['text'], true, flags: \JSON_THROW_ON_ERROR),
+            );
         }
         $text = $isError ? Toon::decode($responses[2]['result']['content'][0]['text']) : $responses[2]['result']['structuredContent'];
         $this->assertSame($isError ? $error : null, $text['error'] ?? null);
+    }
+
+    public function testCustomRunIdIsLoggedOnToolFailure(): void
+    {
+        $this->project("observational_memory:\n            librarian: {url: 'http://librarian.test/_mcp'}");
+        $exec = $this->createStub(ExecInterface::class);
+        $exec->method('exec')->willReturn(new ExecResultDTO($this->directory.'/project/.git'."\n".$this->directory.'/project/.git', '', 0));
+        $logger = new TestLogger();
+
+        $this->exchange([
+            ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'memory_search', 'arguments' => ['query' => 'deploy']]],
+        ], exec: $exec, http: new MockHttpClient(static fn (): MockResponse => new MockResponse('', ['http_code' => 503])), logger: $logger, runId: 'agy');
+
+        $logs = array_values(array_filter($logger->records, static fn (array $record): bool => 'om.claude.tool_failed' === $record['message']));
+        $this->assertCount(1, $logs);
+        $this->assertSame('agy', $logs[0]['context']['run_id']);
+        $this->assertSame('agy', $logs[0]['context']['session_id']);
     }
 
     public function testLibrarianHttp503ReturnsAndLogsConnectionFailure(): void
@@ -184,7 +204,7 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
      *
      * @return array<int, array<string, mixed>> Responses keyed by request id
      */
-    private function exchange(array $requests, ?string $projectDir = null, ?ExecInterface $exec = null, ?MockHttpClient $http = null, ?LoggerInterface $logger = null): array
+    private function exchange(array $requests, ?string $projectDir = null, ?ExecInterface $exec = null, ?MockHttpClient $http = null, ?LoggerInterface $logger = null, string $runId = ObservationalMemoryMcpServerFactory::RUN_ID): array
     {
         $messages = [
             ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => ['protocolVersion' => '2025-06-18', 'capabilities' => [], 'clientInfo' => ['name' => 'test', 'version' => '1']]],
@@ -205,7 +225,7 @@ final class ObservationalMemoryMcpServerFactoryTest extends OmTestCase
         });
         // No HOME layer: only the fixture project's settings are read.
         $factory = new ObservationalMemoryMcpServerFactory(new ClaudeOmSettingsProvider(null), $exec ?? $this->createStub(ExecInterface::class), $logger ?? new NullLogger(), $http);
-        $factory->create($projectDir ?? $this->directory.'/project', 'test')->run(new StdioTransport($input, $output));
+        $factory->create($projectDir ?? $this->directory.'/project', 'test', $runId)->run(new StdioTransport($input, $output));
 
         // The transport closes both streams when input ends.
         $responses = [];

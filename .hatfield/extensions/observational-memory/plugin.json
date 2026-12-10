@@ -1,0 +1,11 @@
+{
+  "name": "observational-memory",
+  "displayName": "Observational Memory",
+  "version": "1.0.0",
+  "description": "Librarian observational memory: content-free turn observe signals plus memory_search and recall.",
+  "author": {
+    "name": "ineersa"
+  },
+  "homepage": "https://github.com/ineersa/hatfield-ext-observational-memory",
+  "repository": "https://github.com/ineersa/hatfield-ext-observational-memory"
+}

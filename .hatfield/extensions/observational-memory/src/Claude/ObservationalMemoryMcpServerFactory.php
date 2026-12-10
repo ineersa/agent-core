@@ -36,14 +36,14 @@ final readonly class ObservationalMemoryMcpServerFactory
     ) {
     }
 
-    /** @param string $projectDir CLAUDE_PROJECT_DIR, the directory Claude Code was started in */
-    public function create(string $projectDir, string $version): Server
+    /** @param string $projectDir Project directory the agent session was started in */
+    public function create(string $projectDir, string $version, string $runId = self::RUN_ID): Server
     {
         $builder = Server::builder()
             ->setServerInfo('observational-memory', $version, 'Librarian observational memory from Hatfield')
             ->setLogger($this->logger);
         if (!ClaudeProjectRootPolicy::allows($projectDir)) {
-            return $builder->setInstructions('Observational memory is unavailable: Claude Code was started below the Git checkout root. Start it in the project root to use memory_search and recall.')->build();
+            return $builder->setInstructions('Observational memory is unavailable: the agent was started below the Git checkout root. Start it in the project root to use memory_search and recall.')->build();
         }
         try {
             $settings = $this->settings->settings($projectDir);
@@ -51,7 +51,7 @@ final readonly class ObservationalMemoryMcpServerFactory
             // Start without tools rather than fail the server; the message may quote settings, so it is not logged.
             $this->logger->error('om.claude.settings_invalid', [
                 'component' => 'observational_memory', 'event_type' => 'om.claude.settings_invalid',
-                'run_id' => self::RUN_ID, 'session_id' => self::RUN_ID,
+                'run_id' => $runId, 'session_id' => $runId,
                 'exception_class' => $error::class,
             ]);
 
@@ -61,12 +61,12 @@ final readonly class ObservationalMemoryMcpServerFactory
             return $builder->setInstructions('Observational memory is not configured: set `extensions.settings.observational_memory.librarian.url` in `~/.hatfield/settings.yaml` or the project `.hatfield/settings.yaml`, then reconnect this server with /mcp.')->build();
         }
 
-        // Claude Code has no Hatfield child runs; its subagents share the main session's memory.
+        // Plugin hosts have no Hatfield child runs; subagents share the main session's memory.
         $query = new OmQueryService($this->exec, $projectDir, static fn (string $runId): bool => false, $settings, $this->logger, $this->httpClient);
         $tools = [OmToolRegistrationFactory::search($query), OmToolRegistrationFactory::recall($query)];
         foreach ($tools as $tool) {
             $builder->addTool(
-                fn (RequestContext $context): CallToolResult => $this->callTool($tool, $context),
+                fn (RequestContext $context): CallToolResult => $this->callTool($tool, $context, $runId),
                 name: $tool->name,
                 description: $tool->description."\n\n".implode("\n", $tool->promptGuidelines),
                 inputSchema: $tool->parametersJsonSchema,
@@ -85,7 +85,7 @@ final readonly class ObservationalMemoryMcpServerFactory
      */
     private static function instructions(array $tools): string
     {
-        $lines = ['Observational memory of earlier sessions in this project (Hatfield and Claude Code).'];
+        $lines = ['Observational memory of earlier sessions in this project (Hatfield, Claude Code and AGY).'];
         foreach ($tools as $tool) {
             $lines[] = '';
             $lines[] = $tool->promptSummary ?? $tool->name;
@@ -97,7 +97,7 @@ final readonly class ObservationalMemoryMcpServerFactory
         return implode("\n", $lines);
     }
 
-    private function callTool(ToolRegistrationDTO $tool, RequestContext $context): CallToolResult
+    private function callTool(ToolRegistrationDTO $tool, RequestContext $context, string $runId = self::RUN_ID): CallToolResult
     {
         $request = $context->getRequest();
         $arguments = $request instanceof CallToolRequest ? $request->arguments : [];
@@ -106,7 +106,7 @@ final readonly class ObservationalMemoryMcpServerFactory
             if (!$handler instanceof OmToolHandlerInterface) {
                 throw new \LogicException('Observational memory tools expose structured results.');
             }
-            $result = $handler->result($arguments, new ToolInvocationContextDTO(self::RUN_ID, timeoutSeconds: $tool->timeoutSeconds));
+            $result = $handler->result($arguments, new ToolInvocationContextDTO($runId, timeoutSeconds: $tool->timeoutSeconds));
         } catch (\Throwable $exception) {
             // Report the failure to the model as a tool error; the server keeps serving.
             $chain = [];
@@ -126,7 +126,7 @@ final readonly class ObservationalMemoryMcpServerFactory
             }
             $this->logger->error('om.claude.tool_failed', [
                 'component' => 'observational_memory', 'event_type' => 'om.claude.tool_failed',
-                'run_id' => self::RUN_ID, 'session_id' => self::RUN_ID,
+                'run_id' => $runId, 'session_id' => $runId,
                 'tool' => $tool->name, 'exception_class' => $exception::class,
                 'exception_chain' => $chain,
             ]);
@@ -136,7 +136,15 @@ final readonly class ObservationalMemoryMcpServerFactory
         // Keep existing diagnostics and error flags on rejected/interrupt outcomes.
         $failed = false === ($result['ok'] ?? null) || true === ($result['isError'] ?? false)
             || true === ($result['cancelled'] ?? false) || true === ($result['timed_out'] ?? false);
+        if ($failed) {
+            return CallToolResult::error([new TextContent(Toon::encode($result))]);
+        }
 
-        return $failed ? CallToolResult::error([new TextContent(Toon::encode($result))]) : new CallToolResult([], structuredContent: (object) $result);
+        // MCP 2025-06-18 recommends mirroring structuredContent as a JSON text block
+        // for clients (including AGY) that read content instead of structuredContent.
+        return new CallToolResult(
+            [new TextContent(json_encode([] === $result ? new \stdClass() : $result, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR))],
+            structuredContent: (object) $result,
+        );
     }
 }

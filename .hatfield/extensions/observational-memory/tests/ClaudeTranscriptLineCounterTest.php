@@ -94,6 +94,32 @@ final class ClaudeTranscriptLineCounterTest extends OmTestCase
         $this->assertFileExists($other);
     }
 
+    public function testPruneIfStaleRemovesOldCursorsAndThrottlesSubsequentRuns(): void
+    {
+        $cursorDir = $this->directory.'/cursors';
+        mkdir($cursorDir, 0o750, true);
+        $stale1 = $cursorDir.'/11111111-2222-4333-8444-555555555555.json';
+        file_put_contents($stale1, '{}');
+        touch($stale1, time() - 7200);
+
+        $counter = new ClaudeTranscriptLineCounter($cursorDir, new TestLogger());
+        $counter->pruneIfStale(3600, 86_400);
+
+        $this->assertFileDoesNotExist($stale1);
+        $this->assertFileExists($cursorDir.'/.last-prune');
+
+        $stale2 = $cursorDir.'/22222222-2222-4333-8444-555555555555.json';
+        file_put_contents($stale2, '{}');
+        touch($stale2, time() - 7200);
+
+        $counter->pruneIfStale(3600, 86_400);
+        $this->assertFileExists($stale2);
+
+        touch($cursorDir.'/.last-prune', time() - 90_000);
+        $counter->pruneIfStale(3600, 86_400);
+        $this->assertFileDoesNotExist($stale2);
+    }
+
     /** @return array<string, mixed> */
     private function storedCursor(): array
     {
