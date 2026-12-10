@@ -216,6 +216,19 @@ runtime takes answers in the order of its questions and refuses any other, so
 one question is with the client at a time: the next one is asked once
 `human_input.answered` reported that the answer of the one before was applied.
 
+A subagent's question is asked the same way. The run of the session reports
+the subagent behind one of its calls as waiting for a human (`subagent_progress`
+on a `tool_execution` delta, which carries the subagent's run id and name).
+From then on the session reads that run's events after its own, on from where
+the last read ended, and takes the `human_input.requested` events it finds
+there in the same queue as the session's own. The request names the session,
+the only run the client knows, and says which subagent asks where the terminal
+puts its header; the answer is sent to the run of the subagent
+(`AcpPendingQuestion::runId`). A subagent the run reports as ended is
+forgotten and its questions are withdrawn, and none is read once the turn
+ended. The report that a subagent waits is not replayed, so one that already
+waits when a session is loaded is not asked.
+
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|
 | `continuation_kind: tool_call`, a tool approval | `session/request_permission`, one option per approval wording | The chosen option, or `Cancelled by user` |

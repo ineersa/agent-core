@@ -239,6 +239,11 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - The questions of a turn reach the client one at a time, in the order in which the runtime raised
   them, and each answer is sent before the next one is asked: the runtime takes answers in that
   order only.
+- A question raised inside a subagent, an `ask_human` question or a tool approval, is asked the
+  same way while the session's run waits for that subagent. The request names the session, and its
+  text or title says which subagent asks, as `Subagent scout asks`, unless the question brings its
+  own header. The answer goes to the subagent. When the subagent ends before the client answered,
+  nothing is sent for its question.
 
 ## Limits
 
@@ -251,8 +256,9 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
   a controller that crashed and while the runtime of a failed session stops, the agent answers
   nothing else until the controller is up or down.
-- A question asked from inside a subagent is not shown over ACP. The turn then waits until the
-  client cancels it.
+- A subagent that already waits for a human when a session is loaded is not asked: the runtime
+  reports that a subagent waits when it starts waiting and does not report it again. A turn that
+  then waits for that subagent waits until the client cancels it.
 - No ACP session publishes the `SessionClosingEvent` extension event when the connection
   closes. A temporary session is deleted without it.
 

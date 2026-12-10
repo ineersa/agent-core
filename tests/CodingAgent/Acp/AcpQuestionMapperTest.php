@@ -38,7 +38,7 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertSame('q-1', $question->questionId);
         $request = $question->request;
         $this->assertInstanceOf(RequestPermissionRequest::class, $request);
-        $this->assertSame('run-1', $request->sessionId);
+        $this->assertSame('123', $request->sessionId);
         $this->assertSame('call-1', $request->toolCall->toolCallId);
         $this->assertSame('Run "rm -rf scratch"?', $request->toolCall->title);
         // Tool approvals reverse-map the answer by its exact option string: the id is that string.
@@ -80,7 +80,7 @@ final class AcpQuestionMapperTest extends TestCase
         $request = $question->request;
         $this->assertInstanceOf(Form::class, $request);
         $this->assertSame('Continue?', $request->message);
-        $this->assertSame('run-1', $request->sessionId);
+        $this->assertSame('123', $request->sessionId);
         $this->assertSame('call-ask', $request->toolCallId);
         $this->assertSame(['answer'], $request->requestedSchema->required);
         $this->assertEquals(new Boolean(title: 'Continue?'), $request->requestedSchema->properties['answer']);
@@ -101,6 +101,42 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertEquals(new StringType(title: 'Which?', minLength: 1, enum: ['red', 'blue']), $request->requestedSchema->properties['answer']);
     }
 
+    public function testAQuestionASubagentAsksNamesTheSessionAndKeepsTheRunOfTheSubagent(): void
+    {
+        // The event is the subagent's: its run gets the answer, and the client is asked about the session it
+        // knows, told which subagent asks.
+        $event = $this->event(['question_id' => 'q-3', 'prompt' => 'Continue?', 'schema' => ['type' => 'boolean'], 'ui_kind' => 'confirm']);
+        $question = $this->mapper->request($event, $event->payload, '123', 'scout');
+        $this->assertSame('124', $question->runId);
+        $request = $question->request;
+        $this->assertInstanceOf(Form::class, $request);
+        $this->assertSame('123', $request->sessionId);
+        $this->assertSame("Subagent scout asks\n\nContinue?", $request->message);
+
+        // A header of the question itself stands.
+        $event = $this->event(['question_id' => 'q-4', 'prompt' => 'Which?', 'schema' => ['type' => 'string'], 'header' => 'Pick one']);
+        $request = $this->mapper->request($event, $event->payload, '123', 'scout')->request;
+        $this->assertInstanceOf(Form::class, $request);
+        $this->assertSame("Pick one\n\nWhich?", $request->message);
+
+        $event = $this->event(HumanInputPayloads::approval());
+        $question = $this->mapper->request($event, $event->payload, '123', 'scout');
+        $this->assertSame('124', $question->runId);
+        $request = $question->request;
+        $this->assertInstanceOf(RequestPermissionRequest::class, $request);
+        $this->assertSame('123', $request->sessionId);
+        $this->assertSame('Subagent scout asks: Run "rm -rf scratch"?', $request->toolCall->title);
+    }
+
+    public function testAQuestionIsAskedWithoutASubagentToNameWhenTheSessionAsksItself(): void
+    {
+        $event = $this->event(['question_id' => 'q-3', 'prompt' => 'Continue?', 'schema' => ['type' => 'boolean']]);
+
+        $question = $this->mapper->request($event, $event->payload, '124');
+        $this->assertSame('124', $question->runId);
+        $this->assertSame('Continue?', $question->request->message);
+    }
+
     public function testAFreeTextQuestionIsAskedAsAFormWithAStringAnswer(): void
     {
         $question = $this->question(['schema' => ['type' => 'string']]);
@@ -113,22 +149,22 @@ final class AcpQuestionMapperTest extends TestCase
 
     public function testAnEventThatCarriesNoQuestionIsNotAsked(): void
     {
-        $this->assertNull($this->mapper->request($this->event([]), []));
-        $this->assertNull($this->mapper->request($this->event(['question_id' => 'q-1']), ['question_id' => 'q-1']));
-        $this->assertNull($this->mapper->request($this->event(['prompt' => 'Why?']), ['prompt' => 'Why?']));
+        $this->assertNull($this->mapper->request($this->event([]), [], '123'));
+        $this->assertNull($this->mapper->request($this->event(['question_id' => 'q-1']), ['question_id' => 'q-1'], '123'));
+        $this->assertNull($this->mapper->request($this->event(['prompt' => 'Why?']), ['prompt' => 'Why?'], '123'));
     }
 
     public function testAQuestionNoAcpRequestCanCarryKeepsItsIdAndHasNoRequest(): void
     {
         // An approval without options has nothing to choose from.
         $event = $this->event(HumanInputPayloads::approval(options: null));
-        $approval = $this->mapper->request($event, $event->payload);
+        $approval = $this->mapper->request($event, $event->payload, '123');
         $this->assertSame('q-1', $approval?->questionId);
         $this->assertNull($approval->request);
 
         // An answer schema of a type no elicitation property carries.
         $event = $this->event(['kind' => 'interrupt', 'question_id' => 'q-2', 'prompt' => 'Which?', 'schema' => ['type' => 'object'], 'ui_kind' => 'text']);
-        $question = $this->mapper->request($event, $event->payload);
+        $question = $this->mapper->request($event, $event->payload, '123');
         $this->assertSame('q-2', $question?->questionId);
         $this->assertNull($question->request);
 
@@ -239,7 +275,7 @@ final class AcpQuestionMapperTest extends TestCase
     private function approval(?array $options = ['✅ Allow', '❌ Deny'], ?string $toolCallId = 'call-1'): AcpPendingQuestion
     {
         $event = $this->event(HumanInputPayloads::approval($options, $toolCallId));
-        $question = $this->mapper->request($event, $event->payload);
+        $question = $this->mapper->request($event, $event->payload, '123');
         $this->assertNotNull($question);
 
         return $question;
@@ -256,7 +292,7 @@ final class AcpQuestionMapperTest extends TestCase
             'ui_kind' => 'text',
             'tool_call_id' => 'call-ask',
         ]);
-        $question = $this->mapper->request($event, $event->payload);
+        $question = $this->mapper->request($event, $event->payload, '123');
         $this->assertNotNull($question);
 
         return $question;
@@ -265,6 +301,6 @@ final class AcpQuestionMapperTest extends TestCase
     /** @param array<string, mixed> $payload */
     private function event(array $payload): RuntimeEvent
     {
-        return new RuntimeEvent(RuntimeEventTypeEnum::HumanInputRequested->value, 'run-1', 11, $payload);
+        return new RuntimeEvent(RuntimeEventTypeEnum::HumanInputRequested->value, '124', 11, $payload);
     }
 }

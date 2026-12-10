@@ -41,10 +41,16 @@ final class AcpQuestionMapper
      * a question without request when no ACP request can carry it (a permission question without options, or
      * an answer schema of another type than boolean and string).
      *
+     * The client is asked about the session it knows, and the answer goes to the run of the event: the
+     * session's own, or that of a subagent. A subagent's question says which subagent asks where the terminal
+     * puts its header, unless the question brings one.
+     *
      * @param array<string, mixed> $payload
      */
-    public function request(RuntimeEvent $event, array $payload): ?AcpPendingQuestion
+    public function request(RuntimeEvent $event, array $payload, string $sessionId, ?string $subagentName = null): ?AcpPendingQuestion
     {
+        $label = null !== $subagentName ? 'Subagent '.$subagentName.' asks' : null;
+
         $questionId = $payload['question_id'] ?? null;
         $prompt = $payload['prompt'] ?? null;
         if (!\is_string($questionId) || '' === $questionId || !\is_string($prompt) || '' === $prompt) {
@@ -54,40 +60,43 @@ final class AcpQuestionMapper
         if (HumanInputContinuationKindEnum::ToolCall->value === ($payload['continuation_kind'] ?? null)) {
             $options = $this->permissionOptions($payload['schema'] ?? null);
             if ([] === $options) {
-                return new AcpPendingQuestion($questionId, null);
+                return new AcpPendingQuestion($questionId, null, $event->runId);
             }
 
             return new AcpPendingQuestion(
                 $questionId,
                 new RequestPermissionRequest(
-                    sessionId: $event->runId,
+                    sessionId: $sessionId,
                     toolCall: new ToolCallUpdate(
                         toolCallId: $this->toolCallId($payload) ?? $questionId,
-                        title: $prompt,
+                        title: null === $label ? $prompt : $label.': '.$prompt,
                     ),
                     options: $options,
                 ),
+                $event->runId,
             );
         }
 
         $header = $payload['header'] ?? null;
         $answer = $this->answerProperty($payload['schema'] ?? null, $prompt);
         if (null === $answer) {
-            return new AcpPendingQuestion($questionId, null);
+            return new AcpPendingQuestion($questionId, null, $event->runId);
         }
+        $header = \is_string($header) && '' !== $header ? $header : $label;
 
         return new AcpPendingQuestion(
             $questionId,
             new Form(
-                message: \is_string($header) && '' !== $header ? $header."\n\n".$prompt : $prompt,
+                message: null === $header ? $prompt : $header."\n\n".$prompt,
                 requestedSchema: new ElicitationSchema(
                     type: 'object',
                     properties: [self::ANSWER_PROPERTY => $answer],
                     required: [self::ANSWER_PROPERTY],
                 ),
-                sessionId: $event->runId,
+                sessionId: $sessionId,
                 toolCallId: $this->toolCallId($payload),
             ),
+            $event->runId,
         );
     }
 
