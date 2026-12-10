@@ -16,7 +16,9 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
  * Owns retained block map/order, tool call/result indexes, and current visual
  * nodes/order. Ordinary tail deltas produce dependency-bounded
  * {@see TranscriptVisualPatch} values; bootstrap/resume/history-position/preview/non-tail
- * use explicit full reprojection.
+ * use explicit full reprojection. In compact view a streamed chunk of a shown block
+ * rebuilds only its node or the open tail group; other compact deltas reproject
+ * fully and diff.
  *
  * Dirty detection is object identity + presentation revision. No text hashing.
  */
@@ -152,9 +154,13 @@ final class TranscriptVisualProjector
         if ($this->factory->displayState()->compactGroups) {
             // Late results can split a group at a non-local call. Reuse the
             // exact pairing and visibility policy, then mount only changed nodes.
+            $inPlaceIds = $this->findInPlaceUpdates($changes);
             $beforeKeys = $this->nodeOrder;
             $beforeNodes = $this->nodesByKey;
             $this->applyRemovalsAndUpsertsToCanonical($changes);
+            if (null !== ($patch = $this->patchCompactContent($changes, $inPlaceIds))) {
+                return $patch;
+            }
             $patch = $this->diffToIncrementalPatch($beforeKeys, $beforeNodes, $this->fullReproject());
 
             return $beforeKeys === $patch->order ? TranscriptVisualPatch::content($patch->upserts) : $patch;
@@ -587,6 +593,88 @@ final class TranscriptVisualProjector
         }
 
         return TranscriptVisualPatch::structural(array_values($planned), $removals, $this->nodeOrder);
+    }
+
+    /**
+     * Compact streamed chunk: content updates of blocks shown as a top-level node
+     * or as a member of the open tail group rebuild only that node or group.
+     * Every node is planned before any is stored, so a refusal (null) leaves the
+     * visual state for the full policy untouched. Grouping is kept only when each
+     * rebuilt node keeps its kind and membership and holds every source of its tool
+     * call, so no other node's pairing, membership or running state can change.
+     *
+     * @param array<string, bool> $inPlaceIds evaluated before the canonical mutation
+     */
+    private function patchCompactContent(TranscriptChangeSet $changes, array $inPlaceIds): ?TranscriptVisualPatch
+    {
+        if ([] !== $changes->removals || [] === $this->nodeOrder || \count($this->nodeOrder) !== \count($this->nodesByKey)) {
+            return null;
+        }
+        $revision = $this->presentationRevision();
+        $tail = $this->nodesByKey[$this->nodeOrder[array_key_last($this->nodeOrder)]];
+        $members = TranscriptVisualNode::KIND_GROUP === $tail->kind ? $tail->members : [];
+        $topLevel = [];
+        $membersChanged = false;
+        foreach ($changes->upserts as $block) {
+            $key = $this->visualKeyByPrimaryId[$block->id] ?? null;
+            if (!($inPlaceIds[$block->id] ?? false) || null === $key) {
+                return null;
+            }
+            $holds = static fn (?TranscriptVisualNode $node): bool => null !== $node
+                && ($block->id === $node->primary?->id || $block->id === $node->secondary?->id);
+            $index = null;
+            $existing = $this->nodesByKey[$key] ?? null;
+            if (!$holds($existing)) {
+                // Duplicate member keys are ambiguous; only the open tail group is searched.
+                foreach ($members as $i => $member) {
+                    if ($member->key === $key) {
+                        if (null !== $index || !$holds($member)) {
+                            return null;
+                        }
+                        $index = $i;
+                    }
+                }
+                if (null === $index) {
+                    return null;
+                }
+                $existing = $members[$index];
+            }
+
+            $primary = $this->blocksById[$existing->primary->id];
+            $secondary = null === $existing->secondary ? null : $this->blocksById[$existing->secondary->id];
+            if (\in_array($primary->kind, [TranscriptBlockKindEnum::ToolCall, TranscriptBlockKindEnum::ToolResult], true)
+                && (TranscriptBlockKindEnum::ToolCall !== $primary->kind
+                    || ($this->toolResultIdsByCallId[$this->toolCallIdMeta($primary) ?? ''] ?? []) !== (null === $secondary ? [] : [$secondary->id])
+                    || (null !== $secondary && $this->blockIndex[$secondary->id] < $this->blockIndex[$primary->id]))) {
+                return null; // A result outside its call's node (standalone, earlier or competing) keeps full policy.
+            }
+            $node = new TranscriptVisualNode($key, null === $secondary ? $this->classifyStandalone($primary) : TranscriptVisualNode::KIND_TOOL_EXCHANGE, $primary, $secondary, $revision);
+            if ($node->kind !== $existing->kind || $this->isGroupMember($node) !== (null !== $index)
+                || (TranscriptBlockKindEnum::AssistantMessage === $primary->kind && '' === $primary->text)) {
+                return null; // Leaving or joining a group, or hiding a message, is structural.
+            }
+            if (null === $index) {
+                $topLevel[$key] = $node;
+            } else {
+                $members[$index] = $node;
+                $membersChanged = true;
+            }
+        }
+
+        // Nodes follow the canonical order of their primary block; the tail group is last.
+        uasort($topLevel, fn (TranscriptVisualNode $a, TranscriptVisualNode $b): int => $this->blockIndex[$a->primary->id] <=> $this->blockIndex[$b->primary->id]);
+        if ($membersChanged) {
+            $topLevel[$tail->key] = $this->activityGroup($members, $revision, $tail->closed);
+        }
+        $upserts = [];
+        foreach ($topLevel as $key => $node) {
+            if (!$this->nodesByKey[$key]->sameSources($node)) {
+                $this->nodesByKey[$key] = $node;
+                $upserts[] = $node;
+            }
+        }
+
+        return TranscriptVisualPatch::content($upserts);
     }
 
     private function fullReproject(): TranscriptVisualPatch
