@@ -1,4 +1,5 @@
 ---
+name: tasks-init
 description: Validate GitHub capabilities and initialize Workflow field definitions
 disable-model-invocation: true
 ---
