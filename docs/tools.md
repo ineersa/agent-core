@@ -241,7 +241,9 @@ path or a summary; the later script reads just the part it needs. See
 [Scratch directory](#scratch-directory).
 
 Enable `tools.code_mode.enabled: true` in settings and restart Hatfield. The tool
-accepts a PHP **function body** in `script`, not a file path. It is useful for
+accepts a PHP **function body** in `script`, not a file path; a leading `<?php`
+and a trailing `?>` are dropped, and script line numbers still count from the
+source as written. It is useful for
 multi-step tool work whose intermediate results do not need model interpretation.
 Images, human questions, schedules, background status and child agents are direct
 tools only; see [tool surface](#tool-surface).

@@ -159,12 +159,28 @@ final readonly class CodeModeHostBridge
 
     private function writeScript(string $path, string $script): void
     {
-        $body = "<?php\ndeclare(strict_types=1);\nreturn (static function () {\n".$script."\n})();\n";
+        $body = "<?php\ndeclare(strict_types=1);\nreturn (static function () {\n".self::withoutPhpTags($script)."\n})();\n";
         try {
             $this->filesystem->dumpFile($path, $body);
         } catch (\Throwable $exception) {
             throw new ToolCallException(\sprintf('Failed to write code-mode script "%s".', $path), retryable: true, previous: $exception);
         }
+    }
+
+    /**
+     * Scripts are function bodies, but models often write them as files. Drop a leading
+     * `<?php` (after an optional BOM and whitespace) and a trailing `?>`, keeping the newlines
+     * around the opening tag so reported script lines still match the model's source.
+     */
+    private static function withoutPhpTags(string $script): string
+    {
+        $script = preg_replace_callback(
+            '/\A(?:\xEF\xBB\xBF)?(\s*)<\?php(?=\s|\z)/i',
+            static fn (array $match): string => str_repeat("\n", substr_count($match[1], "\n")),
+            $script,
+        ) ?? $script;
+
+        return preg_replace('/\?>\s*\z/', '', $script) ?? $script;
     }
 
     private function materializeBootstrap(string $workspaceDir): string

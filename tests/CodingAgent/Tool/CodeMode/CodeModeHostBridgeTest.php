@@ -509,6 +509,21 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 $result = $parseError->await(new TimeoutCancellation(3));
                 $this->assertTrue($result->isError);
                 $this->assertSame("syntax error, unexpected double-quoted string \"b\", expecting \";\" in script.php(1)\nHint: code_mode runs PHP: join strings with `.`; heredoc is `<<<'TAG'`.", $result->text);
+                // A script written as a file runs as its body: the open and close tags are dropped,
+                // and lines are still counted from the model's own source.
+                foreach ([
+                    "\xEF\xBB\xBF\n<?php\nreturn 'tagged';" => [false, 'tagged'],
+                    "return 'closed';\n?>\n" => [false, 'closed'],
+                    "<?php\n\$value = 1;\nthrow new \\RuntimeException('after the tag');" => [true, 'script.php(3)'],
+                ] as $taggedScript => [$isError, $text]) {
+                    $tagged = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'tagged-'.md5($taggedScript), 'code_mode', ['script' => $taggedScript, 'timeout_seconds' => 5],
+                    )));
+                    $consume(2);
+                    $result = $tagged->await(new TimeoutCancellation(3));
+                    $this->assertSame($isError, $result->isError, $result->text);
+                    $this->assertStringContainsString($text, $result->text);
+                }
                 // bash() over its timeout throws the timeout result, also where no ps can run
                 // (slim container images ship without it; the stop's ownership check must not need it).
                 $stubDir = $this->tmpDir.'/no-ps';
