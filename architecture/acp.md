@@ -236,6 +236,22 @@ forgotten and its questions are withdrawn, and none is read once the turn
 ended. The report that a subagent waits is not replayed, so one that already
 waits when a session is loaded is not asked.
 
+Where the session forgets a subagent, at that report and at the end of a
+turn, it reads what the run reported and drops it
+(`AcpSession::dropWhatSubagentReported`). The process client keeps the
+question of a run until the run is read, so what the session did not read
+would be found by the next read of that run: when a run is resumed under the
+same id and waits again, the question of its run before is asked first, the
+runtime waits for no such request and ignores the answer without a word, and
+the question behind it is never asked. A client that gives what a run reported
+after a sequence is read on from where the last read of that run ended
+(`forgottenSubagents`). A session that fails or closes drops nothing: it takes
+no turn that could read what is left, and a read there would restart a
+controller that died. The session takes its own read whole before it handles
+an event of it, because that read of a subagent's run is made in the handling:
+the process client loses an event it buffers for a run while the read of that
+run is suspended.
+
 Only the read of a subagent's run is guarded: a run that cannot be read is
 read again on the next poll and the failure is logged once, and the turn is
 not failed by it. What was read is handled like the events of the session
@@ -245,6 +261,11 @@ reports it at its own protocol level or the runtime as a status update
 carrying its rejection (`AcpEventUpdateMapper::refusedAnswerOfAnotherRun`).
 The refusal of any other command of that run decides nothing. Once the turn
 failed, no other subagent is read for that turn.
+
+A failure of a turn nobody prompted is told to the client there as the end of
+a run is (`AcpSession::recordFailureOfATurn`), whether it comes from the run
+of the session or from the question of a subagent: a prompt carries its own
+error, and a session that failed already is told nothing twice.
 
 A subagent's run is observed while the session waits for it, from the report
 that it waits until the session forgets it (`beginObservingChildRun`,
