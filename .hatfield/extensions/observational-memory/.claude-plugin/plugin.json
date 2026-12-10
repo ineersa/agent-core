@@ -13,6 +13,7 @@
     "memory",
     "observational-memory"
   ],
+  "hooks": "./claude/hooks.json",
   "mcpServers": {
     "observational-memory": {
       "command": "php",

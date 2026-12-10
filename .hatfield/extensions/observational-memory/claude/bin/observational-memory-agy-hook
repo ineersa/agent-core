@@ -1,0 +1,28 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * AGY Stop hook: a content-free observe signal to Librarian.
+ *
+ * AGY parses Stop hook stdout with strict protojson. Once bootstrapped, this
+ * script always writes `{}` to stdout and exits 0 so it can never block or
+ * fail a turn; diagnostics go to stderr.
+ */
+
+require dirname(__DIR__).'/bootstrap.php';
+
+['dataDir' => $dataDir] = observationalMemoryBootstrap($argv, requireProjectDir: false);
+
+use Ineersa\HatfieldExt\ObservationalMemory\Agy\AgyObserveHook;
+use Ineersa\HatfieldExt\ObservationalMemory\Claude\ClaudeOmSettingsProvider;
+use Ineersa\HatfieldExt\ObservationalMemory\Claude\ClaudeTranscriptLineCounter;
+use Ineersa\HatfieldExt\ObservationalMemory\Claude\ProcessExec;
+use Ineersa\HatfieldExt\ObservationalMemory\Claude\StderrLogger;
+
+$logger = new StderrLogger();
+(new AgyObserveHook(new ClaudeOmSettingsProvider(getenv('HOME') ?: null), new ClaudeTranscriptLineCounter($dataDir.'/transcript-cursors', $logger), new ProcessExec(), $logger))
+    ->handle((string) stream_get_contents(STDIN));
+
+fwrite(STDOUT, "{}\n");

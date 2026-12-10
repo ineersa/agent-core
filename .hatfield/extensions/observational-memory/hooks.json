@@ -1,0 +1,11 @@
+{
+  "observational-memory-observe": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "php ./claude/bin/observational-memory-agy-hook",
+        "timeout": 15
+      }
+    ]
+  }
+}
