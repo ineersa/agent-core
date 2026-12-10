@@ -125,7 +125,7 @@ final readonly class CodeModeNestedToolExecutor
             return ToolCallFailure::invalidArguments($exception, $name.'()', trim($signature), $parameters);
         }
 
-        return ToolCallFailure::invalidArguments($exception, \sprintf("tool('%s')", $name), \sprintf("tool('%s', [%s])", $name, ToolCallFailure::argumentFields($parameters)), $parameters);
+        return ToolCallFailure::invalidArguments($exception, \sprintf("mcp_tool('%s')", $name), \sprintf("mcp_tool('%s', [%s])", $name, ToolCallFailure::argumentFields($parameters)), $parameters);
     }
 
     private function registry(): ToolRegistryInterface

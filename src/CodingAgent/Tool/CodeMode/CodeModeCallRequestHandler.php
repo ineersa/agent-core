@@ -164,21 +164,20 @@ final readonly class CodeModeCallRequestHandler
                     return ['ok' => false, 'error' => CodeModeUnsupportedTools::rejectionMessage($request->name)];
                 }
                 $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $runId);
-                if (!\in_array($request->name, $active->allowListNames, true)) {
-                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
-                }
-                // A tool with a function is called as that function; tool() reaches the rest
-                // except built-in tools, which are either functions or direct only.
+                $allowed = \in_array($request->name, $active->allowListNames, true);
+                // A tool with a function is called as that function; mcp_tool() reaches MCP tools only.
                 $definition = $this->registry->toolDefinition($request->name);
                 $hasFunction = null !== $definition?->runtimeDefinition;
+                if ('tool' === $request->operation && !$definition?->handler instanceof McpToolHandler) {
+                    return $allowed && $hasFunction
+                        ? ['ok' => false, 'error' => \sprintf('Tool "%s" is not an MCP tool.', $request->name), 'hint' => \sprintf('Call %s(...) instead of mcp_tool().', $request->name)]
+                        : ['ok' => false, 'error' => \sprintf('Tool "%s" is not available in code_mode: mcp_tool() reaches MCP tools only.', $request->name)];
+                }
                 if ('function' === $request->operation && !$hasFunction) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" has no code mode function.', $request->name)];
                 }
-                if ('tool' === $request->operation && $hasFunction) {
-                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is a function in code mode: call %s(...) instead of tool().', $request->name, $request->name)];
-                }
-                if ('tool' === $request->operation && null !== $definition && null === $definition->extensionOwnerClass && !$definition->handler instanceof McpToolHandler) {
-                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is not available inside code_mode.', $request->name)];
+                if (!$allowed) {
+                    return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
                 }
                 $owner = new ToolContext($runId, $turn, $ownerId, 'code_mode', $token, null, $call->orderIndex ?? 0, stepId: $call?->stepId(), parentModel: $call?->parentModel, retainOutput: $policy['retainOutput'], attachmentOwnerToolCallId: $policy['attachmentOwner']);
                 $id = 'code-mode-'.hash('sha256', $request->invocationId.':'.$request->callId);

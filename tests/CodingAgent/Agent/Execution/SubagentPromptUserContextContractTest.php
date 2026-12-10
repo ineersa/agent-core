@@ -439,7 +439,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             $container->get(CodingAgentToolSetResolver::class),
             new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
             $registry,
-        ));
+        ), $registry);
         $child = $resolver->resolve('registered', 1, $childRunId);
         $this->assertNotContains('replace', $child->toolNames);
         $this->assertContains('replace', $child->allowListNames);

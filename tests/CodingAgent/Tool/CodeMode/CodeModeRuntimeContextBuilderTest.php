@@ -36,7 +36,7 @@ final class CodeModeRuntimeContextBuilderTest extends TestCase
         $this->assertStringNotContainsString('match exact bytes', $context);
 
         $registry->registerTool(name: 'replace', description: 'Replace', handler: static fn (): string => '', promptLine: 'replace', runtimeDefinition: "/** Replace. */\nfunction replace(string \$path, string \$old, string \$new)");
-        $this->assertStringContainsString("<code_mode_functions>\nreplace match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing.", (new CodeModeRuntimeContextBuilder($registry))->build());
+        $this->assertStringContainsString("<code_mode_functions>\nThese functions are not direct tools: call them only inside code_mode scripts.\nreplace match exact bytes. A missing or empty \$old throws without writing; \$old === \$new succeeds without writing.", (new CodeModeRuntimeContextBuilder($registry))->build());
     }
 
     public function testStatesThatBashIsAlsoDirectWhenItIsAFunction(): void
@@ -47,7 +47,7 @@ final class CodeModeRuntimeContextBuilderTest extends TestCase
         $handler = static fn (): string => '';
         $registry->registerTool(name: 'code_mode', description: 'Run PHP', handler: $handler, promptLine: 'code_mode');
         $registry->registerTool(name: 'bash', description: 'Bash', handler: $handler, promptLine: 'bash', runtimeDefinition: "/** Bash. */\nfunction bash(string \$command)");
-        $this->assertStringContainsString("<code_mode_functions>\nbash is also a direct tool with the same contract.\n\n```php", (new CodeModeRuntimeContextBuilder($registry))->build());
+        $this->assertStringContainsString("<code_mode_functions>\nThese functions are not direct tools: call them only inside code_mode scripts.\nbash is also a direct tool with the same contract.\n\n```php", (new CodeModeRuntimeContextBuilder($registry))->build());
     }
 
     public function testCodeModeOffGivesNoMessage(): void

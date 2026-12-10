@@ -62,7 +62,7 @@ final readonly class ProviderToolSurfaceSubscriber implements EventSubscriberInt
         if (\in_array(CodeModeTool::NAME, $offered, true) && \in_array($name, $executable, true) && !CodeModeUnsupportedTools::isDirect($name)) {
             return null !== $this->registry->toolDefinition($name)?->runtimeDefinition
                 ? \sprintf('Tool "%s" is not a direct tool here: it is the function %s() inside code_mode scripts.', $name, $name)
-                : \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with tool(\'%s\', [...]).', $name, $name);
+                : \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with mcp_tool(\'%s\', [...]).', $name, $name);
         }
 
         return \sprintf('Tool "%s" is not among the tools offered to this run. Offered tools: %s', $name, [] === $offered ? '(none)' : implode(', ', $offered));

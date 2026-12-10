@@ -6,28 +6,44 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\CodingAgent\Extension\ExtensionToolHandlerAdapter;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
 /**
  * Switches the provider-facing tool surface when code_mode is in the tool set.
  *
- * The model then sees only the direct tools; every other tool, MCP tools of any
- * discovery setting included, stays executable and is reached from scripts as
- * a function or through tool(). Code mode is absent from the set when it is off,
+ * The model then sees only the direct tools. Scripts reach the tools with a
+ * function, and MCP tools of any discovery setting through mcp_tool(). A
+ * built-in tool with neither role (edit) leaves the execution allowlist too.
+ * Extension tools stay in it: their extensions may still invoke them. Code mode is absent from the set when it is off,
  * including when no PHP CLI can run it, so the surface is unchanged then.
  */
 final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInterface
 {
-    public function __construct(private ToolSetResolverInterface $inner)
-    {
+    public function __construct(
+        private ToolSetResolverInterface $inner,
+        private ToolRegistryInterface $registry,
+    ) {
     }
 
     public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
     {
         // Child scope may use provider-visible names to intersect its extension allowlist.
         // The switch is a presentation decision and must run after that authorization step.
-        return self::surface($this->inner->resolve($toolsRef, $turnNo, $runId));
+        $resolved = $this->inner->resolve($toolsRef, $turnNo, $runId);
+        $active = self::surface($resolved);
+        if ($active === $resolved) {
+            return $active;
+        }
+
+        return new ActiveToolSet(
+            toolNames: $active->toolNames,
+            allowListNames: array_values(array_filter($active->allowListNames, fn (string $name): bool => $this->hasCodeModeRole($name, $active->toolNames))),
+            executionModes: $active->executionModes,
+            timeoutSeconds: $active->timeoutSeconds,
+        );
     }
 
     /**
@@ -47,5 +63,17 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
             executionModes: $active->executionModes,
             timeoutSeconds: $active->timeoutSeconds,
         );
+    }
+
+    /** @param list<string> $offered */
+    private function hasCodeModeRole(string $name, array $offered): bool
+    {
+        if (\in_array($name, $offered, true)) {
+            return true;
+        }
+        $definition = $this->registry->toolDefinition($name);
+
+        return null === $definition || $definition->handler instanceof ExtensionToolHandlerAdapter
+            || null !== $definition->runtimeDefinition || $definition->handler instanceof McpToolHandler;
     }
 }

@@ -32,7 +32,7 @@ final class CodeModeUnsupportedTools
 {
     /**
      * Tools that stay direct when code mode is on and are never reachable from a
-     * script. The other tools are script functions, or reached through tool().
+     * script. The other tools are script functions, or MCP tools reached through mcp_tool().
      */
     public const array DIRECT = [
         CodeModeTool::NAME,

@@ -116,6 +116,7 @@ final class BashTool implements HatfieldToolProviderInterface
             // Keep the native handle through output/metadata consumption, then
             // release once at this invocation boundary — including when output
             // reading throws (invalid UTF-8). Accepted detach already released.
+            $stopFailure = null;
             try {
                 while (true) {
                     $record = $this->manager->observeNativeByStatusPath($statusPath, $sessionId);
@@ -144,10 +145,24 @@ final class BashTool implements HatfieldToolProviderInterface
                     }
 
                     if (hrtime(true) > $deadline) {
-                        if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
-                            return $this->backgroundAcknowledgment($pid);
+                        try {
+                            if (!$this->manager->stopForegroundByStatusPath($statusPath, $sessionId)) {
+                                return $this->backgroundAcknowledgment($pid);
+                            }
+                        } catch (\RuntimeException $error) {
+                            // The command still timed out: report that, with the reason it
+                            // could not be stopped beside it rather than in its place.
+                            $stopFailure = $error;
+                            $this->logger->warning('bash_tool.timeout_stop_failed', [
+                                'component' => 'tool.bash',
+                                'event_type' => 'bash_tool.timeout_stop_failed',
+                                'process_pid' => $pid,
+                                'session_id' => $sessionId ?? '',
+                                'exception' => $error,
+                            ]);
                         }
-                        $renderTimeout = static fn (string $text): string => \sprintf("Command timed out after %d seconds.\n\nPartial output:\n%s", $timeout, $text);
+                        $stopNote = null === $stopFailure ? '' : ' It could not be stopped: '.$stopFailure->getMessage();
+                        $renderTimeout = static fn (string $text): string => \sprintf("Command timed out after %d seconds.%s\n\nPartial output:\n%s", $timeout, $stopNote, $text);
                         $partialOutput = $this->readOutputForNativePaths(
                             $logPath,
                             $statusPath,
@@ -190,7 +205,21 @@ final class BashTool implements HatfieldToolProviderInterface
                     delay($this->config->pollIntervalMicros / 1_000_000);
                 }
             } finally {
-                $this->manager->releaseNativeInvocation($statusPath);
+                try {
+                    $this->manager->releaseNativeInvocation($statusPath);
+                } catch (\RuntimeException $error) {
+                    if (null === $stopFailure) {
+                        throw $error;
+                    }
+                    // Release retries the stop that already failed; the timeout result reports it.
+                    $this->logger->warning('bash_tool.release_failed', [
+                        'component' => 'tool.bash',
+                        'event_type' => 'bash_tool.release_failed',
+                        'process_pid' => $pid,
+                        'session_id' => $sessionId ?? '',
+                        'exception' => $error,
+                    ]);
+                }
             }
         });
     }

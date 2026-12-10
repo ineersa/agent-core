@@ -111,24 +111,9 @@ function hatfield_code_mode_function(string $name, array $arguments): mixed
 }
 
 /**
- * Names of tools whose function could not be defined; tool() reaches them
- * through the function operation instead.
- *
- * @return array<string, true>
- */
-function hatfield_code_mode_skipped_functions(?string $add = null): array
-{
-    static $skipped = [];
-    if (null !== $add) {
-        $skipped[$add] = true;
-    }
-
-    return $skipped;
-}
-
-/**
  * Defines one function per declaration. Each loads on its own, so a taken name
- * or a broken declaration only loses that function, reported on stderr.
+ * or a broken declaration only loses that function, reported on stderr. A broken
+ * declaration leaves a function of that name that throws the reason when called.
  *
  * @param array<string, string> $declarations tool name => declaration without body
  */
@@ -137,8 +122,7 @@ function hatfield_code_mode_define_functions(array $declarations): void
     $index = 0;
     foreach ($declarations as $name => $declaration) {
         if (\function_exists($name)) {
-            hatfield_code_mode_skipped_functions($name);
-            fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken; call tool('%s', [...]) instead.\n", $name, $name));
+            fwrite(\STDERR, \sprintf("Function %s() is not defined because the name is already taken.\n", $name));
             continue;
         }
         $file = __DIR__.'/functions/'.$index++.'.php';
@@ -146,7 +130,7 @@ function hatfield_code_mode_define_functions(array $declarations): void
             mkdir(\dirname($file));
         }
         // PHP silently drops arguments beyond the declared ones; refuse them before the call,
-        // as tool() does. get_defined_vars() holds only the parameters at that point.
+        // as mcp_tool() does. get_defined_vars() holds only the parameters at that point.
         file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\n".$declaration."\n{\n"
             ."    if (\\func_num_args() > \\count(get_defined_vars())) {\n"
             ."        throw new \\ArgumentCountError(\\sprintf('%s() accepts at most %d arguments, %d given.', ".var_export($name, true).", \\count(get_defined_vars()), \\func_num_args()));\n"
@@ -155,8 +139,13 @@ function hatfield_code_mode_define_functions(array $declarations): void
         try {
             require $file;
         } catch (\Throwable $error) {
-            hatfield_code_mode_skipped_functions($name);
-            fwrite(\STDERR, \sprintf("Function %s() is not defined because its declaration is invalid (%s); call tool('%s', [...]) instead.\n", $name, $error->getMessage(), $name));
+            $reason = \sprintf('Function %s() could not be defined: its declaration is invalid (%s).', $name, $error->getMessage());
+            fwrite(\STDERR, $reason."\n");
+            if (!\function_exists($name)) {
+                $file = __DIR__.'/functions/'.$index++.'.php';
+                file_put_contents($file, "<?php\ndeclare(strict_types=1);\n\nfunction ".$name."(mixed ...\$arguments): never\n{\n    throw new \\ToolError(".var_export($reason, true).");\n}\n");
+                require $file;
+            }
         }
     }
 }
@@ -194,16 +183,16 @@ if (!\function_exists('describeServer')) {
     }
 }
 
-if (!\function_exists('tool')) {
+if (!\function_exists('mcp_tool')) {
     /**
-     * Invoke an existing Hatfield tool through the host bridge.
+     * Invoke a permitted MCP tool through the host bridge. MCP tools only.
      *
      * @param array<string, mixed> $arguments
      */
-    function tool(string $name, array $arguments = []): mixed
+    function mcp_tool(string $name, array $arguments = []): mixed
     {
         if (\func_num_args() > 2) {
-            throw new InvalidArgumentException('tool() accepts at most two arguments: tool(string $name, array $arguments = []).');
+            throw new InvalidArgumentException('mcp_tool() accepts at most two arguments: mcp_tool(string $name, array $arguments = []).');
         }
 
         if ('' === trim($name)) {
@@ -218,8 +207,7 @@ if (!\function_exists('tool')) {
             ));
         }
 
-        // A tool whose function could not be defined is reached as that function.
-        return hatfield_code_mode_broker_call(isset(hatfield_code_mode_skipped_functions()[$name]) ? 'function' : 'tool', $name, $arguments);
+        return hatfield_code_mode_broker_call('tool', $name, $arguments);
     }
 }
 
@@ -364,6 +352,9 @@ try {
     } elseif ($exception instanceof ToolError) {
         // Rendered as a direct call's failure is.
         $message = \Ineersa\AgentCore\Domain\Tool\ToolResultText::failure($message, $exception->hint, $exception->retryable);
+    } elseif ($exception instanceof ParseError) {
+        // Beside the parser's own message: the usual slips are other languages' syntax.
+        $message = \Ineersa\AgentCore\Domain\Tool\ToolResultText::failure($message, "code_mode runs PHP: join strings with `.`; heredoc is `<<<'TAG'`.", false);
     }
     $frame = ['ok' => false, 'error' => $message];
 }

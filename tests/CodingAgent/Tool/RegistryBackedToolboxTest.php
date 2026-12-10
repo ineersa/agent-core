@@ -163,7 +163,7 @@ final class RegistryBackedToolboxTest extends TestCase
             $registry = new ToolRegistry();
             $registry->addDynamicTool('fixture', 'Fixture', new McpToolHandler('server', 'fixture', $invoker, $schema), [], outputJsonSchema: $schema);
             $description = (new ToolNormalizer())->normalize($this->createToolbox($registry)->getTools()[0])['function']['description'];
-            $this->assertStringContainsString('tool() returns the complete MCP result envelope', $description);
+            $this->assertStringContainsString('mcp_tool() returns the complete MCP result envelope', $description);
             $this->assertStringContainsString('isError', $description);
             $this->assertStringNotContainsString('returns null', $description);
             if (null !== $schema) {
@@ -183,7 +183,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $description = $normalizer->normalize($original)['function']['description'];
         $this->assertStringStartsWith("Fixture\n\n", $description);
         $this->assertStringContainsString("Output schema (applies only when structured content is supplied): {}\n", $description);
-        $this->assertStringContainsString('tool() returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.', $description);
+        $this->assertStringContainsString('its function returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.', $description);
 
         $schema = ['properties' => ['object' => ['const' => new \stdClass()], 'list' => ['const' => []]]];
         $registry->addDynamicTool('mcp_fixture', 'Fixture', $handler, [], outputJsonSchema: $schema);

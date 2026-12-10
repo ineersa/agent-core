@@ -133,7 +133,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             $container->get(CodingAgentToolSetResolver::class),
             $metadata,
             $registry,
-        )))->resolve('registered', 1, $child)->toolNames;
+        ), $registry))->resolve('registered', 1, $child)->toolNames;
         $this->assertNotContains(self::EXTENSION_TOOL, $provider);
         $this->assertSame($codeMode, \in_array(CodeModeTool::NAME, $provider, true));
         $this->assertSame(!$codeMode, \in_array('read', $provider, true));

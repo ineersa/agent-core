@@ -84,7 +84,7 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            // With code mode on, every MCP server is reached through tool() whatever its discovery setting.
+            // With code mode on, every MCP server is reached through mcp_tool() whatever its discovery setting.
             if (!$server->enabled) {
                 continue;
             }

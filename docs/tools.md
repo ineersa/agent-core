@@ -156,10 +156,10 @@ Inside a script:
   `replace_all()` replaces every occurrence. Both return
   `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
   `edit` is not reachable from scripts.
-- `tool(name, arguments)` reaches tools without a function: MCP tools, of any
-  `discovery` setting, and extension tools that supply none. It refuses a tool
-  that has a function, a built-in tool without one, and the direct tools. A tool
-  whose function the script could not define is reached through `tool()` too.
+- `mcp_tool(name, arguments)` calls MCP tools only, of any `discovery`
+  setting. Every other tool is a function, a direct tool, or not reachable from
+  scripts, such as an extension tool that supplies no runtime definition. `edit`
+  is not executable at all with code mode on.
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
@@ -168,8 +168,10 @@ Inside a script:
   and readonly `$hint` and `$retryable`, as a direct call's error has them.
   Invalid arguments name each failing argument, with the function's signature as
   the hint. Uncaught, it reads as the direct call's error does, plus the script
-  line. A function whose name PHP already defines, or whose declaration is
-  invalid, is left out with a diagnostic on stderr; call it through `tool()`.
+  line. A script that does not parse fails with PHP's parser message and a hint
+  about common syntax from other languages. A function whose name PHP already defines is left out, and one whose
+  declaration is invalid throws that reason when called; both are reported on
+  stderr.
 
 If code mode is enabled but no PHP CLI can run scripts (a fused binary with no
 `php` on PATH), Hatfield keeps the normal tool surface, logs a warning and shows
@@ -182,11 +184,11 @@ stopped from `/bg`; their completion is reported automatically.
 
 Broker delivery can repeat a nested tool request. Individual tools own idempotency if they need it.
 
-`tool()` preserves native tool values: strings stay strings (even if they look
+Functions and `mcp_tool()` preserve native tool values: strings stay strings (even if they look
 like JSON), and scalars and arrays keep their types. A status field inside a
 successful value is data, not an exception.
 
-Functions and `tool()` return values the same way. For a tool result, they return its structured content when the tool supplies
+For a tool result, functions return its structured content when the tool supplies
 any, or when the tool declares an output schema and the call succeeds (then
 `null` is returned as `null`). Otherwise it returns the tool's text, joined from
 its text parts.
@@ -198,7 +200,7 @@ Read `$result['content']` for the ordered protocol content blocks and
 (including an explicit `null`). For example:
 
 ```php
-$result = tool('catalog_lookup', ['id' => 'example']);
+$result = mcp_tool('catalog_lookup', ['id' => 'example']);
 return $result['isError'] ? $result['content'] : ($result['structuredContent'] ?? $result['content']);
 ```
 
@@ -222,11 +224,11 @@ For MCP discovery inside scripts:
 - `describeTool(string $name)` takes the exact runtime name from a match and returns its name, server, description, `inputSchema`, and `outputSchema` (or `null` if absent).
 - `describeServer(string $server, int $limit = 20)` takes the configured server alias and returns its description, permitted `toolCount`, bounded `tools` summaries, and `truncated`.
 
-Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. `tool()` invokes a discovered tool by the returned runtime name.
+Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. `mcp_tool()` invokes a discovered tool by the returned runtime name.
 
-The discovery helpers are PHP functions, not tools, so `tool()` does not reach them.
+The discovery helpers are PHP functions, not tools, so `mcp_tool()` does not reach them.
 
-Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `tool()` execution results.
+Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `mcp_tool()` execution results.
 
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files;

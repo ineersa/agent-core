@@ -35,7 +35,7 @@ sequenceDiagram
     PHP->>Broker: admit request on code_mode_requests
     Broker->>Worker: Reject if launch is fenced or interrupted
     Worker->>Broker: Reply on code_mode_reply.{invocationId}
-    loop Each function or tool() call
+    loop Each function or mcp_tool() call
         PHP->>Broker: CodeModeCallRequestDTO with call ID
         Broker->>Worker: CodeModeCallRequestHandler
         Worker->>Worker: Check deadline, direct names, allowlist, reach rule, then run toolbox
@@ -103,17 +103,18 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
 
 - The `admit` reply carries the definitions of the invocation's allowlisted,
   non-direct tools. The bootstrap writes each one with a generated body into the
-  workspace and `require`s it on its own, so a taken name or a declaration that
-  fails to compile only loses that function (reported on stderr). A compile error
+  workspace and `require`s it on its own, so a taken name only loses that
+  function, and a declaration that fails to compile is replaced by a function
+  that throws the compile error (both reported on stderr). A compile error
   that PHP raises as a fatal error rather than an exception still ends the script.
 - The generated body refuses more arguments than declared, drops `null`
-  arguments and sends a `function` operation. The bootstrap's `tool()` sends a
-  `function` operation too for a name whose function it could not define.
-  `CodeModeCallRequestHandler` runs it like `tool`, after checking that the tool
-  has a definition.
-- `tool` is refused for a tool with a definition and for a built-in tool (no
-  extension owner and not MCP) without one, so `tool()` reaches MCP tools and
-  extension tools without functions.
+  arguments and sends a `function` operation. `CodeModeCallRequestHandler` runs
+  it like `tool`, after checking that the tool has a definition.
+- The `tool` operation, sent by the bootstrap's `mcp_tool()`, accepts MCP tools
+  only (`McpToolHandler`). Others are refused with a hint to call the function
+  when the tool has one. `McpDiscoveryToolSetResolver` also drops from the
+  execution allowlist every built-in tool that is neither direct, a function nor
+  MCP (`edit`); extension tools stay in it for their extensions' own calls.
 - `CodeModeRuntimeContextBuilder` renders the declarations of the parent's or
   child's tool set as generated `code_mode_runtime` context. The `code_mode`
   guidelines describe the runtime and name no functions, so the system prompt
@@ -146,7 +147,7 @@ Nested calls are refused at two layers:
 
 | Layer | Refused names |
 |---|---|
-| PHP bootstrap `tool()`, before any broker request | `CodeModeUnsupportedTools::DIRECT` (the tools the model calls directly) |
+| PHP bootstrap `mcp_tool()`, before any broker request | `CodeModeUnsupportedTools::DIRECT` (the tools the model calls directly) |
 | Host `CodeModeCallRequestHandler` | The same list, then the reach rule above |
 
 Standalone extension invocations refuse `subagent`, `agent_resume` and

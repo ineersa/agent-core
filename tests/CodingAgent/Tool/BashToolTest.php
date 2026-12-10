@@ -354,6 +354,36 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame(0, $orphanCount, 'Timeout must reap the setsid process group, including descendants');
     }
 
+    public function testTimeoutStillReportsTheTimeoutWhenTheStopIsRefused(): void
+    {
+        $this->createManager();
+        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, pollIntervalMicros: 50_000, logTailChars: 20000);
+        // The command rewrites its wrapper's PID file to a PID above any pid_max,
+        // so ownership cannot be confirmed and the stop is refused.
+        $foreignPid = '2147483647';
+        $command = \sprintf('for f in %s/*.pid; do echo %s > "$f"; done; echo partial; exec sleep 30', escapeshellarg($this->bgConfig->storageDir), $foreignPid);
+        try {
+            $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+            $this->fail('Expected native timeout.');
+        } catch (ToolCallException $exception) {
+            $this->assertSame(
+                "Command timed out after 1 seconds. It could not be stopped: Refusing to signal a process without its owned native group.\n\nPartial output:\npartial",
+                rtrim($exception->getMessage()),
+            );
+        } finally {
+            // Put the wrapper's own PID back, so teardown stops only the process this test started.
+            $started = array_find($this->logger->records, static fn (array $record): bool => 'bash_tool.started' === $record['message']);
+            $this->assertNotNull($started);
+            foreach (glob($this->bgConfig->storageDir.'/*.pid') ?: [] as $pidFile) {
+                if ($foreignPid === trim((string) file_get_contents($pidFile))) {
+                    file_put_contents($pidFile, $started['context']['process_pid']."\n");
+                }
+            }
+        }
+        $this->assertNotNull(array_find($this->logger->records, static fn (array $record): bool => 'bash_tool.timeout_stop_failed' === $record['message']
+            && 'Refusing to signal a process without its owned native group.' === $record['context']['exception']->getMessage()));
+    }
+
     public function testTimeoutReturnsTheTimeoutResultWhereNoPsCanRun(): void
     {
         $this->createManager();
@@ -1525,7 +1555,7 @@ final class BashToolTest extends IsolatedKernelTestCase
 
     /**
      * Run a backgrounded Bash call the way CodeModeCallRequestHandler runs a
-     * script's tool() call: under the code_mode owner, through the nested executor.
+     * script's bash() call: under the code_mode owner, through the nested executor.
      *
      * @return array<string, mixed>
      */

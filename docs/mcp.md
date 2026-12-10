@@ -157,7 +157,7 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 ### Discover MCP tools in code mode
 
 When the invoking agent can use `code_mode`, no MCP tool is declared directly:
-every permitted server is reached from scripts through `tool()`, whatever its
+every permitted server is reached from scripts through `mcp_tool()`, whatever its
 `discovery` value (see [tools](tools.md#tool-surface)). If code mode is disabled
 or outside the agent's tool scope, every server's permitted tools are declared
 directly. The `discovery` field is still accepted but currently changes nothing.
@@ -186,7 +186,7 @@ helpers inspect the current permitted catalog. `describeServer()` still returns
 scoped metadata and bounded tool summaries; broad configured descriptions are
 suppressed there when catalog filtering or tool-level scope excludes capabilities.
 
-Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `tool()`. See [Code mode](tools.md#code-mode).
+Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#code-mode).
 
 ## OAuth for HTTP servers
 
@@ -249,7 +249,7 @@ images and images that exceed the `tools.image` size or dimension limits remain
 available as files without being attached to the model request. Invalid base64
 produces a diagnostic for that block instead of a file.
 
-In [code mode](tools.md#code-mode), `tool()` returns the full MCP result without
+In [code mode](tools.md#code-mode), `mcp_tool()` returns the full MCP result without
 `_meta`, including content blocks, `isError`, and optional `structuredContent`.
 Binary blocks reference the saved original file by `path` and decoded size
 (`bytes`) instead of carrying inline payloads. Normal output caps still apply

@@ -23,15 +23,14 @@ final readonly class CodeModeRuntimeContextBuilder
 
     /** The bootstrap's own PHP functions, declared for the script author. */
     private const string HELPERS = <<<'TEXT'
-        PHP helpers; unavailable through tool(). MCP discovery covers currently registered, permitted tools; server readiness may lag.
+        PHP helpers. MCP discovery covers currently registered, permitted tools; server readiness may lag.
 
         ```php
         /**
-         * Invoke a permitted MCP or extension tool without a declared function.
-         * Also supports a declared tool whose PHP function failed to load, as reported on stderr.
-         * Direct tools and other built-ins are excluded. $arguments is a named map, passed unchanged.
+         * Invoke a permitted MCP tool by its runtime name. MCP tools only.
+         * $arguments is a named map, passed unchanged.
          */
-        function tool(string $name, array $arguments = []): mixed
+        function mcp_tool(string $name, array $arguments = []): mixed
 
         /**
          * Ranked MCP tool search. Null/blank $server covers all servers; $limit: 1-100.
@@ -87,7 +86,7 @@ final readonly class CodeModeRuntimeContextBuilder
         }
 
         $replace = array_intersect([ReplaceTool::NAME, ReplaceTool::ALL_NAME], array_keys($definitions));
-        $header = [];
+        $header = ['These functions are not direct tools: call them only inside code_mode scripts.'];
         if ([] !== $replace) {
             $header[] = implode('/', $replace).' match exact bytes. A missing or empty $old throws without writing; $old === $new succeeds without writing. lines are 1-based starts in the updated file.';
         }
@@ -97,7 +96,7 @@ final readonly class CodeModeRuntimeContextBuilder
         }
 
         return "<code_mode_functions>\n"
-            .([] !== $header ? implode("\n", $header)."\n\n" : '')
+            .implode("\n", $header)."\n\n"
             ."```php\n".implode("\n\n", $definitions)."\n```\n\n"
             .self::HELPERS
             .'</code_mode_functions>';

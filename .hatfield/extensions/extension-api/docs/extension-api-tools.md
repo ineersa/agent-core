@@ -27,9 +27,9 @@ $api->registerTool(new ToolRegistrationDTO(
 ```
 
 `outputSchema` is an optional JSON Schema for the tool's `structuredContent`, the
-value a code-mode script receives from `tool()`. The model reads `content`; the
+value a code-mode script receives from the tool's function. The model reads `content`; the
 schema is appended to the tool description it sees. With a declared schema,
-`tool()` returns `structuredContent` as-is, including `null`. Without one, it
+the function returns `structuredContent` as-is, including `null`. Without one, it
 returns `structuredContent` when present, otherwise the tool's text. A tool that
 can return a structured `null` must declare a schema for scripts to receive
 `null` rather than text. The host does not validate native extension results
@@ -42,9 +42,10 @@ signature line `function <tool name>(…)`, with no body and no return type. Nam
 parameters like the schema properties, and default optional ones to `null`: a
 `null` argument is omitted from the call. The host adds the body, which calls the
 tool as a nested call with the same validation, hooks and errors. A tool without a
-definition has no function; a script reaches it through `tool()`. A declaration
-that does not compile, or whose name is already a PHP function, only loses its
-function. Keep the definition in step with the tool's parameters and result.
+definition has no function and, with code mode on, is not reachable at all:
+scripts call MCP tools only through `mcp_tool()`. A declaration that does not
+compile throws its error when the function is called; one whose name is already
+a PHP function is left out. Keep the definition in step with the tool's parameters and result.
 
 ```php
 runtimeDefinition: <<<'PHP'
@@ -74,8 +75,8 @@ empty value. The model receives `structuredContent` as JSON only when `content` 
 no text, so keep model-facing text in `content`, not a serialized copy. Legacy
 return forms (including strings and arrays) remain supported. Output capping
 happens after execution and covers both fields. Registered calls expose the value
-separately on `ToolInvocationResultDTO::structuredContent`. Code-mode `tool()`
-returns a present value as-is, including when `isError` is true, and returns
+separately on `ToolInvocationResultDTO::structuredContent`. A code-mode
+function returns a present value as-is, including when `isError` is true, and returns
 `null` for a successful result without a value when the tool declares an
 `outputSchema`. Otherwise a successful typed
 result returns its newline-joined text parts, or `''` for no text. Error results without structured content and execution exceptions still
