@@ -160,9 +160,7 @@ Inside a script:
   setting; MCP tools have no functions. See
   [MCP](mcp.md#discover-mcp-tools-in-code-mode). Every other tool is a function, a direct tool, or not reachable from
   scripts, such as an extension tool that supplies no runtime definition. `edit`
-  is not executable by the model or scripts with code mode on; an extension's
-  own `tools()->invoke()` call still runs it, and a subagent whose `tools` list
-  `edit` gets `replace` and `replace_all` instead.
+  is not executable at all with code mode on.
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`

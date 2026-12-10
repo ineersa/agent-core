@@ -54,16 +54,6 @@ final class McpDiscoveryToolSetResolverTest extends IsolatedKernelTestCase
         $this->assertSame($active->timeoutSeconds, $switched->timeoutSeconds);
     }
 
-    /** An extension's own invocation resolves 'registered': it keeps every tool of the run, edit included. */
-    public function testAnExtensionInvocationKeepsEveryToolWhileCodeModeIsOn(): void
-    {
-        $active = new ActiveToolSet(self::ALL, self::ALL);
-        $registered = new McpDiscoveryToolSetResolver($this->inner($active), $this->registry())->resolve('registered', 3, '7');
-
-        $this->assertSame(self::ALL, $registered->allowListNames);
-        $this->assertSame(['code_mode', 'ask_human', 'schedule', 'fixture_echo', 'subagent'], $registered->toolNames, 'The surface still switches.');
-    }
-
     public function testWithoutCodeModeTheSurfaceAndAllowlistAreUnchanged(): void
     {
         // Every MCP tool is a provider tool then, whatever its server's discovery setting.
