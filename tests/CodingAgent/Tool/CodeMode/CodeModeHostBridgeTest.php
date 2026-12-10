@@ -501,6 +501,26 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     $this->assertTrue($result->isError);
                     $this->assertSame($text, $result->text);
                 }
+                // bash() over its timeout throws the timeout result, also where no ps can run
+                // (slim container images ship without it; the stop's ownership check must not need it).
+                $stubDir = $this->tmpDir.'/no-ps';
+                $this->assertTrue(mkdir($stubDir, 0o777, true));
+                file_put_contents($stubDir.'/ps', "#!/bin/sh\nexit 127\n");
+                chmod($stubDir.'/ps', 0o755);
+                $path = getenv('PATH');
+                putenv('PATH='.$stubDir.':'.$path);
+                try {
+                    $timeoutScript = "bash(command: 'echo partial; exec sleep 30', timeout: 1);";
+                    $timedOut = \Amp\async(static fn () => $invoker->invoke(new ToolInvocationRequestDTO(
+                        $runId, 'bash-timeout', 'code_mode', ['script' => $timeoutScript, 'timeout_seconds' => 10],
+                    )));
+                    $consume(3);
+                    $result = $timedOut->await(new TimeoutCancellation(10));
+                } finally {
+                    putenv(false === $path ? 'PATH' : 'PATH='.$path);
+                }
+                $this->assertTrue($result->isError);
+                $this->assertStringStartsWith("Command timed out after 1 seconds.\n\nPartial output:\npartial", $result->text);
                 $saved = $invoker->invoke(new ToolInvocationRequestDTO($runId, 'normal-load', 'session_store', ['action' => 'load', 'key' => 'prior']));
                 $this->assertFalse($saved->isError, $saved->text);
                 $this->assertSame('43', trim($saved->text));

@@ -422,7 +422,62 @@ final class ToolExecutorTest extends TestCase
         $this->assertTrue($result->details['denied']);
         $this->assertSame('not_in_active_allowlist', $result->details['reason']);
         $this->assertSame(['allowed_tool'], $result->details['available_tools']);
-        $this->assertStringContainsString('is not in the active execution allowlist', $result->content[0]['text']);
+        $this->assertSame('Tool "evil_tool" is not in the active execution allowlist. Offered tools: allowed_tool', $result->content[0]['text']);
+    }
+
+    public function testRefusalNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void
+    {
+        // Script-only tools are executable but not offered: a direct call cannot use them.
+        $resolver = new class implements ToolSetResolverInterface {
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(toolNames: ['bash', 'code_mode'], allowListNames: ['bash', 'code_mode', 'read', 'write']);
+            }
+        };
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: new CountingToolbox(),
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: $resolver,
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+        );
+        $call = static fn (string $name) => $executor->execute(ToolCallBuilder::create('call-'.$name)
+            ->withToolName($name)
+            ->withContext(['tools_ref' => 'toolset:run:r1:turn:1'])
+            ->build());
+
+        $this->assertSame(
+            "Tool \"Bash\" is not in the active execution allowlist. Offered tools: bash, code_mode\nHint: Did you mean \"bash\"?",
+            $call('Bash')->content[0]['text'],
+        );
+        $this->assertSame('Tool "grep" is not in the active execution allowlist. Offered tools: bash, code_mode', $call('grep')->content[0]['text']);
+    }
+
+    public function testMissingToolNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void
+    {
+        // The registered tool set allows the name, but the toolbox has no such tool.
+        $resolver = new class implements ToolSetResolverInterface {
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(toolNames: ['web_search'], allowListNames: ['web_search', 'Web_Search', 'hidden']);
+            }
+        };
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: new Toolbox([new SymfonySearchTool()]),
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: $resolver,
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+        );
+        $result = $executor->execute(ToolCallBuilder::create('call-missing')
+            ->withToolName('Web_Search')
+            ->withContext(['tools_ref' => 'toolset:run:r1:turn:1'])
+            ->build());
+
+        $this->assertSame(ToolNotFoundException::class, $result->details['error_type']);
+        $this->assertSame("Tool \"Web_Search\" was not found. Offered tools: web_search\nHint: Did you mean \"web_search\"?", $result->content[0]['text']);
     }
 
     public function testAllowlistAllowsToolInList(): void
@@ -595,7 +650,7 @@ final class ToolExecutorTest extends TestCase
         $reused = $executor->execute($call);
 
         $this->assertTrue($result->isError);
-        $this->assertSame('Tool "missing" was not found, please use one of these: web_search', $result->content[0]['text']);
+        $this->assertSame('Tool "missing" was not found. Offered tools: web_search', $result->content[0]['text']);
         $this->assertSame(ToolNotFoundException::class, $result->details['error_type']);
         $this->assertTrue($reused->isError);
         $this->assertSame($result->content, $reused->content);

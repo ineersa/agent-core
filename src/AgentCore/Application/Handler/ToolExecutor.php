@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
+use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
@@ -136,11 +137,13 @@ final class ToolExecutor implements ToolExecutorInterface
                     \sprintf('"%s" with arguments {%s}', $toolCall->toolName, ToolCallFailure::argumentFields($parameters)), $parameters);
             }
             if ($exception instanceof ToolNotFoundException) {
-                $names = array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools());
+                // Without a tools_ref (standalone invocations) no surface was offered, so name what the toolbox has.
+                $names = $this->activeToolSet($toolCall)->toolNames
+                    ?? array_map(static fn (Tool $tool): string => $tool->getName(), $this->toolbox->getTools());
                 $result = $this->errorResult(
                     toolCallId: $toolCall->toolCallId,
                     toolName: $toolCall->toolName,
-                    message: \sprintf('Tool "%s" was not found, please use one of these: %s', $toolCall->toolName, implode(', ', $names)),
+                    message: $this->unknownToolText($toolCall->toolName, 'was not found', $names),
                     details: ['error_type' => $exception::class],
                 );
             } else {
@@ -600,6 +603,26 @@ final class ToolExecutor implements ToolExecutorInterface
 
     private function checkAllowlist(ToolCall $toolCall): ?ToolResult
     {
+        $activeSet = $this->activeToolSet($toolCall);
+        if (null === $activeSet || \in_array($toolCall->toolName, $activeSet->allowListNames, true)) {
+            return null;
+        }
+
+        return $this->errorResult(
+            toolCallId: $toolCall->toolCallId,
+            toolName: $toolCall->toolName,
+            message: $this->unknownToolText($toolCall->toolName, 'is not in the active execution allowlist', $activeSet->toolNames),
+            details: [
+                'denied' => true,
+                'reason' => 'not_in_active_allowlist',
+                'tools_ref' => $toolCall->context['tools_ref'],
+                'available_tools' => $activeSet->allowListNames,
+            ],
+        );
+    }
+
+    private function activeToolSet(ToolCall $toolCall): ?ActiveToolSet
+    {
         $toolsRef = $toolCall->context['tools_ref'] ?? null;
         if (!\is_string($toolsRef) || '' === $toolsRef) {
             return null;
@@ -609,30 +632,23 @@ final class ToolExecutor implements ToolExecutorInterface
             ? $toolCall->context['turn_no']
             : null;
 
-        $activeSet = $this->toolSetResolver->resolve($toolsRef, $turnNo, $toolCall->runId);
+        return $this->toolSetResolver->resolve($toolsRef, $turnNo, $toolCall->runId);
+    }
 
-        if (\in_array($toolCall->toolName, $activeSet->allowListNames, true)) {
-            return null;
-        }
+    /**
+     * Names only the tools offered to the model, never the allowlist: that
+     * also holds tools only scripts reach, which a direct call cannot use.
+     *
+     * @param list<string> $offered
+     */
+    private function unknownToolText(string $name, string $problem, array $offered): string
+    {
+        $match = array_find($offered, static fn (string $offeredName): bool => 0 === strcasecmp($offeredName, $name));
 
-        $available = [] !== $activeSet->allowListNames
-            ? implode(', ', $activeSet->allowListNames)
-            : '(none)';
-
-        return $this->errorResult(
-            toolCallId: $toolCall->toolCallId,
-            toolName: $toolCall->toolName,
-            message: \sprintf(
-                'Tool "%s" is not in the active execution allowlist. Available tools: %s',
-                $toolCall->toolName,
-                $available,
-            ),
-            details: [
-                'denied' => true,
-                'reason' => 'not_in_active_allowlist',
-                'tools_ref' => $toolsRef,
-                'available_tools' => $activeSet->allowListNames,
-            ],
+        return ToolResultText::failure(
+            \sprintf('Tool "%s" %s. Offered tools: %s', $name, $problem, [] === $offered ? '(none)' : implode(', ', $offered)),
+            null === $match ? null : \sprintf('Did you mean "%s"?', $match),
+            null,
         );
     }
 

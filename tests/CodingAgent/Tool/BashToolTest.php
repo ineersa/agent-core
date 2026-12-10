@@ -354,6 +354,27 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame(0, $orphanCount, 'Timeout must reap the setsid process group, including descendants');
     }
 
+    public function testTimeoutReturnsTheTimeoutResultWhereNoPsCanRun(): void
+    {
+        $this->createManager();
+        $this->bashConfig = new BashToolConfig(defaultTimeoutSeconds: 1, pollIntervalMicros: 50_000, logTailChars: 20000);
+        // Slim container images ship without ps; the stop's ownership check must not need it.
+        $stubDir = $this->tmpDir.'/no-ps';
+        $this->assertTrue(mkdir($stubDir, 0o777, true));
+        file_put_contents($stubDir.'/ps', "#!/bin/sh\nexit 127\n");
+        chmod($stubDir.'/ps', 0o755);
+        $path = getenv('PATH');
+        putenv('PATH='.$stubDir.':'.$path);
+        try {
+            $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: 'echo partial; exec sleep 30')));
+            $this->fail('Expected native timeout.');
+        } catch (ToolCallException $exception) {
+            $this->assertSame("Command timed out after 1 seconds.\n\nPartial output:\npartial", rtrim($exception->getMessage()));
+        } finally {
+            putenv(false === $path ? 'PATH' : 'PATH='.$path);
+        }
+    }
+
     /* ── Cancellation ── */
 
     /**

@@ -32,6 +32,8 @@ final class ProcessLifecycle
 {
     public const int LOCK_BATCH_SIZE = 64;
 
+    private const int KILL_EXIT_WAIT_NANOSECONDS = 1_000_000_000;
+
     public function __construct(
         private readonly BackgroundProcessConfig $config,
         private readonly LoggerInterface $logger,
@@ -183,6 +185,15 @@ final class ProcessLifecycle
         }
         if (!posix_kill(-$ownedGroup, \SIGKILL)) {
             $this->logPosixFailure('signal_failed', $pid, ['process_pgid' => $ownedGroup, 'signal' => \SIGKILL]);
+
+            return;
+        }
+        // KILL cannot be caught, but the wrapper exits only once scheduled.
+        // Callers observe and settle the exit right after a stop, so wait for
+        // it here; the bound covers a wrapper stuck in uninterruptible sleep.
+        $deadline = hrtime(true) + self::KILL_EXIT_WAIT_NANOSECONDS;
+        while ($this->isAlive($pid) && hrtime(true) < $deadline) {
+            delay(0.01);
         }
     }
 
@@ -194,23 +205,8 @@ final class ProcessLifecycle
             || null !== $this->readStatusFile($statusPath) || $this->readPidFile($statusPath) !== $pid || !$this->isAlive($pid)) {
             return null;
         }
-        try {
-            $process = Process::start(['ps', '-ww', '-p', (string) $pid, '-o', 'command=']);
-            $command = buffer($process->getStdout());
-            $exitCode = $process->join();
-        } catch (\Throwable $error) {
-            $this->logger->warning('background_process.ownership_lookup_failed', [
-                'component' => 'tool.background_process',
-                'event_type' => 'background_process.ownership_lookup_failed',
-                'process_pid' => $pid,
-                'run_id' => null,
-                'session_id' => null,
-                'exception' => $error,
-            ]);
-
-            return null;
-        }
-        if (0 !== $exitCode || !str_contains($command, 'STATUS_FILE='.escapeshellarg($statusPath))) {
+        $command = $this->commandLine($pid);
+        if (null === $command || !str_contains($command, 'STATUS_FILE='.escapeshellarg($statusPath))) {
             return null;
         }
         $pgid = $this->resolvePgid($pid);
@@ -718,6 +714,41 @@ final class ProcessLifecycle
         }
 
         return true;
+    }
+
+    /**
+     * The process's argv joined by spaces, as `ps -o command=` prints it.
+     *
+     * Reads /proc where it exists, as isAlive() does: container images such as
+     * the slim Python ones ship without ps, and a failed lookup there refused
+     * every stop of a live foreground command, so a timeout surfaced as an
+     * ownership exception. ps remains the lookup on systems without /proc.
+     */
+    private function commandLine(int $pid): ?string
+    {
+        if (is_dir('/proc')) {
+            $cmdline = @file_get_contents('/proc/'.$pid.'/cmdline');
+
+            return false === $cmdline || '' === $cmdline ? null : rtrim(str_replace("\0", ' ', $cmdline));
+        }
+        try {
+            $process = Process::start(['ps', '-ww', '-p', (string) $pid, '-o', 'command=']);
+            $command = buffer($process->getStdout());
+            $exitCode = $process->join();
+        } catch (\Throwable $error) {
+            $this->logger->warning('background_process.ownership_lookup_failed', [
+                'component' => 'tool.background_process',
+                'event_type' => 'background_process.ownership_lookup_failed',
+                'process_pid' => $pid,
+                'run_id' => null,
+                'session_id' => null,
+                'exception' => $error,
+            ]);
+
+            return null;
+        }
+
+        return 0 === $exitCode ? $command : null;
     }
 
     /** @return array{string, string, string}|null */
