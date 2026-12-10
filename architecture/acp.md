@@ -221,13 +221,21 @@ the subagent behind one of its calls as waiting for a human (`subagent_progress`
 on a `tool_execution` delta, which carries the subagent's run id and name).
 From then on the session reads that run's events after its own, on from where
 the last read ended, and takes the `human_input.requested` events it finds
-there in the same queue as the session's own. The request names the session,
+there in the same queue as the session's own. Within one poll the session's
+own questions come before those of the subagents, and the subagents in the
+order they were first reported waiting. The request names the session,
 the only run the client knows, and says which subagent asks where the terminal
 puts its header; the answer is sent to the run of the subagent
 (`AcpPendingQuestion::runId`). A subagent the run reports as ended is
 forgotten and its questions are withdrawn, and none is read once the turn
 ended. The report that a subagent waits is not replayed, so one that already
 waits when a session is loaded is not asked.
+
+Only the read of a subagent's run is guarded: a run that cannot be read is
+read again on the next poll and the failure is logged once, and the turn is
+not failed by it. What was read is handled like the events of the session
+itself, so an answer to a subagent that cannot be handed over ends the turn
+with its error.
 
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|

@@ -650,7 +650,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $this->assertSame('call-ask', $form['toolCallId']);
         $this->assertSame(['answer'], $form['requestedSchema']['required']);
         $this->assertNotContains('', $this->polledRuns, 'The events of a run without a name were asked for.');
-        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'), 'The events of a run named by a number were asked for.');
+        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'), 'A run named by a number was tracked, and its read failed.');
         // The second question of the subagent was asked once the first answer reached the subagent's run.
         $this->assertSame(["Subagent scout asks\n\nContinue?", "Subagent scout asks\n\nAnd now?"], array_map(
             static fn (array $request): string => $request['params']['message'],
@@ -974,6 +974,100 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
 
         $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testAQuestionOfASubagentThatNoRequestCanCarryIsCancelledOnItsRunAndItsWithdrawalAsksTheNextOne(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman !== $command->type) {
+                return;
+            }
+            $sent[] = [$runId, $command->payload];
+            if ($sessionId === $runId) {
+                // The runtime applied the answer of the question of the session itself.
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        // The subagent asks two things, the first of which no ACP request can carry.
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-9', 'prompt' => 'How many?', 'schema' => ['type' => 'integer']] + self::questionPayload());
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-10', 'prompt' => 'Keep going?'] + self::questionPayload());
+        // The session asks one thing of its own, behind those.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-11', 'prompt' => 'And the notes?'] + self::questionPayload());
+        // Then the run reports the subagent ended, before the runtime said the cancellation was applied.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'failed');
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+
+        // The cancellation went to the run of the subagent, and its other question was never asked: what reached
+        // the client is the question of the session, once the subagent's were withdrawn.
+        $this->assertSame([
+            ['124', ['question_id' => 'q-9', 'answer' => 'Cancelled by user']],
+            [$sessionId, ['question_id' => 'q-11', 'answer' => true]],
+        ], $sent);
+        $this->assertSame(['And the notes?'], array_map(
+            static fn (array $request): string => $request['params']['message'],
+            $this->requests(),
+        ));
+        $this->assertSame([['question_id' => 'q-9', 'run_id' => '124']], array_map(
+            static fn (array $reason): array => array_intersect_key($reason, ['question_id' => true, 'run_id' => true]),
+            $this->reasonsOf('acp.session.question_unsupported'),
+        ));
+        // The question with the client was the first one, which had no request to cancel: taking it back says
+        // nothing, and raises nothing.
+        $this->assertSame(['q-10', 'q-9'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testAnAnswerOfASubagentsQuestionThatCannotBeDeliveredEndsThePromptWithTheErrorOfIt(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                throw new \RuntimeException('Controller stdin is closed.');
+            }
+        });
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        // The question no ACP request can carry is answered at once, and that answer cannot be handed over.
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-9', 'prompt' => 'How many?', 'schema' => ['type' => 'integer']] + self::questionPayload());
+        $reader = async($this->connection->run(...));
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Look around', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        // The subagent would wait for its answer for good: the turn ends with the error of the answer, as it does
+        // for a question of the session itself, and not as a failed read of the subagent.
+        $this->observed->awaitState(
+            static function () use (&$failed): bool {
+                return null !== $failed;
+            },
+            'The prompt of the turn whose answer to the subagent could not be delivered was not answered.',
+        );
+        self::assertError($turn->await(), 'Controller stdin is closed.');
+        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'));
+        $this->assertSame(1, \count(array_filter(
+            $this->logger->records,
+            static fn (array $record): bool => 'acp.session.poll_failed' === ($record['context']['event_type'] ?? null),
+        )));
         $this->transport->close();
         await([$reader]);
     }

@@ -20,6 +20,7 @@ use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
 use Ineersa\CodingAgent\Acp\DTO\AcpSessionStateEnum;
@@ -824,12 +825,14 @@ final class AcpSession
     private function trackSubagent(mixed $progress): void
     {
         $runId = $progress['agent_run_id'] ?? null;
-        $status = $progress['status'] ?? null;
-        if (!\is_string($runId) || '' === $runId || $this->sessionId === $runId || !\is_string($status)) {
+        // The status is that of the run of the subagent, in the words the runtime gives its run statuses.
+        $reported = $progress['status'] ?? null;
+        $status = \is_string($reported) ? RunStatus::tryFrom($reported) : null;
+        if (null === $status || !\is_string($runId) || '' === $runId || $this->sessionId === $runId) {
             return;
         }
 
-        if ('waiting_human' === $status) {
+        if (RunStatus::WaitingHuman === $status) {
             $name = $progress['agent_name'] ?? null;
             $this->waitingSubagents[$runId] = [
                 'run' => $runId,
@@ -841,18 +844,25 @@ final class AcpSession
             return;
         }
 
-        if (isset($this->waitingSubagents[$runId]) && \in_array($status, ['completed', 'failed', 'cancelled'], true)) {
+        if ($status->isTerminal() && isset($this->waitingSubagents[$runId])) {
             unset($this->waitingSubagents[$runId]);
-            $this->withdrawQuestionsOf($runId, $status);
+            $this->withdrawQuestionsOf($runId, $status->value);
         }
     }
 
-    /** Reads each subagent the run of the session reported as waiting; a failing read is logged until one works. */
+    /**
+     * Reads each subagent the run of the session reported as waiting; a failing read is logged until one works.
+     * Only the read is guarded: what was read is the session's to handle as its own events are, so that a
+     * question which was read is never lost behind the cursor, and an answer which cannot be handed over ends
+     * the turn as the answer to a question of the session itself does.
+     *
+     * @throws \Throwable From taking what a subagent's run reported
+     */
     private function readWaitingSubagents(): void
     {
         foreach ($this->waitingSubagents as $runId => $subagent) {
             try {
-                $this->readSubagent($subagent['run']);
+                $events = iterator_to_array($this->client->events($subagent['run'], $subagent['seq']), false);
             } catch (\Throwable $e) {
                 // The subagent's run cannot be read for now: said once until a read works again, and read again
                 // on the next poll. Its question is not asked meanwhile, and the turn is not failed by it.
@@ -868,17 +878,20 @@ final class AcpSession
             }
 
             $this->waitingSubagents[$runId]['unreadable'] = false;
+            $this->takeQuestionsOf($subagent['run'], $events);
         }
     }
 
     /**
-     * Reads what a subagent's run reported since the read before. A question it raised is taken in the order of
-     * its run, and one its run reports as answered ends the wait for that answer.
+     * Takes what a subagent's run reported since the read before. A question it raised goes to the client in the
+     * order of its run, and one its run reports as answered ends the wait for that answer.
+     *
+     * @param list<RuntimeEvent> $events What the run reported since the read before, in its order
      */
-    private function readSubagent(string $runId): void
+    private function takeQuestionsOf(string $runId, array $events): void
     {
         $raised = [];
-        foreach ($this->client->events($runId, $this->waitingSubagents[$runId]['seq']) as $event) {
+        foreach ($events as $event) {
             if ($event->seq > $this->waitingSubagents[$runId]['seq']) {
                 $this->waitingSubagents[$runId]['seq'] = $event->seq;
             }
@@ -927,7 +940,8 @@ final class AcpSession
         $this->logWithdrawn($this->asked, $runId, $status);
         $questionId = $this->asked->questionId;
         $this->asked = null;
-        $this->openQuestions[$questionId]?->cancel();
+        // A question no ACP request carries is asked with the client never holding a request.
+        ($this->openQuestions[$questionId] ?? null)?->cancel();
         unset($this->openQuestions[$questionId]);
         $this->askNext();
     }
