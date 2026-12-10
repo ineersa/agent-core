@@ -114,8 +114,9 @@ function hatfield_code_mode_function(string $name, array $arguments): mixed
  * Defines one function per declaration. Each loads on its own, so a taken name
  * or a broken declaration only loses that function, reported on stderr. A broken
  * declaration leaves a function of that name that throws the reason when called.
- * The function's name is the one its declaration gives, which for an MCP tool
- * differs from the tool name it forwards to.
+ * The function's name is the one its declaration gives; it forwards to the tool
+ * name. A name PHP cannot declare, or one already taken, is skipped before any
+ * file is written, since redefining a function is a fatal error.
  *
  * @param array<string, string> $declarations tool name => declaration without body
  */

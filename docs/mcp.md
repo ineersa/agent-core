@@ -67,7 +67,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
-| `discovery` | `direct` (generated PHP functions under code mode) or `codemode` (`<mcp_servers>` listing and discovery helpers); see below | `direct` |
+| `discovery` | `direct` (declared tool schemas under code mode) or `codemode` (`<mcp_servers>` listing and discovery helpers); see below | `direct` |
 | `description` | Optional configured server introduction (string or null) | Alias plus `use describeServer()` in generated context |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
@@ -158,38 +158,20 @@ Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards thei
 
 ### Discover MCP tools in code mode
 
-When the invoking agent can use `code_mode`, no MCP tool is declared directly, and
-`discovery` decides how scripts find a server's tools:
+When the invoking agent can use `code_mode`, `discovery` decides how the model
+reaches a server's tools:
 
 | Code mode | `discovery` | What the model gets |
 |---|---|---|
-| On | `direct` | Each permitted tool as a generated PHP function, listed in `<code_mode_functions>`; no provider schema, no `<mcp_servers>` entry |
-| On | `codemode` | The server in `<mcp_servers>`, found with `searchTools()`, `describeTool()` and `describeServer()` |
+| On | `direct` | Each permitted tool declared directly, with its schema; no `<mcp_servers>` entry |
+| On | `codemode` | No declared tools: the server in `<mcp_servers>`, found from scripts with `searchTools()`, `describeTool()` and `describeServer()` |
 | Off, or outside the agent's tool scope | either | Every permitted tool declared directly, with its schema |
 
-`mcp_tool(name, arguments)` calls any permitted MCP tool in either mode (see
-[tools](tools.md#tool-surface)). Servers a client gives through ACP are `direct`.
-None of this grants or revokes tool permissions; server availability and child
-grants decide which tools a run has.
-
-A generated function is named after the tool's runtime name with every character
-other than letters, digits and `_` replaced by `_`, so `docs-search` becomes
-`docs_search()`. Its parameters come from the tool's input schema: `string`,
-`int`, `float`, `bool` and `array` types, `mixed` for anything else, required
-parameters first and optional ones defaulting to `null`. When a schema is not a
-plain object, or a property name is not a PHP identifier, the function takes the
-whole arguments object instead: `docs_search(array $arguments = [])`. It returns
-the MCP result envelope, as `mcp_tool()` does. A tool whose function name is
-already taken (by another MCP tool, a helper, a PHP function or another tool) gets
-no function; a warning is logged, and `mcp_tool()` still calls it.
-
-Functions exist only once discovery has written the catalog, so a new session's
-first request may lack them. The listing of a session is refreshed between turns,
-after discovery or `/mcp reconnect` finishes and at the end of each turn, and only
-when its functions changed: each such change rewrites `<code_mode_functions>` once,
-which costs one prompt-cache miss for the context after it. Subagents keep the
-listing built at their launch. Every function is listed in full, so a server with
-many tools belongs on `codemode`.
+`mcp_tool(name, arguments)` calls any permitted MCP tool from a script in either
+mode (see [tools](tools.md#tool-surface)). Servers a client gives through ACP are
+`direct`. None of this grants or revokes tool permissions; server availability and
+child grants decide which tools a run has. Declared tools follow the catalog: a
+new session's first request may lack them until discovery has written it.
 
 The `<mcp_servers>` generated context lists only `codemode` servers. It comes from
 configuration, without waiting for servers to connect. Each permitted server appears as its alias and

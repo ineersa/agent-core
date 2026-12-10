@@ -32,10 +32,8 @@ use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
-use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -74,16 +72,12 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
-use Ineersa\CodingAgent\Application\Message\DeferredAfterTurnCoordinationDTO;
-use Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
-use Ineersa\CodingAgent\Application\Pipeline\CodeModeRuntimeContextRefreshHookSubscriber;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Compaction\AutoCompactionHookSubscriber;
 use Ineersa\CodingAgent\Compaction\ProviderContextUsageResolver;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\CompactionConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -104,8 +98,6 @@ use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
-use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
 use Ineersa\Tui\Listener\BackgroundProcessCommandHandler;
@@ -883,90 +875,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertNotContains(ExecuteLlmStep::class, array_map(static fn ($envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()), 'No model request may leave before the compaction.');
     }
 
-    /**
-     * A finished turn whose MCP functions changed gets a new code_mode_runtime block through the context refresh:
-     * only that block changes, and replay restores it.
-     */
-    public function testACodeModeRefreshSwapsOnlyTheRuntimeBlockAndReplayRestoresIt(): void
-    {
-        $container = self::getContainer();
-        $registry = $container->get(ActiveRunContextInterface::class);
-        $run = $this->seedACodeModeSession(ended: true);
-        $this->assertIsNumeric($run);
-        $this->recoverCold($run);
-        $before = $registry->requireLoaded($run)->messages;
-        $allowList = ['code_mode', 'read', 'docs-search'];
-
-        $this->codeModeRefresher($allowList)->refreshCodeModeRuntimeContext(new RefreshCodeModeRuntimeContextDTO($run));
-
-        $after = $registry->requireLoaded($run)->messages;
-        $this->assertCount(\count($before), $after);
-        foreach ($after as $index => $message) {
-            if (CodeModeRuntimeContextBuilder::SOURCE === ($message->metadata['source'] ?? null)) {
-                $this->assertStringContainsString('function docs_search(string $query)', $message->content[0]['text']);
-                $this->assertStringContainsString('function read(string $path)', $message->content[0]['text']);
-                continue;
-            }
-            $this->assertSame($before[$index]->toArray(), $message->toArray(), 'Every other message stays byte-identical, in place.');
-        }
-        $this->assertSame(1, $this->eventCount($run, 'context_refreshed'));
-        $this->assertSame(0, $this->afterTurnCount, 'The refresh is maintenance, not a turn.');
-
-        $registry->release($run);
-        $this->recoverCold($run);
-        $this->assertSame(array_map(static fn (AgentMessage $message): array => $message->toArray(), $after), array_map(static fn (AgentMessage $message): array => $message->toArray(), $registry->requireLoaded($run)->messages), 'Replay restores the refreshed block.');
-    }
-
-    public function testACodeModeRefreshOfAnUnchangedFunctionSetWritesNothing(): void
-    {
-        $run = $this->seedACodeModeSession(ended: true);
-        $this->recoverCold($run);
-        $refresher = $this->codeModeRefresher(['code_mode', 'read', 'docs-search']);
-        $refresher->refreshCodeModeRuntimeContext(new RefreshCodeModeRuntimeContextDTO($run));
-        $events = \count(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run));
-
-        $refresher->refreshCodeModeRuntimeContext(new RefreshCodeModeRuntimeContextDTO($run));
-
-        $this->assertCount($events, self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run));
-    }
-
-    /** A turn still running keeps its context; the end of that turn asks again, and then the refresh writes. */
-    public function testACodeModeRefreshSkipsARunningTurnAndTheTurnEndPicksItUp(): void
-    {
-        $container = self::getContainer();
-        $registry = $container->get(ActiveRunContextInterface::class);
-        $run = $this->seedACodeModeSession(ended: false);
-        $this->recoverCold($run);
-        $this->assertSame(RunStatus::Running, $registry->requireLoaded($run)->status);
-        $refresher = $this->codeModeRefresher(['code_mode', 'read', 'docs-search']);
-
-        $refresher->refreshCodeModeRuntimeContext(new RefreshCodeModeRuntimeContextDTO($run));
-        $this->assertSame(0, $this->eventCount($run, 'context_refreshed'));
-
-        $subscriber = new CodeModeRuntimeContextRefreshHookSubscriber(new CodeModeConfig(enabled: true));
-        $this->assertSame([], $subscriber->prepareAfterTurnCommit(AfterTurnCommitHookContext::fromRunState($registry->requireLoaded($run), [], 0), 7), 'A running turn asks for nothing.');
-        PreparedEventStoreSeeder::appendMany($container->get(PreparedTransitionEventStoreInterface::class), [RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed'])]);
-        $registry->release($run);
-        $this->recoverCold($run);
-        $actions = $subscriber->prepareAfterTurnCommit(AfterTurnCommitHookContext::fromRunState($registry->requireLoaded($run), [], 0), 7);
-        $this->assertCount(1, $actions);
-        $this->assertInstanceOf(DeferredAfterTurnCoordinationDTO::class, $actions[0]);
-        $this->assertEquals(new RefreshCodeModeRuntimeContextDTO($run), $actions[0]->message);
-
-        $refresher->refreshCodeModeRuntimeContext($actions[0]->message);
-        $this->assertSame(1, $this->eventCount($run, 'context_refreshed'));
-    }
-
-    public function testACodeModeRefreshSkipsAnAgentChild(): void
-    {
-        $run = $this->seedACodeModeSession(ended: true);
-        $this->recoverCold($run);
-
-        $this->codeModeRefresher(['code_mode', 'read', 'docs-search'], agentChild: true)->refreshCodeModeRuntimeContext(new RefreshCodeModeRuntimeContextDTO($run));
-
-        $this->assertSame(0, $this->eventCount($run, 'context_refreshed'));
-    }
-
     public function testAsyncFifoAttachFinishesCleanupBeforeAlreadyQueuedFollowUp(): void
     {
         $container = self::getContainer();
@@ -1229,7 +1137,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $container->get(PendingTransitionRecovery::class),
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
-            $container->get(RunLockManager::class), $container->get(ToolSetResolverInterface::class), $container->get(CodeModeRuntimeContextBuilder::class), $container->get(RunRelationshipReaderInterface::class),
+            $container->get(RunLockManager::class),
         ));
     }
 
@@ -1577,72 +1485,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('auto', $message->trigger);
     }
 
-    /** A code mode session whose runtime block lists read only, as its start built it before MCP discovery. */
-    private function seedACodeModeSession(bool $ended): string
-    {
-        $container = self::getContainer();
-        $run = $container->get(HatfieldSessionStore::class)->createSession('code mode refresh');
-        $context = static fn (string $source, string $text): array => ['role' => 'user-context', 'content' => [['type' => 'text', 'text' => $text]], 'metadata' => ['source' => $source]];
-        $initial = (new CodeModeRuntimeContextBuilder($this->codeModeRegistry()))->build(['code_mode', 'read']);
-        PreparedEventStoreSeeder::appendMany($container->get(PreparedTransitionEventStoreInterface::class), [
-            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model'], 'messages' => [
-                ['role' => 'system', 'content' => [['type' => 'text', 'text' => 'SYSTEM_PROMPT']]],
-                $context('agents_context', 'AGENTS'),
-                $context(CodeModeRuntimeContextBuilder::SOURCE, $initial),
-                $context('scratch_directory', 'SCRATCH'),
-                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'PROMPT']]],
-            ]]]),
-            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'one']),
-            RunEvent::forAppend($run, 1, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ANSWER']]]]),
-            ...($ended ? [RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed'])] : []),
-        ]);
-
-        return $run;
-    }
-
-    private function codeModeRegistry(): ToolRegistry
-    {
-        $registry = new ToolRegistry();
-        $handler = static fn (): string => '';
-        $registry->registerTool(name: 'code_mode', description: 'Run PHP', handler: $handler, promptLine: 'code_mode');
-        $registry->registerTool(name: 'read', description: 'Read', handler: $handler, promptLine: 'read', runtimeDefinition: "/** Read. */\nfunction read(string \$path)");
-        $registry->addDynamicTool('docs-search', 'Search docs', $handler, ['type' => 'object'], runtimeDefinition: "/** Search docs */\nfunction docs_search(string \$query)");
-
-        return $registry;
-    }
-
-    /**
-     * The maintenance handler, with the run's resolved tool set fixed to the given names.
-     *
-     * @param list<string> $allowList
-     */
-    private function codeModeRefresher(array $allowList, bool $agentChild = false): SessionMaintenanceHandler
-    {
-        $c = self::getContainer();
-        $toolSets = new class($allowList) implements ToolSetResolverInterface {
-            /** @param list<string> $allowList */
-            public function __construct(private array $allowList)
-            {
-            }
-
-            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
-            {
-                return new ActiveToolSet($this->allowList, $this->allowList);
-            }
-        };
-        $relationships = $this->createStub(RunRelationshipReaderInterface::class);
-        $relationships->method('isAgentChild')->willReturn($agentChild);
-
-        return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $c->get(InMemoryRuntimeEventSink::class),
-            $c->get(StdoutRuntimeEventSink::class), false, new NullLogger(), $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
-            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class), $toolSets, new CodeModeRuntimeContextBuilder($this->codeModeRegistry()), $relationships);
-    }
-
-    private function eventCount(string $run, string $type): int
-    {
-        return \count(array_filter(array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type'), static fn (string $t): bool => $t === $type));
-    }
-
     private function seed(): string
     {
         $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('maintenance');
@@ -1664,7 +1506,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
 
         return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $c->get(InMemoryRuntimeEventSink::class),
             $c->get(StdoutRuntimeEventSink::class), false, $logger, $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
-            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class), $c->get(ToolSetResolverInterface::class), $c->get(CodeModeRuntimeContextBuilder::class), $c->get(RunRelationshipReaderInterface::class));
+            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class));
     }
 
     /** Cold history ending where the reported session stopped: a turn advanced after tools, its model step in flight. */

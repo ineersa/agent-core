@@ -24,8 +24,8 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * With code mode on, the mcp_servers context lists the `codemode` servers only: a `direct` server's tools are
- * generated functions, and a server an ACP client gave at session/new or session/load has no discovery setting,
- * so it is `direct` and never listed there. The runner is replaced by one that only records what it is given, so
+ * provider tools, and a server an ACP client gave at session/new or session/load has no discovery setting, so it
+ * is `direct` and never listed there. The runner is replaced by one that only records what it is given, so
  * no model turn runs.
  *
  * @covers \Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient::start

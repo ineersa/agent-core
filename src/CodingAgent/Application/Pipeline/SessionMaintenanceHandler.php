@@ -9,8 +9,6 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
 use Ineersa\AgentCore\Domain\Run\GeneratedContext;
@@ -18,13 +16,11 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
-use Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
@@ -36,7 +32,6 @@ use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Repair\RepairResultNormalizer;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -59,9 +54,6 @@ final readonly class SessionMaintenanceHandler
         private DeferredSubagentBatchRepository $deferredBatches,
         private SessionBootstrapProducer $bootstrap,
         private RunLockManager $locks,
-        private ToolSetResolverInterface $toolSets,
-        private CodeModeRuntimeContextBuilder $codeModeContext,
-        private RunRelationshipReaderInterface $relationships,
     ) {
     }
 
@@ -121,66 +113,6 @@ final readonly class SessionMaintenanceHandler
         $this->emit($event);
 
         return $event;
-    }
-
-    /**
-     * Replaces the run's code_mode_runtime context when the functions it lists changed, through the same context
-     * refresh attach and history selection use. The MCP functions of `direct` servers exist only once discovery
-     * wrote the catalog, after the context was first built, so a final catalog write and each turn's end ask for it.
-     *
-     * Only between turns, so a request never sees its context change, and only when the text differs, so an
-     * unchanged function set never breaks the cached prompt prefix. Agent children keep the block built at their
-     * launch: their scripts still define every permitted function, only the listing can be missing.
-     */
-    #[AsMessageHandler(bus: 'agent.command.bus')]
-    public function refreshCodeModeRuntimeContext(RefreshCodeModeRuntimeContextDTO $command): void
-    {
-        $runId = $command->runId;
-        $this->locks->synchronized($runId, function () use ($runId, $command): void {
-            try {
-                if ($this->relationships->isAgentChild($runId)) {
-                    return;
-                }
-                $this->initialization->initializeForOwner($runId, $command);
-                $state = $this->registry->requireLoaded($runId);
-                // Between turns only: the end of the running turn asks again.
-                if (!$state->status->isTerminal() || \in_array(false, $state->pendingToolCalls, true)) {
-                    return;
-                }
-                $text = $this->codeModeContext->build($this->toolSets->resolve('registered', $state->turnNo, $runId)->allowListNames);
-            } catch (\RuntimeException $exception) {
-                // Intentional degradation: a run that is gone, or was never started, has no context to refresh.
-                $this->logger->info('code_mode.runtime_context.refresh_skipped', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session.maintenance', 'event_type' => 'code_mode.runtime_context.refresh_skipped', 'exception_class' => $exception::class, 'exception_message' => $exception->getMessage()]);
-
-                return;
-            }
-
-            $context = GeneratedContext::current($state->messages);
-            $refreshed = [];
-            $placed = '' === $text;
-            foreach ($context as $message) {
-                if (CodeModeRuntimeContextBuilder::SOURCE === ($message->metadata['source'] ?? null)) {
-                    if (($message->content[0]['text'] ?? null) === $text) {
-                        return;
-                    }
-                    continue;
-                }
-                // Where a new session's client puts it: before the scratch directory, after the rest.
-                if (!$placed && 'scratch_directory' === ($message->metadata['source'] ?? null)) {
-                    $refreshed[] = $this->codeModeRuntimeMessage($text);
-                    $placed = true;
-                }
-                $refreshed[] = $message;
-            }
-            if (!$placed) {
-                $refreshed[] = $this->codeModeRuntimeMessage($text);
-            }
-            if ($refreshed === $context) {
-                return;
-            }
-            // Maintenance, not a turn: as attach's refresh, it runs no after-turn work.
-            $this->processor->process('code-mode-runtime', new RefreshRunContext($runId, $refreshed), dispatchAfterTurnHooks: false);
-        });
     }
 
     #[AsMessageHandler(bus: 'agent.command.bus')]
@@ -338,11 +270,6 @@ final readonly class SessionMaintenanceHandler
         $redriven = $result->activeOperationsRedriven + $plan['activeOperationsRedriven'];
 
         return new RepairResult($result->repairableStaleCancellationDetected, $result->staleCancellationRepaired, $message, $result->refusalReason, $redriven);
-    }
-
-    private function codeModeRuntimeMessage(string $text): AgentMessage
-    {
-        return new AgentMessage('user-context', [['type' => 'text', 'text' => $text]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);
     }
 
     private function emit(RuntimeEvent $event): void

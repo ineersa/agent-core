@@ -120,10 +120,9 @@ final readonly class CodeModeNestedToolExecutor
         }
         $declaration = $this->registry()->toolDefinition($name)?->runtimeDefinition;
         if (null !== $declaration) {
-            $signature = trim(preg_replace(['#/\*\*.*?\*/#s', '/^\s*function\s+/', '/\s+/'], ['', '', ' '], $declaration) ?? $declaration);
+            $signature = preg_replace(['#/\*\*.*?\*/#s', '/^\s*function\s+/', '/\s+/'], ['', '', ' '], $declaration) ?? $declaration;
 
-            // The function's own name, which for an MCP tool differs from the tool name.
-            return ToolCallFailure::invalidArguments($exception, strtok($signature, '(').'()', $signature, $parameters);
+            return ToolCallFailure::invalidArguments($exception, $name.'()', trim($signature), $parameters);
         }
 
         return ToolCallFailure::invalidArguments($exception, \sprintf("mcp_tool('%s')", $name), \sprintf("mcp_tool('%s', [%s])", $name, ToolCallFailure::argumentFields($parameters)), $parameters);

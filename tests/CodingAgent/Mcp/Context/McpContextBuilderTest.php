@@ -51,7 +51,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('blank: use describeServer()', $context);
         $this->assertStringNotContainsString('specialist', $context);
         $this->assertStringNotContainsString('Private telemetry', $context);
-        // A direct server's tools are generated functions, listed in code_mode_runtime instead.
+        // A direct server's tools are declared directly, with their schemas.
         $this->assertStringNotContainsString('direct', $context);
     }
 

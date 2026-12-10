@@ -133,7 +133,6 @@ final class ToolRegistry implements ToolRegistryInterface
         array $parametersJsonSchema,
         ToolExecutionMode $executionMode = ToolExecutionMode::Sequential,
         ?array $outputJsonSchema = null,
-        ?string $runtimeDefinition = null,
     ): void {
         if ('' === $name || '' === $description) {
             throw new \InvalidArgumentException(\sprintf('Dynamic tool name and description must be non-empty strings, got name="%s" description="%s".', $name, $description));
@@ -154,7 +153,6 @@ final class ToolRegistry implements ToolRegistryInterface
             // Compare schema data, not the identity of nested SDK schema objects.
             && json_encode($existing->outputJsonSchema, \JSON_THROW_ON_ERROR) === json_encode($outputJsonSchema, \JSON_THROW_ON_ERROR)
             && $existing->executionMode === $executionMode
-            && $existing->runtimeDefinition === $runtimeDefinition
         ) {
             return;
         }
@@ -173,7 +171,6 @@ final class ToolRegistry implements ToolRegistryInterface
             promptLine: '',  // dynamic tools have no prompt metadata
             promptGuidelines: [],
             executionMode: $executionMode,
-            runtimeDefinition: $runtimeDefinition,
         );
     }
 
@@ -372,13 +369,10 @@ final class ToolRegistry implements ToolRegistryInterface
 
     public function runtimeDefinitions(array $names): array
     {
-        $requested = [];
-        foreach ($names as $name) {
-            $requested[trim($name)] = true;
-        }
+        $requested = $this->normalizeRequestedPermanentNames($names);
         $definitions = [];
-        foreach ([...$this->permanentOrder, ...$this->dynamicOrder] as $name) {
-            $definition = ($this->permanentTools[$name] ?? $this->dynamicTools[$name])->runtimeDefinition;
+        foreach ($this->permanentOrder as $name) {
+            $definition = $this->permanentTools[$name]->runtimeDefinition;
             if (isset($requested[$name]) && $this->isToolVisible($name) && null !== $definition) {
                 $definitions[$name] = $definition;
             }

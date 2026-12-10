@@ -17,7 +17,6 @@ use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -38,7 +37,6 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
-use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
@@ -231,7 +229,7 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
     ): InProcessAgentSessionClient {
         $container = self::getContainer();
 
-        $handler = new SessionMaintenanceHandler($historySelectionService, $repair ?? $this->createStub(SessionRepairServiceInterface::class), $sink, $container->get(StdoutRuntimeEventSink::class), false, new NullLogger(), $activeRunContext, $container->get(RunMessageProcessor::class), $container->get(OwnerRunInitializationMiddleware::class), $container->get(PendingTransitionRecovery::class), $container->get(DeferredSubagentBatchRepository::class), $container->get(SessionBootstrapProducer::class), $container->get(RunLockManager::class), $container->get(ToolSetResolverInterface::class), $container->get(CodeModeRuntimeContextBuilder::class), $container->get(RunRelationshipReaderInterface::class));
+        $handler = new SessionMaintenanceHandler($historySelectionService, $repair ?? $this->createStub(SessionRepairServiceInterface::class), $sink, $container->get(StdoutRuntimeEventSink::class), false, new NullLogger(), $activeRunContext, $container->get(RunMessageProcessor::class), $container->get(OwnerRunInitializationMiddleware::class), $container->get(PendingTransitionRecovery::class), $container->get(DeferredSubagentBatchRepository::class), $container->get(SessionBootstrapProducer::class), $container->get(RunLockManager::class));
         $bus = new MessageBus([new HandleMessageMiddleware(new HandlersLocator([
             SelectHistoryEntry::class => [[$handler, 'select']],
             RepairSession::class => [[$handler, 'repair']],

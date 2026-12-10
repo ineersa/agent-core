@@ -74,14 +74,22 @@ completion to `run_control`.
 When `code_mode` is in a tool set, `McpDiscoveryToolSetResolver` (the outermost
 tool set resolver) narrows the provider-facing `toolNames` to the direct tools in
 `CodeModeUnsupportedTools::DIRECT`, plus `DIRECT_AND_SCRIPT` (`bash`), which
-stays a script function too; `allowListNames` is unchanged, so every other
-tool stays executable from scripts. Children resolve through the same chain, so a
-child whose tool set includes `code_mode` switches too. `McpContextBuilder`
-lists every enabled MCP server whatever its `discovery` setting.
+stays a script function too, and the MCP tools of `direct` servers: their
+`McpToolHandler` carries the server's `discovery` setting, which
+`McpToolRegistrar` passes at registration and includes in its fingerprint, so a
+changed setting re-registers the tools. `allowListNames` keeps every other tool
+executable from scripts, `codemode` servers' MCP tools through `mcp_tool()`.
+Each request resolves its tool set with the run id, so a run's direct MCP tools
+follow its catalog, server availability and, for a child, its grant; children
+resolve through the same chain, so a child whose tool set includes `code_mode`
+switches too. `McpContextBuilder` lists only `codemode` servers in
+`<mcp_servers>`; servers an ACP client gives have no `discovery` setting and are
+`direct`.
 
 A run's system prompt carries guidelines for exactly the tools its requests
 declare, MCP tools aside (they have none); the built-in template lists no tool
 lines, since the tool schemas declare the tools. The prompt is built before the run exists,
+and before discovery registers any MCP tool,
 so `SubagentToolSetResolver::resolveForLaunch()` gives the set from the launch
 scope (none for a top-level run, the child's allowed tools and extensions for a
 child) with the rules `resolve()` applies later, and
@@ -95,19 +103,10 @@ so `code_mode` is excluded from the registry like a disabled tool, a structured
 warning is logged, and `LoadedResourcesSummaryBuilder` shows a startup notice.
 
 A tool has a script function when its `ToolDefinitionDTO::runtimeDefinition`
-(for extensions, `ToolRegistrationDTO::runtimeDefinition`) holds a declaration: a
-docblock and a `function name(...)` line without body or return type. Built-in and
-extension tools carry a hand-written one, not generated from their schemas or
-checked against them; the author keeps it in step with the tool. MCP tools of
-`direct` servers are the exception: `McpToolRegistrar` generates theirs from the
-input schema at registration (`McpFunctionDeclarationGenerator`), with a hyphen or
-other non-identifier character turned into `_`. Taking the whole arguments object
-(`name(array $arguments = [])`) is the fallback for schemas it cannot map, and
-the `function` operation unwraps that `arguments` key. A name collision (another
-MCP tool, a bootstrap helper, an internal PHP function, an existing tool) is
-logged as `tool.function_collision` and leaves the tool reachable only through
-`mcp_tool()`. The bootstrap takes the PHP name from the declaration, not from the
-tool name. `scriptOnly` tools (`replace`,
+(for extensions, `ToolRegistrationDTO::runtimeDefinition`) holds a hand-written
+declaration: a docblock and a `function name(...)` line without body or return
+type. Definitions are not generated from schemas or checked against them; the
+author keeps them in step with the tool. `scriptOnly` tools (`replace`,
 `replace_all`) have a definition but no provider schema at all.
 
 - The `admit` reply carries the definitions of the invocation's allowlisted,
@@ -123,23 +122,14 @@ tool name. `scriptOnly` tools (`replace`,
   only (`McpToolHandler`). Others are refused with a hint to call the function
   when the tool has one. `McpDiscoveryToolSetResolver` also drops from the
   execution allowlist every built-in tool that is neither direct, a function nor
-  MCP (`edit`); extension tools stay in it for their extensions' own calls.
+  MCP (`edit`) from a model step's set; extension tools stay in it for their
+  extensions' own calls, and an extension's own invocation (`registered`) keeps
+  every tool. A child whose `tools` list `edit` gets `replace` and `replace_all`
+  (`AgentToolPolicyResolver`).
 - `CodeModeRuntimeContextBuilder` renders the declarations of the parent's or
   child's tool set as generated `code_mode_runtime` context. The `code_mode`
   guidelines describe the runtime and name no functions, so the system prompt
   does not change with the tool set.
-- MCP declarations appear only after discovery writes the catalog, so the parent's
-  block is refreshed. `McpInitializeSessionHandler` dispatches
-  `RefreshCodeModeRuntimeContextDTO` after every final catalog write (never a
-  partial one), and `CodeModeRuntimeContextRefreshHookSubscriber` dispatches it
-  after each turn end through `DeferredAfterTurnCoordinationDTO`.
-  `SessionMaintenanceHandler::refreshCodeModeRuntimeContext()` runs under the owner
-  lock. It skips agent children (their block is built at launch) and runs that are
-  not between turns. It rebuilds the block from the resolved `registered` tool set
-  and commits `RefreshRunContext` without after-turn hooks only when the text
-  differs, so each real change breaks the prompt cache once and an unchanged set
-  writes nothing. The turn-end check costs one tool-set resolve and one rebuild of
-  the block, with no write.
 
 ### Budgets
 

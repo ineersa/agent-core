@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
@@ -30,7 +29,6 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
-use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
@@ -184,7 +182,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             $container->get(PendingTransitionRecovery::class),
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
-            $container->get(RunLockManager::class), $container->get(ToolSetResolverInterface::class), $container->get(CodeModeRuntimeContextBuilder::class), $container->get(RunRelationshipReaderInterface::class),
+            $container->get(RunLockManager::class),
         );
         $ownerAttach->attach($bus->messages[0]);
 
@@ -308,7 +306,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             $container->get(PendingTransitionRecovery::class),
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
-            $container->get(RunLockManager::class), $container->get(ToolSetResolverInterface::class), $container->get(CodeModeRuntimeContextBuilder::class), $container->get(RunRelationshipReaderInterface::class),
+            $container->get(RunLockManager::class),
         );
         $ownerAttach->attach($bus->messages[0]);
         $this->assertSame(0, $runner->cancelCount);

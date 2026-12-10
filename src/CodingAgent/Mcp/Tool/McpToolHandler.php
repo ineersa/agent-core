@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 
 /**
  * Per-tool MCP execution handler.
@@ -21,12 +22,14 @@ final readonly class McpToolHandler
 {
     /**
      * @param array<string, mixed>|null $outputSchema
+     * @param McpServerDiscoveryEnum    $discovery    Its server's setting: with code mode on, a direct server's tools stay provider tools
      */
     public function __construct(
         public string $serverName,
         public string $mcpName,
         private McpToolInvoker $invoker,
         private ?array $outputSchema = null,
+        public McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct,
     ) {
     }
 

@@ -463,8 +463,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }
 
-        // MCP functions are listed once discovery has written the catalog: its final write, and each turn's
-        // end, refresh this context between turns (SessionMaintenanceHandler::refreshCodeModeRuntimeContext).
         $codeModeContext = $this->codeModeContext->build();
         if ('' !== $codeModeContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);

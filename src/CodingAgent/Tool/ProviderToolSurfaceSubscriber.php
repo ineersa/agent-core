@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
-use Ineersa\CodingAgent\Mcp\Tool\McpFunctionDeclarationGenerator;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
@@ -64,12 +63,10 @@ final readonly class ProviderToolSurfaceSubscriber implements EventSubscriberInt
         if (\in_array(CodeModeTool::NAME, $offered, true) && \in_array($name, $executable, true) && !CodeModeUnsupportedTools::isDirect($name)) {
             $definition = $this->registry->toolDefinition($name);
 
-            $mcp = $definition?->handler instanceof McpToolHandler;
-
             return match (true) {
-                null !== $definition?->runtimeDefinition => \sprintf('Tool "%s" is not a direct tool here: it is the function %s() inside code_mode scripts.', $name, $mcp ? McpFunctionDeclarationGenerator::functionName($name) : $name),
+                null !== $definition?->runtimeDefinition => \sprintf('Tool "%s" is not a direct tool here: it is the function %s() inside code_mode scripts.', $name, $name),
                 // mcp_tool() refuses every other tool, so it is advice for MCP tools only.
-                $mcp => \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with mcp_tool(\'%s\', [...]).', $name, $name),
+                $definition?->handler instanceof McpToolHandler => \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with mcp_tool(\'%s\', [...]).', $name, $name),
                 default => \sprintf('Tool "%s" is not available while code mode is on.', $name),
             };
         }

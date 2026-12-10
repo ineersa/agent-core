@@ -405,7 +405,7 @@ rewrites it only once its first server is discovered on the `mcp` queue, so
 `InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
 synchronously and with a new generation, the marked entries the attaching client does
 not give again. Client servers are `direct`, so they appear in no `mcp_servers`
-context: their tools are generated code mode functions.
+context: their tools are declared directly, with their schemas.
 
 A consumer launched in place of one that ended is a new process and holds none of
 them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the

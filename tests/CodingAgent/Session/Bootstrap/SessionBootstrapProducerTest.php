@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
@@ -20,7 +19,6 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
@@ -34,7 +32,6 @@ use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\Tui\Tests\E2E\TuiE2eDatabaseEnv;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -59,7 +56,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
             $container->get(PendingTransitionRecovery::class),
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
-            $container->get(RunLockManager::class), $container->get(ToolSetResolverInterface::class), $container->get(CodeModeRuntimeContextBuilder::class), $container->get(RunRelationshipReaderInterface::class),
+            $container->get(RunLockManager::class),
         ));
         $sessions = $container->get(HatfieldSessionStore::class);
         $run = $sessions->createSession('bootstrap owner');
