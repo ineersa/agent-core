@@ -1,4 +1,5 @@
 ---
+name: tasks
 description: List GitHub tasks and unfinished local task workspaces
 argument-hint: "[todo|in-progress|code-review|done] [page]"
 disable-model-invocation: true

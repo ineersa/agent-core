@@ -149,44 +149,30 @@ Result-only investigations without a PR are not a completion path in this versio
 
 ### 6. Commit, reload and deliberately initialize
 
-Commit the settings, scripts and templates to the stable primary checkout with
-the project's normal authorization. GitHub's issue chooser reads templates from
-the default branch; publish them through the usual review process. Restart
-Hatfield after extension enablement/code changes and reload changed configuration
-by starting a fresh host before initialization; `/new` in an already running host
-does not reload extension PHP classes. The setup skill is installed at extension
-registration.
+Commit settings, scripts and templates to the primary checkout. GitHub's issue
+chooser reads templates from the default branch. Restart Hatfield after
+extension changes and start a fresh host to reload config (`/new` does not
+reload extension PHP classes).
 
-The extension package itself can be installed at project or user scope; its actual
-Composer package path is not assumed to be under this project's `.hatfield` directory.
-At registration, the installer mirrors the canonical package skill, this `README.md`
-and `templates/issue/` into the primary checkout's
-`.hatfield/skills/task-workflow/`. The installed skill links to its adjacent README
-and templates, not back into a project-specific vendor path. Those are managed
-copies, not a second source guide: edit the package assets to change bundled guidance.
-The version is published last; same-version local customization is preserved.
+Whether installed at project or user scope, registration mirrors the canonical
+skill, this `README.md` and `templates/issue/` into the primary checkout's
+`.hatfield/skills/task-workflow/` (linked relatively, version published last,
+same-version local edits preserved). Edit package assets to change bundled
+guidance. The extension registers that primary skill directory before the
+unconfigured return so linked worktrees discover setup; existing versioned
+task-workflow copies in the current worktree are refreshed while unversioned
+copies are untouched.
 
-The extension registers that primary skill directory through the public skill API
-before the unconfigured return, so linked worktrees discover setup without copying
-skill files. Auto-discovered local skills have higher precedence than registered
-directories; an existing versioned task-workflow copy in the current worktree is
-refreshed using the installer semantics so stale managed guidance cannot shadow
-the canonical skill. Unversioned/unrelated copies are left alone.
+With permission to initialize, run **`/tasks-init`**. It checks CLI/artifact
+capabilities, resolves owner-scoped Workflow identities and can create missing
+field definitions/options without altering unrelated config (reusing manually
+created options). Listing/reading never initializes definitions or runs scripts.
 
-With permission to initialize, run **`/tasks-init`**. It checks current
-CLI/artifact capabilities and resolves owner-scoped Workflow identities;
-it **can create missing field definitions/options**, preserving unrelated
-configuration. If all five options were created manually, it reuses them.
-Normal listing/reading does not initialize definitions or run scripts.
-
-Initialization needs an **existing ordinary issue**, not a PR, for a read-only
-artifact endpoint probe (searched in bounded repository pages). If the repository
-has no suitable issue, report this prerequisite and defer initialization. Do not
-silently create a dummy issue or real production task. Authentication or capability
-failures are explicit refusals, never a local backend fallback. `/tasks-init` is
-**not a full lifecycle test**: it does not prove hooks, PR review/merge or cleanup
-have run. A live lifecycle exercise belongs in an explicitly authorized disposable
-integration repository, not setup of production work.
+Initialization needs an **existing ordinary issue** (not a PR) for a read-only
+artifact endpoint probe. If none exists, report the prerequisite and defer;
+never create a dummy issue or silently fall back locally. `/tasks-init` does not
+prove hooks, PR merge or cleanup—exercise live lifecycles only in an explicitly
+authorized disposable integration repository.
 
 ### Readiness checklist
 
@@ -362,42 +348,50 @@ GitHub's reason. After verified removal, retries never recreate workspaces or
 merge again. Subsequent execution must use the returned primary checkout rather
 than a removed directory.
 
-## Claude Code plugin
+## Claude Code and Antigravity (AGY) plugins
 
-The same package is a Claude Code plugin. It shares the project's
-`.hatfield/settings.yaml` (user `~/.hatfield/settings.yaml` < project), hooks,
-templates, GitHub Workflow field and Git-common-directory checkpoints with
-Hatfield, so either agent can continue a task the other started.
+The same package is a Claude Code plugin (`.claude-plugin/plugin.json`) and a
+native Google Antigravity (`agy`) plugin (`plugin.json`, `mcp_config.json`,
+`skills/`). Both share `.hatfield/settings.yaml` (user `~/.hatfield/settings.yaml`
+< project), hooks, templates, GitHub Workflow field and Git-common checkpoints
+with Hatfield, so any of the three agents can continue a task another started.
+
+Claude Code:
 
 ```text
 /plugin marketplace add ineersa/agent-core
 /plugin install task-workflow@hatfield
 ```
 
-Requirements: `php` (8.3+) and `composer` on `PATH`, plus the authenticated `gh`
-CLI. The first server start of each plugin version installs its own Composer
-dependencies into the plugin data directory, so that start can take a minute;
-reconnect with `/mcp` if it timed out.
+Antigravity (`agy`) — install from GitHub or register in
+`~/.gemini/config/plugins.json` (`.claude-plugin/marketplace.json` is Claude-only):
 
-- Tools: the five task tools above under the `task-workflow` MCP server, plus
-  `run_command` for the Hatfield slash commands.
-- Commands: `/task-workflow:tasks [status] [page]` and
-  `/task-workflow:tasks-init`.
-- Skill: the bundled `task-workflow` skill; the setup guide and issue templates
-  are at the plugin root.
-- The server is started once per Claude Code session. After changing settings,
-  reconnect it with `/mcp`. Tool calls may run project hooks for up to their
-  configured timeouts; the plugin allows each call up to four hours.
-- Pressing Esc does not stop a running hook: the server finishes the transition
-  and its usual recovery state applies.
+```sh
+agy plugin install https://github.com/ineersa/agent-core/tree/main/.hatfield/extensions/task-workflow
+# or: agy plugin install https://github.com/ineersa/hatfield-ext-task-workflow
+```
 
-### Auto mode
+Requires `php` (8.3+), `composer` and authenticated `gh` on `PATH`. First start
+per plugin version installs Composer deps into `CLAUDE_PLUGIN_DATA` /
+`PLUGIN_DATA` (or `ANTIGRAVITY_APP_DATA_DIR/plugin-data/task-workflow` for
+workspace-local AGY plugins). Reconnect with `/mcp` after timeouts or config
+edits.
 
-Auto mode's classifier reviews every tool call lacking a permission rule and can
-refuse routine issue edits, especially Decision/QA rewrites or ones a Hatfield 360
-lead requested. At install, add this to the user's `~/.claude/settings.json`,
-keeping the existing entries; omit `create_task` if the user wants to approve
-new issues:
+- Tools: `task_list`, `create_task`, `read_task`, `update_task`, `move_task`,
+  `run_command` over stdio MCP (4h call timeout; Esc does not stop running hooks).
+- Commands: `/task-workflow:tasks`, `/task-workflow:tasks-init` (Claude Code);
+  `/tasks [todo|in-progress|code-review|done] [page]`, `/tasks-init` (AGY).
+- Skill: bundled `task-workflow` skill (enforces subagent restrictions since MCP
+  cannot distinguish main from subagents); setup guide and templates live at the
+  plugin root.
+- AGY cwd: AGY launches plugin servers with `cwd=PLUGIN_ROOT`, so the launcher
+  resolves the project from inherited `PWD` (or `--project-dir`). Start `agy` in
+  a Git checkout; non-Git dirs connect with zero tools and setup instructions.
+
+### Permissions
+
+**Claude Code auto mode** (`~/.claude/settings.json`; omit `create_task` to
+approve new issues; always edit issues via `update_task`, not `gh issue edit`):
 
 ```json
 {
@@ -417,9 +411,23 @@ new issues:
 }
 ```
 
-Edit issues through `update_task`, not `gh issue edit`: an allow rule covers
-only the task tool. If a call is still refused, ask the user. Do not retry the
-same change through another tool.
+**Antigravity (`agy`)** (`~/.gemini/antigravity-cli/settings.json` or
+`/permissions`; plugin server prefix is `task-workflow_task-workflow`):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp(task-workflow_task-workflow/task_list)",
+      "mcp(task-workflow_task-workflow/read_task)",
+      "mcp(task-workflow_task-workflow/update_task)",
+      "mcp(task-workflow_task-workflow/move_task)",
+      "mcp(task-workflow_task-workflow/create_task)",
+      "mcp(task-workflow_task-workflow/run_command)"
+    ]
+  }
+}
+```
 
 ## Cutover and integration
 

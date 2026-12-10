@@ -4,21 +4,20 @@
 declare(strict_types=1);
 
 /*
- * Claude Code stdio MCP entry point for the task-workflow plugin.
+ * Stdio MCP entry point for the task-workflow plugin (Claude Code and AGY).
  *
  * The plugin directory is a read-only, versioned copy without vendor/. On first
  * start of each plugin version this script installs the package's Composer
  * dependencies into its own directory under the persistent plugin data
- * directory, then serves
- * MCP on stdin/stdout. stdout is reserved for the protocol: Composer output and
- * diagnostics go to stderr.
+ * directory, then serves MCP on stdin/stdout. stdout is reserved for the
+ * protocol: Composer output and diagnostics go to stderr.
  */
 
 $pluginRoot = dirname(__DIR__, 2);
-// Claude Code exports both variables to plugin MCP servers. Refuse anything
-// else (unset, relative, an unexpanded placeholder) so nothing is installed
-// into, or resolved against, the current directory by accident.
-$dataDir = taskWorkflowAbsoluteEnv('CLAUDE_PLUGIN_DATA');
+// Validate host-provided paths before installing anything so nothing is ever
+// installed into, or resolved against, an unexpected directory by accident.
+$dataDir = taskWorkflowDataDir();
+$cwd = taskWorkflowProjectDir($argv, $pluginRoot);
 require_once taskWorkflowDependencies($pluginRoot, $dataDir);
 
 use Ineersa\HatfieldExt\TaskWorkflow\Claude\StderrLogger;
@@ -26,12 +25,10 @@ use Ineersa\HatfieldExt\TaskWorkflow\Claude\TaskWorkflowMcpServerFactory;
 use Mcp\Server\Transport\StdioTransport;
 
 $logger = new StderrLogger();
-$cwd = taskWorkflowAbsoluteEnv('CLAUDE_PROJECT_DIR');
-if (!is_dir($cwd)) {
-    taskWorkflowFail('CLAUDE_PROJECT_DIR is not a directory');
-}
-$manifest = json_decode((string) file_get_contents($pluginRoot.'/.claude-plugin/plugin.json'), true);
-$server = (new TaskWorkflowMcpServerFactory($logger))->create($cwd, getenv('HOME') ?: null, (string) ($manifest['version'] ?? 'dev'));
+$manifestFile = is_file($pluginRoot.'/plugin.json') ? $pluginRoot.'/plugin.json' : $pluginRoot.'/.claude-plugin/plugin.json';
+$manifest = is_file($manifestFile) ? json_decode((string) file_get_contents($manifestFile), true) : [];
+$runId = false !== getenv('PLUGIN_ROOT') || false !== getenv('PLUGIN_DATA') ? 'agy' : TaskWorkflowMcpServerFactory::RUN_ID;
+$server = (new TaskWorkflowMcpServerFactory($logger))->create($cwd, getenv('HOME') ?: null, (string) ($manifest['version'] ?? 'dev'), $runId);
 $server->run(new StdioTransport(logger: $logger));
 
 /**
@@ -112,11 +109,89 @@ function taskWorkflowDependencies(string $pluginRoot, string $dataDir): string
     return $autoload;
 }
 
+function taskWorkflowDataDir(): string
+{
+    if (false !== getenv('PLUGIN_DATA')) {
+        return taskWorkflowAbsoluteEnv('PLUGIN_DATA');
+    }
+    if (false !== getenv('CLAUDE_PLUGIN_DATA')) {
+        return taskWorkflowAbsoluteEnv('CLAUDE_PLUGIN_DATA');
+    }
+    // Workspace-local AGY plugins export PLUGIN_ROOT without PLUGIN_DATA; keep
+    // Composer installs under ANTIGRAVITY_APP_DATA_DIR instead of the workspace.
+    if (false !== getenv('PLUGIN_ROOT')) {
+        return taskWorkflowAbsoluteEnv('ANTIGRAVITY_APP_DATA_DIR').'/plugin-data/task-workflow';
+    }
+
+    taskWorkflowFail('PLUGIN_DATA or CLAUDE_PLUGIN_DATA must be an absolute path; start this server through the plugin');
+}
+
+/** @param list<string> $argv */
+function taskWorkflowProjectDir(array $argv, string $pluginRoot): string
+{
+    $cliProjectDir = taskWorkflowProjectDirArg($argv);
+    if (null !== $cliProjectDir) {
+        return taskWorkflowAssertDirectory($cliProjectDir, '--project-dir');
+    }
+    if (false !== getenv('CLAUDE_PROJECT_DIR')) {
+        return taskWorkflowAssertDirectory(taskWorkflowAbsoluteEnv('CLAUDE_PROJECT_DIR'), 'CLAUDE_PROJECT_DIR');
+    }
+    if (false !== getenv('PLUGIN_ROOT') || false !== getenv('PLUGIN_DATA')) {
+        // AGY spawns plugin MCP servers with cwd=PLUGIN_ROOT while PWD inherits
+        // the directory the agent session was started in.
+        $pluginReal = realpath($pluginRoot);
+        foreach ([getenv('PWD'), getcwd()] as $candidate) {
+            if (!is_string($candidate) || !str_starts_with($candidate, '/') || str_contains($candidate, '${') || !is_dir($candidate)) {
+                continue;
+            }
+            $resolved = realpath($candidate);
+            if (false !== $resolved && $resolved !== $pluginReal) {
+                return rtrim($resolved, '/') ?: '/';
+            }
+        }
+        taskWorkflowFail('cannot determine project directory; start the agent from a project directory or pass --project-dir');
+    }
+
+    return taskWorkflowAssertDirectory(taskWorkflowAbsoluteEnv('CLAUDE_PROJECT_DIR'), 'CLAUDE_PROJECT_DIR');
+}
+
+/** @param list<string> $argv */
+function taskWorkflowProjectDirArg(array $argv): ?string
+{
+    $count = count($argv);
+    for ($i = 1; $i < $count; ++$i) {
+        if ('--project-dir' === $argv[$i]) {
+            if ($i + 1 >= $count) {
+                taskWorkflowFail('--project-dir requires an absolute directory path');
+            }
+
+            return $argv[$i + 1];
+        }
+        if (str_starts_with($argv[$i], '--project-dir=')) {
+            return substr($argv[$i], strlen('--project-dir='));
+        }
+    }
+
+    return null;
+}
+
+function taskWorkflowAssertDirectory(string $path, string $label): string
+{
+    if (!str_starts_with($path, '/') || str_contains($path, '${')) {
+        taskWorkflowFail($label.' must be an absolute path');
+    }
+    if (!is_dir($path)) {
+        taskWorkflowFail($label.' is not a directory');
+    }
+
+    return rtrim($path, '/') ?: '/';
+}
+
 function taskWorkflowAbsoluteEnv(string $name): string
 {
     $value = getenv($name);
     if (!is_string($value) || !str_starts_with($value, '/') || str_contains($value, '${')) {
-        taskWorkflowFail($name.' must be an absolute path; start this server through the Claude Code plugin');
+        taskWorkflowFail($name.' must be an absolute path; start this server through the plugin');
     }
 
     return rtrim($value, '/');

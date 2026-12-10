@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Tests;
 
+use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
@@ -38,9 +40,13 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
         $this->assertInstanceOf(CallToolResult::class, $result);
         $wire = json_encode($result, \JSON_THROW_ON_ERROR);
         $decoded = json_decode($wire, flags: \JSON_THROW_ON_ERROR);
-        $this->assertSame([], $decoded->content);
+        $this->assertCount(1, $decoded->content);
+        $this->assertSame('text', $decoded->content[0]->type);
+        $this->assertSame('{}', $decoded->content[0]->text);
         $this->assertInstanceOf(\stdClass::class, $decoded->structuredContent);
-        $roundTrip = CallToolResult::fromArray((array) $decoded);
+        $decodedArray = json_decode($wire, true, flags: \JSON_THROW_ON_ERROR);
+        $decodedArray['structuredContent'] = $decoded->structuredContent;
+        $roundTrip = CallToolResult::fromArray($decodedArray);
         $this->assertTrue($roundTrip->hasStructuredContent());
         $this->assertSame($wire, json_encode($roundTrip, \JSON_THROW_ON_ERROR));
     }
@@ -66,8 +72,11 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
             ], $factory);
 
             $this->assertFalse($responses[3]['result']['isError']);
-            $this->assertSame([], $responses[3]['result']['content']);
             $this->assertSame('Validation passed; PR ready for review.', $responses[3]['result']['structuredContent']['message']);
+            $this->assertSame(
+                $responses[3]['result']['structuredContent'],
+                json_decode($responses[3]['result']['content'][0]['text'], true, flags: \JSON_THROW_ON_ERROR),
+            );
             $this->assertSame('CODE-REVIEW', $fixture->status);
             $this->assertEquals($start->modify('+3 seconds'), $fixture->clock->now());
             $this->assertDirectoryDoesNotExist($fixture->workspace->root.'/.hatfield/skills');
@@ -125,6 +134,59 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
         }
     }
 
+    public function testNonGitDirectoryLogsOriginalErrorAndExposesNoTools(): void
+    {
+        $directory = TestDirectoryIsolation::createOsTempDir('mcp-non-git-');
+        try {
+            $this->assertSame($directory, realpath($directory));
+            $logger = new TestLogger();
+            $factory = new TaskWorkflowMcpServerFactory($logger);
+            $responses = $this->exchangeInDirectory($directory, $directory, [
+                ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list'],
+            ], $factory, 'agy');
+
+            $this->assertSame([], $responses[2]['result']['tools']);
+            $this->assertStringContainsString('Task workflow is unavailable for this directory:', $responses[1]['result']['instructions']);
+            $this->assertStringContainsString('git worktree list', $responses[1]['result']['instructions']);
+            $unavailable = array_values(array_filter(
+                $logger->records,
+                static fn (array $record): bool => 'task_workflow.mcp.registration_unavailable' === $record['message'],
+            ));
+            $this->assertCount(1, $unavailable);
+            $this->assertSame('warning', $unavailable[0]['level']);
+            $this->assertSame('agy', $unavailable[0]['context']['run_id']);
+            $this->assertSame('registration_unavailable', $unavailable[0]['context']['event_type']);
+            $this->assertStringContainsString('git worktree list', (string) $unavailable[0]['context']['error']);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testCustomRunIdIsLoggedForToolInvocations(): void
+    {
+        $workspace = new WorkspaceFixture();
+        try {
+            $this->writeSettings($workspace, "extensions:\n    settings:\n        task_workflow:\n            repository: acme/project\n");
+            $logger = new TestLogger();
+            $factory = new TaskWorkflowMcpServerFactory($logger);
+
+            $responses = $this->exchange($workspace, [
+                ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'read_task', 'arguments' => ['task' => 'not-an-issue']]],
+            ], $factory, 'agy');
+
+            $this->assertTrue($responses[2]['result']['isError']);
+            $started = array_values(array_filter(
+                $logger->records,
+                static fn (array $record): bool => 'task_workflow.claude.tool_started' === $record['message'],
+            ));
+            $this->assertCount(1, $started);
+            $this->assertSame('agy', $started[0]['context']['run_id']);
+            $this->assertSame('read_task', $started[0]['context']['tool']);
+        } finally {
+            $workspace->close();
+        }
+    }
+
     private function writeSettings(WorkspaceFixture $workspace, string $yaml): void
     {
         $this->assertSame($workspace->root, realpath($workspace->root));
@@ -137,7 +199,17 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
      *
      * @return array<int, array<string, mixed>> Responses keyed by request id
      */
-    private function exchange(WorkspaceFixture $workspace, array $requests, ?TaskWorkflowMcpServerFactory $factory = null): array
+    private function exchange(WorkspaceFixture $workspace, array $requests, ?TaskWorkflowMcpServerFactory $factory = null, string $runId = TaskWorkflowMcpServerFactory::RUN_ID): array
+    {
+        return $this->exchangeInDirectory($workspace->root, $workspace->directory, $requests, $factory, $runId);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $requests
+     *
+     * @return array<int, array<string, mixed>> Responses keyed by request id
+     */
+    private function exchangeInDirectory(string $cwd, string $ioDirectory, array $requests, ?TaskWorkflowMcpServerFactory $factory = null, string $runId = TaskWorkflowMcpServerFactory::RUN_ID): array
     {
         $messages = [
             ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => ['protocolVersion' => '2025-06-18', 'capabilities' => [], 'clientInfo' => ['name' => 'test', 'version' => '1']]],
@@ -145,16 +217,16 @@ final class TaskWorkflowMcpServerFactoryTest extends TestCase
             ...$requests,
         ];
         // Plain files, unlike php://memory, are selectable like a real stdin pipe.
-        $inputFile = $workspace->directory.'/mcp-input.jsonl';
+        $inputFile = $ioDirectory.'/mcp-input.jsonl';
         file_put_contents($inputFile, implode("\n", array_map(static fn (array $message): string => json_encode($message, \JSON_THROW_ON_ERROR), $messages))."\n");
         $input = fopen($inputFile, 'rb');
-        $outputFile = $workspace->directory.'/mcp-output.jsonl';
+        $outputFile = $ioDirectory.'/mcp-output.jsonl';
         $output = fopen($outputFile, 'wb');
         $this->assertIsResource($input);
         $this->assertIsResource($output);
 
-        // The workspace directory stands in for HOME, so no user settings leak in.
-        $server = ($factory ?? new TaskWorkflowMcpServerFactory(new NullLogger()))->create($workspace->root, $workspace->directory, 'test');
+        // The io directory stands in for HOME, so no user settings leak in.
+        $server = ($factory ?? new TaskWorkflowMcpServerFactory(new NullLogger()))->create($cwd, $ioDirectory, 'test', $runId);
         $server->run(new StdioTransport($input, $output));
 
         // The transport closes both streams when input ends.

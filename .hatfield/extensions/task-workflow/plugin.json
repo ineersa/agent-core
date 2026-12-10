@@ -1,0 +1,11 @@
+{
+  "name": "task-workflow",
+  "displayName": "Task Workflow",
+  "version": "2.6.0",
+  "description": "GitHub issue task workflow with project hooks, PR delivery and recoverable worktrees.",
+  "author": {
+    "name": "ineersa"
+  },
+  "homepage": "https://github.com/ineersa/hatfield-ext-task-workflow",
+  "repository": "https://github.com/ineersa/hatfield-ext-task-workflow"
+}
