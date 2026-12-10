@@ -705,7 +705,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         await([$reader]);
     }
 
-    public function testAQuestionOfASubagentWaitsBehindTheQuestionOfTheSessionUntilItsAnswerWasApplied(): void
+    public function testQuestionsOfTheSessionAndOfASubagentAreAskedOneAtATimeInTheOrderTheyWereRaised(): void
     {
         $sessionId = $this->store->createSession('Look around');
         $session = $this->session($sessionId);
@@ -719,11 +719,16 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $requestsOutWhenAnswered[] = \count($this->transport->requests());
             $this->endRead();
             if ($sessionId === $runId) {
-                // The runtime applied the answer of the question of the session itself.
-                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-2']);
+                // The runtime applied the answer of the question of the session itself, which ends the turn
+                // once its last question is answered.
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                if ('q-4' === $command->payload['question_id']) {
+                    $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+                }
             } else {
+                // The runtime applied the answer of the subagent's question, and the session asks again.
                 $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-3']);
-                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-4', 'prompt' => 'And the notes?'] + self::questionPayload());
             }
         });
         $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
@@ -737,13 +742,14 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
 
         // The question of the session went first, unlabelled; the one of the subagent was asked only once the
-        // runtime applied the answer of the first, and it is the only one the subagent's run got.
-        $this->assertSame(['Continue?', "Subagent scout asks\n\nKeep going?"], array_map(
+        // runtime applied the answer of the first; and one the session raised while that was with the client was
+        // asked once the subagent's was answered. Each answer was sent with one question out.
+        $this->assertSame(['Continue?', "Subagent scout asks\n\nKeep going?", 'And the notes?'], array_map(
             static fn (array $request): string => $request['params']['message'],
             $this->requests(),
         ));
-        $this->assertSame([1, 2], $requestsOutWhenAnswered);
-        $this->assertSame([[$sessionId, 'q-2'], ['124', 'q-3']], $sent);
+        $this->assertSame([1, 2, 3], $requestsOutWhenAnswered);
+        $this->assertSame([[$sessionId, 'q-2'], ['124', 'q-3'], [$sessionId, 'q-4']], $sent);
         $this->transport->close();
         await([$reader]);
     }
