@@ -34,7 +34,7 @@ final readonly class McpServerToolAvailability
             }
 
             $serverDef = $config->servers[$serverEntry->serverName] ?? null;
-            if (null !== $serverDef && McpServerAvailabilityEnum::All === $serverDef->availability) {
+            if (null !== $serverDef && McpServerAvailabilityEnum::Specific !== $serverDef->availability) {
                 continue;
             }
 
