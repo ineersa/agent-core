@@ -137,9 +137,12 @@ message rides in the start of the run and is never reported as submitted, and
 set by the first `user.message_submitted` handled while a follow-up is pending,
 whatever its text. The text is not compared: the runtime expands a prompt
 template before it reports the message, and what it appends by itself is
-reported as a notification. `run.completed` ends the prompt unless `continuing`
-is set and the message was not taken: then the end is of a turn nobody
-prompted, the prompt stays pending, and the turn of the prompt follows.
+reported as a notification. Both markers are cleared where the turn of the
+prompt ends, not where the prompt is answered: one read can hold the end of the
+prompt and the `turn.started` of the next turn, and the whole read is handled
+before the prompt's own code runs again. `run.completed` ends the prompt unless
+`continuing` is set and the message was not taken: then the end is of a turn
+nobody prompted, the prompt stays pending, and the turn of the prompt follows.
 `run.cancelled` and `run.failed` end the prompt whenever they come.
 
 `session/cancel` reaches such a turn as it reaches a prompted one. Asked while

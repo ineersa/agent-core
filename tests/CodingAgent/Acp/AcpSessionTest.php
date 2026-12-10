@@ -1222,6 +1222,85 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $session->cancel();
     }
 
+    public function testATurnTheAgentStartsInTheReadThatEndedThePromptIsAContinuationLikeAnyOther(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$sent): void {
+            $sent[] = $command->text;
+        });
+        // One cancel reaches that turn, sent while no prompt is pending.
+        $this->client->expects($this->exactly(1))->method('cancel')->with($sessionId);
+        $announced = ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => self::CONTINUATION_NOTICE."\n".self::COMPLETION]]];
+
+        // One read holds the end of the prompt and, right after it, why the agent continues and the turn it
+        // starts. The whole read is handled before the prompt is answered where it resumes: that turn must not
+        // be taken for the prompt's.
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, [
+            'message_id' => 'user_1_1_first',
+            'text' => 'First',
+            'idempotency_key' => 'first',
+        ]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 1]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->report($sessionId, RuntimeEventTypeEnum::ModelNotification, ['text' => self::COMPLETION]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 3]);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'First'));
+        $this->observed->awaitState(
+            fn (): bool => 1 === \count($this->transport->sessionUpdates()),
+            'The turn the agent started with the end of the prompt was not announced.',
+        );
+        $this->assertSame([$announced], $this->transport->sessionUpdates());
+
+        // A prompt sent meanwhile is answered by the turn that takes its message, not by the end of that turn.
+        $this->endRead();
+        $held = async(static fn (): StopReason => $session->prompt('And now?', new TimeoutCancellation(5)));
+        $this->observed->awaitState(
+            static function () use (&$sent): bool {
+                return ['First', 'And now?'] === $sent;
+            },
+            'The prompt sent meanwhile did not reach the runtime.',
+        );
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        // The session reads it with its poll, and the prompt is answered where it resumes only once the loop ran.
+        $this->observed->awaitState(
+            fn (): bool => [] === $this->reads,
+            'The end of the continuation was not read.',
+        );
+        $this->assertFalse(
+            $held->isComplete(),
+            'The run.completed of the continuation ended the prompt with end_turn before its message was taken.',
+        );
+
+        // That prompt ends, and the agent continues again in the same read.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, [
+            'message_id' => 'user_1_9_b',
+            'text' => 'And now?',
+            'idempotency_key' => 'b',
+        ]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 4]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->report($sessionId, RuntimeEventTypeEnum::ModelNotification, ['text' => self::COMPLETION]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 6]);
+
+        $this->assertSame(StopReason::EndTurn, $held->await());
+        $this->observed->awaitState(
+            fn (): bool => 2 === \count($this->transport->sessionUpdates()),
+            'The turn the agent started with the end of the second prompt was not announced.',
+        );
+        $this->assertSame([$announced, $announced], $this->transport->sessionUpdates());
+
+        // A cancel reaches that turn, with no prompt pending, as it reaches a prompted one.
+        $session->cancel();
+
+        $this->assertFalse($session->isFailed());
+    }
+
     public function testAFailureWhileTheAgentContinuesByItselfIsToldToTheClientAndFailsTheSession(): void
     {
         $sessionId = $this->store->createSession('First');

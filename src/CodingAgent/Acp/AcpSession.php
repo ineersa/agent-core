@@ -423,17 +423,17 @@ final class AcpSession
         }
 
         if (RuntimeEventTypeEnum::TurnStarted->value === $event->type && !$this->promptSubmitted) {
-            if (!$this->promptPending()) {
+            // A turn runs that is not the prompt's: one the agent started by itself, or one that started after the
+            // prompt was sent and before the runtime took its message. Its end is not the end of the prompt. Kept
+            // before anything is pushed, since a push waits for the client: a cancel that comes meanwhile is one.
+            $firstOfAContinuation = !$this->promptPending() && !$this->continuing;
+            $this->continuing = true;
+            if ($firstOfAContinuation) {
                 // The runtime starts a turn that no prompt asked for, as when background work ended. A run that
                 // calls a tool starts such a turn per step: said here for the first one only, with what the
                 // runtime gave as the reason right before it.
-                if (!$this->continuing) {
-                    $this->push(new Notice(NoticeSeverity::Info, self::CONTINUATION_NOTICE, $notification));
-                }
+                $this->push(new Notice(NoticeSeverity::Info, self::CONTINUATION_NOTICE, $notification));
             }
-            // A turn runs that is not the prompt's: one the agent started by itself, or one that started after the
-            // prompt was sent and before the runtime took its message. Its end is not the end of the prompt.
-            $this->continuing = true;
         }
 
         if (RuntimeEventTypeEnum::UserMessageSubmitted->value === $event->type && $this->promptPending()) {
@@ -490,7 +490,12 @@ final class AcpSession
             $this->state = AcpSessionStateEnum::Idle;
             $this->abandonQuestions();
             $turn = $this->turn;
+            // The markers of the prompt go with its turn, here and not where the prompt resumes: the rest of
+            // what one read holds is handled before that, and a turn the agent starts right after this end
+            // must not be taken for the prompt's.
             $this->turn = null;
+            $this->promptSubmitted = false;
+            $this->cancelWhileQueued = false;
             $turn?->complete($result->stopReason);
         }
     }
