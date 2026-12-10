@@ -20,6 +20,7 @@ final readonly class McpServerCatalogEntryDTO
      * @param McpServerCatalogStatusEnum $status       Discovery outcome
      * @param string|null                $errorMessage Diagnostic-safe error message when failed
      * @param list<McpToolDefinitionDTO> $tools        Discovered tools (empty on failure)
+     * @param bool                       $client       Given by the session's client rather than configured in a file
      */
     public function __construct(
         public string $serverName,
@@ -29,13 +30,14 @@ final readonly class McpServerCatalogEntryDTO
         public array $tools = [],
         public ?string $description = null,
         public McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct,
+        public bool $client = false,
     ) {
     }
 
     /**
      * Serialize to the catalog JSON shape.
      *
-     * @return array{serverName: string, transport: string, status: string, errorMessage: string|null, tools: list<array>, description: string|null, discovery: string}
+     * @return array{serverName: string, transport: string, status: string, errorMessage: string|null, tools: list<array>, description: string|null, discovery: string, client: bool}
      */
     public function toArray(): array
     {
@@ -46,6 +48,7 @@ final readonly class McpServerCatalogEntryDTO
             'errorMessage' => $this->errorMessage,
             'description' => $this->description,
             'discovery' => $this->discovery->value,
+            'client' => $this->client,
             'tools' => array_map(static fn (McpToolDefinitionDTO $t) => $t->toArray(), $this->tools),
         ];
     }
@@ -79,6 +82,7 @@ final readonly class McpServerCatalogEntryDTO
             tools: $tools,
             description: \is_string($data['description'] ?? null) ? $data['description'] : null,
             discovery: McpServerDiscoveryEnum::from($data['discovery'] ?? McpServerDiscoveryEnum::Direct->value),
+            client: true === ($data['client'] ?? false),
         );
     }
 }

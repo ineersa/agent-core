@@ -820,6 +820,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             // The configured one first, then the client's, connected or not.
             $servers = $this->catalogStore->lastCatalog->servers;
             $this->assertSame(['notes', 'client-echo', 'client-dead'], array_keys($servers));
+            // Marked as the client's, connected or not, so that nothing takes a configured server removed from the
+            // files for one the client gave.
+            $this->assertSame(['notes' => false, 'client-echo' => true, 'client-dead' => true], array_map(static fn ($entry): bool => $entry->client, $servers));
             $this->assertSame('connected', $servers['notes']->status->value);
             $this->assertSame('connected', $servers['client-echo']->status->value, (string) $servers['client-echo']->errorMessage);
             $this->assertContains('echo', array_column($servers['client-echo']->tools, 'mcpName'), 'The tools of the server are the session\'s');

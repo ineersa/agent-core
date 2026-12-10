@@ -80,6 +80,7 @@ final class SubagentLaunchPreparationService
             parentModel: $parentModel,
             launchContext: $launchContext,
             launch: $launch,
+            mcpClientServers: $policy['mcp_client_servers'],
         );
 
         if (!$skipReservation) {

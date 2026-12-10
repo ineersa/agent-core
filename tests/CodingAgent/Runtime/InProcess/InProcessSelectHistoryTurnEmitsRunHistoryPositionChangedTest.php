@@ -34,6 +34,7 @@ use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -257,6 +258,7 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
+            mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
             transientSink: $sink,
         );
     }

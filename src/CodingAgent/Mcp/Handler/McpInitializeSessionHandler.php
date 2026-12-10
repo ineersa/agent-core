@@ -278,9 +278,11 @@ final class McpInitializeSessionHandler
             return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
         }
 
+        // Every write marks the client's servers, partial ones too: which servers are the client's is known only here.
+        $clientServerNames = array_map(strval(...), array_keys($clientServers));
         // Publish each partial catalog so successes are visible before slow/failing servers finish.
-        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration): void {
-            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration);
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration, $clientServerNames): void {
+            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
             $this->catalogStore->write($runId, $partial);
 
             $this->logger->debug('MCP partial catalog written', [
@@ -296,7 +298,7 @@ final class McpInitializeSessionHandler
         };
         $results = $this->connectionManager->discover($runId, $onServerDiscovered, $clientServers);
 
-        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration);
+        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration, clientServers: $clientServerNames);
     }
 
     /**

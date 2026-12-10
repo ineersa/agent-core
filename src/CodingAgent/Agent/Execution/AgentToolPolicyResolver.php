@@ -24,7 +24,7 @@ final readonly class AgentToolPolicyResolver
     }
 
     /**
-     * @return array{tools: list<string>, mcp: array{mode: string, tools: list<string>}}
+     * @return array{tools: list<string>, mcp: array{mode: string, tools: list<string>}, mcp_client_servers: array<string, string>}
      */
     public function resolve(AgentDefinitionDTO $definition, string $catalogRunId): array
     {
@@ -55,6 +55,7 @@ final readonly class AgentToolPolicyResolver
         return [
             'tools' => $tools,
             'mcp' => $mcpResolved['mcp_policy'],
+            'mcp_client_servers' => $mcpResolved['client_servers'],
         ];
     }
 

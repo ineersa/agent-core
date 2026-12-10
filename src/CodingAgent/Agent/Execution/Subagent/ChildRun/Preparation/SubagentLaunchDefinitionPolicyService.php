@@ -44,7 +44,7 @@ final class SubagentLaunchDefinitionPolicyService
     }
 
     /**
-     * @return array{tools:list<string>,mcp:array<string,mixed>}
+     * @return array{tools:list<string>,mcp:array<string,mixed>,mcp_client_servers:array<string,string>}
      */
     public function resolveToolPolicy(AgentDefinitionDTO $definition, string $parentRunId): array
     {

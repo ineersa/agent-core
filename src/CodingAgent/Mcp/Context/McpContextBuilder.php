@@ -14,7 +14,10 @@ use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
 
-/** Configuration-derived generated context; never connects, registers tools or reads a catalog. */
+/**
+ * Generated context from the configuration and the servers a session's client gave; never connects,
+ * registers tools or reads a catalog, so it lists servers without promising they are connected.
+ */
 final readonly class McpContextBuilder
 {
     public function __construct(
@@ -26,8 +29,32 @@ final readonly class McpContextBuilder
     ) {
     }
 
-    /** @param list<string>|null $allowedMcpTools Final scoped MCP names; null is the parent's global scope. */
-    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true): string
+    /**
+     * The name and description of each server a client gave a session, in the shape of configured ones.
+     *
+     * @param list<array<string, mixed>> $definitions
+     *
+     * @return array<string, string>
+     */
+    public static function clientServers(array $definitions): array
+    {
+        $servers = [];
+        foreach ($definitions as $definition) {
+            $name = $definition['name'] ?? null;
+            // A whole-number name would not stay a name as an array key, and MCP refuses it.
+            if (\is_string($name) && '' !== $name && !\is_int(array_key_first([$name => true]))) {
+                $servers[$name] = \is_string($definition['description'] ?? null) ? $definition['description'] : '';
+            }
+        }
+
+        return $servers;
+    }
+
+    /**
+     * @param list<string>|null     $allowedMcpTools Final scoped MCP names; null is the parent's global scope
+     * @param array<string, string> $clientServers   Servers the session's client gave, by name, with their description ('' for none)
+     */
+    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true, array $clientServers = []): string
     {
         if (!$this->codeMode->enabled || !$codeModeAllowed) {
             return '';
@@ -52,7 +79,12 @@ final readonly class McpContextBuilder
             }
         }
         try {
-            $servers = $this->config->load()->servers;
+            $servers = [];
+            foreach ($this->config->load()->servers as $alias => $server) {
+                if ($server->enabled) {
+                    $servers[$alias] = ['description' => $server->description ?? '', 'forAll' => McpServerAvailabilityEnum::All === $server->availability];
+                }
+            }
         } catch (\RuntimeException $exception) {
             // MCP is optional. Its normal initialization still reports the config
             // error; generating instructions must not turn it into a launch failure.
@@ -63,6 +95,12 @@ final readonly class McpContextBuilder
             ]);
 
             return '';
+        }
+
+        // A server a client gave can declare no availability, so it is for every agent, as the
+        // grant treats it; a configured server of the same name is the one MCP connects.
+        foreach ($clientServers as $alias => $description) {
+            $servers[$alias] ??= ['description' => $description, 'forAll' => true];
         }
 
         $permitted = [];
@@ -85,10 +123,7 @@ final readonly class McpContextBuilder
         $lines = [];
         foreach ($servers as $alias => $server) {
             // With code mode on, every MCP server is reached through mcp_tool() whatever its discovery setting.
-            if (!$server->enabled) {
-                continue;
-            }
-            if ($parentScope && McpServerAvailabilityEnum::All !== $server->availability) {
+            if ($parentScope && !$server['forAll']) {
                 continue;
             }
             if (null !== $allowedMcpTools && !isset($permitted[$alias])) {
@@ -104,11 +139,11 @@ final readonly class McpContextBuilder
                     }
                 }
             }
-            $description = trim($server->description ?? '');
+            $description = trim($server['description']);
             $lines[] = $alias.': '.('' !== $description ? $description : 'use describeServer()');
         }
 
         // The line explaining the listing appears only with servers to list.
-        return [] === $lines ? '' : "<mcp_servers>\nConfigured MCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
+        return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
     }
 }

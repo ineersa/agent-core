@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
@@ -99,6 +100,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly SubagentToolSetResolver $toolSets,
         private readonly SessionScratchDirectory $scratch,
+        private readonly McpClientServerCatalogPruner $mcpClientServers,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
@@ -112,7 +114,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             ? new RunMetadata(reasoning: $request->reasoning)
             : null;
 
-        $messages = $this->buildContextMessages(trim($request->runId));
+        $messages = $this->buildContextMessages(trim($request->runId), $request->mcpServers);
 
         return $this->startWithContext($request, $metadata, $messages);
     }
@@ -159,12 +161,16 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             $this->sessionMetaStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
         }
 
+        // Before the attach can make the session run a turn: the catalog must not offer the tools of a server an
+        // earlier client gave until MCP discovery, on its own queue, writes the catalog again.
+        $this->mcpClientServers->keepOnlyClientServers($runId, array_map(strval(...), array_keys(McpContextBuilder::clientServers($clientMcpServers))));
+
         $this->bootstrapRequestId = Uuid::v4()->toRfc4122();
         $this->bootstrapRunId = $runId;
         $this->bootstrapDescriptor = null;
         $this->bootstrapStream = null;
         $this->bootstrapEnded = false;
-        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
+        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId, $clientMcpServers), $this->bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
         // but agent_resume must not continue children launched before /resume.
@@ -384,8 +390,12 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         throw new McpRefreshRefusedException('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.');
     }
 
-    /** @return list<AgentMessage> */
-    private function buildContextMessages(string $runId): array
+    /**
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
+     *
+     * @return list<AgentMessage>
+     */
+    private function buildContextMessages(string $runId, array $clientMcpServers = []): array
     {
         $messages = [];
 
@@ -450,7 +460,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             );
         }
 
-        $mcpContext = $this->mcpContext->build();
+        $mcpContext = $this->mcpContext->build(clientServers: McpContextBuilder::clientServers($clientMcpServers));
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }

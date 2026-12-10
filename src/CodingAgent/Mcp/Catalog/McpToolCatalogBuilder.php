@@ -32,6 +32,7 @@ final class McpToolCatalogBuilder
      * @param array<string, array{status: 'connected'|'failed'|'needs_auth', transport: string, tools: list<array>, errorMessage?: string}> $discoveryResults
      * @param array<string, McpServerCatalogEntryDTO>                                                                                       $unchangedServers reserve existing names during targeted refresh
      * @param int                                                                                                                           $generation       Monotonic catalog generation (defaults to 1 for initialize)
+     * @param list<string>                                                                                                                  $clientServers    Names of the servers the session's client gave; their entries are marked as the client's
      */
     public function build(
         McpConfigDTO $config,
@@ -40,6 +41,7 @@ final class McpToolCatalogBuilder
         array $discoveryResults,
         int $generation = 1,
         array $unchangedServers = [],
+        array $clientServers = [],
     ): McpToolCatalogDTO {
         $servers = [];
         $globalSeenNames = [];
@@ -68,6 +70,7 @@ final class McpToolCatalogBuilder
                     // Configured descriptions can mention tools omitted by catalog policy.
                     description: '' !== $description && \count($tools) === \count($result['tools']) ? $description : null,
                     discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
+                    client: \in_array((string) $serverName, $clientServers, true),
                 );
             } else {
                 // Unavailable server — record its distinct status with no tools.
@@ -78,6 +81,7 @@ final class McpToolCatalogBuilder
                     errorMessage: $result['errorMessage'] ?? 'Unknown discovery error',
                     discovery: $config->servers[$serverName]->discovery ?? McpServerDiscoveryEnum::Direct,
                     tools: [],
+                    client: \in_array((string) $serverName, $clientServers, true),
                 );
             }
         }
