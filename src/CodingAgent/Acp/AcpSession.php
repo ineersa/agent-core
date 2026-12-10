@@ -20,6 +20,7 @@ use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
 use Ineersa\CodingAgent\Acp\DTO\AcpSessionStateEnum;
@@ -131,6 +132,23 @@ final class AcpSession
     private array $clientMcpServers = [];
     /** @var list<Notice> What the client is to be told once it is first prompted */
     private array $untold = [];
+
+    /**
+     * The subagents the run of the session last reported as waiting for a human, from where their own runs are
+     * read: their questions are in their events. Each is read on after where its last read ended. The key is the
+     * run id, an integer for a numeric one, so the entry keeps the id as the string it came as.
+     *
+     * @var array<int|string, array{run: string, name: string|null, seq: int, unreadable: bool}>
+     */
+    private array $waitingSubagents = [];
+
+    /**
+     * The sequence the run of each subagent the session forgot was read to: for a client that gives what a run
+     * reported after a sequence, the next read of that run starts there. The key is the run id, as above.
+     *
+     * @var array<int|string, int>
+     */
+    private array $forgottenSubagents = [];
 
     /**
      * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave, in the shape of configured ones
@@ -355,7 +373,10 @@ final class AcpSession
         }
     }
 
-    /** Polls the client once and reports its events to the ACP client. */
+    /**
+     * Polls the client once and reports the events of the session to the ACP client, then those of the subagents
+     * it was reported to wait for, whose questions the client is asked.
+     */
     public function drain(): void
     {
         if (null !== $this->reading) {
@@ -365,8 +386,15 @@ final class AcpSession
         $this->reading = $reading;
 
         try {
-            foreach ($this->client->events($this->sessionId) as $event) {
+            // Taken whole before an event is handled. Forgetting a subagent reads its run in the handling, to drop
+            // what it reported, and the process client loses an event it buffers for a run while that run's own
+            // read is suspended: an event of the session that arrived in that read would never be handled.
+            foreach (iterator_to_array($this->client->events($this->sessionId), false) as $event) {
                 $this->handle($event);
+            }
+            // Read once what the session itself said: a subagent whose run ended above is no longer read.
+            if ([] !== $this->waitingSubagents) {
+                $this->readWaitingSubagents();
             }
         } catch (ConnectionClosedException $e) {
             // The ACP client is gone: the session ends with the connection.
@@ -432,10 +460,11 @@ final class AcpSession
 
         // A turn whose controller restarted is reported by nobody from here on: it fails rather than wait for
         // an end that does not come. So does a turn whose command, or whose answer, the controller refused.
-        if (AcpSessionStateEnum::Running === $this->state) {
+        // A turn the agent started by itself is one too, though the session is not Running while it runs.
+        if (AcpSessionStateEnum::Running === $this->state || $this->continuing) {
             $interrupted = $this->mapper->interruptedTurn($event) ?? $this->mapper->refusedTurnCommand($event);
             if (null !== $interrupted) {
-                $this->recordFailure($interrupted);
+                $this->recordFailureOfATurn($interrupted);
 
                 return;
             }
@@ -475,6 +504,11 @@ final class AcpSession
             $this->promptSubmitted = true;
         }
 
+        if (RuntimeEventTypeEnum::ToolExecutionOutputDelta->value === $event->type) {
+            // The subagent behind a call of the session may wait for a human: its run is read from here on.
+            $this->trackSubagent($event->payload['subagent_progress'] ?? null);
+        }
+
         if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
             $this->ask($event);
 
@@ -484,7 +518,7 @@ final class AcpSession
         if (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type) {
             $questionId = $event->payload['question_id'] ?? null;
             if (\is_string($questionId)) {
-                $this->questionAnswered($questionId);
+                $this->questionAnswered($questionId, $this->sessionId);
             }
         }
 
@@ -504,11 +538,7 @@ final class AcpSession
                 return;
             }
 
-            if (!$this->promptPending()) {
-                // No prompt would carry the error to the client: it is said here first, as the runtime gave it.
-                $this->push(new Notice(NoticeSeverity::Error, self::FAILED_CONTINUATION_NOTICE, $result->failure->message));
-            }
-            $this->recordFailure($result->failure);
+            $this->recordFailureOfATurn($result->failure);
         } elseif (null !== $result->stopReason) {
             // The end of a run is not the end of a prompt whose message was not taken yet while a turn that is
             // not the prompt's ran: the turn of the prompt follows. A cancellation or a failure ends the prompt
@@ -520,6 +550,11 @@ final class AcpSession
             }
 
             $this->state = AcpSessionStateEnum::Idle;
+            // What the subagents of the turn reported and it did not read is nobody's now that the turn ended:
+            // read here and dropped, so that it is not taken for what a run reports once it waits again.
+            foreach ($this->waitingSubagents as $subagent) {
+                $this->dropWhatSubagentReported($subagent['run'], $subagent['seq']);
+            }
             $this->abandonQuestions();
             $turn = $this->turn;
             // The markers of the prompt go with its turn, here and not where the prompt resumes: the rest of
@@ -601,10 +636,13 @@ final class AcpSession
         $loaded?->complete();
     }
 
-    /** Takes the question of a human_input.requested event: it is asked to the client in the order of the runtime. */
-    private function ask(RuntimeEvent $event): void
+    /**
+     * Takes the question of a human_input.requested event: it is asked to the client in the order of the runtime.
+     * The event is the session's own, or the one of a subagent's run, which is then named to the client.
+     */
+    private function ask(RuntimeEvent $event, ?string $subagentName = null): void
     {
-        $question = $this->questionMapper->request($event, $event->payload);
+        $question = $this->questionMapper->request($event, $event->payload, $this->sessionId, $subagentName);
         if (null === $question) {
             // The event names no question, so there is nothing to answer: the run keeps waiting for its question.
             $this->logger->error('acp.session.question_unanswerable', $this->logContext('acp.session.question_unanswerable'));
@@ -630,6 +668,7 @@ final class AcpSession
             // No ACP request carries this question: the run gets the cancellation instead of an endless wait.
             $this->logger->error('acp.session.question_unsupported', $this->logContext('acp.session.question_unsupported', [
                 'question_id' => $question->questionId,
+                'run_id' => $question->runId,
                 'schema' => $next['schema'],
             ]));
             $this->answer($question, AcpQuestionMapper::CANCELLED_ANSWER);
@@ -650,16 +689,19 @@ final class AcpSession
 
     /**
      * The runtime applied the answer of the question it was asked: the next one goes to the client. The
-     * runtime refuses the answer of any other question, so nothing is asked before that.
+     * runtime refuses the answer of any other question, so nothing is asked before that. Says whether the
+     * answer was the one of the question with the client.
      */
-    private function questionAnswered(string $questionId): void
+    private function questionAnswered(string $questionId, string $runId): bool
     {
-        if (null === $this->asked || $questionId !== $this->asked->questionId) {
-            return;
+        if (null === $this->asked || $questionId !== $this->asked->questionId || $runId !== $this->asked->runId) {
+            return false;
         }
 
         $this->asked = null;
         $this->askNext();
+
+        return true;
     }
 
     /** Asks the client from the question's own fiber, and answers the runtime with what the client answered. */
@@ -680,7 +722,7 @@ final class AcpSession
                 };
                 $value = $this->questionMapper->answer($question, $clientRequest->await());
             } catch (CancelledException|ConnectionClosedException $e) {
-                // The turn or the connection ended: the answer has nowhere to go.
+                // The turn or the connection ended, or the subagent that asked: the answer has nowhere to go.
                 $this->logger->info('acp.session.question_abandoned', $this->logContext('acp.session.question_abandoned', ['exception' => $e]));
 
                 return;
@@ -696,16 +738,22 @@ final class AcpSession
             // Nothing else waits for this fiber, and the run waits for an answer it will not get: the turn fails
             // with the error of the answer that could not be delivered.
             $this->logger->error('acp.session.question_failed', $this->logContext('acp.session.question_failed', ['exception' => $e]));
-            $this->recordFailure($this->internalError($e->getMessage()));
-        })->finally(function () use ($question): void {
-            unset($this->openQuestions[$question->questionId]);
+            $this->recordFailureOfATurn($this->internalError($e->getMessage()));
+        })->finally(function () use ($question, $cancellation): void {
+            // Only while the entry is this request's own. A request taken back is given up after the next
+            // question went out, and a question id is not unique: the entry may be that of a request still
+            // with the client, which must stay able to be taken back too.
+            if (($this->openQuestions[$question->questionId] ?? null) === $cancellation) {
+                unset($this->openQuestions[$question->questionId]);
+            }
         })->ignore();
     }
 
+    /** Answers the run the question came from: the session's own, or that of a subagent which asked. */
     private function answer(AcpPendingQuestion $question, mixed $value): void
     {
         $this->client->send(
-            $this->sessionId,
+            $question->runId,
             new UserCommand(
                 UserCommandTypeEnum::AnswerHuman,
                 payload: ['question_id' => $question->questionId, 'answer' => $value],
@@ -756,6 +804,20 @@ final class AcpSession
     }
 
     /**
+     * Records a failure of a turn with the error as it was given, by the runtime or met in the answer of a
+     * question. While no prompt is pending, no prompt would carry the error to the client: it is said here
+     * first, as the end of a run is. A prompt carries it, and a session that failed already was told: neither
+     * hears it twice.
+     */
+    private function recordFailureOfATurn(Error $error): void
+    {
+        if (!$this->promptPending() && AcpSessionStateEnum::Failed !== $this->state) {
+            $this->push(new Notice(NoticeSeverity::Error, self::FAILED_CONTINUATION_NOTICE, $error->message));
+        }
+        $this->recordFailure($error);
+    }
+
+    /**
      * Ends the pending turn and load with the error, abandons every question the runtime waits for, and forgets
      * a turn the agent started by itself: the session fails or ends, and takes no more work.
      */
@@ -775,7 +837,10 @@ final class AcpSession
 
     /**
      * Leaves every question of the turn without an answer: the client is asked none anymore, and the request
-     * of the one it was asked is cancelled.
+     * of the one it was asked is cancelled. The subagents the turn waited for are forgotten with it, and their
+     * runs are not observed anymore: none outlives the run it was started by. What they reported and the turn
+     * did not read is dropped before the turn ends; a session that fails or closes drops nothing, since it
+     * takes no turn that could read it.
      */
     private function abandonQuestions(): void
     {
@@ -783,9 +848,219 @@ final class AcpSession
         $this->openQuestions = [];
         $this->pendingQuestions = [];
         $this->asked = null;
+        foreach ($this->waitingSubagents as $subagent) {
+            $this->client->endObservingChildRun($subagent['run']);
+        }
+        $this->waitingSubagents = [];
         foreach ($open as $cancellation) {
             $cancellation->cancel();
         }
+    }
+
+    /**
+     * Reads what the run of a subagent reported since the sequence given, and drops it. The process client keeps
+     * the question of a run until the run is read, so what the session did not read when it forgot the subagent
+     * would be found by the next read of that run: when a run is resumed under the same id and waits again, the
+     * question of its run before would be asked first, and the runtime ignores its answer without a word, so
+     * the question behind it would never be asked. A run that cannot be read fails no turn: nothing waits for it.
+     */
+    private function dropWhatSubagentReported(string $runId, int $since): void
+    {
+        try {
+            foreach ($this->client->events($runId, $since) as $event) {
+                $since = max($since, $event->seq);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->error('acp.session.subagent_poll_failed', $this->logContext('acp.session.subagent_poll_failed', [
+                'exception' => $e,
+                'run_id' => $runId,
+            ]));
+        }
+
+        $this->forgottenSubagents[$runId] = $since;
+    }
+
+    /**
+     * What the run of the session reported about the subagent behind one of its calls. One reported as waiting
+     * for a human is read from here on, for its question; one reported as ended is forgotten, what its run
+     * reported and the session did not read is dropped, and what it asked is withdrawn, since nothing answers it
+     * anymore.
+     */
+    private function trackSubagent(mixed $progress): void
+    {
+        $runId = $progress['agent_run_id'] ?? null;
+        // The status is that of the run of the subagent, in the words the runtime gives its run statuses.
+        $reported = $progress['status'] ?? null;
+        $status = \is_string($reported) ? RunStatus::tryFrom($reported) : null;
+        if (null === $status || !\is_string($runId) || '' === $runId || $this->sessionId === $runId) {
+            return;
+        }
+
+        if (RunStatus::WaitingHuman === $status) {
+            if (!isset($this->waitingSubagents[$runId])) {
+                // The process client keeps what another run reported, beyond its questions and answers, only
+                // while the run is observed, and the refusal of an answer the runtime reports is such an event.
+                $this->client->beginObservingChildRun($runId);
+            }
+            $name = $progress['agent_name'] ?? null;
+            $this->waitingSubagents[$runId] = [
+                'run' => $runId,
+                'name' => \is_string($name) && '' !== $name ? $name : null,
+                // The run may have waited in an earlier turn: a client that gives what a run reported after a
+                // sequence is read on from where that turn's last read of it ended.
+                'seq' => $this->waitingSubagents[$runId]['seq'] ?? $this->forgottenSubagents[$runId] ?? 0,
+                'unreadable' => $this->waitingSubagents[$runId]['unreadable'] ?? false,
+            ];
+
+            return;
+        }
+
+        if ($status->isTerminal() && isset($this->waitingSubagents[$runId])) {
+            $this->dropWhatSubagentReported($runId, $this->waitingSubagents[$runId]['seq']);
+            unset($this->waitingSubagents[$runId]);
+            $this->client->endObservingChildRun($runId);
+            $this->withdrawQuestionsOf($runId, $status->value);
+        }
+    }
+
+    /**
+     * Reads each subagent the run of the session reported as waiting; a failing read is logged until one works.
+     * Only the read is guarded: what was read is the session's to handle as its own events are, so that a
+     * question which was read is never lost behind the cursor, and an answer which cannot be handed over ends
+     * the turn as the answer to a question of the session itself does.
+     *
+     * @throws \Throwable From taking what a subagent's run reported
+     */
+    private function readWaitingSubagents(): void
+    {
+        foreach ($this->waitingSubagents as $runId => $subagent) {
+            try {
+                $events = iterator_to_array($this->client->events($subagent['run'], $subagent['seq']), false);
+            } catch (\Throwable $e) {
+                // The subagent's run cannot be read for now: said once until a read works again, and read again
+                // on the next poll. Its question is not asked meanwhile, and the turn is not failed by it.
+                if (!$subagent['unreadable']) {
+                    $this->waitingSubagents[$runId]['unreadable'] = true;
+                    $this->logger->error('acp.session.subagent_poll_failed', $this->logContext('acp.session.subagent_poll_failed', [
+                        'exception' => $e,
+                        'run_id' => $subagent['run'],
+                    ]));
+                }
+
+                continue;
+            }
+
+            $this->waitingSubagents[$runId]['unreadable'] = false;
+            $this->takeQuestionsOf($subagent['run'], $events);
+
+            if (AcpSessionStateEnum::Failed === $this->state) {
+                // The turn failed on what that run reported: nothing is asked for the others anymore.
+                return;
+            }
+        }
+    }
+
+    /**
+     * Takes what a subagent's run reported since the read before. A question it raised goes to the client in the
+     * order of its run, and one its run reports as answered ends the wait for that answer. A question id is not
+     * unique in a run: two requests that share one are two questions.
+     *
+     * @param list<RuntimeEvent> $events What the run reported since the read before, in its order
+     */
+    private function takeQuestionsOf(string $runId, array $events): void
+    {
+        /** @var list<RuntimeEvent> $raised What the run raised in this read, in its order */
+        $raised = [];
+        foreach ($events as $event) {
+            if ($event->seq > $this->waitingSubagents[$runId]['seq']) {
+                $this->waitingSubagents[$runId]['seq'] = $event->seq;
+            }
+
+            // The answer the session gave to that run was refused: the run keeps waiting for it, so the turn
+            // ends here with the reason, as it does for a question of the session itself.
+            $refused = $this->mapper->refusedAnswerOfAnotherRun($event);
+            if (null !== $refused) {
+                $this->recordFailureOfATurn($refused);
+
+                return;
+            }
+
+            $questionId = $event->payload['question_id'] ?? null;
+            if (!\is_string($questionId) || '' === $questionId) {
+                continue;
+            }
+            if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
+                $raised[] = $event;
+
+                continue;
+            }
+            if (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type && !$this->questionAnswered($questionId, $runId)) {
+                // The run answered a request raised in this read, which never reached the client: that one is
+                // gone, and no other one with that id. One raised behind the question with the client stays.
+                $raised = self::withoutFirstOf($raised, $questionId);
+            }
+        }
+
+        foreach ($raised as $event) {
+            $this->ask($event, $this->waitingSubagents[$runId]['name']);
+        }
+    }
+
+    /**
+     * @param list<RuntimeEvent> $raised What a run raised, in its order
+     *
+     * @return list<RuntimeEvent> The same without the first request raised with that question id
+     */
+    private static function withoutFirstOf(array $raised, string $questionId): array
+    {
+        foreach ($raised as $index => $event) {
+            if ($questionId === ($event->payload['question_id'] ?? null)) {
+                unset($raised[$index]);
+
+                return array_values($raised);
+            }
+        }
+
+        return $raised;
+    }
+
+    /**
+     * Leaves the questions of a subagent without an answer: its run ended, so nothing can answer them anymore.
+     * None of them is asked to the client, the one it was asked is taken back, and a question of another run
+     * goes to it.
+     */
+    private function withdrawQuestionsOf(string $runId, string $status): void
+    {
+        $pending = [];
+        foreach ($this->pendingQuestions as $entry) {
+            if ($runId === $entry['question']->runId) {
+                $this->logWithdrawn($entry['question'], $runId, $status);
+                continue;
+            }
+            $pending[] = $entry;
+        }
+        $this->pendingQuestions = $pending;
+
+        if (null === $this->asked || $runId !== $this->asked->runId) {
+            return;
+        }
+
+        $this->logWithdrawn($this->asked, $runId, $status);
+        $questionId = $this->asked->questionId;
+        $this->asked = null;
+        // A question no ACP request carries is asked with the client never holding a request.
+        ($this->openQuestions[$questionId] ?? null)?->cancel();
+        unset($this->openQuestions[$questionId]);
+        $this->askNext();
+    }
+
+    private function logWithdrawn(AcpPendingQuestion $question, string $runId, string $status): void
+    {
+        $this->logger->info('acp.session.question_withdrawn', $this->logContext('acp.session.question_withdrawn', [
+            'question_id' => $question->questionId,
+            'run_id' => $runId,
+            'subagent_status' => $status,
+        ]));
     }
 
     private function push(SessionUpdate $update): void

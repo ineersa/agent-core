@@ -139,6 +139,31 @@ final class AcpEventUpdateMapper
     }
 
     /**
+     * The failure of a turn when the answer the session gave to the question of another run, a subagent's,
+     * is refused: by the controller, at its own protocol level, or by the runtime, whose refusal reaches the
+     * session as a status update carrying the raw rejection. That run keeps waiting for its answer, so
+     * nothing else would end the turn. The refusal of any other command of that run decides nothing: a
+     * prompt it was given is not the session's.
+     */
+    public function refusedAnswerOfAnotherRun(RuntimeEvent $event): ?Error
+    {
+        if (RuntimeEventTypeEnum::CommandRejected->value === $event->type) {
+            return UserCommandTypeEnum::AnswerHuman->value === ($event->payload['commandType'] ?? null)
+                ? self::error(self::text($event->payload, 'reason'), 'The controller refused a command of the turn.')
+                : null;
+        }
+
+        if (RuntimeEventTypeEnum::StatusUpdated->value !== $event->type) {
+            return null;
+        }
+
+        $result = $this->commandRejected($event->payload);
+
+        // A refused prompt of that run is marked as such, and is no failure of this turn.
+        return $result->refusedFollowUp ? null : $result->failure;
+    }
+
+    /**
      * The failure of a load: the runtime reported an error about the session while attaching it, or
      * refused the attach. Nothing else ends the load then, as the view it waits for never comes. A
      * fatal protocol error is mapped like any other, and an error about another run is not that of

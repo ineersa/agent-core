@@ -13,6 +13,7 @@ use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
@@ -71,7 +72,28 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     /** @var list<list<RuntimeEvent>> What the runtime reports, one list per read; a read takes the first */
     private array $reads = [];
 
+    /** @var array<int|string, list<list<RuntimeEvent>>> What a subagent reports, one list per read, by its run id */
+    private array $subagentReads = [];
+
+    /** @var array<int|string, int> Reads of a subagent that are to fail, by its run id */
+    private array $unreadableSubagents = [];
+
+    /** @var array<int|string, list<RuntimeEvent>> All a subagent reported, in order, by its run id */
+    private array $subagentHistory = [];
+
+    /** @var array<int|string, true> The subagents whose reads answer from where the last one ended, as the in-process client does */
+    private array $cursorReads = [];
+
+    /** @var array<int|string, int> Reads taken of a subagent, by its run id */
+    private array $subagentReadsTaken = [];
+
     private int $nextSeq = 1;
+
+    /** How many reads of the session's own runtime were taken */
+    private int $readsTaken = 0;
+
+    /** @var list<string> The runs the session asked the runtime for events of, in order */
+    private array $polledRuns = [];
 
     /** @var list<AcpSession> Stopped after the test, so that no session keeps reading its runtime */
     private array $sessions = [];
@@ -82,7 +104,27 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
         $this->store = self::getContainer()->get(HatfieldSessionStore::class);
         $this->client = $this->createMock(AgentSessionClient::class);
-        $this->client->method('events')->willReturnCallback(function (): array {
+        $this->client->method('events')->willReturnCallback(function (string $runId, int $afterSeq = 0): array {
+            $this->polledRuns[] = $runId;
+            if (\array_key_exists($runId, $this->subagentReads)) {
+                $this->subagentReadsTaken[$runId] = ($this->subagentReadsTaken[$runId] ?? 0) + 1;
+                if (($this->unreadableSubagents[$runId] ?? 0) > 0) {
+                    --$this->unreadableSubagents[$runId];
+
+                    throw new \RuntimeException('The events of the subagent cannot be read.');
+                }
+                if (isset($this->cursorReads[$runId])) {
+                    return array_values(array_filter(
+                        $this->subagentHistory[$runId],
+                        static fn (RuntimeEvent $event): bool => $event->seq > $afterSeq,
+                    ));
+                }
+
+                return array_shift($this->subagentReads[$runId]) ?? [];
+            }
+
+            ++$this->readsTaken;
+
             return array_shift($this->reads) ?? [];
         });
         $this->transcripts = $this->createMock(SessionTranscriptProviderInterface::class);
@@ -554,6 +596,1244 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             $this->logger->records,
             static fn (array $record): bool => 'acp.session.question_unsupported' === ($record['context']['event_type'] ?? null),
         )));
+    }
+
+    public function testAQuestionASubagentAsksIsAskedToTheClientAndAnsweredToTheRunOfTheSubagent(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            $sent[] = [$runId, $command];
+            if ('124' === $runId) {
+                // The subagent took its answer: the next question it asked goes to the client. With the second,
+                // the run of the session ends.
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                if ('q-7' === $command->payload['question_id']) {
+                    $this->endRead();
+                    $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+                }
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        // A report that names no run of a subagent, or that is no report, names no run to read.
+        $this->subagentProgress($sessionId, 'waiting_human', '');
+        $this->report($sessionId, RuntimeEventTypeEnum::ToolExecutionOutputDelta, [
+            'tool_call_id' => 'call-sub',
+            'tool_name' => 'subagent',
+            'delta' => '',
+            'order_index' => 0,
+            'subagent_progress' => 'waiting_human',
+        ]);
+        // Neither is one whose run comes as a number.
+        $this->report($sessionId, RuntimeEventTypeEnum::ToolExecutionOutputDelta, [
+            'tool_call_id' => 'call-sub',
+            'tool_name' => 'subagent',
+            'delta' => '',
+            'order_index' => 0,
+            'subagent_progress' => ['status' => 'waiting_human', 'agent_run_id' => 126],
+        ]);
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3'] + self::questionPayload());
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-7', 'prompt' => 'And now?'] + self::questionPayload());
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+
+        // The client is asked about the session it knows, told which subagent asks, as the TUI labels the question.
+        $this->assertSame('elicitation/create', $this->requests()[0]['method']);
+        $form = $this->requests()[0]['params'];
+        $this->assertSame('form', $form['mode']);
+        $this->assertSame("Subagent scout asks\n\nContinue?", $form['message']);
+        $this->assertSame($sessionId, $form['sessionId']);
+        $this->assertSame('call-ask', $form['toolCallId']);
+        $this->assertSame(['answer'], $form['requestedSchema']['required']);
+        $this->assertNotContains('', $this->polledRuns, 'The events of a run without a name were asked for.');
+        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'), 'A run named by a number was tracked, and its read failed.');
+        // The second question of the subagent was asked once the first answer reached the subagent's run.
+        $this->assertSame(["Subagent scout asks\n\nContinue?", "Subagent scout asks\n\nAnd now?"], array_map(
+            static fn (array $request): string => $request['params']['message'],
+            $this->requests(),
+        ));
+        // Each answer goes to the run of the subagent, not to the session.
+        $this->assertEquals([
+            [$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look around')],
+            ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-3', 'answer' => true])],
+            ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-7', 'answer' => true])],
+        ], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    #[TestWith([['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']], '✅ Allow'])]
+    #[TestWith([['outcome' => ['outcome' => 'selected', 'optionId' => '❌ Deny']], '❌ Deny'])]
+    public function testAnApprovalASubagentNeedsIsAskedAsAPermissionRequestAndItsChoiceReachesTheSubagent(array $answer, string $chosen): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            $sent[] = [$runId, $command];
+            if ('124' === $runId) {
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-1']);
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        $this->transport->answer = $answer;
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+
+        $this->assertSame('session/request_permission', $this->requests()[0]['method']);
+        $permission = $this->requests()[0]['params'];
+        $this->assertSame($sessionId, $permission['sessionId']);
+        $this->assertSame('call-1', $permission['toolCall']['toolCallId']);
+        $this->assertSame('Subagent scout asks: Run "rm -rf scratch"?', $permission['toolCall']['title']);
+        $this->assertSame(['✅ Allow', '❌ Deny'], array_column($permission['options'], 'optionId'));
+        // The choice the client made is answered to the run of the subagent, in the option's own words.
+        $this->assertEquals([
+            [$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look around')],
+            ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-1', 'answer' => $chosen])],
+        ], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testQuestionsOfTheSessionAndOfASubagentAreAskedOneAtATimeInTheOrderTheyWereRaised(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $requestsOutWhenAnswered = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, &$requestsOutWhenAnswered, $sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman !== $command->type) {
+                return;
+            }
+            $sent[] = [$runId, $command->payload['question_id']];
+            $requestsOutWhenAnswered[] = \count($this->transport->requests());
+            $this->endRead();
+            if ($sessionId === $runId) {
+                // The runtime applied the answer of the question of the session itself, which ends the turn
+                // once its last question is answered.
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                if ('q-4' === $command->payload['question_id']) {
+                    $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+                }
+            } else {
+                // The runtime applied the answer of the subagent's question, and the session asks again.
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-3']);
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-4', 'prompt' => 'And the notes?'] + self::questionPayload());
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, self::questionPayload());
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3', 'prompt' => 'Keep going?'] + self::questionPayload());
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+
+        // The question of the session went first, unlabelled; the one of the subagent was asked only once the
+        // runtime applied the answer of the first; and one the session raised while that was with the client was
+        // asked once the subagent's was answered. Each answer was sent with one question out.
+        $this->assertSame(['Continue?', "Subagent scout asks\n\nKeep going?", 'And the notes?'], array_map(
+            static fn (array $request): string => $request['params']['message'],
+            $this->requests(),
+        ));
+        $this->assertSame([1, 2, 3], $requestsOutWhenAnswered);
+        $this->assertSame([[$sessionId, 'q-2'], ['124', 'q-3'], [$sessionId, 'q-4']], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testACancelWithdrawsTheQuestionASubagentAskedAndNoAnswerIsSent(): void
+    {
+        $sessionId = $this->store->createSession('Remove it');
+        $session = $this->session($sessionId);
+        // The prompt is the only command that reaches the runtime, and the cancel reaches it: the answer never
+        // goes out.
+        $this->client->expects($this->once())->method('cancel')->with($sessionId)->willReturnCallback(function () use ($sessionId): void {
+            $this->endRead();
+            $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        });
+        $this->client->expects($this->once())->method('send')->with(
+            $sessionId,
+            new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Remove it'),
+        );
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $turn = async(static fn (): StopReason => $session->prompt('Remove it', new NullCancellation()));
+
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the subagent was not asked to the client.',
+        );
+
+        $session->cancel();
+
+        $this->assertSame(StopReason::Cancelled, $turn->await());
+        $this->assertSame('session/request_permission', $this->requests()[0]['method']);
+        $this->observed->awaitLogged('acp.session.question_abandoned');
+
+        // Its turn ended, so the subagent is not read anymore: a question it raises later is not asked.
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, [
+            ...HumanInputPayloads::approval(),
+            'question_id' => 'q-9',
+        ]);
+        $readsTaken = $this->subagentReadsTaken['124'];
+
+        $session->drain();
+
+        $this->assertSame($readsTaken, $this->subagentReadsTaken['124'], 'The subagent was read again once its turn ended.');
+        $this->assertSame([1], $this->transport->requests());
+    }
+
+    public function testAQuestionIsWithdrawnOnceTheSubagentThatAskedItEndedAndTheNextOneIsAsked(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                $sent[] = [$runId, $command->payload];
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentProgress($sessionId, 'waiting_human', '125', 'mapper');
+        $this->subagentProgress($sessionId, 'waiting_human', '126', 'planner');
+        // The first subagent asks two things. The run of the second holds what it did and an older question it
+        // already answered: that one is not asked again.
+        $this->subagentReports('126', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-8'] + self::questionPayload());
+        $this->subagentReports('125', RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Looking around.']);
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-4'] + self::questionPayload());
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-6'] + self::questionPayload());
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-old'] + self::questionPayload());
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-old']);
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-5', 'prompt' => 'Which way?'] + self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        // One question is with the client at a time: the first one of the first subagent.
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the first subagent was not asked to the client.',
+        );
+        $this->assertSame("Subagent scout asks\n\nContinue?", $this->requests()[0]['params']['message']);
+
+        // The session's own run reports a question of its own answered under the same id: that is not the answer
+        // of the subagent's question, so the question behind it is still not asked.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-4', 'answer' => true]);
+        $readsTaken = $this->readsTaken;
+        $this->observed->awaitState(
+            fn (): bool => $readsTaken + 2 <= $this->readsTaken,
+            'The report of the session was not read.',
+        );
+        $this->assertSame([1], $this->transport->requests(), 'An answer of another run ended the wait for the subagent\'s question.');
+
+        // The third subagent ends while its question is still queued behind the first one: nothing is asked for
+        // it, and the question with the client stays there.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'failed', '126', 'planner');
+        $readsTaken = $this->readsTaken;
+        $this->observed->awaitState(
+            fn (): bool => $readsTaken + 2 <= $this->readsTaken,
+            'The end of the third subagent was not read.',
+        );
+        $this->assertSame([1], $this->transport->requests(), 'The question of a subagent that ended was asked.');
+        $this->assertSame(['q-8'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
+
+        // The first subagent ended without its answers: nothing can answer its questions anymore, so they leave
+        // the client, and the question of the second subagent goes to it instead.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'cancelled', '124', 'scout');
+        $this->observed->awaitState(
+            fn (): bool => [1, 2] === $this->transport->requests(),
+            'The question of the second subagent was not asked once the first was withdrawn.',
+        );
+        $this->assertSame("Subagent mapper asks\n\nWhich way?", $this->requests()[1]['params']['message']);
+
+        $this->transport->answerRequest(1, ['action' => 'accept', 'content' => ['answer' => true]]);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        // Both questions of the first subagent were withdrawn, the one with the client and the one behind it.
+        $this->assertSame(['q-8', 'q-6', 'q-4'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
+        $this->assertSame([['125', ['question_id' => 'q-5', 'answer' => true]]], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testAQuestionASubagentAskedIsAskedOnceItsRunCanBeReadThoughAnEarlierReadFailed(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use ($sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                // The subagent took its answer, and the run of the session ends.
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        // Two reads of the subagent's run fail: the turn goes on, and the question is asked once a read works.
+        $this->unreadableSubagents['124'] = 2;
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3'] + self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        $this->observed->awaitState(
+            function (): bool {
+                // Both failing reads were taken, a third one took the question, and the client was asked.
+                return 0 === ($this->unreadableSubagents['124'] ?? 0)
+                    && 3 <= ($this->subagentReadsTaken['124'] ?? 0)
+                    && [1] === $this->transport->requests();
+            },
+            'The question of the subagent was not asked once its run could be read.',
+        );
+        // The failure is logged once for the run, not for each read of it.
+        $failed = $this->reasonsOf('acp.session.subagent_poll_failed');
+        $this->assertCount(1, $failed);
+        $this->assertSame('124', $failed[0]['run_id'] ?? null);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->assertSame("Subagent scout asks\n\nContinue?", $this->requests()[0]['params']['message']);
+        $this->assertFalse($session->isFailed());
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testASubagentsRunIsReadOnFromWhereItsLastReadEnded(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$sent): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                $sent[] = [$runId, $command->payload];
+            }
+        });
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // A client that answers a read from where the last one ended, as the in-process one does. The question
+        // stays among the events of the run once answered: read from the start again, it would be raised twice.
+        $this->cursorReads['124'] = true;
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3'] + self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        $this->observed->awaitState(
+            function () use (&$sent): bool {
+                return 2 <= ($this->subagentReadsTaken['124'] ?? 0) && [['124', ['question_id' => 'q-3', 'answer' => true]]] === $sent;
+            },
+            'The question of the subagent was neither asked nor answered.',
+        );
+        // What the loop queued by then has run.
+        $this->observed->settleReports();
+        $this->assertSame([1], $this->transport->requests(), 'A second read raised the question again.');
+
+        // The run of the session reports the subagent waiting again while the client has its question: where
+        // its run was read is kept, so the question is not raised a second time.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $readsTaken = $this->readsTaken;
+        $this->observed->awaitState(
+            fn (): bool => $readsTaken + 2 <= $this->readsTaken,
+            'The report of the session was not read.',
+        );
+        $this->assertSame([1], $this->transport->requests(), 'The question was raised again once the subagent was reported waiting again.');
+
+        // The subagent's run reports the answer applied: nothing is left to ask, and the run of the session ends.
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-3']);
+        $readsTaken = $this->readsTaken;
+        $this->observed->awaitState(
+            fn (): bool => $readsTaken + 2 <= $this->readsTaken,
+            'The answer the subagent\'s run reported was not read.',
+        );
+        $this->observed->settleReports();
+        $this->assertSame([1], $this->transport->requests());
+        $this->assertSame([['124', ['question_id' => 'q-3', 'answer' => true]]], $sent);
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testAQuestionOfASubagentThatNoRequestCanCarryIsCancelledOnItsRunAndItsWithdrawalAsksTheNextOne(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman !== $command->type) {
+                return;
+            }
+            $sent[] = [$runId, $command->payload];
+            if ($sessionId === $runId) {
+                // The runtime applied the answer of the question of the session itself.
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        // The subagent asks two things, the first of which no ACP request can carry.
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-9', 'prompt' => 'How many?', 'schema' => ['type' => 'integer']] + self::questionPayload());
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-10', 'prompt' => 'Keep going?'] + self::questionPayload());
+        // The session asks one thing of its own, behind those.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-11', 'prompt' => 'And the notes?'] + self::questionPayload());
+        // Then the run reports the subagent ended, before the runtime said the cancellation was applied.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'failed');
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+
+        // The cancellation went to the run of the subagent, and its other question was never asked: what reached
+        // the client is the question of the session, once the subagent's were withdrawn.
+        $this->assertSame([
+            ['124', ['question_id' => 'q-9', 'answer' => 'Cancelled by user']],
+            [$sessionId, ['question_id' => 'q-11', 'answer' => true]],
+        ], $sent);
+        $this->assertSame(['And the notes?'], array_map(
+            static fn (array $request): string => $request['params']['message'],
+            $this->requests(),
+        ));
+        $this->assertSame([['question_id' => 'q-9', 'run_id' => '124']], array_map(
+            static fn (array $reason): array => array_intersect_key($reason, ['question_id' => true, 'run_id' => true]),
+            $this->reasonsOf('acp.session.question_unsupported'),
+        ));
+        // The question with the client was the first one, which had no request to cancel: taking it back says
+        // nothing, and raises nothing.
+        $this->assertSame(['q-10', 'q-9'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testAnAnswerOfASubagentsQuestionThatCannotBeDeliveredEndsThePromptWithTheErrorOfIt(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                throw new \RuntimeException('Controller stdin is closed.');
+            }
+        });
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        // The question no ACP request can carry is answered at once, and that answer cannot be handed over.
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-9', 'prompt' => 'How many?', 'schema' => ['type' => 'integer']] + self::questionPayload());
+        $reader = async($this->connection->run(...));
+        $failed = null;
+        $turn = async(static fn () => $session->prompt('Look around', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+
+        // The subagent would wait for its answer for good: the turn ends with the error of the answer, as it does
+        // for a question of the session itself, and not as a failed read of the subagent.
+        $this->observed->awaitState(
+            static function () use (&$failed): bool {
+                return null !== $failed;
+            },
+            'The prompt of the turn whose answer to the subagent could not be delivered was not answered.',
+        );
+        self::assertError($turn->await(), 'Controller stdin is closed.');
+        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'));
+        $this->assertSame(1, \count(array_filter(
+            $this->logger->records,
+            static fn (array $record): bool => 'acp.session.poll_failed' === ($record['context']['event_type'] ?? null),
+        )));
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /**
+     * Two subagents ask the same question, so their questions share an id. The first ends while its question is
+     * with the client: that request is taken back, and the question of the second goes to the client at once,
+     * under the same id. The request taken back is given up by its own fiber only then, and that must leave the
+     * second request alone: the second subagent ends too, its question is taken back as well, and an answer the
+     * client gives it anyway reaches nobody.
+     */
+    public function testARequestTakenBackLeavesTheOneThatTookItsPlace(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$sent): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                $sent[] = [$runId, $command->payload];
+            }
+        });
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentProgress($sessionId, 'waiting_human', '125', 'scribe');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, self::questionPayload());
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputRequested, self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        // One question is with the client at a time: the first subagent's.
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the first subagent was not asked to the client.',
+        );
+        $this->assertSame("Subagent scout asks\n\nContinue?", $this->requests()[0]['params']['message']);
+
+        // The first subagent ends: its question is taken back, and the second subagent's goes to the client.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'completed', '124', 'scout');
+        $this->observed->awaitState(
+            fn (): bool => [1, 2] === $this->transport->requests(),
+            'The question of the second subagent was not asked once the first was taken back.',
+        );
+        $this->assertSame("Subagent scribe asks\n\nContinue?", $this->requests()[1]['params']['message']);
+        // The request taken back is given up by its own fiber after the second one went out.
+        $this->observed->awaitState(
+            fn (): bool => 1 <= \count($this->reasonsOf('acp.session.question_abandoned')),
+            'The request of the first subagent was not given up.',
+        );
+
+        // The second subagent ends too: its question is taken back, and its request is given up as well.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'completed', '125', 'scribe');
+        $this->observed->awaitState(
+            fn (): bool => 2 === \count($this->reasonsOf('acp.session.question_abandoned')),
+            'The request of the second subagent was not taken back.',
+        );
+        $this->assertSame(['124', '125'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'run_id'));
+
+        // The client answers the request that was taken back all the same.
+        $this->transport->answerRequest(1, ['action' => 'accept', 'content' => ['answer' => true]]);
+
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->assertSame([], $sent, 'An answer was sent for a question that was taken back.');
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /**
+     * A question id is the hash of what is asked, so one run can ask the same thing more than once: three calls
+     * of a subagent wait for their approval here under one id. Each is a question of its own, asked to the
+     * client in the order of the run, and each answer goes back. The refusal of another command of that run
+     * decides nothing.
+     */
+    public function testQuestionsOfASubagentThatShareAnIdAreEachAskedToTheClient(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            if (UserCommandTypeEnum::AnswerHuman !== $command->type) {
+                return;
+            }
+            $sent[] = $command->payload['answer'];
+            $this->subagentEndRead('124');
+            if (2 === \count($sent)) {
+                // The third call starts while the answer to the second is applied.
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, self::approvalOf('call-c', 'Push?'));
+            }
+            // The runtime takes the answer as that of the first request of the run that waits with that id.
+            $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'q-1']);
+            if (3 === \count($sent)) {
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        // Two calls wait for their approval at once. A command of that run the controller refused, a cancel, is
+        // not the session's and strands nothing.
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, self::approvalOf('call-a', 'Run the tests?'));
+        $this->subagentReports('124', RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd_9',
+            'commandType' => UserCommandTypeEnum::Cancel->value,
+            'status' => 'rejected',
+            'reason' => 'The run is not active.',
+        ]);
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, self::approvalOf('call-b', 'Delete the build?'));
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        // The first approval is with the client; the second waits behind it.
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The first approval of the subagent was not asked to the client.',
+        );
+        $this->assertSame([['Subagent scout asks: Run the tests?', 'call-a']], self::approvalsAsked($this->requests()));
+
+        $this->transport->answerRequest(0, ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']]);
+        $this->observed->awaitState(
+            fn (): bool => [1, 2] === $this->transport->requests(),
+            'The second approval of the subagent was not asked once the first was answered.',
+        );
+        $this->assertSame(
+            [['Subagent scout asks: Run the tests?', 'call-a'], ['Subagent scout asks: Delete the build?', 'call-b']],
+            self::approvalsAsked($this->requests()),
+        );
+
+        $this->transport->answerRequest(1, ['outcome' => ['outcome' => 'selected', 'optionId' => '❌ Deny']]);
+        $this->observed->awaitState(
+            fn (): bool => [1, 2, 3] === $this->transport->requests(),
+            'The approval the subagent raised under the same id while its second one was answered was not asked.',
+        );
+        $this->assertSame(
+            [
+                ['Subagent scout asks: Run the tests?', 'call-a'],
+                ['Subagent scout asks: Delete the build?', 'call-b'],
+                ['Subagent scout asks: Push?', 'call-c'],
+            ],
+            self::approvalsAsked($this->requests()),
+        );
+
+        $this->transport->answerRequest(2, ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']]);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        // Each answer went to the run of the subagent under the id they share, in the order they were given.
+        $this->assertSame(['✅ Allow', '❌ Deny', '✅ Allow'], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAnAnswerToASubagentThatIsRefusedEndsThePromptWithTheReasonOfTheRefusal(bool $refusedByTheRuntime): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$sent): void {
+            if (UserCommandTypeEnum::AnswerHuman === $command->type) {
+                $sent[] = [$runId, $command->payload];
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentProgress($sessionId, 'waiting_human', '125', 'scribe');
+        $this->subagentReports('125', RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Looking around.']);
+        // A prompt of the subagent's run that the runtime refused is not the session's: it strands nothing here.
+        $this->subagentReports('124', RuntimeEventTypeEnum::StatusUpdated, [
+            'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+            'debug.raw_payload' => ['kind' => 'follow_up', 'reason' => 'The run waits for a human.'],
+        ]);
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3'] + self::questionPayload());
+        $failed = null;
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()))->catch(
+            static function (\Throwable $e) use (&$failed): \Throwable {
+                return $failed = $e;
+            },
+        );
+        $this->observed->awaitState(
+            static function () use (&$sent): bool {
+                return [['124', ['question_id' => 'q-3', 'answer' => true]]] === $sent;
+            },
+            'The question of the subagent was not answered.',
+        );
+
+        // The answer went out, and the run of the subagent reports that it was refused: it keeps waiting for its
+        // answer. The controller says so at its own protocol level; the runtime as a status update carrying
+        // its rejection. Another subagent asks something in the same read.
+        $this->subagentEndRead('124');
+        if ($refusedByTheRuntime) {
+            $reason = 'human_response rejected: question_id does not match the active pending request (expected "q-3").';
+            $this->subagentReports('124', RuntimeEventTypeEnum::StatusUpdated, [
+                'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+                'debug.raw_payload' => ['kind' => CoreCommandKind::HumanResponse, 'reason' => $reason],
+            ]);
+        } else {
+            $reason = 'The tool transport is unavailable.';
+            $this->subagentReports('124', RuntimeEventTypeEnum::CommandRejected, [
+                'commandId' => 'cmd_3',
+                'commandType' => UserCommandTypeEnum::AnswerHuman->value,
+                'status' => 'rejected',
+                'reason' => $reason,
+            ]);
+        }
+        $this->subagentEndRead('125');
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-7'] + self::questionPayload());
+
+        // The subagent would wait for its answer for good: the turn ends with the reason of the refusal, and
+        // nothing is asked to the client anymore.
+        $this->observed->awaitState(
+            static function () use (&$failed): bool {
+                return null !== $failed;
+            },
+            'The prompt of the turn whose answer to the subagent was refused was not answered.',
+        );
+        self::assertError($turn->await(), $reason);
+        // A prompt carries the error to the client: the failure is pushed to it as well as nothing.
+        $this->assertSame([], array_values(array_filter(
+            $this->transport->sessionUpdates(),
+            static fn (array $sent): bool => 'call-sub' !== ($sent['update']['toolCallId'] ?? null),
+        )), 'The failure of a prompted turn was pushed to the client too.');
+        $this->assertSame([1], $this->transport->requests(), 'A question was asked to the client after the turn failed.');
+        $this->assertSame([], $this->reasonsOf('acp.session.subagent_poll_failed'));
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /**
+     * The process client keeps what another run reported, beyond its questions and answers, only while that run
+     * is observed, and the refusal of an answer the runtime reports is such an event. So a subagent is observed
+     * from the report that it waits, and left alone wherever the session forgets it: when its run reports it
+     * ended, when the turn ends, and when the session closes. What else its run reports decides nothing.
+     */
+    public function testASubagentIsObservedWhileTheSessionWaitsForItsQuestionAndLeftAloneWhereverItIsForgotten(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(static function (string $runId, UserCommand $command) use (&$sent): void {
+            $sent[] = [$runId, $command];
+        });
+        $observing = [];
+        $this->client->method('beginObservingChildRun')->willReturnCallback(static function (string $runId) use (&$observing): void {
+            $observing[] = ['begin', $runId];
+        });
+        $this->client->method('endObservingChildRun')->willReturnCallback(static function (string $runId) use (&$observing): void {
+            $observing[] = ['end', $runId];
+        });
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-4'] + self::questionPayload());
+        $this->subagentProgress($sessionId, 'waiting_human', '125', 'mapper');
+        $this->subagentReports('125', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-5'] + self::questionPayload());
+        // The third asks nothing and reports what a run reports around a question, refused commands included:
+        // none of it is the session's, and none of it reaches the client or ends the turn otherwise.
+        $this->subagentProgress($sessionId, 'waiting_human', '126', 'planner');
+        $this->subagentReports('126', RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Looking around.']);
+        $this->subagentReports('126', RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 2]);
+        $this->subagentReports('126', RuntimeEventTypeEnum::StatusUpdated, [
+            'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+            'debug.raw_payload' => ['kind' => 'cancel', 'reason' => 'Rejected because the run is not active.'],
+        ]);
+        $this->subagentReports('126', RuntimeEventTypeEnum::CommandRejected, [
+            'commandId' => 'cmd-1', 'commandType' => 'cancel', 'status' => 'rejected', 'reason' => 'The run is not active.',
+        ]);
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        // Each is observed once its run is reported waiting.
+        $this->observed->awaitState(
+            static function () use (&$observing): bool {
+                return [['begin', '124'], ['begin', '125'], ['begin', '126']] === $observing;
+            },
+            'The subagents were not observed once their runs were reported waiting.',
+        );
+        // A subagent reported waiting again, as every progress snapshot reports it, is not observed again.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'waiting_human', '125', 'mapper');
+        $readsTaken = $this->readsTaken;
+        $this->observed->awaitState(
+            fn (): bool => $readsTaken + 2 <= $this->readsTaken,
+            'The second report of the subagent was not read.',
+        );
+        $this->assertSame([['begin', '124'], ['begin', '125'], ['begin', '126']], $observing, 'A subagent was observed again by a report that found it tracked already.');
+
+        // The first subagent ends: it is left alone, with the question it asked.
+        $this->endRead();
+        $this->subagentProgress($sessionId, 'completed', '124', 'scout');
+        $this->observed->awaitState(
+            static function () use (&$observing): bool {
+                return [['begin', '124'], ['begin', '125'], ['begin', '126'], ['end', '124']] === $observing;
+            },
+            'The subagent whose run was reported ended was not left alone.',
+        );
+        $this->assertSame(['q-4'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
+
+        // The turn ends: the two others are left alone with it, and nothing of what their runs reported was the client's.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        $this->assertSame(
+            [['begin', '124'], ['begin', '125'], ['begin', '126'], ['end', '124'], ['end', '125'], ['end', '126']],
+            $observing,
+            'The subagents a turn ends with were not left alone.',
+        );
+        // The reports of the subagents' waiting are the session's own, on the call that started them: they are the
+        // only updates the client was sent.
+        $foreign = array_values(array_filter(
+            $this->transport->sessionUpdates(),
+            static fn (array $sent): bool => 'call-sub' !== ($sent['update']['toolCallId'] ?? null),
+        ));
+        $this->assertSame([], $foreign, 'What the runs of the subagents reported reached the client.');
+        // Nothing was sent to a run besides the prompts.
+        $this->assertEquals([[$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look around')]], $sent);
+
+        // A later turn reports a subagent waiting again: it is observed again, and left alone when the session closes.
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-6'] + self::questionPayload());
+        $second = async(static fn (): StopReason => $session->prompt('Look again', new NullCancellation()))->catch(
+            static fn (\Throwable $e): \Throwable => $e,
+        );
+        $this->observed->awaitState(
+            static function () use (&$observing): bool {
+                return 7 === \count($observing) && ['begin', '124'] === $observing[6];
+            },
+            'The subagent was not observed again by the turn that reports it waiting.',
+        );
+
+        $session->shutdown();
+
+        $this->assertSame([
+            ['begin', '124'],
+            ['begin', '125'],
+            ['begin', '126'],
+            ['end', '124'],
+            ['end', '125'],
+            ['end', '126'],
+            ['begin', '124'],
+            ['end', '124'],
+        ], $observing, 'The subagent the session closed on was not left alone.');
+        $this->assertEquals([
+            [$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look around')],
+            [$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look again')],
+        ], $sent);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testWhatASubagentReportedIsDroppedWhenItsTurnEndsAndTheDropFailsNoTurnWhenTheRunCannotBeRead(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        // Nothing answers the question: it is still with the client when the run of the session ends.
+        $this->transport->answer = null;
+        // The reader of the connection delivers the answers the test gives.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-16'] + self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Look around', new NullCancellation()));
+
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the subagent was not asked to the client.',
+        );
+        // The run cannot be read anymore when the turn ends, so what it reported cannot be dropped.
+        $this->unreadableSubagents['124'] = 1;
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $turn->await());
+        // The failure is said with the run it concerns, and it fails no turn: nothing waits for that run.
+        $failed = $this->reasonsOf('acp.session.subagent_poll_failed');
+        $this->assertCount(1, $failed);
+        $this->assertSame('124', $failed[0]['run_id'] ?? null);
+        $this->assertFalse($session->isFailed());
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    public function testTheReadOfTheSessionIsTakenWholeBeforeItIsHandledSoThatNoRunIsReadWhileItIsSuspended(): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        // A client of this test's own, since a second stub on a mock method runs beside the first: it keeps the
+        // read it hands the session, which tells whether that read is over once a subagent's run is read.
+        $this->client = $this->createMock(AgentSessionClient::class);
+        $readOfTheSession = null;
+        $suspendedWhenTheSubagentWasRead = [];
+        $this->client->method('events')->willReturnCallback(function (string $runId) use (&$readOfTheSession, &$suspendedWhenTheSubagentWasRead, $sessionId): iterable {
+            if ($sessionId === $runId) {
+                return $readOfTheSession = new \ArrayIterator(array_shift($this->reads) ?? []);
+            }
+            $suspendedWhenTheSubagentWasRead[] = null !== $readOfTheSession && $readOfTheSession->valid();
+
+            return array_shift($this->subagentReads[$runId]) ?? [];
+        });
+        $session = $this->session($sessionId);
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-17', 'prompt' => 'Delete the build?'] + self::questionPayload());
+        $this->subagentProgress($sessionId, 'cancelled', '124', 'scout');
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+        $this->assertSame([], $this->requests(), 'A question of a subagent whose run ended was asked.');
+        // The run of the subagent was read once, to drop what it reported, and the read of the session was over then.
+        $this->assertSame([false], $suspendedWhenTheSubagentWasRead, 'The run of a subagent was read while the read of the session was suspended.');
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /** How a client gives what the run of a subagent reported. */
+    public static function howAClientGivesWhatARunReported(): array
+    {
+        return [
+            'kept until the run is read' => [false],
+            'after the sequence the session names' => [true],
+        ];
+    }
+
+    /**
+     * One poll reports a subagent waiting and its run ended, so the session forgets the subagent before it read
+     * the run. The question the subagent asked is with the client meanwhile, which keeps a question until the
+     * run is read. The run is resumed under the same id and asks again: only that question is the client's. The
+     * other would be asked first otherwise, and the runtime ignores its answer without a word, so the question
+     * behind it would never be asked.
+     */
+    #[DataProvider('howAClientGivesWhatARunReported')]
+    public function testTheQuestionOfASubagentWhoseRunEndedUnreadIsNotAskedWhenThatRunWaitsAgain(bool $afterSequence): void
+    {
+        $sessionId = $this->store->createSession('Look around');
+        $session = $this->session($sessionId);
+        if ($afterSequence) {
+            $this->cursorReads['124'] = true;
+        }
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            $sent[] = [$runId, $command];
+            if ('124' === $runId) {
+                // The subagent took its answer: the run of the session ends.
+                $this->subagentEndRead('124');
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-12', 'prompt' => 'Delete the build?'] + self::questionPayload());
+        $this->subagentProgress($sessionId, 'cancelled', '124', 'scout');
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
+        $this->assertSame([], $this->requests(), 'A question of a subagent whose run ended was asked.');
+
+        // The run is resumed under the same id and asks again.
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentEndRead('124');
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-13', 'prompt' => 'Run the tests?'] + self::questionPayload());
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look again'));
+        $this->assertSame(["Subagent scout asks\n\nRun the tests?"], array_map(
+            static fn (array $request): string => $request['params']['message'],
+            $this->requests(),
+        ), 'The question of the run that ended was asked, alone or before the one of the run resumed.');
+        $this->assertEquals([
+            ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-13', 'answer' => true])],
+        ], array_values(array_filter($sent, static fn (array $entry): bool => '124' === $entry[0])));
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /**
+     * A turn is cancelled while a question of a subagent is with the client, and another question of that
+     * subagent reaches the client only after that. The turn forgets the subagent and drops what its run reported:
+     * when the run waits again, only the question of that time is the client's.
+     */
+    #[DataProvider('howAClientGivesWhatARunReported')]
+    public function testAQuestionOfASubagentThatReachedTheClientAfterItsTurnEndedIsNotAskedWhenThatRunWaitsAgain(bool $afterSequence): void
+    {
+        $sessionId = $this->store->createSession('Remove it');
+        $session = $this->session($sessionId);
+        if ($afterSequence) {
+            $this->cursorReads['124'] = true;
+        }
+        $sent = [];
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$sent, $sessionId): void {
+            $sent[] = [$runId, $command];
+            if ('124' === $runId) {
+                // The subagent took its answer: the run of the session ends.
+                $this->subagentEndRead('124');
+                $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => $command->payload['question_id']]);
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+            }
+        });
+        $this->client->method('cancel')->willReturnCallback(function () use ($sessionId): void {
+            $this->endRead();
+            $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        });
+        // Nothing answers the question of the first turn while the client still has it: the test answers the
+        // one of the second turn itself.
+        $this->transport->answer = null;
+        // The reader of the connection delivers the answers the test gives.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-12', 'prompt' => 'Delete the build?'] + self::questionPayload());
+        // Another question of the subagent, which reaches the client only after the turn was cancelled.
+        $this->subagentEndRead('124');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-14', 'prompt' => 'Clean up?'] + self::questionPayload());
+        $turn = async(static fn (): StopReason => $session->prompt('Remove it', new NullCancellation()));
+
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The question of the subagent was not asked to the client.',
+        );
+
+        $session->cancel();
+
+        $this->assertSame(StopReason::Cancelled, $turn->await());
+        $this->observed->awaitLogged('acp.session.question_abandoned');
+
+        // The run waits again in a later turn: only the question of that time is the client's.
+        $this->nothingReportedBeforeTheTurn();
+        $this->subagentEndRead('124');
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-13', 'prompt' => 'Run the tests?'] + self::questionPayload());
+        $second = async(static fn (): StopReason => $session->prompt('Look again', new NullCancellation()));
+
+        $this->observed->awaitState(
+            fn (): bool => 2 <= \count($this->requests()),
+            'The subagent was not asked anything once its run waited again.',
+        );
+        $this->assertSame("Subagent scout asks\n\nRun the tests?", $this->requests()[1]['params']['message'], 'A question of the cancelled turn was asked before the one of the run that waits now.');
+        $this->transport->answerRequest(1, ['action' => 'accept', 'content' => ['answer' => true]]);
+        $this->assertSame(StopReason::EndTurn, $second->await());
+        $this->assertEquals([
+            ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-13', 'answer' => true])],
+        ], array_values(array_filter($sent, static fn (array $entry): bool => '124' === $entry[0])), 'An answer went to a question of the cancelled turn.');
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /** How a turn the agent starts by itself fails on the question of a subagent while nobody prompts. */
+    public static function howATurnTheAgentStartsFailsOnAQuestionOfASubagent(): array
+    {
+        return [
+            'the runtime refuses the answer' => ['refused', false, 'The answer was rejected.'],
+            'the answer cannot be handed over' => ['not handed over', false, 'Controller stdin is closed.'],
+            'the answer cannot be handed over once the run failed already' => ['not handed over', true, self::PROVIDER_ERROR],
+        ];
+    }
+
+    /**
+     * Nobody prompts while the agent continues by itself, so no prompt would carry an error to the client: a turn
+     * that fails on the question of a subagent is told to the client as a failure of the run itself is, with the
+     * reason as it was given. A run that failed already was told: its answer failing on the way changes nothing.
+     */
+    #[DataProvider('howATurnTheAgentStartsFailsOnAQuestionOfASubagent')]
+    public function testAFailureOfATurnTheAgentStartsByItselfOnAQuestionOfASubagentIsToldToTheClient(string $how, bool $afterTheRunFailed, string $reason): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities(formElicitation: true, notices: true));
+        $stopped = false;
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            $stopped = true;
+        });
+        $hands = 0;
+        $answered = false;
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$hands, &$answered, $how, $afterTheRunFailed, $session, $sessionId): void {
+            if ('124' !== $runId) {
+                return;
+            }
+            $answered = true;
+            if ('refused' === $how) {
+                // The subagent's run reports in its next read that the runtime refused the answer it was given.
+                $this->subagentEndRead('124');
+                $this->subagentReports('124', RuntimeEventTypeEnum::StatusUpdated, [
+                    'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+                    'debug.raw_payload' => ['kind' => CoreCommandKind::HumanResponse, 'reason' => 'The answer was rejected.'],
+                ]);
+
+                return;
+            }
+            if ($afterTheRunFailed && 1 === ++$hands) {
+                // The run of the session fails while the answer is on its way: the client is told of that.
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::RunFailed, ['error' => self::PROVIDER_ERROR, 'reason' => 'failed']);
+                $session->drain();
+            }
+            throw new \RuntimeException('Controller stdin is closed.');
+        });
+        $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
+        // The reader of the connection delivers what the scripted client answers.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'First'));
+
+        // The turn the agent starts by itself waits for a question of a subagent, and the client answers it.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::ModelNotification, ['text' => self::COMPLETION]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 3]);
+        $this->subagentProgress($sessionId, 'waiting_human', '124', 'scout');
+        $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-15'] + self::questionPayload());
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => 1 === \count($this->requests()),
+            'The question of the subagent was not asked to the client.',
+        );
+        $this->observed->awaitState(
+            static function () use (&$answered): bool {
+                return $answered;
+            },
+            'The answer of the client was not handed over.',
+        );
+
+        $session->drain();
+        // What the client was told, in order, and nothing said twice.
+        $notices = function (): array {
+            return array_map(
+                static fn (array $sent): array => $sent['update'],
+                array_values(array_filter(
+                    $this->transport->sessionUpdates(),
+                    static fn (array $sent): bool => 'notice' === ($sent['update']['sessionUpdate'] ?? null),
+                )),
+            );
+        };
+        $this->observed->awaitState(
+            static function () use (&$stopped): bool {
+                return $stopped;
+            },
+            'The runtime of the failed session kept running.',
+        );
+
+        $this->assertSame([
+            ['sessionUpdate' => 'notice', 'severity' => 'info', 'title' => self::CONTINUATION_NOTICE, 'description' => self::COMPLETION],
+            ['sessionUpdate' => 'notice', 'severity' => 'error', 'title' => self::FAILED_CONTINUATION_NOTICE, 'description' => $reason],
+        ], $notices(), 'The client was not told of the failure, or was told of something else too.');
+        // Failed as a prompted turn fails it: a prompt is answered with the original error.
+        $this->assertTrue($session->isFailed());
+        self::assertError($this->promptError($session, 'And now?'), $reason);
+        $this->transport->close();
+        await([$reader]);
+    }
+
+    /** How the controller ends a turn the agent started by itself, at its own protocol level. */
+    public static function howAControllerEndsATurnNobodyPromptedFor(): array
+    {
+        return [
+            'the controller that took over reports the session restored' => ['restored', self::RUNTIME_RESTARTED],
+            'the controller refuses the answer the client gave' => ['refused', 'The tool transport is unavailable.'],
+        ];
+    }
+
+    /**
+     * The controller ends a turn the agent started by itself at its own protocol level: the one that took over
+     * after a crash reports the session restored, or it refuses to dispatch the answer of the client. Nobody
+     * prompts, so no prompt carries the error: the client is told as it is of any failure of such a turn.
+     */
+    #[DataProvider('howAControllerEndsATurnNobodyPromptedFor')]
+    public function testATurnTheAgentStartsByItselfThatTheControllerEndsIsToldToTheClient(string $how, string $reason): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId, capabilities: new AcpClientCapabilities(formElicitation: true, notices: true));
+        $stopped = false;
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            $stopped = true;
+        });
+        $answered = false;
+        $this->client->method('send')->willReturnCallback(function (string $runId, UserCommand $command) use (&$answered, $how, $sessionId): void {
+            if ('refused' === $how && UserCommandTypeEnum::AnswerHuman === $command->type) {
+                // The controller refuses to dispatch the answer of the client, and says so at its own level.
+                $answered = true;
+                $this->endRead();
+                $this->report($sessionId, RuntimeEventTypeEnum::CommandRejected, [
+                    'commandId' => 'cmd_3',
+                    'commandType' => UserCommandTypeEnum::AnswerHuman->value,
+                    'status' => 'rejected',
+                    'reason' => 'The tool transport is unavailable.',
+                ]);
+            }
+        });
+        // The client answers the approval only where the controller refuses that answer.
+        $this->transport->answer = 'refused' === $how ? ['outcome' => ['outcome' => 'selected', 'optionId' => '✅ Allow']] : null;
+        // The reader of the connection delivers the answers the transport holds.
+        $reader = async($this->connection->run(...));
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'First'));
+
+        // The turn the agent starts by itself waits for an approval.
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::ModelNotification, ['text' => self::COMPLETION]);
+        $this->report($sessionId, RuntimeEventTypeEnum::TurnStarted, ['turn_no' => 3]);
+        $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
+        $session->drain();
+        $this->observed->awaitState(
+            fn (): bool => [1] === $this->transport->requests(),
+            'The approval was not asked to the client.',
+        );
+
+        if ('restored' === $how) {
+            // The client restarted a controller that crashed mid-turn, and the one that took over offers its view.
+            $this->endRead();
+            $this->report($sessionId, RuntimeEventTypeEnum::SessionRestoring, ['previous_command_id' => 'cmd_1', 'command_id' => 'cmd_2']);
+            $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $this->descriptor($sessionId)->toArray());
+            $this->report($sessionId, RuntimeEventTypeEnum::BootstrapEnd, $this->descriptor($sessionId)->toArray());
+        } else {
+            $this->observed->awaitState(
+                static function () use (&$answered): bool {
+                    return $answered;
+                },
+                'The answer of the client was not handed over.',
+            );
+        }
+
+        $session->drain();
+        $this->observed->awaitState(
+            static fn (): bool => $session->isFailed(),
+            'The turn the agent started by itself was not ended by what the controller reported.',
+        );
+        // What the client was told, in order, and nothing said twice.
+        $notices = function (): array {
+            return array_map(
+                static fn (array $sent): array => $sent['update'],
+                array_values(array_filter(
+                    $this->transport->sessionUpdates(),
+                    static fn (array $sent): bool => 'notice' === ($sent['update']['sessionUpdate'] ?? null),
+                )),
+            );
+        };
+        $this->assertSame([
+            ['sessionUpdate' => 'notice', 'severity' => 'info', 'title' => self::CONTINUATION_NOTICE, 'description' => self::COMPLETION],
+            ['sessionUpdate' => 'notice', 'severity' => 'error', 'title' => self::FAILED_CONTINUATION_NOTICE, 'description' => $reason],
+        ], $notices(), 'The client was not told of the failure, or was told of something else too.');
+        $this->observed->awaitState(
+            static function () use (&$stopped): bool {
+                return $stopped;
+            },
+            'The runtime of the failed session kept running.',
+        );
+        // Failed as a prompted turn fails it: a prompt is answered with the original error.
+        $this->assertTrue($session->isFailed());
+        self::assertError($this->promptError($session, 'And now?'), $reason);
+        $this->transport->close();
+        await([$reader]);
     }
 
     public function testAClientThatCannotShowNoticesGetsWhatOneSaysAsTheTextOfTheAgent(): void
@@ -1641,6 +2921,74 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     private function nothingReportedBeforeTheTurn(): void
     {
         $this->endRead();
+    }
+
+    /**
+     * The run of the session reports the state of its subagent: that it waits for a human is what makes the
+     * session read the events of the subagent's run too, where its question is.
+     */
+    private function subagentProgress(string $sessionId, string $status, string $runId = '124', string $name = 'scout'): void
+    {
+        $this->report($sessionId, RuntimeEventTypeEnum::ToolExecutionOutputDelta, [
+            'tool_call_id' => 'call-sub',
+            'tool_name' => 'subagent',
+            'delta' => '',
+            'order_index' => 0,
+            'subagent_progress' => [
+                'status' => $status,
+                'agent_name' => $name,
+                'artifact_id' => 'art-1',
+                'agent_run_id' => $runId,
+                'task_summary' => 'Look around',
+                'model' => 'any/model',
+                'reasoning' => 'off',
+            ],
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function subagentReports(string $runId, RuntimeEventTypeEnum $type, array $payload = []): void
+    {
+        $event = new RuntimeEvent($type->value, $runId, $this->nextSeq++, $payload);
+        $this->subagentReads[$runId] ??= [[]];
+        $this->subagentReads[$runId][\count($this->subagentReads[$runId]) - 1][] = $event;
+        $this->subagentHistory[$runId][] = $event;
+    }
+
+    /** Ends the current read of a subagent's run: what it reports next comes in a later one. */
+    private function subagentEndRead(string $runId): void
+    {
+        $this->subagentReads[$runId][] = [];
+    }
+
+    /** @return array<string, mixed> A tool approval a subagent's run asks, under the id of every such approval */
+    private static function approvalOf(string $toolCallId, string $prompt): array
+    {
+        return array_replace(HumanInputPayloads::approval(toolCallId: $toolCallId), ['prompt' => $prompt]);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $requests
+     *
+     * @return list<array{string, string}> What each permission request asks: its title, and the call it is about
+     */
+    private static function approvalsAsked(array $requests): array
+    {
+        return array_map(
+            static fn (array $request): array => [$request['params']['toolCall']['title'], $request['params']['toolCall']['toolCallId']],
+            $requests,
+        );
+    }
+
+    /** @return list<array<string, mixed>> The requests the agent sent the client, in the order it asked them */
+    private function requests(): array
+    {
+        return array_values(array_filter(
+            $this->transport->sent,
+            static fn (array $message): bool => \array_key_exists('id', $message) && \array_key_exists('method', $message),
+        ));
     }
 
     /** @return array<string, mixed> */

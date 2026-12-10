@@ -215,6 +215,73 @@ fiber, so the other events of the run keep flowing (`AcpQuestionMapper`). The
 runtime takes answers in the order of its questions and refuses any other, so
 one question is with the client at a time: the next one is asked once
 `human_input.answered` reported that the answer of the one before was applied.
+A question id is not unique in a run: two requests that share one are two
+questions, each asked and answered in turn. The requests the client holds are
+kept by question id (`AcpSession::$openQuestions`), and the cleanup of a
+request leaves the entry alone once another request took it, so a question
+asked under the id of one taken back can be taken back too.
+
+A subagent's question is asked the same way. The run of the session reports
+the subagent behind one of its calls as waiting for a human (`subagent_progress`
+on a `tool_execution` delta, which carries the subagent's run id and name).
+From then on the session reads that run's events after its own, on from where
+the last read ended, and takes the `human_input.requested` events it finds
+there in the same queue as the session's own. Within one poll the session's
+own questions come before those of the subagents, and the subagents in the
+order they were first reported waiting. The request names the session,
+the only run the client knows, and says which subagent asks where the terminal
+puts its header; the answer is sent to the run of the subagent
+(`AcpPendingQuestion::runId`). A subagent the run reports as ended is
+forgotten and its questions are withdrawn, and none is read once the turn
+ended. The report that a subagent waits is not replayed, so one that already
+waits when a session is loaded is not asked.
+
+Where the session forgets a subagent, at that report and at the end of a
+turn, it reads what the run reported and drops it
+(`AcpSession::dropWhatSubagentReported`). The process client keeps the
+question of a run until the run is read, so what the session did not read
+would be found by the next read of that run: when a run is resumed under the
+same id and waits again, the question of its run before is asked first, the
+runtime waits for no such request and ignores the answer without a word, and
+the question behind it is never asked. A client that gives what a run reported
+after a sequence is read on from where the last read of that run ended
+(`forgottenSubagents`). A session that fails or closes drops nothing: it takes
+no turn that could read what is left, and a read there would restart a
+controller that died. The session takes its own read whole before it handles
+an event of it, because that read of a subagent's run is made in the handling:
+the process client loses an event it buffers for a run while the read of that
+run is suspended.
+
+Only the read of a subagent's run is guarded: a run that cannot be read is
+read again on the next poll and the failure is logged once, and the turn is
+not failed by it. What was read is handled like the events of the session
+itself, so an answer to a subagent that cannot be handed over ends the turn
+with its error, and so does a refusal of that answer, whether the controller
+reports it at its own protocol level or the runtime as a status update
+carrying its rejection (`AcpEventUpdateMapper::refusedAnswerOfAnotherRun`).
+The refusal of any other command of that run decides nothing. Once the turn
+failed, no other subagent is read for that turn.
+
+A failure of a turn nobody prompted is told to the client there as the end of
+a run is (`AcpSession::recordFailureOfATurn`), whether it comes from the run
+of the session, from the question of a subagent, or from the controller, which
+reports a turn interrupted by the controller that took over or refuses the
+command of the turn at its own protocol level: a prompt carries its own error,
+and a session that failed already is told nothing twice. A turn the agent
+started by itself does not make the session `Running`, so `handle()` reads such
+a report as the end of that turn on `continuing` as well. Two failures still
+fail the session telling nobody, and are known gaps: a poll that fails
+(`acp.session.poll_failed` in `AcpSession::drain()`), whose notice would be
+wrong while the session is idle, and a view the runtime offers that cannot be
+acknowledged.
+
+A subagent's run is observed while the session waits for it, from the report
+that it waits until the session forgets it (`beginObservingChildRun`,
+`endObservingChildRun`). The process client keeps the durable events of a run
+nobody observes only while they are protected controls, and the runtime's
+refusal of an answer is a durable status update: without the observation the
+second shape of the refusal would never reach the session. Of everything else
+an observed run reports the session takes nothing.
 
 | The event carries | The client is asked | The answer sent to the runtime |
 |---|---|---|

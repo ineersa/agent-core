@@ -74,7 +74,8 @@ does not resolve it.
   that turn, and the prompt is answered when the turn that takes the message ends. `session/cancel`
   cancels such a turn too, and ends a prompt waiting for it as `cancelled`. One that fails is told
   first with a `notice` carrying the original error, and the session then fails as it does when a
-  prompted turn fails.
+  prompted turn fails. A turn that fails on a question a subagent asked is told the same way, with
+  the error of the answer the client gave.
 - A client can give a session a system prompt of its own, which is appended to Hatfield's (see
   [Client system prompt](#client-system-prompt)).
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
@@ -239,6 +240,12 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - The questions of a turn reach the client one at a time, in the order in which the runtime raised
   them, and each answer is sent before the next one is asked: the runtime takes answers in that
   order only.
+- A question raised inside a subagent, an `ask_human` question or a tool approval, is asked the
+  same way while the session's run waits for that subagent. The request names the session, and its
+  text or title says which subagent asks, as `Subagent scout asks`, unless the question brings its
+  own header. The answer goes to the subagent. When the subagent ends before the client answered,
+  nothing is sent for its question. When the runtime refuses that answer, the prompt fails with the
+  reason of the refusal, as it does for a question of the session itself.
 
 ## Limits
 
@@ -251,8 +258,12 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
   a controller that crashed and while the runtime of a failed session stops, the agent answers
   nothing else until the controller is up or down.
-- A question asked from inside a subagent is not shown over ACP. The turn then waits until the
-  client cancels it.
+- A subagent that already waits for a human when a session is loaded is not asked: the runtime
+  reports that a subagent waits when it starts waiting and does not report it again. A turn that
+  then waits for that subagent waits until the client cancels it.
+- A question a subagent raises as its turn is cancelled may be asked once more, first, when that
+  subagent is resumed and asks again. The runtime ignores the answer to it, and the turn waits
+  until the client cancels it.
 - No ACP session publishes the `SessionClosingEvent` extension event when the connection
   closes. A temporary session is deleted without it.
 

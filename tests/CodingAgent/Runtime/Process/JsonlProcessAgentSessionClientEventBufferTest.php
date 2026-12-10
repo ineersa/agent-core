@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
@@ -168,9 +170,21 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         $childRunId = 'child-agent-run-a';
         $client = $this->createIdleClient();
         $client->beginObservingChildRun($childRunId);
+        // The runtime reports its refusal of an answer as a durable status update of the run asked: only an observed
+        // run keeps it, which is why the ACP session observes a subagent whose question it waits for.
+        $refused = 'human_response rejected: question_id does not match the active pending request (expected "q-3").';
         $this->injectStdoutJsonlLines($client, [
             $this->jsonlEvent(RuntimeEventTypeEnum::TurnStarted->value, $parentRunId, 1),
             $this->jsonlEvent(RuntimeEventTypeEnum::TurnStarted->value, $childRunId, 2),
+            json_encode([
+                'type' => RuntimeEventTypeEnum::StatusUpdated->value,
+                'runId' => $childRunId,
+                'seq' => 3,
+                'payload' => [
+                    'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+                    'debug.raw_payload' => ['kind' => CoreCommandKind::HumanResponse, 'reason' => $refused],
+                ],
+            ], \JSON_THROW_ON_ERROR),
         ]);
 
         $parentFirst = iterator_to_array($client->events($parentRunId));
@@ -179,9 +193,13 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         $this->assertSame(1, $parentFirst[0]->seq);
 
         $childDrain = iterator_to_array($client->events($childRunId));
-        $this->assertCount(1, $childDrain);
+        $this->assertCount(2, $childDrain);
         $this->assertSame($childRunId, $childDrain[0]->runId);
         $this->assertSame(2, $childDrain[0]->seq);
+        $this->assertSame(RuntimeEventTypeEnum::StatusUpdated->value, $childDrain[1]->type);
+        $this->assertSame(3, $childDrain[1]->seq);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $childDrain[1]->payload['debug.raw_type']);
+        $this->assertSame($refused, $childDrain[1]->payload['debug.raw_payload']['reason']);
     }
 
     public function testRootDrainsChildOwnedBackgroundJobFromControllerJsonl(): void
@@ -327,6 +345,16 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
                 'seq' => 43,
                 'payload' => [],
             ], \JSON_THROW_ON_ERROR),
+            // A refusal the runtime reports is a durable status update too: a run nobody observes does not keep it.
+            json_encode([
+                'type' => RuntimeEventTypeEnum::StatusUpdated->value,
+                'runId' => $childRunId,
+                'seq' => 44,
+                'payload' => [
+                    'debug.raw_type' => RunEventTypeEnum::AgentCommandRejected->value,
+                    'debug.raw_payload' => ['kind' => CoreCommandKind::HumanResponse, 'reason' => 'The answer was rejected.'],
+                ],
+            ], \JSON_THROW_ON_ERROR),
         ]);
 
         iterator_to_array($client->events($parentRunId));
@@ -334,7 +362,7 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         $childDrain = iterator_to_array($client->events($childRunId));
         $seqZero = array_filter($childDrain, static fn (RuntimeEvent $e): bool => 0 === $e->seq);
         $this->assertSame([], array_values($seqZero), 'Stream checkpoints must prune replay-covered seq=0 tail');
-        $this->assertSame([], $childDrain, 'Unobserved replayable durable terminal events are not retained');
+        $this->assertSame([], $childDrain, 'Unobserved replayable durable events, a refused answer included, are not retained');
     }
 
     public function testCompletedChildDrainProjectsConcatenatedTextAfterParentPoll(): void
