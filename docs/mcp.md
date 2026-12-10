@@ -90,6 +90,8 @@ keep tokens out of `mcp.json`; prefer least-privilege env vars and do not commit
 
 When an agent definition **omits** `tools`, or lists tools **without** any `mcp:` selector, the child inherits the **global** MCP set (`availability: all` servers only).
 
+A server the client of an [ACP](acp.md#mcp-servers) session gave is in that global set: it declares no availability of its own, and its tools reach a child as an `all` server's do.
+
 When the definition includes one or more `mcp:` selectors:
 
 | Selector | Policy |

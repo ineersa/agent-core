@@ -836,12 +836,14 @@ JSON;
 
         // Validated as a configured one is: what no configured server could be is refused with the words the files get.
         $refused = [
-            [['command' => 'php', 'nope' => true], 'MCP server "echo": unknown field "nope".'],
-            [['env' => ['TOKEN' => '${MCP_TEST_TOKEN}']], 'MCP server "echo": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.'],
+            ['echo', ['command' => 'php', 'nope' => true], 'MCP server "echo": unknown field "nope".'],
+            ['echo', ['env' => ['TOKEN' => '${MCP_TEST_TOKEN}']], 'MCP server "echo": missing transport. Define "command" for a STDIO server or "url" for an HTTP server.'],
+            // A name that is a whole number is no name here: servers are kept by name, as the keys of an array.
+            ['123', ['command' => 'php'], 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.'],
         ];
-        foreach ($refused as [$definition, $reason]) {
+        foreach ($refused as [$name, $definition, $reason]) {
             try {
-                $this->createLoader()->hydrateClientServer('echo', $definition);
+                $this->createLoader()->hydrateClientServer($name, $definition);
                 $this->fail('A definition no configured server could be was taken: '.$reason);
             } catch (\RuntimeException $e) {
                 $this->assertSame($reason, $e->getMessage());

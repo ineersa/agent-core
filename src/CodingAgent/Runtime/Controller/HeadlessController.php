@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobRegistry;
+use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerSupervisor;
@@ -87,6 +88,7 @@ final class HeadlessController
         private readonly LockFactory $sessionOwnerLockFactory,
         private readonly string $runtimeCwd,
         private readonly ExtensionAgentJobRegistry $extensionAgentJobRegistry,
+        private readonly McpSessionLifecycleDispatcher $mcpLifecycleDispatcher,
         /**
          * Optional background process completion poller for sending
          * follow-up notifications when a backgrounded process finishes.
@@ -152,6 +154,14 @@ final class HeadlessController
                     'transport' => $transportName,
                 ],
             ));
+        });
+
+        // The MCP consumer keeps the servers the client of the session gave in its own memory alone: one launched
+        // in place of it is given them again. The first launch finds none, no run having started yet.
+        $this->consumerSupervisor->onConsumerLaunched(function (string $transportName): void {
+            if ('mcp' === $transportName) {
+                $this->mcpLifecycleDispatcher->dispatchInitializeAgainForAReplacedConsumer();
+            }
         });
 
         // Launch messenger consumers before advertising readiness. Clients that

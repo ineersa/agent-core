@@ -19,12 +19,23 @@ use Symfony\Component\Messenger\MessageBusInterface;
  *
  * Intentionally safe for both in-process (sync://) and controller
  * (Doctrine) transports.
+ *
+ * Also keeps, per run, the servers the client of the session gave: nothing else in this process has them, and an
+ * MCP consumer launched in place of one that ended needs them again.
  */
-final readonly class McpSessionLifecycleDispatcher
+final class McpSessionLifecycleDispatcher
 {
+    /**
+     * The servers the client gave each run, as last dispatched. A consumer launched in place of one that ended
+     * keeps nothing, and no file keeps them.
+     *
+     * @var array<string, list<array<string, mixed>>>
+     */
+    private array $clientServers = [];
+
     public function __construct(
-        private MessageBusInterface $commandBus,
-        private LoggerInterface $logger,
+        private readonly MessageBusInterface $commandBus,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -32,11 +43,15 @@ final readonly class McpSessionLifecycleDispatcher
      * Dispatch an MCP initialize command for the given session.
      *
      * @param string                     $runId         the run/session identifier
-     * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach'
+     * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach' | 'worker_replaced'
      * @param list<array<string, mixed>> $clientServers MCP servers the client of the session gave, each in the shape of a configured one
      */
     public function dispatchInitialize(string $runId, string $reason, array $clientServers = []): void
     {
+        // Kept as last dispatched: an initialize that gives a run no server replaces what an earlier one gave, as
+        // it does for the consumer.
+        $this->clientServers[$runId] = $clientServers;
+
         $correlationId = bin2hex(random_bytes(12));
 
         try {
@@ -61,6 +76,21 @@ final readonly class McpSessionLifecycleDispatcher
                 'error_class' => $e::class,
                 'error_message' => $e->getMessage(),
             ]);
+        }
+    }
+
+    /**
+     * For an MCP consumer launched in place of one that ended: initializes again every run that was given servers
+     * by its client, with the servers it was given. The new process connected none of them and has no definition
+     * of them, so every call of one of their tools failed until the session runtime was restarted. The configured
+     * servers of those runs are connected again too, and their catalogs written again.
+     */
+    public function dispatchInitializeAgainForAReplacedConsumer(): void
+    {
+        foreach ($this->clientServers as $runId => $clientServers) {
+            if ([] !== $clientServers) {
+                $this->dispatchInitialize($runId, 'worker_replaced', $clientServers);
+            }
         }
     }
 

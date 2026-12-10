@@ -22,7 +22,7 @@ final readonly class McpInitializeSessionCommand
 {
     /**
      * @param string                     $runId         the session/run identifier (session_id === run_id)
-     * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach'
+     * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach' | 'worker_replaced'
      * @param string                     $correlationId unique idempotency key auto-generated if empty
      * @param list<array<string, mixed>> $clientServers MCP servers the client of the session gave, each in the shape of a configured one
      */

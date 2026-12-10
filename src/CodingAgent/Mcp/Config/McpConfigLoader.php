@@ -119,10 +119,17 @@ final class McpConfigLoader
      *
      * @param array<string, mixed> $data
      *
-     * @throws \RuntimeException With the wording a configured server that fails gets
+     * @throws \RuntimeException When the server cannot be taken, its reason said as a configured server's is
      */
     public function hydrateClientServer(string $name, array $data): McpServerDefinitionDTO
     {
+        // Servers are kept by name, as the keys of an array, and PHP turns a key that is a whole number into an
+        // integer. Such a name would not stay one, and the catalog of the whole run was lost over it once. Read
+        // here, the refusal reaches the client as a notice and leaves the other servers alone.
+        if (\is_int(array_keys([$name => true])[0])) {
+            throw new \RuntimeException(\sprintf('MCP server "%s": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.', $name));
+        }
+
         if (\array_key_exists('command', $data) && \is_array($data['env'] ?? null)) {
             // A configured server's env is the whole environment of its child; the variables a client sets are
             // added, and win by name.

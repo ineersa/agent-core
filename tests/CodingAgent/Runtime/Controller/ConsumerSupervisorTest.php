@@ -276,6 +276,43 @@ final class ConsumerSupervisorTest extends TestCase
     }
 
     /**
+     * Thesis: a consumer launched in place of one that ended is a new process, which keeps nothing the one before
+     * it held. Whoever in the controller keeps what such a process needs again is told of every launch.
+     */
+    public function testALaunchIsToldToWhoeverAskedForItWithItsTransport(): void
+    {
+        $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-relaunched-');
+        $this->assertNotFalse($argvFile);
+
+        try {
+            $supervisor = $this->createSupervisor($argvFile);
+            $told = [];
+            $found = [];
+            $supervisor->onConsumerLaunched(static function (string $transportName) use ($supervisor, &$told, &$found): void {
+                $told[] = $transportName;
+                // What the controller sends again reaches the process through the supervisor: by then it is the
+                // supervisor's.
+                $consumers = (new \ReflectionClass($supervisor))->getProperty('consumers')->getValue($supervisor);
+                $found[] = $consumers['mcp#0'] ?? null;
+            });
+
+            $supervisor->launch('mcp', 0);
+            $this->getConsumerProcess($supervisor, 'mcp#0')->wait();
+            // The stand-in exited as soon as it was launched; the next check launches one in its place.
+            $supervisor->supervise();
+            $this->getConsumerProcess($supervisor, 'mcp#0')->wait();
+
+            $this->assertSame(['mcp', 'mcp'], $told);
+            [$first, $second] = $found;
+            $this->assertInstanceOf(Process::class, $first, 'The first launch is told once its consumer is the supervisor\'s');
+            $this->assertInstanceOf(Process::class, $second, 'A launch in place of it is told once the new consumer is the supervisor\'s');
+            $this->assertNotSame($first, $second, 'And it is the new process, not the one it replaced');
+        } finally {
+            @unlink($argvFile);
+        }
+    }
+
+    /**
      * Thesis: workers receive the controller's tool filters only through HATFIELD_TOOLS*,
      * and ExtensionLoaderSubscriber applies them only to WORKER_COMMANDS. A command
      * launched for any transport outside that list would silently run unfiltered.

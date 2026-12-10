@@ -111,6 +111,14 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
      */
     private $onConsumerAbandoned;
 
+    /**
+     * Optional callback invoked after every launch of a consumer, with the transport name. A consumer launched in
+     * place of one that ended is a new process, which keeps nothing the one before it held.
+     *
+     * @var (callable(string): void)|null
+     */
+    private $onConsumerLaunched;
+
     public function __construct(
         private readonly LoggerInterface $logger,
         private readonly RuntimeProcessConfig $runtimeConfig,
@@ -194,6 +202,11 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             'key' => $key,
             'pid' => $process->getPid(),
         ]);
+
+        // Told once the launch is complete, so that whatever a process keeps again is sent after it can receive it.
+        if (null !== $this->onConsumerLaunched) {
+            ($this->onConsumerLaunched)($transportName);
+        }
     }
 
     /**
@@ -391,6 +404,17 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     public function onConsumerAbandoned(callable $callback): void
     {
         $this->onConsumerAbandoned = $callback;
+    }
+
+    /**
+     * Set a callback that is invoked after every launch of a consumer, with the transport name: the first launch
+     * and each one made in place of a consumer that ended. The controller keeps what a new process needs again.
+     *
+     * @param callable(string): void $callback
+     */
+    public function onConsumerLaunched(callable $callback): void
+    {
+        $this->onConsumerLaunched = $callback;
     }
 
     private function drainAndClearStderr(string $key, Process $process): void

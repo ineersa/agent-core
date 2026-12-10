@@ -129,6 +129,32 @@ final class AgentMcpToolsResolverTest extends TestCase
     }
 
     /**
+     * A server the client gave the run is in the catalog of the run and in no file: a child can select its tools,
+     * and a child that omits its tools inherits them as it does those of a configured server every agent may use.
+     */
+    public function testAServerTheClientGaveTheRunIsExposedToAChildAsAConfiguredOne(): void
+    {
+        // datadog is in the catalog and in no file: the catalog of a run whose client gave that server.
+        $resolver = $this->createResolver(['datadog' => ['datadog_logs_search']]);
+
+        $selected = $resolver->resolve(['bash', 'mcp:datadog_*'], 'parent-run');
+        $this->assertSame(['bash'], $selected['non_mcp_tools']);
+        $this->assertSame(['context7_resolve', 'datadog_logs_search'], $selected['mcp_runtime_tools']);
+        $this->assertSame('specific', $selected['mcp_policy']['mode']);
+
+        $all = $resolver->resolve(['mcp:*'], 'parent-run');
+        $this->assertSame(['context7_resolve', 'datadog_logs_search'], $all['mcp_runtime_tools']);
+
+        $inherited = $resolver->resolve(['bash'], 'parent-run');
+        $this->assertSame(['context7_resolve', 'datadog_logs_search'], $inherited['mcp_runtime_tools']);
+        $this->assertSame(
+            ['context7_resolve', 'websearch_search', 'datadog_logs_search'],
+            $inherited['catalog_mcp_runtime_tools'],
+            'Known as MCP by name, so that a child that omits its tools gets it through the policy and not around it',
+        );
+    }
+
+    /**
      * @param array<string, list<string>>|null $extraServerTools When non-null, provided server entries replace that server's default catalog runtime-name list (array_replace top-level semantics)
      */
     private function createResolver(?array $extraServerTools = null): AgentMcpToolsResolver

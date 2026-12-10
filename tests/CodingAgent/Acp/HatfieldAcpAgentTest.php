@@ -896,6 +896,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 McpServer::fromArray(['type' => 'acp', 'name' => 'bridge', 'serverId' => 'bridge-1']),
                 // A definition no configured server could be either, with a value no log may carry.
                 new StdioServer(name: 'broken', command: '', args: [], env: [new EnvVariable('TOKEN', 'the-clients-secret')]),
+                // A name that is a whole number: servers are kept by name, and such a name does not stay one.
+                new StdioServer(name: '123', command: 'php', args: [], env: []),
                 new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
             ]), new NullCancellation())->sessionId;
             $reads[] = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, $sessionId, 1, [])];
@@ -909,10 +911,11 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 self::refusedServer('stream', 'MCP server "stream": Hatfield has no transport for an "sse" server; declare it as "http" or "stdio".'),
                 self::refusedServer('bridge', 'MCP server "bridge": McpServer.command is required.'),
                 self::refusedServer('broken', 'MCP server "broken": "command": "command" must be a non-empty string.'),
+                self::refusedServer('123', 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.'),
             ];
             $this->assertSame($notices, array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
             // Each refusal is logged with its server, and no value the client sent is in the log.
-            $this->assertSame(['stream', 'bridge', 'broken'], self::refusedServerNamesIn($logger));
+            $this->assertSame(['stream', 'bridge', 'broken', '123'], self::refusedServerNamesIn($logger));
             $this->assertStringNotContainsString('the-clients-secret', json_encode($logger->records, \JSON_THROW_ON_ERROR));
 
             // Said once: the next prompt is not told again.

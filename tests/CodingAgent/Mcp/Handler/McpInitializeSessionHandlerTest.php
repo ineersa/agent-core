@@ -799,12 +799,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
             'notes' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../Fixtures/stdio-echo-server.php']],
         ]], \JSON_THROW_ON_ERROR));
-        $pathResolver = new SettingsPathResolver($this->projectDir, $this->projectDir);
-        $manager = new McpConnectionManager(
-            TestMcpConfigLoaderFactory::create($pathResolver, $this->projectDir),
-            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
-            $this->logger,
-        );
+        $manager = $this->realManager();
         $handler = $this->handlerWithManager($manager);
 
         try {
@@ -848,6 +843,54 @@ class McpInitializeSessionHandlerTest extends TestCase
             $manager->disconnectAll('run-with-servers');
             $manager->disconnectAll('run-without-servers');
         }
+    }
+
+    /**
+     * A name that is a whole number is not taken, and costs the configured servers nothing. Servers are kept by
+     * name, as the keys of an array, and PHP turns such a key into an integer: that reached the catalog builder as
+     * no name, and the whole catalog of the run was replaced by an empty one.
+     */
+    public function testAServerTheClientNamedWithAWholeNumberIsLeftOutAloneAndTheConfiguredOnesStay(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
+            'notes' => ['command' => \PHP_BINARY, 'args' => [__DIR__.'/../Fixtures/stdio-echo-server.php']],
+        ]], \JSON_THROW_ON_ERROR));
+        $manager = $this->realManager();
+        $handler = $this->handlerWithManager($manager);
+
+        try {
+            $handler(new McpInitializeSessionCommand(runId: 'run-with-a-number', clientServers: [
+                ['name' => '123', 'command' => \PHP_BINARY, 'args' => [__DIR__.'/../Fixtures/stdio-echo-server.php']],
+            ]));
+
+            $servers = $this->catalogStore->lastCatalog->servers;
+            $this->assertSame(['notes'], array_keys($servers), 'The configured server stays, and the one named with a whole number is left out');
+            $this->assertSame('connected', $servers['notes']->status->value);
+            $this->assertContains('echo', array_column($servers['notes']->tools, 'mcpName'), 'The tools of the configured server are the session\'s');
+            $refused = array_values(array_filter(
+                $this->logger->records,
+                static fn (array $record): bool => 'client_server.rejected' === ($record['context']['event_type'] ?? null),
+            ));
+            $this->assertSame(
+                [['123', 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.']],
+                array_map(static fn (array $record): array => [$record['context']['server_name'], $record['context']['error_message']], $refused),
+                'The refusal is logged once, with the server and the reason',
+            );
+        } finally {
+            $manager->disconnectAll('run-with-a-number');
+        }
+    }
+
+    /** A manager over this project's files, starting real servers through the SDK. */
+    private function realManager(): McpConnectionManager
+    {
+        $pathResolver = new SettingsPathResolver($this->projectDir, $this->projectDir);
+
+        return new McpConnectionManager(
+            TestMcpConfigLoaderFactory::create($pathResolver, $this->projectDir),
+            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
+            $this->logger,
+        );
     }
 
     /**

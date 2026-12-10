@@ -189,14 +189,17 @@ environment instead.
   headers included, pass through that queue's file: a local file private to the
   user, which may keep deleted bytes until SQLite reuses the space.
 - They are connected as configured servers are. Their tools are offered to the
-  model once they are discovered, so, like Hatfield's own MCP tools, they may be
-  missing from the first request of a new session. A server that fails to start
-  is logged with its error and the session runs without it.
+  model once they are discovered, to the session's subagents too, so, like
+  Hatfield's own MCP tools, they may be missing from the first request of a new
+  session. A server that fails to start is logged with its error and the session
+  runs without it. They are connected again when the process that holds them is
+  replaced after it ended, so the session keeps their tools without a restart.
 - A declaration the agent cannot take is refused, and the session is created or
   loaded all the same. The client is told in a `warning` notice, one per server,
   before anything else the session reports: `type: "sse"`, a declaration that is
-  no server the agent can read, a definition no configured server could have, or
-  the name of a server configured for the project, which keeps its own server.
+  no server the agent can read, a definition no configured server could have, a
+  name that is a whole number (`"123"`), since servers are kept by name, or the
+  name of a server configured for the project, which keeps its own server.
   An `acp` server (MCP over ACP) names no command and no URL, so it is refused as
   no server the agent can read; a declaration that names a `command` is read as
   a stdio server whatever its `type` says.
