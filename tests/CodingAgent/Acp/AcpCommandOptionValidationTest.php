@@ -5,18 +5,26 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Ineersa\CodingAgent\Acp\AcpCommand;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\EditFileTool;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Yaml\Yaml;
 
 /**
- * The option values of `hatfield acp` are checked before the agent speaks the protocol: an invalid
- * value fails the command with its error, and nothing of the protocol is written. The kernel runs
- * the command as the console does; the agent process is never started, so this proves the check
- * itself, which the process scenario of {@see AcpCommandTest} leaves to the valid options.
+ * `hatfield acp` as the console runs it, up to where its agent would start. The option values are
+ * checked before the agent speaks the protocol: an invalid value fails the command with its error,
+ * and nothing of the protocol is written. The tool options reach the runtime with the tool of code
+ * mode excluded, whatever the settings say. The agent process is never started, so this proves the
+ * command itself, which the process scenarios of {@see AcpCommandTest} leave to their valid starts.
  */
 #[CoversClass(AcpCommand::class)]
 final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
@@ -63,5 +71,115 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $this->assertNotNull($failure, 'The command served the agent although an option value is invalid.');
         $this->assertStringContainsString($message, $failure->getMessage());
         $this->assertSame('', $tester->getDisplay(), 'The agent wrote to the protocol stream although an option value is invalid.');
+    }
+
+    /**
+     * The tool options the agent is given, and what its startup must leave: the exclusions as the runtime
+     * configuration keeps them, the arguments the controller of a session is started with, the environment a
+     * consumer that replaces one inherits, and whether the edit tool is offered.
+     *
+     * @return iterable<string, array{options: array<string, string>, excluded: string, arguments: list<string>, env: array<string, string>, edit: bool}>
+     */
+    public static function toolOptionsOfTheAgent(): iterable
+    {
+        yield 'nothing given' => [
+            'options' => [],
+            'excluded' => 'code_mode',
+            'arguments' => ['--tools-excluded=code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'edit' => true,
+        ];
+        yield 'code mode asked for' => [
+            'options' => ['--tools' => 'code_mode'],
+            'excluded' => 'code_mode',
+            'arguments' => ['--tools=code_mode', '--tools-excluded=code_mode'],
+            'env' => ['HATFIELD_TOOLS' => 'code_mode', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'edit' => false,
+        ];
+        yield 'another tool excluded' => [
+            'options' => ['--tools-excluded' => 'bash'],
+            'excluded' => 'bash,code_mode',
+            'arguments' => ['--tools-excluded=bash,code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'bash,code_mode'],
+            'edit' => true,
+        ];
+        yield 'code mode excluded already' => [
+            'options' => ['--tools-excluded' => 'code_mode'],
+            'excluded' => 'code_mode',
+            'arguments' => ['--tools-excluded=code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'edit' => true,
+        ];
+    }
+
+    /**
+     * Every session runs with code mode off, whatever the settings say; the project of this class has it on. The
+     * tool is always among the excluded tools the startup applies, so no process of a session offers it. An
+     * exclusion wins over the allowlist, so `--tools` cannot bring the tool back.
+     *
+     * @param array<string, string> $options
+     * @param list<string>          $arguments
+     * @param array<string, string> $env
+     */
+    #[DataProvider('toolOptionsOfTheAgent')]
+    public function testTheAgentAlwaysStartsWithCodeModeAmongItsExcludedTools(array $options, string $excluded, array $arguments, array $env, bool $edit): void
+    {
+        $container = self::getContainer();
+        // The premise: with code mode off in the settings, the setting alone would keep the tool out.
+        $this->assertTrue($container->get(CodeModeConfig::class)->enabled, 'The project does not have code mode on, so this test would prove nothing.');
+
+        $this->runTheAgentUpToItsStartup($options);
+
+        $filter = $container->get(ToolFilterRuntimeConfig::class);
+        $this->assertSame($excluded, $filter->toolsExcluded, 'The exclusions the startup applied do not hold the tool of code mode once.');
+        // What the controller of every session is started with, and what a consumer that replaces one inherits.
+        $this->assertSame($arguments, $filter->controllerArgs(), 'The controller of a session would be started with other tool options.');
+        $this->assertSame($env, $filter->processEnv(), 'The processes of a session would inherit other tool options.');
+
+        // The process of the agent itself: the tool is not one it offers or would run, and the tools stay direct.
+        $registry = $container->get(ToolRegistryInterface::class);
+        $this->assertNull($registry->toolDefinition(CodeModeTool::NAME), 'The agent would offer the tool of code mode.');
+        $this->assertNotContains(CodeModeTool::NAME, $registry->activeToolNames(), 'The tool of code mode is among the tools of the agent.');
+        $this->assertSame(
+            $edit,
+            null !== $registry->toolDefinition(EditFileTool::NAME),
+            $edit ? 'The edit tool is not offered directly.' : 'The edit tool is offered although code mode alone was allowed.',
+        );
+    }
+
+    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
+    {
+        // Code mode is on in the settings of the project, as a project may have it: the command must exclude the
+        // tool all the same. The file is the one the harness wrote for this class, and its model catalog stays.
+        $target = $classCwd.'/.hatfield/settings.yaml';
+        self::assertSame($classCwd.'/.hatfield', realpath(\dirname($target)));
+        self::assertFalse(is_link($target));
+        $settings = Yaml::parseFile($target);
+        self::assertIsArray($settings);
+        $settings['tools']['code_mode']['enabled'] = true;
+        file_put_contents($target, Yaml::dump($settings, 8, 4));
+    }
+
+    /**
+     * Runs `acp` as the console does. An invalid model stops the command where its startup is applied and its agent
+     * is not started yet: that is as far as a test can run it, since the agent would speak the protocol on the
+     * streams of this process.
+     *
+     * @param array<string, string> $options
+     */
+    private function runTheAgentUpToItsStartup(array $options): void
+    {
+        $tester = new CommandTester((new Application(self::$kernel))->find('acp'));
+
+        $failure = null;
+        try {
+            $tester->execute($options + ['--model' => 'nope'], ['interactive' => false]);
+        } catch (\Throwable $e) {
+            $failure = $e;
+        }
+
+        $this->assertNotNull($failure, 'The agent was started: an invalid model did not stop the command.');
+        $this->assertStringContainsString('Invalid --model value "nope".', $failure->getMessage(), 'The command did not stop where its startup was applied.');
+        $this->assertSame('', $tester->getDisplay(), 'The agent wrote to the protocol stream.');
     }
 }

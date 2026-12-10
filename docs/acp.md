@@ -32,6 +32,10 @@ command on its error output before it speaks the protocol. A session, new or loa
 starts from the model and reasoning it is stored with, or from your defaults when
 that model is no longer offered; a client can change both for that session (see [Model and reasoning effort](#model-and-reasoning-effort)).
 
+Every session runs with code mode off, whatever `tools.code_mode.enabled` says: the model is
+offered the tools directly, with their schemas, and never a `code_mode` tool. `--tools` cannot
+bring it back.
+
 ## Configure an editor
 
 An ACP client launches Hatfield with the command `hatfield` and the argument
@@ -195,8 +199,8 @@ environment instead.
   session. A server that fails to start is logged with its error and the session
   runs without it. They are connected again when the process that holds them is
   replaced after it ended, so the session keeps their tools without a restart.
-- With code mode on, their tools are declared directly, with their schemas, as for
-  a configured `direct` server, for the session and for subagents that inherit them.
+- Their tools are declared directly, with their schemas, as for a configured
+  `direct` server, for the session and for subagents that inherit them.
   A `session/load` that does not give a server again removes it, and its tools,
   before the session runs a turn.
 - A declaration the agent cannot take is refused, and the session is created or
