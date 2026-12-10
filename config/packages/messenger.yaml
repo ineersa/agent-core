@@ -129,6 +129,7 @@ framework:
             Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO: run_control
             Ineersa\CodingAgent\Application\Message\AttachRun: run_control
             Ineersa\CodingAgent\Application\Message\SelectHistoryEntry: run_control
+            Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO: run_control
             Ineersa\CodingAgent\Application\Message\RepairSession: run_control
             Ineersa\AgentCore\Domain\Message\StartRun: run_control
             Ineersa\AgentCore\Domain\Message\ApplyCommand: run_control

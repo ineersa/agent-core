@@ -25,6 +25,20 @@ final class CodeModeRuntimeContextBuilderTest extends TestCase
         $this->assertSame('', $builder->build(['code_mode', 'bash']), 'A tool set without functions gets no message.');
     }
 
+    /**
+     * A generated MCP function is listed for the tool sets that hold its tool: a parent's set leaves out the tools of
+     * a `specific` server, and a child granted that server holds them.
+     */
+    public function testListsGeneratedMcpFunctionsOfTheToolSetOnly(): void
+    {
+        $registry = $this->registry(withCodeMode: true);
+        $registry->addDynamicTool('private-docs_search', 'Search private docs', static fn (): string => '', ['type' => 'object'], runtimeDefinition: "/** Search private docs */\nfunction private_docs_search()");
+        $builder = new CodeModeRuntimeContextBuilder($registry);
+
+        $this->assertStringContainsString("function write(string \$path, string \$content)\n\n/** Search private docs */\nfunction private_docs_search()\n```", $builder->build(['code_mode', 'read', 'write', 'private-docs_search']));
+        $this->assertStringNotContainsString('private_docs_search', $builder->build(['code_mode', 'read', 'write']));
+    }
+
     public function testDeclaresTheBootstrapHelpersAndTheReplaceFactsWithReplace(): void
     {
         $registry = $this->registry(withCodeMode: true);

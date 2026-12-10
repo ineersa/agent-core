@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Mcp\Handler;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
+use Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
@@ -26,6 +27,7 @@ use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -57,6 +59,8 @@ final class McpInitializeSessionHandler
         private readonly StdoutRuntimeEventSink $stdoutSink,
         private readonly NormalizerInterface $normalizer,
         private readonly RunOperationalStatusReaderInterface $statuses,
+        #[Autowire(service: 'agent.command.bus')]
+        private readonly MessageBusInterface $commands,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
         private readonly bool $consumerStdoutEvents = false,
     ) {
@@ -105,6 +109,7 @@ final class McpInitializeSessionHandler
             $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration, $clientServers);
 
             $this->catalogStore->write($message->runId, $catalog);
+            $this->requestContextRefresh($message->runId);
 
             $this->logger->info('MCP catalog written', [
                 'component' => 'mcp',
@@ -126,6 +131,7 @@ final class McpInitializeSessionHandler
             $previous = $this->catalogStore->read($message->runId);
             $failedGeneration = (null !== $previous ? $previous->generation : 0) + 1;
             $this->writeEmptyCatalogDiagnostic($message->runId, $failedGeneration);
+            $this->requestContextRefresh($message->runId);
 
             $this->logger->warning('MCP initialize failed — config or discovery error, continuing without MCP', [
                 ...$logContext,
@@ -185,6 +191,7 @@ final class McpInitializeSessionHandler
                 : $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
+            $this->requestContextRefresh($message->runId);
 
             $this->logger->info('MCP catalog refreshed', [
                 ...$logContext,
@@ -209,6 +216,7 @@ final class McpInitializeSessionHandler
             $previous = $this->catalogStore->read($message->runId);
             $failedGeneration = (null !== $previous ? $previous->generation : 0) + 1;
             $this->writeEmptyCatalogDiagnostic($message->runId, $failedGeneration);
+            $this->requestContextRefresh($message->runId);
 
             $this->logger->warning('MCP catalog refresh failed — catalog invalidated', [
                 ...$logContext,
@@ -359,6 +367,28 @@ final class McpInitializeSessionHandler
         );
         $payload = ModelNotificationCodec::toEventSpecs($this->normalizer, [$notification])[0]['payload'];
         ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit(new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, $payload));
+    }
+
+    /**
+     * After a final catalog write (never a partial one), the run's code mode functions may differ: its owner
+     * refreshes the code_mode_runtime context between turns if they do.
+     */
+    private function requestContextRefresh(string $runId): void
+    {
+        try {
+            $this->commands->dispatch(new RefreshCodeModeRuntimeContextDTO($runId));
+        } catch (\Throwable $e) {
+            // Intentional degradation: the catalog is written, and the listing catches up at the end of the next turn.
+            $this->logger->warning('MCP code mode context refresh not requested', [
+                'component' => 'mcp',
+                'event_type' => 'catalog.context_refresh_failed',
+                'mcp_event' => 'catalog.context_refresh_failed',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'error_class' => $e::class,
+                'error_message' => $this->sanitizeErrorMsg($e),
+            ]);
+        }
     }
 
     /**

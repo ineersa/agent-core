@@ -9,6 +9,8 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Config\AgentsConfig;
+use Ineersa\CodingAgent\Tool\EditFileTool;
+use Ineersa\CodingAgent\Tool\ReplaceTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 
 /**
@@ -24,7 +26,7 @@ final readonly class AgentToolPolicyResolver
     }
 
     /**
-     * @return array{tools: list<string>, mcp: array{mode: string, tools: list<string>}, mcp_client_servers: array<string, string>}
+     * @return array{tools: list<string>, mcp: array{mode: string, tools: list<string>}}
      */
     public function resolve(AgentDefinitionDTO $definition, string $catalogRunId): array
     {
@@ -42,6 +44,15 @@ final readonly class AgentToolPolicyResolver
             ));
         } else {
             $tools = $mcpResolved['non_mcp_tools'];
+            // With code mode on, edit is reached as the script-only replace functions: a child allowed to edit
+            // keeps that ability through them, which an explicit list naming edit cannot spell otherwise.
+            if (\in_array(EditFileTool::NAME, $tools, true)) {
+                foreach ([ReplaceTool::NAME, ReplaceTool::ALL_NAME] as $replace) {
+                    if (null !== $this->toolRegistry->toolDefinition($replace) && !\in_array($replace, $tools, true)) {
+                        $tools[] = $replace;
+                    }
+                }
+            }
         }
 
         foreach ($mcpResolved['mcp_runtime_tools'] as $mcpTool) {
@@ -55,7 +66,6 @@ final readonly class AgentToolPolicyResolver
         return [
             'tools' => $tools,
             'mcp' => $mcpResolved['mcp_policy'],
-            'mcp_client_servers' => $mcpResolved['client_servers'],
         ];
     }
 

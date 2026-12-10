@@ -89,6 +89,7 @@ interface ToolRegistryInterface
      * @param array<string, mixed>      $parametersJsonSchema JSON Schema for tool parameters
      * @param object                    $handler              Invokable execution handler
      * @param ToolExecutionMode         $executionMode        Execution mode (default: Sequential)
+     * @param string|null               $runtimeDefinition    PHP declaration of the tool's code mode function; null means no function
      *
      * @throws \InvalidArgumentException on name conflict with permanent tool
      */
@@ -99,6 +100,7 @@ interface ToolRegistryInterface
         array $parametersJsonSchema,
         ToolExecutionMode $executionMode = ToolExecutionMode::Sequential,
         ?array $outputJsonSchema = null,
+        ?string $runtimeDefinition = null,
     ): void;
 
     /**
@@ -140,9 +142,9 @@ interface ToolRegistryInterface
     /**
      * Return the code mode function declarations of the requested tools.
      *
-     * Iterates permanent registration order. Only requested permanent tools that
-     * pass the visibility filter and carry a runtime definition contribute.
-     * Dynamic/MCP tools and unknown names are ignored.
+     * Iterates permanent, then dynamic registration order. Only requested tools that
+     * pass the visibility filter and carry a runtime definition contribute; unknown
+     * names are ignored.
      *
      * @param list<string> $names Requested tool names (the invocation's tool set)
      *

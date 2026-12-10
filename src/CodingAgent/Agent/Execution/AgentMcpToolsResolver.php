@@ -31,8 +31,7 @@ final readonly class AgentMcpToolsResolver
      *     non_mcp_tools: list<string>,
      *     mcp_runtime_tools: list<string>,
      *     catalog_mcp_runtime_tools: list<string>,
-     *     mcp_policy: array{mode: string, tools: list<string>},
-     *     client_servers: array<string, string>
+     *     mcp_policy: array{mode: string, tools: list<string>}
      * }
      */
     public function resolve(?array $tools, string $catalogRunId): array
@@ -40,12 +39,11 @@ final readonly class AgentMcpToolsResolver
         $config = $this->configLoader->load();
         $catalog = $this->catalogStore->read($catalogRunId);
         $exposedByServer = $this->indexExposedToolsByServer($catalog);
-        // The parent's connected client servers by name and description, for the child's mcp_servers context:
-        // those the catalog marks as the client's, the same servers the grant below counts as the client's.
+        // The parent's connected servers the catalog marks as the client's, which the grant below counts as for all.
         $clientServers = [];
         foreach ($catalog->servers ?? [] as $serverEntry) {
             if ($serverEntry->client && isset($exposedByServer[$serverEntry->serverName])) {
-                $clientServers[$serverEntry->serverName] = $serverEntry->description ?? '';
+                $clientServers[$serverEntry->serverName] = true;
             }
         }
         // Catalog-advertised Hatfield runtime names from connected servers, configured or given by the client.
@@ -66,7 +64,6 @@ final readonly class AgentMcpToolsResolver
                     'mode' => 'inherited_global',
                     'tools' => $globalExposed,
                 ],
-                'client_servers' => $clientServers,
             ];
         }
 
@@ -97,7 +94,6 @@ final readonly class AgentMcpToolsResolver
                     'mode' => 'inherited_global',
                     'tools' => $globalExposed,
                 ],
-                'client_servers' => $clientServers,
             ];
         }
 
@@ -128,7 +124,6 @@ final readonly class AgentMcpToolsResolver
                 'mode' => $policyMode,
                 'tools' => $mcpTools,
             ],
-            'client_servers' => $clientServers,
         ];
     }
 
@@ -243,7 +238,7 @@ final readonly class AgentMcpToolsResolver
 
     /**
      * @param array<string, list<string>> $byServer
-     * @param array<string, string>       $clientServers The connected servers the catalog marks as the client's
+     * @param array<string, true>         $clientServers The connected servers the catalog marks as the client's
      *
      * @return array<string, list<string>>
      */

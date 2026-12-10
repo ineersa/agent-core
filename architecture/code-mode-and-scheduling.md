@@ -95,10 +95,19 @@ so `code_mode` is excluded from the registry like a disabled tool, a structured
 warning is logged, and `LoadedResourcesSummaryBuilder` shows a startup notice.
 
 A tool has a script function when its `ToolDefinitionDTO::runtimeDefinition`
-(for extensions, `ToolRegistrationDTO::runtimeDefinition`) holds a hand-written
-declaration: a docblock and a `function name(...)` line without body or return
-type. Definitions are not generated from schemas or checked against them; the
-author keeps them in step with the tool. `scriptOnly` tools (`replace`,
+(for extensions, `ToolRegistrationDTO::runtimeDefinition`) holds a declaration: a
+docblock and a `function name(...)` line without body or return type. Built-in and
+extension tools carry a hand-written one, not generated from their schemas or
+checked against them; the author keeps it in step with the tool. MCP tools of
+`direct` servers are the exception: `McpToolRegistrar` generates theirs from the
+input schema at registration (`McpFunctionDeclarationGenerator`), with a hyphen or
+other non-identifier character turned into `_`. Taking the whole arguments object
+(`name(array $arguments = [])`) is the fallback for schemas it cannot map, and
+the `function` operation unwraps that `arguments` key. A name collision (another
+MCP tool, a bootstrap helper, an internal PHP function, an existing tool) is
+logged as `tool.function_collision` and leaves the tool reachable only through
+`mcp_tool()`. The bootstrap takes the PHP name from the declaration, not from the
+tool name. `scriptOnly` tools (`replace`,
 `replace_all`) have a definition but no provider schema at all.
 
 - The `admit` reply carries the definitions of the invocation's allowlisted,
@@ -119,6 +128,18 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
   child's tool set as generated `code_mode_runtime` context. The `code_mode`
   guidelines describe the runtime and name no functions, so the system prompt
   does not change with the tool set.
+- MCP declarations appear only after discovery writes the catalog, so the parent's
+  block is refreshed. `McpInitializeSessionHandler` dispatches
+  `RefreshCodeModeRuntimeContextDTO` after every final catalog write (never a
+  partial one), and `CodeModeRuntimeContextRefreshHookSubscriber` dispatches it
+  after each turn end through `DeferredAfterTurnCoordinationDTO`.
+  `SessionMaintenanceHandler::refreshCodeModeRuntimeContext()` runs under the owner
+  lock. It skips agent children (their block is built at launch) and runs that are
+  not between turns. It rebuilds the block from the resolved `registered` tool set
+  and commits `RefreshRunContext` without after-turn hooks only when the text
+  differs, so each real change breaks the prompt cache once and an unchanged set
+  writes nothing. The turn-end check costs one tool-set resolve and one rebuild of
+  the block, with no write.
 
 ### Budgets
 

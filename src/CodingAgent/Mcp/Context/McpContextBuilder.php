@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolNameMapper;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -15,8 +16,8 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Generated context from the configuration and the servers a session's client gave; never connects,
- * registers tools or reads a catalog, so it lists servers without promising they are connected.
+ * Generated context from the configuration; never connects, registers tools or reads a catalog, so it
+ * lists servers without promising they are connected.
  */
 final readonly class McpContextBuilder
 {
@@ -30,31 +31,13 @@ final readonly class McpContextBuilder
     }
 
     /**
-     * The name and description of each server a client gave a session, in the shape of configured ones.
+     * Lists the `codemode` servers in scope. With code mode on, a `direct` server's tools are generated
+     * functions listed in code_mode_runtime instead; a server a client gave has no discovery setting, so
+     * it is `direct`.
      *
-     * @param list<array<string, mixed>> $definitions
-     *
-     * @return array<string, string>
+     * @param list<string>|null $allowedMcpTools Final scoped MCP names; null is the parent's global scope
      */
-    public static function clientServers(array $definitions): array
-    {
-        $servers = [];
-        foreach ($definitions as $definition) {
-            $name = $definition['name'] ?? null;
-            // A whole-number name would not stay a name as an array key, and MCP refuses it.
-            if (\is_string($name) && '' !== $name && !\is_int(array_key_first([$name => true]))) {
-                $servers[$name] = \is_string($definition['description'] ?? null) ? $definition['description'] : '';
-            }
-        }
-
-        return $servers;
-    }
-
-    /**
-     * @param list<string>|null     $allowedMcpTools Final scoped MCP names; null is the parent's global scope
-     * @param array<string, string> $clientServers   Servers the session's client gave, by name, with their description ('' for none)
-     */
-    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true, array $clientServers = []): string
+    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true): string
     {
         if (!$this->codeMode->enabled || !$codeModeAllowed) {
             return '';
@@ -81,7 +64,7 @@ final readonly class McpContextBuilder
         try {
             $servers = [];
             foreach ($this->config->load()->servers as $alias => $server) {
-                if ($server->enabled) {
+                if ($server->enabled && McpServerDiscoveryEnum::CodeMode === $server->discovery) {
                     $servers[$alias] = ['description' => $server->description ?? '', 'forAll' => McpServerAvailabilityEnum::All === $server->availability];
                 }
             }
@@ -95,12 +78,6 @@ final readonly class McpContextBuilder
             ]);
 
             return '';
-        }
-
-        // A server a client gave can declare no availability, so it is for every agent, as the
-        // grant treats it; a configured server of the same name is the one MCP connects.
-        foreach ($clientServers as $alias => $description) {
-            $servers[$alias] ??= ['description' => $description, 'forAll' => true];
         }
 
         $permitted = [];
@@ -122,7 +99,6 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            // With code mode on, every MCP server is reached through mcp_tool() whatever its discovery setting.
             if ($parentScope && !$server['forAll']) {
                 continue;
             }

@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
@@ -75,9 +76,11 @@ class McpInitializeSessionHandlerTest extends TestCase
     private InMemoryRuntimeEventSink $sink;
     private TestMcpCatalogStore $catalogStore;
     private McpInitializeSessionHandler $handler;
+    private TestMessageBus $commands;
 
     protected function setUp(): void
     {
+        $this->commands = new TestMessageBus();
         $this->projectDir = TestDirectoryIsolation::createProjectTempDir('mcp-handler-v2');
         TestDirectoryIsolation::createHatfieldTree($this->projectDir);
 
@@ -106,6 +109,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
     }
 
@@ -145,6 +149,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame('test-run-abc', $this->catalogStore->lastRunId);
         $this->assertNotNull($this->catalogStore->lastCatalog);
         $this->assertCount(0, $this->catalogStore->lastCatalog->servers);
+        $this->assertEquals([new RefreshCodeModeRuntimeContextDTO('test-run-abc')], $this->commands->messages, 'The final catalog write asks the owner to refresh the code mode functions.');
     }
 
     public function testInvalidConfigLogsWarningWithoutThrowing(): void
@@ -244,6 +249,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertTrue($this->catalogStore->wasWritten, 'Catalog should be written (invalidated) on refresh failure');
         $this->assertNotNull($this->catalogStore->lastCatalog);
         $this->assertCount(0, $this->catalogStore->lastCatalog->servers, 'Empty catalog on refresh failure');
+        $this->assertEquals([new RefreshCodeModeRuntimeContextDTO('test-run-cat-fail')], $this->commands->messages, 'An invalidating write removes functions too, so it asks for a refresh.');
     }
 
     public function testRefreshCatalogLogsStructuredInfo(): void
@@ -305,6 +311,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
 
         $command = new McpInitializeSessionCommand(
@@ -420,6 +427,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
 
         $command = new McpInitializeSessionCommand(
@@ -465,6 +473,7 @@ class McpInitializeSessionHandlerTest extends TestCase
                 && ($r['context']['mcp_event'] ?? '') === 'catalog.partial_written',
         ));
         $this->assertCount(2, $partialLogs, 'Expected 2 partial-write debug logs');
+        $this->assertEquals([new RefreshCodeModeRuntimeContextDTO('test-run-partial')], $this->commands->messages, 'Only the final write, not a partial one, asks for a refresh.');
     }
 
     /**
@@ -518,6 +527,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -597,6 +607,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -635,6 +646,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            $this->commands,
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -922,6 +934,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $reader ?? $this->idleStatusReader(),
+            $this->commands,
         );
     }
 

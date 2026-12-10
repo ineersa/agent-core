@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
 use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
@@ -674,6 +675,58 @@ final class McpToolRegistrarTest extends TestCase
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
 
         $this->assertSame([], $this->registry->activeToolNames());
+    }
+
+    public function testDirectServerToolsGetAGeneratedFunctionAndCodemodeOnesNone(): void
+    {
+        $tool = static fn (string $server, string $name): McpToolDefinitionDTO => new McpToolDefinitionDTO($server.'_'.$name, $server, $name, 'Tool '.$name, ['type' => 'object', 'properties' => ['q' => ['type' => 'string']], 'required' => ['q']]);
+        $data = ['123' => new McpToolCatalogDTO(runId: '123', servers: [
+            'web-search' => new McpServerCatalogEntryDTO('web-search', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('web-search', 'query')]),
+            'big' => new McpServerCatalogEntryDTO('big', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('big', 'lookup')], discovery: McpServerDiscoveryEnum::CodeMode),
+        ])];
+        $registrar = new McpToolRegistrar($this->makeMutableStore($data), $this->registry, $this->makeHandlerFactory(), $this->logger);
+
+        $registrar->registerUsingCatalogFrom('123', '123');
+
+        $this->assertStringEndsWith("\nfunction web_search_query(string \$q)", (string) $this->registry->toolDefinition('web-search_query')?->runtimeDefinition);
+        $this->assertNull($this->registry->toolDefinition('big_lookup')?->runtimeDefinition);
+        $this->assertNotNull($this->registry->toolDefinition('big_lookup'), 'A codemode server keeps its tools, reached through mcp_tool()');
+        $this->assertSame(['web-search_query'], array_keys($this->registry->runtimeDefinitions(['web-search_query', 'big_lookup'])));
+
+        // A changed discovery setting alone changes the registration.
+        $data['123'] = new McpToolCatalogDTO(runId: '123', servers: [
+            'web-search' => new McpServerCatalogEntryDTO('web-search', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('web-search', 'query')], discovery: McpServerDiscoveryEnum::CodeMode),
+        ]);
+        $registrar->registerUsingCatalogFrom('123', '123');
+        $this->assertNull($this->registry->toolDefinition('web-search_query')?->runtimeDefinition);
+    }
+
+    public function testAFunctionNameAlreadyTakenIsReportedAndNeverShadowed(): void
+    {
+        $tool = static fn (string $hatfieldName, string $server): McpToolDefinitionDTO => new McpToolDefinitionDTO($hatfieldName, $server, 'x', 'Tool', ['type' => 'object']);
+        $this->registry->registerTool('session_store', 'Permanent', $this->dummyHandler(), 'session_store');
+        $data = ['123' => new McpToolCatalogDTO(runId: '123', servers: [
+            'a-b' => new McpServerCatalogEntryDTO('a-b', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('a-b_c', 'a-b')]),
+            // Each maps to a function name already taken: by the MCP tool above, a PHP function, a bootstrap helper, a tool.
+            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('a_b_c', 'a')]),
+            'array' => new McpServerCatalogEntryDTO('array', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('array_map', 'array')]),
+            'mcp' => new McpServerCatalogEntryDTO('mcp', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('mcp_tool', 'mcp')]),
+            'session' => new McpServerCatalogEntryDTO('session', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('session-store', 'session')]),
+            // A PHP reserved word cannot name a function at all.
+            'words' => new McpServerCatalogEntryDTO('words', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool('list', 'words')]),
+        ])];
+        $registrar = new McpToolRegistrar($this->makeMutableStore($data), $this->registry, $this->makeHandlerFactory(), $this->logger);
+
+        $registrar->registerUsingCatalogFrom('123', '123');
+
+        $this->assertSame(['a-b_c'], array_keys($this->registry->runtimeDefinitions(['a-b_c', 'a_b_c', 'array_map', 'mcp_tool', 'session-store', 'list'])));
+        foreach (['a_b_c', 'array_map', 'mcp_tool', 'session-store', 'list'] as $name) {
+            $this->assertNotNull($this->registry->toolDefinition($name), $name.' stays reachable through mcp_tool()');
+        }
+        $collisions = array_values(array_filter($this->logger->records, static fn (array $record): bool => 'tool.function_collision' === ($record['context']['event_type'] ?? null)));
+        $this->assertSame(['a_b_c', 'array_map', 'mcp_tool', 'session_store', 'list'], array_column(array_column($collisions, 'context'), 'function_name'));
+        $this->assertSame('MCP tool "a_b_c" (server "a") has no code mode function: a_b_c() is already the MCP tool "a-b_c"; call it with mcp_tool().', $collisions[0]['message']);
+        $this->assertSame('warning', $collisions[0]['level']);
     }
 
     private function makeHandlerFactory(): McpToolHandlerFactory

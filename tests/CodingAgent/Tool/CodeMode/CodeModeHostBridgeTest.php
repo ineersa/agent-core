@@ -164,6 +164,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                     ], outputSchema: ['type' => 'object', 'properties' => ['value' => ['type' => 'string']], 'examples' => [new \stdClass(), [], (object) ['0' => (object) ['nested' => true]]]]),
                     new McpToolDefinitionDTO('fixture_empty', 'fixture', 'empty', 'Empty schema', [], outputSchema: []),
                     new McpToolDefinitionDTO('fixture_numeric', 'fixture', 'numeric', 'Numeric schema keys', [], outputSchema: ['0' => true]),
+                    // A property name PHP cannot take: its generated function takes the arguments object.
+                    new McpToolDefinitionDTO('fixture_any', 'fixture', 'echo', 'Untyped fixture schema', [
+                        'type' => 'object', 'properties' => ['text' => ['type' => 'string'], 'odd-name' => ['type' => 'string']], 'required' => ['text'],
+                    ]),
                 ]),
                 'denied' => new McpServerCatalogEntryDTO('denied', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('denied_echo', 'denied', 'echo', 'Private fixture', []),
@@ -205,7 +209,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $scratch = $container->get(HatfieldSessionStore::class)->resolveScratchDirectory($runId);
             $script = 'if (getenv("HATFIELD_SCRATCH_DIR") !== '.var_export($scratch, true).' || !is_dir(getenv("HATFIELD_SCRATCH_DIR"))) { throw new LogicException("Missing session scratch directory"); }'
                 .' $match = searchTools(" echo ")["matches"][0]; $definition = describeTool($match["name"]); $server = describeServer("fixture", 1);'
-                .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 3) { throw new LogicException("Incorrect MCP metadata"); }'
+                .' if ($definition["inputSchema"]["required"] !== ["text"] || json_encode((object) $definition["outputSchema"], JSON_THROW_ON_ERROR) !== '.var_export('{"type":"object","properties":{"value":{"type":"string"}},"examples":[{},[],{"0":{"nested":true}}]}', true).' || $server["toolCount"] !== 4) { throw new LogicException("Incorrect MCP metadata"); }'
                 .' $refuse = static function (string $op, array $args): string { try { hatfield_code_mode_broker_call($op, "fixture", $args); } catch (RuntimeException $error) { return $error->getMessage(); } throw new LogicException("Unexpected successful discovery request"); };'
                 .' foreach ([["query"=>"echo","limit"=>0],["query"=>"echo","limit"=>101],["query"=>"  "],["query"=>["echo"]]] as $invalid) { if ($refuse("search_tools", $invalid) === "") { throw new LogicException("Missing validation diagnostic"); } }'
                 .' if ($refuse("unknown_operation", []) !== "Invalid code-mode call request.") { throw new LogicException("Unknown discovery operation was not rejected"); }'
@@ -215,13 +219,17 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 .' try { mcp_tool("fixture_echo", ["text" => "structured-list"]); } catch (RuntimeException $error) { $schemaError = $error->getMessage(); }'
                 .' try { mcp_tool("agent_cancel", ["artifact_id" => "unused"]); throw new LogicException("Nested agent_cancel was accepted"); } catch (RuntimeException $error) { if (!str_contains($error->getMessage(), "not supported inside code_mode")) { throw $error; } }'
                 .' try { mcp_tool("code_mode", ["script" => "return 42;"]); } catch (RuntimeException $error) { $recursion = $error->getMessage(); }'
+                // A direct server's tools are generated functions, routed as mcp_tool() routes them.
+                .' $generated = fixture_echo("generated call"); $fallback = fixture_any(["text" => "fallback call"]);'
+                .' try { fixture_any([]); } catch (ToolError $error) { $fallbackError = [$error->getMessage(), $error->hint, $error->retryable]; }'
+                .' try { mcp_tool("fixture_any", []); } catch (ToolError $error) { $mcpToolError = [$error->getMessage(), $error->hint, $error->retryable]; }'
                 .' $first = \Amp\async(static fn () => read('.var_export($fixture, true).'));'
                 .' $second = \Amp\async(static function () {'
                 .' \Revolt\EventLoop::queue(static fn () => file_put_contents('.var_export($ready, true).', "C"));'
                 .' return read('.var_export($otherFixture, true).'); });'
                 .' register_shutdown_function(static function () { register_shutdown_function(static function () {'
                 .' file_put_contents('.var_export($ready, true).', "S"); fread(fopen('.var_export($shutdownRelease, true).', "r"), 1); echo "late-shutdown-diagnostics"; }); });'
-                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null];';
+                .' return [$refusal ?? null, $first->await(), $recursion ?? null, hash("sha256", $second->await()), str_repeat("x", 1100000), $mcp, strlen($structured["structuredContent"]["data"]), $schemaError ?? null, $generated, $fallback, $fallbackError ?? null, $mcpToolError ?? null];';
             $container->get(ExtensionHookRegistry::class)->addToolCallRewriteHook('code_mode', new class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
@@ -264,7 +272,10 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
 
                 return $handled;
             };
-            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest] = $consume(17);
+            [0 => $_, 1 => $search, 2 => $describe, 3 => $server, 13 => $mcpRequest, 14 => $invalidRequest, 17 => $generatedRequest, 18 => $fallbackRequest] = $consume(21);
+            // Generated functions send their named arguments, the fallback the arguments object it was given.
+            $this->assertSame(['function', 'fixture_echo', ['text' => 'generated call']], [$generatedRequest->operation, $generatedRequest->name, $generatedRequest->arguments]);
+            $this->assertSame(['function', 'fixture_any', ['arguments' => ['text' => 'fallback call']]], [$fallbackRequest->operation, $fallbackRequest->name, $fallbackRequest->arguments]);
             $this->assertSame('search_tools', $search->operation);
             $this->assertSame('describe_tool', $describe->operation);
             $this->assertSame('describe_server', $server->operation);
@@ -369,6 +380,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             $this->assertSame(['content' => [['type' => 'text', 'text' => 'echo: cold worker fixture']], 'isError' => false], $terminal['result'][5]);
             $this->assertSame(1_100_000, $terminal['result'][6]);
             $this->assertStringContainsString('does not match the declared output schema', $terminal['result'][7]);
+            // The generated function returns what mcp_tool() returns; its arguments reached the server as an object.
+            $this->assertSame(['content' => [['type' => 'text', 'text' => 'echo: generated call']], 'isError' => false], $terminal['result'][8]);
+            $this->assertSame(['content' => [['type' => 'text', 'text' => 'echo: fallback call']], 'isError' => false], $terminal['result'][9]);
+            // A failing function throws the ToolError mcp_tool() throws for the same call: message, hint, retryable.
+            $this->assertStringContainsString('Missing required properties: `text`', $terminal['result'][10][0]);
+            $this->assertSame($terminal['result'][11], $terminal['result'][10]);
             $this->assertSame([$outcome->deferredId], $owner->controllerInvocationIds($runId));
 
             $invoker = new ExtensionToolInvoker(
@@ -699,6 +716,12 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             'toon_encode' => 'function toon_encode(mixed $value)',
             'broken' => 'function broken(',
             'probe' => "/** Docblock kept. */\n".'function probe(string $path, ?int $limit = null)',
+            // A name PHP cannot declare even as the stand-in for a broken declaration: the script still runs.
+            'list' => 'function list(string $path)',
+            // A tool name no PHP function can have, with a declaration that names none: no file is written for it.
+            'bad-name' => 'function bad-name(',
+            // A declaration whose own name is taken, under another tool name: redefining would be an uncatchable fatal.
+            'lengths' => 'function strlen(string $value)',
         ];
         $script = 'require '.var_export($bootstrap, true).'; hatfield_code_mode_define_functions('.var_export($declarations, true).');'
             .' $reflection = new ReflectionFunction("probe");'
@@ -714,6 +737,9 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertSame([1, 'limit', false], [$required, $parameter, $returnType]);
         $this->assertStringContainsString('Function toon_encode() is not defined because the name is already taken.', $process->getErrorOutput());
         $this->assertStringContainsString('Function broken() could not be defined: its declaration is invalid', $process->getErrorOutput());
+        $this->assertStringContainsString('Function list() is not defined: ', $process->getErrorOutput());
+        $this->assertStringContainsString('Function bad-name() is not defined because its name is not a valid PHP function name.', $process->getErrorOutput());
+        $this->assertStringContainsString('Function strlen() is not defined because the name is already taken.', $process->getErrorOutput());
         $this->assertStringContainsString("return hatfield_code_mode_function('probe', get_defined_vars());", (string) file_get_contents($this->tmpDir.'/functions/2.php'));
     }
 
@@ -725,12 +751,14 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
             'strlen' => 'function strlen(string $value)',
             'broken' => 'function broken(',
             'probe' => 'function probe(string $path, ?bool $flag = null)',
+            // An MCP tool's function is named by its declaration, and forwards to the tool name.
+            'web-search_query' => "/** Search (function web_search_wrong()). */\n".'function web_search_query(string $query)',
         ];
         // A transport that records each request and stops the call there.
         $script = 'require '.var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true).'; require '.var_export($bootstrap, true).';'
             .' $invocationId = "invocation"; $sent = []; $requests = new class { public function send($envelope) { global $sent; $request = $envelope->getMessage(); $sent[] = [$request->operation, $request->name, $request->arguments]; throw new LogicException("sent"); } };'
             .' hatfield_code_mode_define_functions('.var_export($declarations, true).');'
-            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => mcp_tool("strlen", ["value" => "x"]), static fn () => mcp_tool("other", [])] as $call) {'
+            .' $errors = []; foreach ([static fn () => probe("a", false, "extra"), static fn () => probe("a", false), static fn () => mcp_tool("strlen", ["value" => "x"]), static fn () => mcp_tool("other", []), static fn () => web_search_query("php")] as $call) {'
             .' try { $call(); } catch (Throwable $error) { $errors[] = $error::class.": ".$error->getMessage(); } }'
             .' echo json_encode([$errors, $sent]);';
         $process = new Process([\PHP_BINARY, '-r', $script], $this->tmpDir, ['HATFIELD_CODE_MODE_RUN' => 'run']);
@@ -740,7 +768,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
         $this->assertSame([
             [
                 'ArgumentCountError: probe() accepts at most 2 arguments, 3 given.',
-                'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
+                'LogicException: sent', 'LogicException: sent', 'LogicException: sent', 'LogicException: sent',
             ],
             // The refused call sent nothing; mcp_tool() sends a tool request even for a
             // skipped function's name, which the host refuses unless it is an MCP tool.
@@ -748,6 +776,7 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 ['function', 'probe', ['path' => 'a', 'flag' => false]],
                 ['tool', 'strlen', ['value' => 'x']],
                 ['tool', 'other', []],
+                ['function', 'web-search_query', ['query' => 'php']],
             ],
         ], json_decode($process->getOutput(), true));
     }

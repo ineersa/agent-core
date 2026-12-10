@@ -16,12 +16,15 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
  *
  * The model then sees only the direct tools. Scripts reach the tools with a
  * function, and MCP tools of any discovery setting through mcp_tool(). A
- * built-in tool with neither role (edit) leaves the execution allowlist too.
- * Extension tools stay in it: their extensions may still invoke them. Code mode is absent from the set when it is off,
+ * built-in tool with neither role (edit) leaves a model step's execution
+ * allowlist too. Extension tools stay in it: their extensions may still invoke
+ * them, and an extension's own invocation ('registered') keeps every tool. Code mode is absent from the set when it is off,
  * including when no PHP CLI can run it, so the surface is unchanged then.
  */
 final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInterface
 {
+    private const string REGISTERED = 'registered';
+
     public function __construct(
         private ToolSetResolverInterface $inner,
         private ToolRegistryInterface $registry,
@@ -34,7 +37,10 @@ final readonly class McpDiscoveryToolSetResolver implements ToolSetResolverInter
         // The switch is a presentation decision and must run after that authorization step.
         $resolved = $this->inner->resolve($toolsRef, $turnNo, $runId);
         $active = self::surface($resolved);
-        if ($active === $resolved) {
+        // An extension's own invocation resolves 'registered' and may still run every tool of the run, edit
+        // included. The model is held to the surface by ProviderToolSurfaceSubscriber, and scripts reach only
+        // functions and MCP tools, so only a model step's tool set needs the narrower allowlist.
+        if ($active === $resolved || self::REGISTERED === $toolsRef) {
             return $active;
         }
 

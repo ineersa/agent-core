@@ -19,6 +19,7 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpFunctionDeclarationGenerator;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
@@ -179,9 +180,18 @@ final readonly class CodeModeCallRequestHandler
                 if (!$allowed) {
                     return ['ok' => false, 'error' => \sprintf('Tool "%s" is not in the active execution allowlist.', $request->name)];
                 }
+                $arguments = $request->arguments;
+                // A generated MCP function whose schema has no PHP signature takes the JSON arguments
+                // object as its one parameter; from here the call is the mcp_tool() call.
+                if ('function' === $request->operation && $definition?->handler instanceof McpToolHandler && McpFunctionDeclarationGenerator::isFallback((string) $definition->runtimeDefinition)) {
+                    $arguments = $arguments['arguments'] ?? [];
+                    if (!\is_array($arguments) || ([] !== $arguments && array_is_list($arguments))) {
+                        return ['ok' => false, 'error' => \sprintf('%s() takes the JSON arguments object as an array with string keys.', McpFunctionDeclarationGenerator::functionName($request->name))];
+                    }
+                }
                 $owner = new ToolContext($runId, $turn, $ownerId, 'code_mode', $token, null, $call->orderIndex ?? 0, stepId: $call?->stepId(), parentModel: $call?->parentModel, retainOutput: $policy['retainOutput'], attachmentOwnerToolCallId: $policy['attachmentOwner']);
                 $id = 'code-mode-'.hash('sha256', $request->invocationId.':'.$request->callId);
-                $value = $this->contexts->with($owner, fn (): mixed => $this->executor->execute($id, $request->name, $request->arguments, $owner, $token));
+                $value = $this->contexts->with($owner, fn (): mixed => $this->executor->execute($id, $request->name, $arguments, $owner, $token));
                 if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension) {
                     return ['ok' => false, 'error' => 'Deferred or interactive results are not supported in nested calls.'];
                 }

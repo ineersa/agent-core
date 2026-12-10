@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
+use Ineersa\CodingAgent\Mcp\Tool\McpFunctionDeclarationGenerator;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
 use Symfony\AI\Agent\Toolbox\ToolResult;
@@ -60,9 +62,16 @@ final readonly class ProviderToolSurfaceSubscriber implements EventSubscriberInt
     private function message(string $name, array $offered, array $executable): string
     {
         if (\in_array(CodeModeTool::NAME, $offered, true) && \in_array($name, $executable, true) && !CodeModeUnsupportedTools::isDirect($name)) {
-            return null !== $this->registry->toolDefinition($name)?->runtimeDefinition
-                ? \sprintf('Tool "%s" is not a direct tool here: it is the function %s() inside code_mode scripts.', $name, $name)
-                : \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with mcp_tool(\'%s\', [...]).', $name, $name);
+            $definition = $this->registry->toolDefinition($name);
+
+            $mcp = $definition?->handler instanceof McpToolHandler;
+
+            return match (true) {
+                null !== $definition?->runtimeDefinition => \sprintf('Tool "%s" is not a direct tool here: it is the function %s() inside code_mode scripts.', $name, $mcp ? McpFunctionDeclarationGenerator::functionName($name) : $name),
+                // mcp_tool() refuses every other tool, so it is advice for MCP tools only.
+                $mcp => \sprintf('Tool "%s" is not a direct tool here: code_mode scripts reach it with mcp_tool(\'%s\', [...]).', $name, $name),
+                default => \sprintf('Tool "%s" is not available while code mode is on.', $name),
+            };
         }
 
         return \sprintf('Tool "%s" is not among the tools offered to this run. Offered tools: %s', $name, [] === $offered ? '(none)' : implode(', ', $offered));

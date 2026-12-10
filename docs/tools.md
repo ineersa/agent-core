@@ -156,10 +156,16 @@ Inside a script:
   `replace_all()` replaces every occurrence. Both return
   `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
   `edit` is not reachable from scripts.
+- The permitted tools of `direct` MCP servers are generated functions, listed in
+  the same context message once discovery has written the catalog. The message is
+  refreshed between turns when they change, which costs one prompt-cache miss per
+  change. See [MCP](mcp.md#discover-mcp-tools-in-code-mode).
 - `mcp_tool(name, arguments)` calls MCP tools only, of any `discovery`
   setting. Every other tool is a function, a direct tool, or not reachable from
   scripts, such as an extension tool that supplies no runtime definition. `edit`
-  is not executable at all with code mode on.
+  is not executable by the model or scripts with code mode on; an extension's
+  own `tools()->invoke()` call still runs it, and a subagent whose `tools` list
+  `edit` gets `replace` and `replace_all` instead.
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`

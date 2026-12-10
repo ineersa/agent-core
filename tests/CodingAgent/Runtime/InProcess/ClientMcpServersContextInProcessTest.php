@@ -23,9 +23,10 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * With code mode on, every MCP server is reached through mcp_tool(), so the mcp_servers context is where the model
- * learns of one: the servers an ACP client gave the session at session/new or session/load are listed there beside
- * the configured ones. The runner is replaced by one that only records what it is given, so no model turn runs.
+ * With code mode on, the mcp_servers context lists the `codemode` servers only: a `direct` server's tools are
+ * generated functions, and a server an ACP client gave at session/new or session/load has no discovery setting,
+ * so it is `direct` and never listed there. The runner is replaced by one that only records what it is given, so
+ * no model turn runs.
  *
  * @covers \Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient::start
  * @covers \Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient::attach
@@ -33,6 +34,9 @@ use Symfony\Component\Yaml\Yaml;
 final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
 {
     private const array CLIENT_SERVER = ['name' => 'client-docs', 'command' => 'not-launched', 'args' => []];
+
+    /** The `codemode` server alone: neither the `direct` one nor the client's. */
+    private const string LISTING = "<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\nconfigured: Configured service\n</mcp_servers>";
 
     private StartCapturingNoopAgentRunner $runner;
 
@@ -44,31 +48,16 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         $this->runner->starts = [];
     }
 
-    public function testAStartListsTheServersTheClientGaveBesideTheConfiguredOnes(): void
+    public function testAStartListsTheCodemodeServersAndNotTheServersTheClientGave(): void
     {
         $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession();
 
         $this->client()->start(new StartRunRequest(prompt: 'hi', runId: $sessionId, mcpServers: [self::CLIENT_SERVER]));
 
-        $this->assertSame(
-            ["<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\nconfigured: Configured service\nclient-docs: use describeServer()\n</mcp_servers>"],
-            self::mcpServersTexts($this->startedMessages()),
-        );
+        $this->assertSame([self::LISTING], self::mcpServersTexts($this->startedMessages()));
     }
 
-    public function testAStartWithoutClientServersListsTheConfiguredOnesAlone(): void
-    {
-        $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession();
-
-        $this->client()->start(new StartRunRequest(prompt: 'hi', runId: $sessionId));
-
-        $this->assertSame(
-            ["<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\nconfigured: Configured service\n</mcp_servers>"],
-            self::mcpServersTexts($this->startedMessages()),
-        );
-    }
-
-    public function testASessionLoadListsTheServersTheClientGaveAndALoadWithoutThemDoesNot(): void
+    public function testASessionLoadDoesNotListTheServersTheClientGave(): void
     {
         $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession();
         // The session was started before, so attaching to it recovers a run that has a history.
@@ -81,18 +70,13 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         );
 
         $this->attach($sessionId, [self::CLIENT_SERVER]);
-        $this->attach($sessionId, []);
 
         $refreshed = array_values(array_filter(
             self::getContainer()->get(SessionRunEventStore::class)->allFor($sessionId),
             static fn ($event): bool => 'context_refreshed' === $event->type,
         ));
-        $this->assertCount(2, $refreshed);
-        $this->assertStringContainsString("\nclient-docs: use describeServer()\n", implode('', self::mcpServersTexts($refreshed[0]->payload['messages'])));
-        $this->assertSame(
-            ["<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\nconfigured: Configured service\n</mcp_servers>"],
-            self::mcpServersTexts($refreshed[1]->payload['messages']),
-        );
+        $this->assertCount(1, $refreshed);
+        $this->assertSame([self::LISTING], self::mcpServersTexts($refreshed[0]->payload['messages']));
     }
 
     /**
@@ -166,7 +150,8 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         ], 4, 2));
         // Never launched: the context is built from the configuration, and no MCP consumer runs here.
         file_put_contents($classCwd.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
-            'configured' => ['command' => 'not-launched', 'description' => 'Configured service'],
+            'configured' => ['command' => 'not-launched', 'description' => 'Configured service', 'discovery' => 'codemode'],
+            'plain' => ['command' => 'not-launched', 'description' => 'Plain service'],
         ]], \JSON_THROW_ON_ERROR));
     }
 

@@ -8,10 +8,11 @@ use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
+use Ineersa\CodingAgent\Application\Message\DTO\RefreshCodeModeRuntimeContextDTO;
 
 final readonly class DeferredAfterTurnCoordinationDTO implements CanonicalSequenceBoundActionInterface
 {
-    public function __construct(public string $runId, public int $predecessorSequence, public ObserveDeferredSubagentBatchChildTurnMessage|InterruptDeferredSubagentBatchMessage $message)
+    public function __construct(public string $runId, public int $predecessorSequence, public ObserveDeferredSubagentBatchChildTurnMessage|InterruptDeferredSubagentBatchMessage|RefreshCodeModeRuntimeContextDTO $message)
     {
     }
 

@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
 
@@ -47,6 +48,9 @@ final class McpToolRegistrar
      * stay stable across unchanged LLM steps.
      */
     private ?string $catalogFingerprint = null;
+
+    /** @var array<string, string> Function name => MCP tool name, of the generated declarations of the last registration */
+    private array $functionNames = [];
     private ?McpToolCatalogDTO $registeredCatalog = null;
     private ?string $registeredRunId = null;
 
@@ -141,8 +145,9 @@ final class McpToolRegistrar
 
     /**
      * Deterministic content fingerprint of the effective MCP registration
-     * surface: catalog run id plus every connected server's tool identity,
-     * description, and input and output schemas, in catalog order. Non-cryptographic
+     * surface: catalog run id plus every connected server's discovery setting
+     * and tool identity, description, and input and output schemas, in catalog
+     * order. Non-cryptographic
      * (xxh128) — it only guards against redundant re-registration churn.
      */
     private function fingerprintFor(string $catalogRunId, ?McpToolCatalogDTO $catalog): string
@@ -158,6 +163,7 @@ final class McpToolRegistrar
                 foreach ($serverEntry->tools as $tool) {
                     $content[] = [
                         $serverEntry->serverName,
+                        $serverEntry->discovery->value,
                         $tool->mcpName,
                         $tool->hatfieldName,
                         $tool->description,
@@ -193,6 +199,7 @@ final class McpToolRegistrar
      */
     private function registerFromCatalog(McpToolCatalogDTO $catalog, string $runId): void
     {
+        $this->functionNames = [];
         foreach ($catalog->servers as $serverEntry) {
             if (McpServerCatalogStatusEnum::CONNECTED !== $serverEntry->status) {
                 // Failed/unavailable servers have no usable tools —
@@ -215,7 +222,7 @@ final class McpToolRegistrar
         string $runId,
     ): void {
         foreach ($serverEntry->tools as $toolDef) {
-            $this->registerOneTool($toolDef, $serverEntry->serverName, $runId);
+            $this->registerOneTool($toolDef, $serverEntry->serverName, $runId, McpServerDiscoveryEnum::Direct === $serverEntry->discovery);
         }
     }
 
@@ -232,6 +239,7 @@ final class McpToolRegistrar
         McpToolDefinitionDTO $toolDef,
         string $serverName,
         string $runId,
+        bool $direct,
     ): void {
         $hatfieldName = $toolDef->hatfieldName;
 
@@ -280,6 +288,7 @@ final class McpToolRegistrar
         );
 
         try {
+            $declaration = $direct ? $this->declaration($toolDef, $serverName, $description, $runId) : null;
             $this->toolRegistry->addDynamicTool(
                 name: $hatfieldName,
                 description: $description,
@@ -287,10 +296,14 @@ final class McpToolRegistrar
                 outputJsonSchema: $toolDef->outputSchema,
                 handler: $handler,
                 executionMode: ToolExecutionMode::Sequential,
+                runtimeDefinition: $declaration,
             );
 
             // Track as MCP-owned so future stale-removal cleans it up.
             $this->ownedNames[$hatfieldName] = true;
+            if (null !== $declaration) {
+                $this->functionNames[McpFunctionDeclarationGenerator::functionName($hatfieldName)] = $hatfieldName;
+            }
         } catch (\Throwable $e) {
             // addDynamicTool rejects permanent/dynamic name collisions
             // with \InvalidArgumentException, including hidden
@@ -318,5 +331,42 @@ final class McpToolRegistrar
                 ],
             );
         }
+    }
+
+    /**
+     * The generated code mode declaration of a `direct` server's tool, or null when its function name is taken:
+     * by a PHP function, a bootstrap helper, a tool, or an earlier MCP tool whose name maps to the same function.
+     * The tool stays reachable through mcp_tool(); the omission is logged, and the function is never shadowed.
+     */
+    private function declaration(McpToolDefinitionDTO $toolDef, string $serverName, string $description, string $runId): ?string
+    {
+        $function = McpFunctionDeclarationGenerator::functionName($toolDef->hatfieldName);
+        $takenBy = match (true) {
+            isset($this->functionNames[$function]) => 'the MCP tool "'.$this->functionNames[$function].'"',
+            \in_array($function, McpFunctionDeclarationGenerator::RESERVED_NAMES, true) => 'a code mode helper',
+            !McpFunctionDeclarationGenerator::isDeclarableName($function) => 'a PHP reserved word',
+            \function_exists($function) && (new \ReflectionFunction($function))->isInternal() => 'a PHP function',
+            null !== $this->toolRegistry->toolDefinition($function) => 'the tool "'.$function.'"',
+            default => null,
+        };
+        if (null === $takenBy) {
+            return McpFunctionDeclarationGenerator::generate($toolDef->hatfieldName, $description, $toolDef->inputSchema);
+        }
+        $this->logger->warning(
+            \sprintf('MCP tool "%s" (server "%s") has no code mode function: %s() is already %s; call it with mcp_tool().', $toolDef->hatfieldName, $serverName, $function, $takenBy),
+            [
+                'component' => 'mcp',
+                'mcp_event' => 'tool.function_collision',
+                'event_type' => 'tool.function_collision',
+                'server_name' => $serverName,
+                'mcp_tool_name' => $toolDef->mcpName,
+                'hatfield_tool_name' => $toolDef->hatfieldName,
+                'function_name' => $function,
+                'run_id' => $runId,
+                'session_id' => $runId,
+            ],
+        );
+
+        return null;
     }
 }

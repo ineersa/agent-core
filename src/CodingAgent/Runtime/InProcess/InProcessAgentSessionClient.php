@@ -114,7 +114,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             ? new RunMetadata(reasoning: $request->reasoning)
             : null;
 
-        $messages = $this->buildContextMessages(trim($request->runId), $request->mcpServers);
+        $messages = $this->buildContextMessages(trim($request->runId));
 
         return $this->startWithContext($request, $metadata, $messages);
     }
@@ -163,14 +163,14 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Before the attach can make the session run a turn: the catalog must not offer the tools of a server an
         // earlier client gave until MCP discovery, on its own queue, writes the catalog again.
-        $this->mcpClientServers->keepOnlyClientServers($runId, array_map(strval(...), array_keys(McpContextBuilder::clientServers($clientMcpServers))));
+        $this->mcpClientServers->keepOnlyClientServers($runId, $clientMcpServers);
 
         $this->bootstrapRequestId = Uuid::v4()->toRfc4122();
         $this->bootstrapRunId = $runId;
         $this->bootstrapDescriptor = null;
         $this->bootstrapStream = null;
         $this->bootstrapEnded = false;
-        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId, $clientMcpServers), $this->bootstrapRequestId));
+        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
         // but agent_resume must not continue children launched before /resume.
@@ -391,11 +391,9 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     }
 
     /**
-     * @param list<array<string, mixed>> $clientMcpServers The MCP servers a front-end gave the session, in the shape of configured ones
-     *
      * @return list<AgentMessage>
      */
-    private function buildContextMessages(string $runId, array $clientMcpServers = []): array
+    private function buildContextMessages(string $runId): array
     {
         $messages = [];
 
@@ -460,11 +458,13 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             );
         }
 
-        $mcpContext = $this->mcpContext->build(clientServers: McpContextBuilder::clientServers($clientMcpServers));
+        $mcpContext = $this->mcpContext->build();
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }
 
+        // MCP functions are listed once discovery has written the catalog: its final write, and each turn's
+        // end, refresh this context between turns (SessionMaintenanceHandler::refreshCodeModeRuntimeContext).
         $codeModeContext = $this->codeModeContext->build();
         if ('' !== $codeModeContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);

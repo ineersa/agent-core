@@ -23,7 +23,7 @@ final class McpDiscoveryToolSetResolverTest extends TestCase
     public function testCodeModeShowsOnlyDirectToolsAndAllowsOnlyToolsWithARole(): void
     {
         $active = new ActiveToolSet(self::ALL, self::ALL, ['read' => 'parallel'], ['fixture_echo' => 5]);
-        $switched = new McpDiscoveryToolSetResolver($this->inner($active), $this->registry())->resolve('registered', 3, 'run');
+        $switched = new McpDiscoveryToolSetResolver($this->inner($active), $this->registry())->resolve('toolset:run:7:turn:3', 3, '7');
 
         $this->assertSame(['code_mode', 'ask_human', 'schedule', 'subagent'], $switched->toolNames);
         // Direct tools, tools with a function and MCP tools stay executable, and extension
@@ -31,6 +31,16 @@ final class McpDiscoveryToolSetResolverTest extends TestCase
         $this->assertSame(['read', 'code_mode', 'ask_human', 'schedule', 'session_store', 'fixture_echo', 'fixture_extension', 'subagent', 'memory_search'], $switched->allowListNames);
         $this->assertSame($active->executionModes, $switched->executionModes);
         $this->assertSame($active->timeoutSeconds, $switched->timeoutSeconds);
+    }
+
+    /** An extension's own invocation resolves 'registered': it keeps every tool of the run, edit included. */
+    public function testAnExtensionInvocationKeepsEveryToolWhileCodeModeIsOn(): void
+    {
+        $active = new ActiveToolSet(self::ALL, self::ALL);
+        $registered = new McpDiscoveryToolSetResolver($this->inner($active), $this->registry())->resolve('registered', 3, '7');
+
+        $this->assertSame(self::ALL, $registered->allowListNames);
+        $this->assertSame(['code_mode', 'ask_human', 'schedule', 'subagent'], $registered->toolNames, 'The surface still switches.');
     }
 
     public function testWithoutCodeModeTheSurfaceAndAllowlistAreUnchanged(): void

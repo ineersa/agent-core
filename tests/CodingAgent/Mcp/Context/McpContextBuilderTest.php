@@ -51,8 +51,8 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('blank: use describeServer()', $context);
         $this->assertStringNotContainsString('specialist', $context);
         $this->assertStringNotContainsString('Private telemetry', $context);
-        // Code mode reaches every server through mcp_tool(), whatever its discovery setting.
-        $this->assertStringContainsString('direct: use describeServer()', $context);
+        // A direct server's tools are generated functions, listed in code_mode_runtime instead.
+        $this->assertStringNotContainsString('direct', $context);
     }
 
     public function testScopedToolsCannotExposeOtherServersOrGrantCodeMode(): void
@@ -69,25 +69,6 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $builder = $this->builder(['foo' => [], 'foo_bar' => [], 'odd.alias' => []]);
         $this->assertSame('', $builder->build(['foo_bar_read']));
         $this->assertStringContainsString('odd.alias: use describeServer()', $builder->build(['odd_alias_read']));
-    }
-
-    public function testServersTheClientGaveAreListedBesideConfiguredOnesWhereverTheirToolsAreGranted(): void
-    {
-        $builder = $this->builder(['one' => ['description' => 'One service']]);
-        $clientServers = McpContextBuilder::clientServers([
-            ['name' => 'client-docs', 'command' => 'not-launched'],
-            ['name' => 'given', 'description' => 'Given docs', 'url' => 'https://example.test/mcp'],
-            // A configured server of the same name is the one MCP connects.
-            ['name' => 'one', 'description' => 'Client one', 'command' => 'not-launched'],
-            // MCP refuses a whole-number name; it is not listed.
-            ['name' => '123', 'command' => 'not-launched'],
-        ]);
-        $this->assertSame(['client-docs' => '', 'given' => 'Given docs', 'one' => 'Client one'], $clientServers);
-
-        $this->assertSame("<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\nclient-docs: use describeServer()\ngiven: Given docs\n</mcp_servers>", $builder->build(clientServers: $clientServers));
-        // A child lists the client's servers whose tools it is granted, as it does configured ones.
-        $this->assertSame("<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\ngiven: Given docs\n</mcp_servers>", $builder->build(['given_search'], clientServers: $clientServers));
-        $this->assertSame('', $builder->build(['given_search']));
     }
 
     public function testInvalidConfigIsLoggedWithoutBlockingLaunch(): void
@@ -121,19 +102,6 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         }
         $this->assertSame(["<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\n</mcp_servers>"], $contexts);
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
-
-        // A child that inherits a server the parent's client gave lists it.
-        $identity = new ChildRunIdentityDTO('123', '124', 'agent_given', 'test-agent', 'Task');
-        $tools = ['code_mode', 'given_search'];
-        $definition = new AgentDefinitionDTO(name: 'test-agent', description: 'Test', tools: null, model: 'deepseek/deepseek-v4-flash', thinking: 'high', inheritProjectContext: false);
-        $prepared = $container->get(SubagentChildLaunchInputFactory::class)->buildPrepared($identity, $definition, $tools, ['mode' => 'inherited_global', 'tools' => ['given_search']], 'deepseek/deepseek-v4-flash', mcpClientServers: ['given' => 'Given docs']);
-        $contexts = [];
-        foreach ($prepared->startRunInput->messages as $message) {
-            if ('mcp_servers' === ($message->metadata['source'] ?? null)) {
-                $contexts[] = $message->content[0]['text'];
-            }
-        }
-        $this->assertSame(["<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\ngiven: Given docs\n</mcp_servers>"], $contexts);
     }
 
     private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null): McpContextBuilder
