@@ -122,10 +122,7 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
   only (`McpToolHandler`). Others are refused with a hint to call the function
   when the tool has one. `McpDiscoveryToolSetResolver` also drops from the
   execution allowlist every built-in tool that is neither direct, a function nor
-  MCP (`edit`) from a model step's set; extension tools stay in it for their
-  extensions' own calls, and an extension's own invocation (`registered`) keeps
-  every tool. A child whose `tools` list `edit` gets `replace` and `replace_all`
-  (`AgentToolPolicyResolver`).
+  MCP (`edit`); extension tools stay in it for their extensions' own calls.
 - `CodeModeRuntimeContextBuilder` renders the declarations of the parent's or
   child's tool set as generated `code_mode_runtime` context. The `code_mode`
   guidelines describe the runtime and name no functions, so the system prompt

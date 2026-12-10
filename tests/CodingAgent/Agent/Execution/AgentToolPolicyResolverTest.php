@@ -18,7 +18,6 @@ use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
-use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -65,20 +64,6 @@ final class AgentToolPolicyResolverTest extends TestCase
 
         $this->assertContains('read', $policy['tools']);
         $this->assertNotContains('subagent', $policy['tools']);
-    }
-
-    /** With code mode on, edit is reached as replace()/replace_all(): a child listing edit keeps them. */
-    public function testAnExplicitListNamingEditAlsoGetsTheReplaceFunctions(): void
-    {
-        $registry = new ToolRegistry();
-        $handler = static fn (): string => '';
-        foreach (['read', 'edit', 'code_mode', 'replace', 'replace_all'] as $name) {
-            $registry->registerTool($name, 'Fixture.', $handler, $name);
-        }
-        $resolver = new AgentToolPolicyResolver($registry, $this->mcpResolver([]), new AgentsConfig(subagentExcludedTools: []));
-
-        $this->assertSame(['read', 'edit', 'code_mode', 'replace', 'replace_all'], $resolver->resolve($this->definition(['read', 'edit', 'code_mode']), '7')['tools']);
-        $this->assertSame(['read', 'code_mode'], $resolver->resolve($this->definition(['read', 'code_mode']), '7')['tools'], 'Without edit, no replace.');
     }
 
     public function testExplicitToolsMergeGlobalAndSelectedSpecificMcpTools(): void

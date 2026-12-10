@@ -19,6 +19,9 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 
 /**
  * Extends {@see PerMethodIsolatedKernelTestCase} because it turns code mode on
@@ -56,21 +59,27 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         $this->assertSame("x\n", file_get_contents($path));
     }
 
-    /** A tool that is neither offered, a function nor MCP gets no mcp_tool() advice: mcp_tool() would refuse it. */
-    public function testAModelCallToEditIsRefusedAsUnavailableWhileCodeModeIsOn(): void
+    /** An extension tool without a script function stays executable for its extension, but mcp_tool() refuses it too. */
+    public function testAModelCallToAnExtensionToolWithoutAFunctionIsRefusedAsUnavailableWhileCodeModeIsOn(): void
     {
         $container = self::getContainer();
         (new ToolFilterRuntimeConfig(new CodeModeConfig(true)))->applyToRegistry($container->get(ToolRegistryInterface::class));
+        $container->get(ExtensionApiInterface::class)->registerTool(new ToolRegistrationDTO('surface_probe', 'Probe', ['type' => 'object'], new class implements ExtensionToolHandlerInterface {
+            public function __invoke(array $arguments): mixed
+            {
+                throw new \LogicException('A refused call must not run.');
+            }
+        }));
         $run = $container->get(HatfieldSessionStore::class)->createSession('surface');
         $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
 
         $direct = $container->get(ToolExecutorInterface::class)->execute(new ToolCall(
-            'model-edit', 'edit', ['path' => $this->isolatedCwd().'/a.txt', 'edits' => []], 0, $run,
+            'model-probe', 'surface_probe', [], 0, $run,
             context: ['turn_no' => 1, 'tools_ref' => 'registered', 'step_id' => 'step-1'],
         ));
 
         $this->assertTrue($direct->details['refused'] ?? false);
-        $this->assertSame('Tool "edit" is not available while code mode is on.', $direct->content[0]['text']);
+        $this->assertSame('Tool "surface_probe" is not available while code mode is on.', $direct->content[0]['text']);
     }
 
     public function testBashIsOfferedDirectlyAndStaysAScriptFunction(): void
