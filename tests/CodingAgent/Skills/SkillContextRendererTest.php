@@ -45,6 +45,15 @@ final class SkillContextRendererTest extends TestCase
         $this->assertStringContainsString('</skills_instructions>', $output);
     }
 
+    /** One wording for every run, whether it reads files with the read tool or with bash. */
+    public function testTheLoadInstructionNamesNoTool(): void
+    {
+        $output = $this->renderer->renderAvailableSkills([new SkillDefinition(name: 'castor', description: 'Runs Castor tasks', skillFile: '/a/SKILL.md', skillDirectory: '/a')]);
+
+        $this->assertStringContainsString("Read a skill's file to load it when the task matches its description.", $output);
+        $this->assertStringNotContainsString('read tool', $output);
+    }
+
     public function testRenderAvailableSkillsMultiple(): void
     {
         $skills = [

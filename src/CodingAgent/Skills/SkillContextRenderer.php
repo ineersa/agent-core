@@ -27,7 +27,7 @@ final readonly class SkillContextRenderer
         $parts = [];
         $parts[] = '<skills_instructions>';
         $parts[] = 'The following skills provide specialized instructions for specific tasks.';
-        $parts[] = 'Use the read tool to load a skill\'s file when the task matches its description.';
+        $parts[] = 'Read a skill\'s file to load it when the task matches its description.';
         $parts[] = 'When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.';
         $parts[] = '';
         $parts[] = '<available_skills>';

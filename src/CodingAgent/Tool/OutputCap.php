@@ -674,22 +674,20 @@ STRING;
     /**
      * Generic guidance for non-read tools. Read callers use buildContextualNotice()
      * to direct follow-ups to their original file instead of this saved artifact.
+     * It names no tool: the same text serves runs that read files with the read
+     * tool and runs that read them with bash.
      */
     private function buildCappedNotice(string $fullText, int $cap, string $savedPath): string
     {
         $charCount = u($fullText)->length();
         $tokenEstimate = (int) ceil($charCount / 4);
-        $escapedGrepPath = escapeshellarg($savedPath);
-        $jsonPath = json_encode($savedPath, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
 
         return \sprintf(
             "[Output capped: %d chars (~%d tokens) > %d-char cap]\n".
             "Saved full output: %s\n\n".
-            "Next: inspect the saved output, e.g.\n".
-            "- read(path: %s, offset: 1, limit: 200)\n".
-            "- bash(command: \"grep -n -- 'PATTERN' %s | head -50\")\n".
-            'Do not rerun the original command or read the saved output without offset+limit.',
-            $charCount, $tokenEstimate, $cap, $savedPath, $jsonPath, $escapedGrepPath,
+            "Next: read the saved file in parts of about 200 lines, or search it for what you need.\n".
+            'Do not rerun the original command or read the whole saved file at once.',
+            $charCount, $tokenEstimate, $cap, $savedPath,
         );
     }
 }

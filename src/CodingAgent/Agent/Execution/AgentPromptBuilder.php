@@ -19,7 +19,7 @@ use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
  *  3. APPEND_SYSTEM.md (+ contributors) when systemPromptMode is append.
  *
  * Inherited project context (parent agents_context / AGENTS.md hierarchy) is injected as user-context, not system text.
- * Messages: system, optional agents_context, optional skills_context,
+ * Messages: system (with the CLI, MCP and scratch sections), optional agents_context, optional skills_context,
  * agent_child_contract, user task.
  */
 final readonly class AgentPromptBuilder
@@ -30,8 +30,9 @@ final readonly class AgentPromptBuilder
     }
 
     /**
-     * @param list<string>      $allowedTools      the child's provider tool names, from its resolved tool set
-     * @param list<string>|null $allowedExtensions null keeps parent-global contributors
+     * @param list<string>          $allowedTools      the child's provider tool names, from its resolved tool set
+     * @param list<string>|null     $allowedExtensions null keeps parent-global contributors
+     * @param array<string, string> $sections          the child's own system prompt sections, by SystemPromptBuilder::SECTIONS name
      *
      * @return list<AgentMessage>
      */
@@ -43,12 +44,13 @@ final readonly class AgentPromptBuilder
         string $agentsMd,
         string $skillsContext = '',
         ?array $allowedExtensions = null,
-        string $mcpContext = '',
+        array $sections = [],
     ): array {
         $systemPrompt = $this->buildSystemPrompt(
             definition: $definition,
             allowedTools: $allowedTools,
             allowedExtensions: $allowedExtensions,
+            sections: $sections,
         );
 
         return $this->buildMessages(
@@ -57,18 +59,19 @@ final readonly class AgentPromptBuilder
             systemPrompt: $systemPrompt,
             agentsMd: $agentsMd,
             skillsContext: $skillsContext,
-            mcpContext: $mcpContext,
         );
     }
 
     /**
-     * @param list<string>      $allowedTools
-     * @param list<string>|null $allowedExtensions
+     * @param list<string>          $allowedTools
+     * @param list<string>|null     $allowedExtensions
+     * @param array<string, string> $sections
      */
     private function buildSystemPrompt(
         AgentDefinitionDTO $definition,
         array $allowedTools,
         ?array $allowedExtensions,
+        array $sections,
     ): string {
         $parts = [];
 
@@ -77,10 +80,10 @@ final readonly class AgentPromptBuilder
             $parts[] = $instructions;
         }
 
-        $parts[] = $this->systemPromptBuilder->buildChildHarnessFragment($allowedTools);
+        $parts[] = $this->systemPromptBuilder->buildChildHarnessFragment($allowedTools, $sections);
 
         if (SystemPromptModeEnum::Append === $definition->systemPromptMode) {
-            $appends = $this->systemPromptBuilder->buildChildAppendsFragment($allowedTools, $allowedExtensions);
+            $appends = $this->systemPromptBuilder->buildChildAppendsFragment($allowedTools, $allowedExtensions, $sections);
             if ('' !== trim($appends)) {
                 $parts[] = $appends;
             }
@@ -98,7 +101,6 @@ final readonly class AgentPromptBuilder
         string $systemPrompt,
         string $agentsMd,
         string $skillsContext,
-        string $mcpContext,
     ): array {
         $messages = [];
 
@@ -132,10 +134,6 @@ final readonly class AgentPromptBuilder
                 ]],
                 metadata: ['source' => 'skills_context'],
             );
-        }
-
-        if ('' !== $mcpContext) {
-            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
         }
 
         $messages[] = new AgentMessage(

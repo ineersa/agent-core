@@ -23,7 +23,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
 {
     protected const bool BOOT_KERNEL_IN_SETUP = false;
 
-    private const string HEADER = "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\n";
+    private const string HEADER = "<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\n";
 
     private string $directory;
 
@@ -40,11 +40,11 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         parent::tearDown();
     }
 
-    /** `hatfield mcp` reaches every server from bash, so the cli surface lists every server for all, from the config alone. */
+    /** `hatfield mcp` reaches every server from bash, so the cli surface lists every server for all, from the config alone: a server without a description by its name. */
     public function testConfigAloneProvidesGlobalAliasesBeforeAnyCatalogExists(): void
     {
         $this->assertSame(
-            self::HEADER."global: Search public documentation\nblank: run hatfield mcp describe blank\nplain: Plain service\n</mcp_servers>",
+            self::HEADER."global: Search public documentation\nblank\nplain: Plain service\n</mcp_servers>",
             $this->builder([
                 'global' => ['description' => 'Search public documentation'],
                 'blank' => ['description' => '  '],
@@ -70,7 +70,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
     {
         $builder = $this->builder(['foo' => [], 'foo_bar' => [], 'odd.alias' => []]);
         $this->assertSame('', $builder->build(['foo_bar_read']));
-        $this->assertStringContainsString('odd.alias: run hatfield mcp describe odd.alias', $builder->build(['odd_alias_read']));
+        $this->assertStringContainsString("\nodd.alias\n", $builder->build(['odd_alias_read']));
     }
 
     public function testInvalidConfigIsLoggedWithoutBlockingLaunch(): void
@@ -82,7 +82,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('availability', $logger->records[0]['context']['error']);
     }
 
-    public function testLaunchBuilderPlacesOnlyItsOwnMcpScopeInThePrologue(): void
+    public function testLaunchBuilderPlacesOnlyItsOwnMcpScopeInTheSystemPrompt(): void
     {
         // Each launch variant replaces the builder before resolving its DI graph.
         self::bootKernel(['environment' => 'test', 'debug' => false]);
@@ -93,16 +93,8 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $mcp = ['mode' => 'specific', 'tools' => ['one_read']];
         $definition = new AgentDefinitionDTO(name: 'test-agent', description: 'Test', tools: $tools, model: 'deepseek/deepseek-v4-flash', thinking: 'high', inheritProjectContext: false);
         $prepared = $container->get(SubagentChildLaunchInputFactory::class)->buildPrepared($identity, $definition, $tools, $mcp, 'deepseek/deepseek-v4-flash');
-        $contexts = [];
-        foreach ($prepared->startRunInput->messages as $message) {
-            if ('user' === $message->role) {
-                break;
-            }
-            if ('mcp_servers' === ($message->metadata['source'] ?? null)) {
-                $contexts[] = $message->content[0]['text'];
-            }
-        }
-        $this->assertSame([self::HEADER."one: One service\n</mcp_servers>"], $contexts);
+        $this->assertSame('system', $prepared->startRunInput->messages[0]->role);
+        $this->assertStringContainsString(self::HEADER."one: One service\n</mcp_servers>", $prepared->startRunInput->messages[0]->content[0]['text']);
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
     }
 

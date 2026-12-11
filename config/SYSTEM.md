@@ -4,6 +4,10 @@ External or irreversible actions require action-specific user authorization.
 
 {registered_guidelines}
 
+{hatfield_cli}
+
+{mcp_servers}
+
 <background_coordination>
 {background_coordination}
 </background_coordination>
@@ -18,3 +22,4 @@ Agent definitions the subagent tool can launch may appear in `<available_agents>
 
 Date: {date}
 Working directory: {cwd}
+{scratch_directory}

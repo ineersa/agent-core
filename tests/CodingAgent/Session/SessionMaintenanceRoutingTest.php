@@ -98,6 +98,8 @@ use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
 use Ineersa\Tui\Listener\BackgroundProcessCommandHandler;
@@ -131,6 +133,13 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     /** @var list<object> */
     private array $autoCompactionBusMessages = [];
     private int $afterTurnCount = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The model's tool calls here are read calls, which exist on the direct surface; a cli run with bash has none.
+        self::getContainer()->get(ToolFilterRuntimeConfig::class)->surface = ToolSurfaceModeEnum::Direct;
+    }
 
     public function testActiveWorkCompactsAfterCompleteToolBatchBeforeNextModelRequest(): void
     {

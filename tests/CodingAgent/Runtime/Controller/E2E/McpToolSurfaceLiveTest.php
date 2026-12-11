@@ -79,6 +79,7 @@ final class McpToolSurfaceLiveTest extends ControllerReplayE2eTestCase
         $this->assertFileExists($path, $this->collectDiagnostics($events));
         $record = json_decode((string) file_get_contents($path), true, flags: \JSON_THROW_ON_ERROR);
         $proof = [];
+        $firstSystemPrompt = null;
         $matchingPaths = [];
         $commands = [];
         foreach ($record['interactions'] as $exchange) {
@@ -99,13 +100,19 @@ final class McpToolSurfaceLiveTest extends ControllerReplayE2eTestCase
                     $matchingPaths[$calls[$message['tool_call_id']] ?? 'unknown'] = true;
                 }
             }
+            // The run's own sections are in the system prompt, nowhere else.
+            $system = json_encode($request['messages'][0], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
+            $firstSystemPrompt ??= $request['messages'][0]['content'] ?? null;
             $proof[] = [
                 'bytes' => \strlen($body),
                 'tools' => $tools,
                 'fixture_declarations' => \count(array_filter($tools, static fn (string $name): bool => str_starts_with($name, 'fixture_'))),
-                'mcp_servers_context' => str_contains($prompt, '<mcp_servers>') && str_contains($prompt, 'fixture: run hatfield mcp describe fixture'),
-                'hatfield_tools_context' => str_contains($prompt, '<hatfield_tools>'),
-                'cli_guideline' => str_contains($prompt, '`hatfield` in bash'),
+                'system_role' => 'system' === $request['messages'][0]['role'],
+                'mcp_servers_context' => str_contains($system, '<mcp_servers>') && str_contains($system, 'bash:\nfixture\n</mcp_servers>'),
+                'hatfield_cli_section' => str_contains($system, '<hatfield_cli>') && str_contains($system, '`hatfield` in bash'),
+                'scratch_directory' => str_contains($system, '<scratch_directory>'),
+                'sections_outside_system' => substr_count($prompt, '<mcp_servers>') + substr_count($prompt, '<hatfield_cli>') + substr_count($prompt, '<scratch_directory>') - substr_count($system, '<mcp_servers>') - substr_count($system, '<hatfield_cli>') - substr_count($system, '<scratch_directory>'),
+                'file_tools' => array_values(array_intersect(['read', 'write', 'edit'], $tools)),
                 'status' => $exchange['response']['status'],
             ];
         }
@@ -116,7 +123,7 @@ final class McpToolSurfaceLiveTest extends ControllerReplayE2eTestCase
         $completed = array_any($events, fn (array $event): bool => 'run.completed' === $event['type'] && $this->runId === $event['runId']);
         $expectedPath = 'cli' === $surface ? 'bash' : 'fixture_reverse';
         $success = $completed && $exactFixtureCall && isset($matchingPaths[$expectedPath]) && str_contains($final, 'pilcrepap');
-        $report = ['surface' => $surface, 'success' => $success, 'run_completed' => $completed, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'bash_commands' => array_values($commands), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'requests' => $proof];
+        $report = ['surface' => $surface, 'first_system_prompt' => $firstSystemPrompt, 'success' => $success, 'run_completed' => $completed, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'bash_commands' => array_values($commands), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'requests' => $proof];
         $capture = (string) getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
         file_put_contents($capture.'/mcp-'.$surface.'.json', json_encode($report, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR));
         $this->assertTrue($success, 'Expected the fixture to execute reverse(paperclip), return pilcrepap in a correlated '.$expectedPath.' result, and the final answer to report it.');
@@ -124,9 +131,12 @@ final class McpToolSurfaceLiveTest extends ControllerReplayE2eTestCase
         foreach ($proof as $request) {
             // cli: no MCP schema, the server listed for `hatfield mcp`; direct: the fixture's two tools declared, no listing.
             $this->assertSame('cli' === $surface ? 0 : 2, $request['fixture_declarations']);
+            $this->assertTrue($request['system_role']);
             $this->assertSame('cli' === $surface, $request['mcp_servers_context']);
-            $this->assertSame('cli' === $surface, $request['hatfield_tools_context']);
-            $this->assertSame('cli' === $surface, $request['cli_guideline']);
+            $this->assertSame('cli' === $surface, $request['hatfield_cli_section']);
+            $this->assertTrue($request['scratch_directory']);
+            $this->assertSame(0, $request['sections_outside_system']);
+            $this->assertSame('cli' === $surface ? [] : ['read', 'write', 'edit'], $request['file_tools']);
             $this->assertContains('bash', $request['tools']);
             $this->assertNotContains('code_mode', $request['tools']);
         }

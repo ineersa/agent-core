@@ -13,14 +13,17 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
@@ -54,7 +57,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
 
         $messages = $this->startedMessages();
         $this->assertSame('system', $messages[0]['role']);
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'Answer in French.'], self::systemTexts($messages));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'Answer in French.'], self::systemTexts($messages));
     }
 
     public function testAStartOfASessionWithoutAClientSystemPromptKeepsHatfieldsMessageAsItIs(): void
@@ -63,7 +66,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
 
         $this->client()->start(new StartRunRequest(prompt: 'hi', runId: $sessionId));
 
-        $this->assertSame([$this->hatfieldSystemPrompt()], self::systemTexts($this->startedMessages()));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)], self::systemTexts($this->startedMessages()));
     }
 
     public function testAnAttachRebuildsTheSystemMessageFromTheRowSoANewTextReplacesTheOldOne(): void
@@ -90,9 +93,9 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
             static fn ($event): bool => 'context_refreshed' === $event->type,
         ));
         $this->assertCount(2, $refreshed);
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The old text.'], self::systemTexts($refreshed[0]->payload['messages']));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The old text.'], self::systemTexts($refreshed[0]->payload['messages']));
         // Each refresh carries the whole context, and it holds one system message: the text the session then had.
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The new text.'], self::systemTexts($refreshed[1]->payload['messages']));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts($refreshed[1]->payload['messages']));
     }
 
     public function testAHistorySelectionKeepsTheSystemMessageTheSessionRunsWithNow(): void
@@ -107,7 +110,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
             RunEvent::forAppend($sessionId, 0, 'run_started', ['payload' => [
                 'metadata' => ['model' => 'test/model', 'session' => []],
                 'messages' => [
-                    ['role' => 'system', 'content' => [['type' => 'text', 'text' => $this->hatfieldSystemPrompt()."\n\n".'The old text.']]],
+                    ['role' => 'system', 'content' => [['type' => 'text', 'text' => $this->hatfieldSystemPrompt($sessionId)."\n\n".'The old text.']]],
                     ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'First prompt.']]],
                 ],
             ]]),
@@ -118,7 +121,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         // A client loaded the session with another text, which the runtime applied as it attached.
         $store->updateMetadata($sessionId, ['client_system_prompt' => 'The new text.']);
         $this->attach($sessionId);
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The new text.'], self::systemTexts(self::messagesOf($context->requireLoaded($sessionId)->messages)));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts(self::messagesOf($context->requireLoaded($sessionId)->messages)));
 
         // The client rewinds the session to its first prompt.
         $this->selectHistoryTurn($sessionId, 1);
@@ -132,10 +135,10 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         $this->assertSame(['system', 'user'], array_column($conversation, 'role'));
         $this->assertSame('First prompt.', $conversation[1]['content'][0]['text']);
         $this->assertContains('user-context', array_column($messages, 'role'), 'The context generated at the load is kept.');
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The new text.'], self::systemTexts($messages));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts($messages));
         $canonical = $events->allFor($sessionId);
         $this->assertSame(['history_position_set', 'context_refreshed'], \array_slice(array_column($canonical, 'type'), -2));
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The new text.'], self::systemTexts($canonical[array_key_last($canonical)]->payload['messages']));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts($canonical[array_key_last($canonical)]->payload['messages']));
     }
 
     public function testASelectionOfALaterPromptIsWhatARuntimeThatRecoversTheSessionFindsWithTheSystemMessageItRunsNow(): void
@@ -148,7 +151,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
             RunEvent::forAppend($sessionId, 0, 'run_started', ['payload' => [
                 'metadata' => ['model' => 'test/model', 'session' => []],
                 'messages' => [
-                    ['role' => 'system', 'content' => [['type' => 'text', 'text' => $this->hatfieldSystemPrompt()."\n\n".'The old text.']]],
+                    ['role' => 'system', 'content' => [['type' => 'text', 'text' => $this->hatfieldSystemPrompt($sessionId)."\n\n".'The old text.']]],
                     ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'First prompt.']]],
                 ],
             ]]),
@@ -166,7 +169,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         // The conversation is the first turn's, under the system message the session runs with now.
         $selected = self::messagesOf($context->requireLoaded($sessionId)->messages);
         $this->assertSame(['First prompt.'], self::textsOfUserMessages($selected));
-        $this->assertSame([$this->hatfieldSystemPrompt()."\n\n".'The new text.'], self::systemTexts($selected));
+        $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts($selected));
 
         // A runtime that then recovers the session from its history, where the selection left it, finds the same.
         $context->release($sessionId);
@@ -254,12 +257,17 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         return $sessionId;
     }
 
-    private function hatfieldSystemPrompt(): string
+    private function hatfieldSystemPrompt(string $sessionId): string
     {
         // The tool lines are those of the top-level set a new session's first request sends.
-        $toolNames = self::getContainer()->get(ToolSurfaceToolSetResolver::class)->narrow(self::getContainer()->get(SubagentToolSetResolver::class)->resolveForLaunch('registered', null, null))->toolNames;
+        $container = self::getContainer();
+        $tools = $container->get(ToolSurfaceToolSetResolver::class)->narrow($container->get(SubagentToolSetResolver::class)->resolveForLaunch('registered', null, null));
 
-        return self::getContainer()->get(SystemPromptBuilder::class)->build($toolNames);
+        return $container->get(SystemPromptBuilder::class)->build($tools->toolNames, [
+            'hatfield_cli' => $container->get(HatfieldToolsContextBuilder::class)->build($tools->allowListNames),
+            'mcp_servers' => $container->get(McpContextBuilder::class)->build(),
+            'scratch_directory' => $container->get(SessionScratchDirectory::class)->context($sessionId),
+        ]);
     }
 
     /** @return list<array<string, mixed>> The messages the last start handed the runner */

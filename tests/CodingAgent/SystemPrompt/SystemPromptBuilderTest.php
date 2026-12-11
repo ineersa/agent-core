@@ -12,12 +12,9 @@ use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
-use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
-use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
@@ -198,20 +195,31 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertStringNotContainsString('Use read for files', $main);
     }
 
-    /** On the cli surface, bash's guidelines carry the hatfield CLI's, the same text whatever else the run has. */
-    public function testTheCliGuidelineJoinsBashOnTheCliSurfaceOnly(): void
+    /**
+     * A run's own sections fill their placeholders in the built-in templates, the CLI and MCP
+     * sections after the tool guidelines and the scratch directory after the working directory;
+     * bash's guidelines stay its own. Empty sections leave no gap.
+     */
+    public function testRunSectionsFillTheirPlaceholdersAndBashKeepsOnlyItsGuidelines(): void
     {
         $registry = new ToolRegistry();
-        $registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: '- bash: runs shell');
-        $registry->registerTool(name: 'other', description: 'Other', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: '- other: other', promptGuidelines: ['Other guide']);
-        $block = "<tool name=\"bash\">\n".implode("\n", HatfieldCliCommand::PROMPT_GUIDELINES)."\n</tool>";
+        $registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: '- bash: runs shell', promptGuidelines: ['Bash guide']);
+        $sections = [
+            'hatfield_cli' => '<hatfield_cli>cli</hatfield_cli>',
+            'mcp_servers' => '<mcp_servers>servers</mcp_servers>',
+            'scratch_directory' => '<scratch_directory>scratch</scratch_directory>',
+        ];
+        $builder = $this->createBuilder($registry);
 
-        $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash', 'other']));
-        $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash']));
-        $this->assertStringContainsString("A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq '.[].title'`; errors go to stderr with a nonzero exit.", $block);
-        // No bash to run hatfield from, or the direct surface (ACP): no CLI.
-        $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry)->build(['other']));
-        $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry, surface: ToolSurfaceModeEnum::Direct)->build(['bash', 'other']));
+        foreach ([$builder->build(['bash'], $sections), $builder->buildChildHarnessFragment(['bash'], $sections)] as $prompt) {
+            $this->assertStringContainsString("<tool name=\"bash\">\nBash guide\n</tool>\n\n<hatfield_cli>cli</hatfield_cli>\n\n<mcp_servers>servers</mcp_servers>\n", $prompt);
+            $this->assertStringEndsWith('Working directory: '.$this->tmpDir."\n<scratch_directory>scratch</scratch_directory>\n", $prompt);
+        }
+        foreach ([$builder->build(['bash']), $builder->buildChildHarnessFragment(['bash'])] as $prompt) {
+            $this->assertStringNotContainsString('hatfield_cli', $prompt);
+            $this->assertStringNotContainsString('scratch', $prompt);
+            $this->assertStringNotContainsString("\n\n\n", $prompt);
+        }
     }
 
     public function testGuidelinesRenderGroupedByToolWithEscapedNameAndNoEmptyGroups(): void
@@ -242,8 +250,7 @@ final class SystemPromptBuilderTest extends TestCase
             promptGuidelines: ['Escaped owner guide'],
         );
 
-        // The direct surface: no hatfield CLI guideline joins bash's own.
-        $builder = $this->createBuilder($registry, surface: ToolSurfaceModeEnum::Direct);
+        $builder = $this->createBuilder($registry);
         $result = $builder->build($this->toolNames($registry));
 
         $expected = <<<'XML'
@@ -668,11 +675,7 @@ XML;
         ?string $projectDir = null,
         ?string $cwd = null,
         ?ExtensionHookRegistry $promptContributorProvider = null,
-        ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
     ): SystemPromptBuilder {
-        $toolFilters = new ToolFilterRuntimeConfig();
-        $toolFilters->surface = $surface;
-
         return new SystemPromptBuilder(
             toolRegistry: $registry ?? $this->createEmptyRegistry(),
             pathResolver: new SettingsPathResolver($projectDir ?? $this->projectDir),
@@ -682,7 +685,6 @@ XML;
                 logging: new LoggingConfig(),
                 cwd: $cwd ?? $this->tmpDir,
             ),
-            toolFilters: $toolFilters,
             projectDir: $projectDir ?? $this->projectDir,
             promptContributorProvider: $promptContributorProvider,
         );

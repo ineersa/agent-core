@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Mcp\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
@@ -80,6 +81,41 @@ final readonly class McpDiscoveryService
             array_map(self::summarize(...), \array_slice($entry->tools, 0, $limit)),
             \count($entry->tools) > $limit,
         );
+    }
+
+    /**
+     * The state of each server in scope, as `hatfield mcp servers` lists it: connected,
+     * connecting (no catalog entry yet), needs_auth or failed, with the error. A server that
+     * gives the run tools is listed even outside the configured scope.
+     *
+     * @param array<string, string> $scope configured servers in scope, with their configured description
+     *
+     * @return list<array{server: string, state: string, tools: int, description: string, error?: string}>
+     */
+    public function serverStates(ActiveToolSet $active, string $runId, array $scope): array
+    {
+        [$catalog] = $this->registrar->registeredCatalog($runId);
+        $entries = [];
+        foreach ($catalog->servers ?? [] as $entry) {
+            $entries[$entry->serverName] = $entry;
+        }
+        $available = $this->availableServers($active, $runId);
+        $rows = [];
+        foreach (array_unique([...array_keys($scope), ...array_keys($available)]) as $server) {
+            $entry = $entries[$server] ?? null;
+            $row = [
+                'server' => (string) $server,
+                'state' => null === $entry ? 'connecting' : $entry->status->value,
+                'tools' => \count($available[$server]->tools ?? []),
+                'description' => $available[$server]->description ?? $scope[$server] ?? '',
+            ];
+            if (null !== $entry && McpServerCatalogStatusEnum::CONNECTED !== $entry->status) {
+                $row['error'] = $entry->errorMessage ?? '';
+            }
+            $rows[] = $row;
+        }
+
+        return $rows;
     }
 
     /** @return array<string, McpServerCatalogEntryDTO> */

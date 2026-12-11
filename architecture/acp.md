@@ -490,7 +490,7 @@ again. The catalog outlives the client's servers, and the initialize of an attac
 rewrites it only once its first server is discovered on the `mcp` queue, so
 `InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
 synchronously and with a new generation, the marked entries the attaching client does
-not give again. Client servers appear in no `mcp_servers` context, which is built
+not give again. Client servers appear in no `<mcp_servers>` section, which is built
 from the configuration: they are `direct`, and their tools are declared directly, with
 their schemas.
 

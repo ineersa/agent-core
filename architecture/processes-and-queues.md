@@ -106,21 +106,23 @@ The surface comes from the `tools.surface` setting, which the DI container passe
 `HATFIELD_TOOL_SURFACE` instead (the ACP agent forces `direct`), and any other
 command keeps the setting, whatever environment it inherited. On the `cli` surface,
 `ToolSurfaceToolSetResolver` offers a run that has bash only
-`CLI_DIRECT_TOOLS` and keeps every tool in its execution allowlist, which is what
-the CLI reaches. `ProviderToolSurfaceSubscriber` refuses a model call to a tool the
+`CLI_DIRECT_TOOLS` and keeps every other tool in its execution allowlist, which is
+what the CLI reaches, except `read`, `write` and `edit`, which leave both lists: bash
+does their work. `ProviderToolSurfaceSubscriber` refuses a model call to a tool the
 run was not offered; a CLI call runs nested, below the bash call, and is not checked
 against the offered set.
 
 The model learns the CLI only on the `cli` surface and only with bash in its tool
-set. `SystemPromptBuilder` adds `HatfieldCliCommand::PROMPT_GUIDELINES` to bash's
-guidelines when it builds the prompt, since the surface is set after tools are
-registered. `HatfieldToolsContextBuilder` writes the `hatfield_tools` generated
-user context from `CliToolCallHandler::toolRows()`, the reach rule `hatfield tools
-list` applies, over the launch tool set's `allowListNames`: the parent's in
+set. `HatfieldToolsContextBuilder` writes the system prompt's `<hatfield_cli>`
+section: `HatfieldCliCommand::PROMPT_GUIDELINES`, then the rows of
+`CliToolCallHandler::toolRows()`, the reach rule `hatfield tools` applies, over the
+narrowed launch tool set's `allowListNames`: the parent's in
 `InProcessAgentSessionClient`, rebuilt on every attach, and a child's in
-`SubagentChildLaunchInputFactory`. With bash on the `cli` surface,
-`McpContextBuilder` lists every configured server in scope and points at
-`hatfield mcp`; otherwise it lists nothing, as every MCP tool is declared.
+`SubagentChildLaunchInputFactory`. A name outside that rule is an unknown tool
+(exit 2). With bash on the `cli` surface, `McpContextBuilder` writes the
+`<mcp_servers>` section from configuration alone, every configured server in scope;
+otherwise it is empty, as every MCP tool is declared. `hatfield mcp servers` adds
+the catalog state of each server in the same scope.
 
 Direct shell (`ExecuteShellToolCall`) uses the ordinary tool route.
 `ToolPayloadMiddleware` replaces large bodies with validated immutable file

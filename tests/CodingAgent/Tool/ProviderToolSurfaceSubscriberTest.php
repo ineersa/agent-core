@@ -34,28 +34,25 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(ToolFilterRuntimeConfig::class)->surface);
         $run = $container->get(HatfieldSessionStore::class)->createSession('surface');
         $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
-        $path = $this->isolatedCwd().'/direct.txt';
 
         // A model call: the outermost tool context of a model step.
         $direct = $container->get(ToolExecutorInterface::class)->execute(new ToolCall(
-            'model-write', 'write', ['path' => $path, 'content' => 'x'], 0, $run,
+            'model-bg', 'bg_status', ['action' => 'list'], 0, $run,
             context: ['turn_no' => 1, 'tools_ref' => 'registered', 'step_id' => 'step-1'],
         ));
 
         $this->assertTrue($direct->isError);
         $this->assertTrue($direct->details['refused'] ?? false);
-        $this->assertSame('Tool "write" is not among the tools offered to this run. Offered tools: agent_cancel, agent_resume, agent_retrieve, agent_steer, subagent, ask_human, bash, view_image', $direct->content[0]['text']);
-        $this->assertFileDoesNotExist($path);
+        $this->assertSame('Tool "bg_status" is not among the tools offered to this run. Offered tools: agent_cancel, agent_resume, agent_retrieve, agent_steer, subagent, ask_human, bash, view_image', $direct->content[0]['text']);
 
         // A nested call of that step, as a hatfield CLI call from its bash call runs one, keeps the allowlist.
         $token = $this->createStub(CancellationTokenInterface::class);
         $owner = new ToolContext($run, 1, 'bash-call', 'bash', $token, null, stepId: 'step-1');
         $nested = $container->get(NestedToolExecutor::class);
         $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
-            static fn () => $nested->execute('nested-write', 'write', ['path' => $path, 'content' => 'x'], $owner, $token));
+            static fn () => $nested->execute('nested-bg', 'bg_status', ['action' => 'list'], $owner, $token));
 
-        $this->assertStringStartsWith('Successfully wrote', (string) $result);
-        $this->assertSame("x\n", file_get_contents($path));
+        $this->assertStringContainsString('No background processes tracked', (string) $result);
     }
 
     public function testAModelCallToAnExtensionToolIsRefusedOnTheCliSurface(): void

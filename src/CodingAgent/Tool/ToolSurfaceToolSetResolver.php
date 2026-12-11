@@ -18,8 +18,9 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
  *
  * With bash in the set, the model sees only CLI_DIRECT_TOOLS; every other tool,
  * MCP and extension tools included, stays in the execution allowlist, where the
- * hatfield CLI reaches it from bash. Without bash there is no CLI, so the set is
- * unchanged, as it is on the `direct` surface.
+ * hatfield CLI reaches it from bash. The file tools leave both lists: bash does
+ * their work. Without bash there is no CLI, so the set is unchanged, as it is on
+ * the `direct` surface.
  */
 final readonly class ToolSurfaceToolSetResolver implements ToolSetResolverInterface
 {
@@ -35,6 +36,9 @@ final readonly class ToolSurfaceToolSetResolver implements ToolSetResolverInterf
         AgentCancelTool::NAME,
         NotifyParentTool::NAME,
     ];
+
+    /** Not part of a `cli` run with bash at all: bash reads and writes files. */
+    private const array FILE_TOOLS = [ReadFileTool::NAME, WriteFileTool::NAME, EditFileTool::NAME];
 
     public function __construct(
         private ToolSetResolverInterface $inner,
@@ -55,15 +59,21 @@ final readonly class ToolSurfaceToolSetResolver implements ToolSetResolverInterf
      */
     public function narrow(ActiveToolSet $active): ActiveToolSet
     {
-        if (ToolSurfaceModeEnum::Cli !== $this->toolFilters->surface || !\in_array(BashTool::NAME, $active->toolNames, true)) {
+        if (!$this->cliWithBash($active)) {
             return $active;
         }
 
         return new ActiveToolSet(
             toolNames: array_values(array_intersect($active->toolNames, self::CLI_DIRECT_TOOLS)),
-            allowListNames: $active->allowListNames,
-            executionModes: $active->executionModes,
-            timeoutSeconds: $active->timeoutSeconds,
+            allowListNames: array_values(array_diff($active->allowListNames, self::FILE_TOOLS)),
+            executionModes: array_diff_key($active->executionModes, array_flip(self::FILE_TOOLS)),
+            timeoutSeconds: array_diff_key($active->timeoutSeconds, array_flip(self::FILE_TOOLS)),
         );
+    }
+
+    /** Whether a set is a `cli` run with bash: one whose model works through bash and the hatfield CLI. */
+    private function cliWithBash(ActiveToolSet $active): bool
+    {
+        return ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && \in_array(BashTool::NAME, $active->toolNames, true);
     }
 }
