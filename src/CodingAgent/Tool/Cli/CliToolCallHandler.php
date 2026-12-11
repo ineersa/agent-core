@@ -15,6 +15,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
@@ -207,15 +208,24 @@ final readonly class CliToolCallHandler
             return self::refused('The bash call that ran hatfield is no longer running.');
         }
         $parent = new RunCancellationToken($this->status, $request->runId);
-        $token = new class($parent, $state['backgrounded'], fn (): bool => true !== ($this->processes->invocationState($request->runId, $request->owner)['running'] ?? false)) implements CancellationTokenInterface {
-            public function __construct(private CancellationTokenInterface $parent, private bool $backgrounded, private \Closure $exited)
+        $token = new class($parent, fn (): ?array => $this->processes->invocationState($request->runId, $request->owner)) implements CancellationTokenInterface {
+            private bool $backgrounded = false;
+
+            public function __construct(private CancellationTokenInterface $parent, private \Closure $state)
             {
             }
 
             public function isCancellationRequested(): bool
             {
-                // A backgrounded bash call outlives its turn, as its own job does.
-                return ($this->exited)() || (!$this->backgrounded && $this->parent->isCancellationRequested());
+                $state = ($this->state)();
+                if (true !== ($state['running'] ?? false)) {
+                    return true;
+                }
+                // A backgrounded bash call outlives its turn, as its own job does. Read on every check, since bash
+                // can be backgrounded while the call runs, and latched: a backgrounded call never rejoins its turn.
+                $this->backgrounded = $this->backgrounded || $state['backgrounded'];
+
+                return !$this->backgrounded && $this->parent->isCancellationRequested();
             }
         };
         if ($token->isCancellationRequested()) {
@@ -332,6 +342,10 @@ final readonly class CliToolCallHandler
         } catch (\Throwable $error) {
             // The original error, as a direct call's failure carries it.
             return [self::EXIT_FAILED, self::failure($error)];
+        }
+        if ($value instanceof ToolExecutionRefusal) {
+            // A hook stopped the call: its refusal, as a direct call reports it.
+            return self::refused(ToolCallFailure::resultText($value->result));
         }
         if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension || !\is_string($value)) {
             return [self::EXIT_FAILED, self::toon(['error' => 'Deferred or interactive results are not supported in hatfield CLI calls.', 'hint' => null, 'retryable' => false])];

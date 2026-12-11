@@ -61,7 +61,9 @@ Everything else it prints (lists, descriptions, errors) is TOON. The exit code
 tells the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
 `retryable`, with the tool's own error text), `2` usage (unknown tool or flag, bad
 JSON, invalid arguments), `3` refused (no running bash call owns it, a direct tool,
-or a tool outside the run's allowlist).
+a tool outside the run's allowlist, or a hook stopped the call, with the hook's own
+message). A bash call backgrounded while a `hatfield` call runs keeps that call
+running when the turn is cancelled.
 
 A `hatfield` call belongs to the bash call that runs it and ends with it: bash's
 timeout or the run's cancellation stops it. Approval applies once, to the bash

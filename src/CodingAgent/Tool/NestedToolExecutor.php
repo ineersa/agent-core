@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Psr\Container\ContainerInterface;
@@ -27,7 +28,8 @@ use Symfony\AI\Platform\Result\ToolCall;
  *
  * A script gets a value it can branch on (structured content when the tool has
  * it); a CLI call gets the text a direct call returns, and an argument
- * validation failure unchanged, so the CLI can report it as a usage error.
+ * validation failure and a hook's refusal unchanged, so the CLI can report them
+ * as a usage error and a refusal.
  */
 final readonly class NestedToolExecutor
 {
@@ -82,9 +84,9 @@ final readonly class NestedToolExecutor
 
             $result = $toolboxResult->getResult();
             if (!$result instanceof ToolResult) {
-                // Deferred and interactive outcomes stay objects, for the caller to refuse.
+                // Deferred and interactive outcomes, and a hook's refusal, stay objects for the caller to refuse.
                 return $programmatic || $result instanceof DeferredToolCompletionOutcome || $result instanceof ToolExecutionHumanInputSuspension
-                    ? $result : ToolCallFailure::resultText($result);
+                    || $result instanceof ToolExecutionRefusal ? $result : ToolCallFailure::resultText($result);
             }
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
