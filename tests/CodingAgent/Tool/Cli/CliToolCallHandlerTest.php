@@ -300,26 +300,38 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('error: probe failed', $sections[6]['text']);
     }
 
-    /** An MCP call prints the server's structured content as JSON, else its text parts. */
+    /** An MCP call prints the server's structured content as JSON, else its text parts; a server-reported error is a failed call. */
     public function testAnMcpCallPrintsTheServersStructuredContentOrItsText(): void
     {
         $container = self::getContainer();
         $servers = $this->createStub(McpConnectionManagerInterface::class);
-        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => 'structured' === ($arguments['q'] ?? null)
-            ? ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]]
-            : ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false]);
+        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => match ($arguments['q'] ?? null) {
+            'structured' => ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]],
+            'error' => ['content' => [['type' => 'text', 'text' => 'Server says: quota exceeded']], 'isError' => true, 'structuredContent' => ['code' => 429]],
+            default => ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false],
+        });
         $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
         $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
         $toolSets = $this->createStub(ToolSetResolverInterface::class);
         $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
         try {
-            $sections = self::sections($this->runBash(self::cli('mcp fixture_lookup --q structured').'; '.self::cli('mcp fixture_lookup --q text'), toolSets: $toolSets));
+            $sections = self::sections($this->runBash(implode('; ', [
+                self::cli('mcp fixture_lookup --q structured'),
+                self::cli('mcp fixture_lookup --q text'),
+                // The server's error: nothing on stdout, then all of it on stderr.
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>/dev/null; echo ">>> $?"',
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>&1 >/dev/null; echo ">>> $?"',
+            ]), toolSets: $toolSets));
         } finally {
             $container->get(ToolRegistryInterface::class)->removeDynamicTool('fixture_lookup');
         }
 
         $this->assertSame([0, '{"total":2,"ids":["a","b"]}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
         $this->assertSame([0, "first part\nsecond part"], [$sections[1]['exit'], trim($sections[1]['text'])]);
+        $this->assertSame([1, ''], [$sections[2]['exit'], $sections[2]['text']]);
+        $this->assertSame(1, $sections[3]['exit']);
+        $this->assertStringContainsString('Server says: quota exceeded', $sections[3]['text']);
+        $this->assertStringNotContainsString('429', $sections[3]['text']);
     }
 
     /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */
