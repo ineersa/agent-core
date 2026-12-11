@@ -33,7 +33,7 @@ final readonly class HatfieldToolsContextBuilder
         }
         $lines = array_map(static fn (array $row): string => $row['usage'].('' !== $row['summary'] ? ' — '.$row['summary'] : ''), $this->cli->toolRows('tools', $allowList));
 
-        return "<hatfield_cli>\n".implode("\n", HatfieldCliCommand::PROMPT_GUIDELINES)
+        return "<hatfield_cli>\n".implode("\n", HatfieldCliClient::PROMPT_GUIDELINES)
             .([] === $lines ? '' : "\nTools you run with `hatfield tools`:\n".implode("\n", $lines))
             ."\n</hatfield_cli>";
     }

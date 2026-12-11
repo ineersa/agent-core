@@ -43,6 +43,7 @@ use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -68,7 +69,7 @@ use function Amp\delay;
  * consumer does.
  *
  * @covers \Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler
- * @covers \Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand
+ * @covers \Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient
  *
  * @requires OS Linux
  */
@@ -236,12 +237,12 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             'mkdir -p '.escapeshellarg($this->tmpDir.'/elsewhere').' && cd '.escapeshellarg($this->tmpDir.'/elsewhere'),
             'echo "<<<"; hatfield tools bg_status --action list; echo ">>> $?"',
             'echo "<<<"; hatfield --version; echo ">>> $?"',
-            // Bare `hatfield`, its help and its list print the CLI's own short help.
-            'echo "<<<"; hatfield --help; echo ">>> $?"',
-            'echo "<<<"; hatfield list; echo ">>> $?"',
-            'echo "<<<"; hatfield; echo ">>> $?"',
-            'echo "<<<"; hatfield -h; echo ">>> $?"',
-            'echo "<<<"; hatfield help; echo ">>> $?"',
+            // The commands' short help, then the application's own help and command list, unchanged.
+            'echo "<<<"; hatfield tools --help; echo ">>> $?"',
+            'echo "<<<"; hatfield mcp -h; echo ">>> $?"',
+            // These run the app as it is, in bash's directory, so not in "elsewhere".
+            'echo "<<<"; (cd .. && hatfield --help); echo ">>> $?"',
+            'echo "<<<"; (cd .. && hatfield list); echo ">>> $?"',
         ]));
 
         $sections = self::sections($output);
@@ -279,11 +280,16 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
         $this->assertSame(0, $sections[17]['exit'], $sections[17]['text']);
         $this->assertStringStartsWith('Hatfield ', trim($sections[17]['text']));
-        foreach ([18, 19, 20, 21, 22] as $help) {
-            $this->assertSame(0, $sections[$help]['exit'], $sections[$help]['text']);
-            $this->assertStringContainsString('hatfield tools <tool> --help', $sections[$help]['text']);
-            $this->assertStringNotContainsString('Available commands', $sections[$help]['text']);
+        foreach ([18, 19] as $help) {
+            // Plain lines: the help text as written, no TOON string, no ANSI codes.
+            $this->assertSame([0, HatfieldCliClient::HELP], [$sections[$help]['exit'], trim($sections[$help]['text'])]);
+            $this->assertStringNotContainsString("\e[", $sections[$help]['text']);
         }
+        $this->assertSame(0, $sections[20]['exit'], $sections[20]['text']);
+        $this->assertStringContainsString('Usage:', $sections[20]['text']);
+        $this->assertSame(0, $sections[21]['exit'], $sections[21]['text']);
+        $this->assertMatchesRegularExpression('/^  mcp\s+Find and call/m', $sections[21]['text']);
+        $this->assertMatchesRegularExpression('/^  tools\s+List and call/m', $sections[21]['text']);
     }
 
     /**

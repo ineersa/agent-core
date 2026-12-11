@@ -89,10 +89,15 @@ flowchart TD
 model turn on the `cli` surface gets its owner (run, and the turn, step and call
 of its invocation), the broker endpoint and a per-launch `hatfield` shim, named by
 `HATFIELD_CLI` and put first on `PATH` (a launch without `PATH` keeps the shell's
-default one); all are session-internal variables. The shim sends `hatfield mcp …` and `hatfield tools …` to
-`hatfield:cli` (`HatfieldCliCommand`) through the app's own launch command, with
-`--cwd` set to the session's project; any other `hatfield` command runs that launch
-command unchanged, so `hatfield` in a session is always its own build. The CLI
+default one); all are session-internal variables. The shim runs `hatfield mcp …` and `hatfield tools …`, the `mcp` and `tools`
+commands (`McpCommand`, `ToolsCommand`, thin wrappers over `HatfieldCliClient`),
+through the app's own launch command, with `--no-ansi`, `--cwd` set to the
+session's project and `--` before the model's tokens; any other `hatfield` command
+runs that launch command unchanged, so `hatfield` in a session is always its own
+build. The `--` stays because Symfony Console answers `--help`/`-h` itself before
+any command runs, takes its application options (`--version`, `-q`, `-v`, `-n`,
+`--env`, `--no-debug`, `--profile`, `--ansi`) anywhere in argv, and rejects
+undeclared options: a tool's own flags would otherwise never reach the command. The CLI
 sends one `CliToolCallDTO` straight to the `tool` queue. `CliToolCallHandler` runs in the shared tool consumer, beside the
 bash call it serves: it checks on every request that the bash wrapper still runs
 (its PID sidecar, which exists before the bash row) and that the canonical call is
@@ -114,7 +119,7 @@ against the offered set.
 
 The model learns the CLI only on the `cli` surface and only with bash in its tool
 set. `HatfieldToolsContextBuilder` writes the system prompt's `<hatfield_cli>`
-section: `HatfieldCliCommand::PROMPT_GUIDELINES`, then the rows of
+section: `HatfieldCliClient::PROMPT_GUIDELINES`, then the rows of
 `CliToolCallHandler::toolRows()`, the reach rule `hatfield tools` applies, over the
 narrowed launch tool set's `allowListNames`: the parent's in
 `InProcessAgentSessionClient`, rebuilt on every attach, and a child's in

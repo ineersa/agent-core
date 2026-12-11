@@ -44,7 +44,7 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PromptContractTestSupport;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -153,7 +153,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         // Bash keeps its own guidelines; the CLI has its own section, with the instructions and the listing.
         [$bash, $cli] = $start('every tool');
         $this->assertStringNotContainsString('hatfield', $bash);
-        foreach (HatfieldCliCommand::PROMPT_GUIDELINES as $line) {
+        foreach (HatfieldCliClient::PROMPT_GUIDELINES as $line) {
             $this->assertStringContainsString($line, $cli);
         }
         $this->assertStringContainsString('hatfield tools bg_status --action', $cli);

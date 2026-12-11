@@ -18,7 +18,7 @@ use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'mcp:auth', description: 'Authorize an HTTP MCP server using OAuth')]
+#[AsCommand(name: 'mcp:auth', description: 'Authorize an HTTP MCP server using OAuth (for the user, in their own terminal)')]
 final readonly class McpAuthCommand
 {
     public function __construct(private McpConfigLoader $config, private McpSdkClientFactory $clients, private LoggerInterface $logger)

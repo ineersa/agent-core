@@ -64,7 +64,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -1257,7 +1257,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
             outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
-            cli: self::getContainer()->get(HatfieldCliCommand::class),
+            cli: self::getContainer()->get(HatfieldCliClient::class),
             config: $this->bashConfig,
         );
     }

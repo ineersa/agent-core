@@ -13,9 +13,6 @@ use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Console\Attribute\Argument;
-use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -23,18 +20,17 @@ use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 
 /**
- * The `hatfield` CLI a bash tool call runs through its per-session shim:
- * `hatfield mcp …` and `hatfield tools …`. It is a thin client: it parses
- * flags, sends one CliToolCallDTO over the session broker on the existing
- * `tool` transport and prints the host's reply. The host checks the owner,
- * applies the reach rule and types flags from the tool's schema.
+ * The client behind the `mcp` and `tools` commands a bash tool call runs through
+ * its per-session `hatfield` shim. It parses flags, sends one CliToolCallDTO over
+ * the session broker on the existing `tool` transport and prints the host's reply.
+ * The host checks the owner, applies the reach rule and types flags from the
+ * tool's schema.
  *
  * Exit codes: 0 the tool returned, 1 the call failed, 2 usage, 3 refused. A
- * call prints the tool's data as JSON, or its text unchanged; everything else
- * it prints is TOON, and only exit 0 writes to stdout.
+ * call prints the tool's data as JSON, or its text unchanged; the short help is
+ * plain lines; everything else it prints is TOON, and only exit 0 writes to stdout.
  */
-#[AsCommand(name: 'hatfield:cli', description: 'Run MCP and extension tools from a bash tool call (hatfield mcp …, hatfield tools …)', hidden: true)]
-final readonly class HatfieldCliCommand
+final readonly class HatfieldCliClient
 {
     public const string ENV_RUN = 'HATFIELD_CLI_RUN';
 
@@ -55,7 +51,8 @@ final readonly class HatfieldCliCommand
         'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused, such as a hook stopping the call.',
     ];
 
-    private const string HELP = <<<'TEXT'
+    /** The short help of both commands, plain lines; `--` keeps a tool's own flags away from Symfony Console. */
+    public const string HELP = <<<'TEXT'
         hatfield mcp servers                     MCP servers in scope, with their state
         hatfield mcp search <query> [--server <name>] [--limit <n>]
         hatfield mcp describe <server>[/<tool>]  a server's tools, or one tool's arguments
@@ -65,6 +62,7 @@ final readonly class HatfieldCliCommand
         hatfield tools <tool> --<arg> <value> …  call a tool
         Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
         Exit 0: the tool's output, JSON data or its text. On stderr: 1 the call failed, 2 usage, 3 refused.
+        In a session's bash, hatfield passes a tool's flags through. Run by hand, put -- before them: hatfield tools -- bg_status --action list.
         TEXT;
 
     public function __construct(
@@ -77,27 +75,18 @@ final readonly class HatfieldCliCommand
     ) {
     }
 
-    /** @param list<string> $tokens */
-    public function __invoke(
-        OutputInterface $output,
-        #[Argument(description: 'mcp or tools, then the command')]
-        array $tokens = [],
-        // bin/console resolves it and changes into it before the kernel boots; the shim passes the session's.
-        #[Option(description: 'Working directory of the session (defaults to current CWD)')]
-        string $cwd = '',
-    ): int {
-        $group = array_shift($tokens);
-        // The shim sends bare `hatfield` and its help and list commands here too.
-        if (null === $group || \in_array($group, ['--help', '-h', 'help', 'list'], true)) {
-            return $this->print($output, 0, self::toon(['usage' => self::HELP]));
-        }
-        if ('mcp' !== $group && 'tools' !== $group) {
-            return $this->print($output, 2, self::toon(['error' => \sprintf('Unknown command "%s".', $group), 'usage' => self::HELP]));
-        }
+    /**
+     * Runs `hatfield mcp …` or `hatfield tools …`: the group, then the tokens after it.
+     *
+     * @param 'mcp'|'tools' $group
+     * @param list<string>  $tokens
+     */
+    public function run(OutputInterface $output, string $group, array $tokens): int
+    {
         $first = $tokens[0] ?? null;
-        if (null === $first || 'servers' === $first && 'mcp' === $group || '--help' === $first || 'help' === $first) {
-            if ('--help' === $first || 'help' === $first) {
-                return $this->print($output, 0, self::toon(['usage' => self::HELP]));
+        if (null === $first || 'servers' === $first && 'mcp' === $group || \in_array($first, ['--help', '-h', 'help'], true)) {
+            if (null !== $first && 'servers' !== $first) {
+                return $this->print($output, 0, self::HELP."\n");
             }
 
             return $this->send($output, $group, 'mcp' === $group ? 'servers' : 'list');
@@ -110,14 +99,14 @@ final readonly class HatfieldCliCommand
             }
             [$flags, $error] = self::parseFlags($tokens);
             if (null !== $error || ('describe' === $first && 1 !== \count($subject))) {
-                return $this->print($output, 2, self::toon(['error' => $error ?? 'Invalid arguments.', 'usage' => self::HELP]));
+                return $this->print($output, 2, self::toon(['error' => $error ?? 'Invalid arguments.', 'hint' => \sprintf('See: hatfield %s --help', $group)]));
             }
 
             return $this->send($output, $group, $first, implode(' ', $subject), flags: $flags);
         }
         $name = (string) array_shift($tokens);
         if (str_starts_with($name, '-')) {
-            return $this->print($output, 2, self::toon(['error' => \sprintf('Expected a tool name, got "%s".', $name), 'usage' => self::HELP]));
+            return $this->print($output, 2, self::toon(['error' => \sprintf('Expected a tool name, got "%s".', $name), 'hint' => \sprintf('See: hatfield %s --help', $group)]));
         }
         [$flags, $error] = self::parseFlags($tokens);
         if (null !== $error) {
@@ -151,13 +140,15 @@ final readonly class HatfieldCliCommand
                 if (!is_dir($bin) && !@mkdir($bin, 0700) && !is_dir($bin)) {
                     throw new \RuntimeException(\sprintf('Cannot create "%s".', $bin));
                 }
-                // `hatfield` in a session is always the session's own build: `mcp` and `tools`, and
-                // bare `hatfield` and its help and list commands, run the CLI in the session's
-                // project ("--" keeps the model's --help and other flags away from Symfony Console),
-                // so the model sees the CLI's short help; anything else runs the app unchanged.
+                // `hatfield` in a session is always the session's own build. `mcp` and `tools` run in
+                // the session's project without ANSI codes, with "--" after the command name: Symfony
+                // Console answers --help/-h itself before any command runs, takes its own options
+                // (--version, -q, -v, -n, --env, --no-debug, --profile, --ansi) anywhere in argv, and
+                // rejects undeclared options, so a tool's own flags must follow "--". Anything else,
+                // bare `hatfield`, --help and list included, runs the app unchanged.
                 // Neither sets APP_ENV/APP_DEBUG: a PHAR launch boots its own kernel only.
                 $launch = implode(' ', array_map(escapeshellarg(...), $this->runtime->executableCommand()));
-                $script = "#!/bin/sh\ncase \"\$1\" in\n  ''|-h|--help|help|list|mcp|tools) exec ".$launch.' '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." hatfield:cli -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
+                $script = "#!/bin/sh\ncase \"\$1\" in\n  mcp|tools) group=\$1; shift; exec ".$launch.' --no-ansi '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." \"\$group\" -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
                 $temporary = $shim.'.'.bin2hex(random_bytes(4));
                 if (false === @file_put_contents($temporary, $script) || !@chmod($temporary, 0700) || !@rename($temporary, $shim)) {
                     @unlink($temporary);
