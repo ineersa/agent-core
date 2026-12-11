@@ -48,7 +48,4 @@ interface DeferredToolCompletionRepositoryInterface
 
     /** Owner acceptance stamp after a deferred background handoff. */
     public function markBackgrounded(string $deferredId, \DateTimeImmutable $acceptedAt): void;
-
-    /** Old successor tokens require an explicit owner continuation after loss. */
-    public function runRequiresContinuation(string $runId): bool;
 }

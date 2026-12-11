@@ -17,6 +17,7 @@ use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -30,6 +31,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
@@ -37,6 +39,7 @@ use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -58,6 +61,7 @@ use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -87,6 +91,57 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
     {
         TestDirectoryIsolation::removeDirectory($this->projectDir);
         parent::tearDown();
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function pendingDeferredTools(): iterable
+    {
+        yield 'removed code_mode' => ['code_mode'];
+        yield 'live deferred tool' => ['agent_steer'];
+    }
+
+    #[DataProvider('pendingDeferredTools')]
+    public function testRepairFailsOnlyACodeModeCallLeftPendingWhenCodeModeWasRemoved(string $tool): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('pending '.$tool);
+        $call = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $run, 1, 'step', 2, 'exact-key', 'host', $tool, ['script' => 'return 1;'], 0);
+        TestToolBatchRegistration::registerDeferredInvocation($container->get(ToolBatchStoreInterface::class), $call);
+        $deferred = $container->get(DeferredToolCompletionRepository::class);
+        $deferred->registerPending($call);
+        // An older version parked the run for an explicit continuation; nothing reads the flag now.
+        $container->get(EntityManagerInterface::class)->getConnection()->executeStatement('UPDATE tool_deferred_completion SET continuation_required = 1 WHERE deferred_id = ?', [$call->deferredId]);
+        $specs = [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['messages' => []]],
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 1, 'step_id' => 'step']],
+            ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => ['step_id' => 'step', 'assistant_message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'host', 'name' => $tool, 'arguments' => $call->arguments, 'order_index' => 0]]]]],
+        ];
+        $this->persistRunEvents($run, (new EventFactory())->eventsFromSpecs($run, 1, 1, $specs));
+        $store = new TestActiveRunContext();
+        $store->loadRecovered(new RunState($run, RunStatus::Running, version: 1, turnNo: 1, lastSeq: \count($specs), activeStepId: 'step', pendingToolCalls: ['host' => false]));
+        $bus = new TestMessageBus();
+        $service = $this->createService($store, commandBus: $bus);
+
+        $dry = $service->repair($run, false, Uuid::v7()->toRfc4122());
+        $applied = $service->repair($run, true, Uuid::v7()->toRfc4122());
+
+        $this->assertNull($dry->refusalReason);
+        $this->assertNull($applied->refusalReason);
+        if ('code_mode' !== $tool) {
+            $this->assertSame([], $bus->messages, 'A live deferred call is still awaited, never failed.');
+            $this->assertSame(DeferredToolCompletionStatusEnum::Pending, $deferred->status($call->deferredId));
+
+            return;
+        }
+        $this->assertCount(1, $bus->messages);
+        $result = $bus->messages[0];
+        $this->assertInstanceOf(ToolCallResult::class, $result);
+        $this->assertSame(['host', 2, 'exact-key'], [$result->toolCallId, $result->attempt(), $result->idempotencyKey()]);
+        $this->assertTrue($result->isError);
+        $this->assertFalse($result->error['retryable']);
+        $this->assertSame('Code mode was removed in this version of Hatfield. This code_mode script\'s result is lost; it was not retried.', $result->result['content'][0]['text']);
+        $this->assertSame(DeferredToolCompletionStatusEnum::Completed, $deferred->status($call->deferredId), 'Settled once its result was committed.');
+        $this->assertSame(RunStatus::Running, $store->requireLoaded($run)->status, 'The result reaches the turn through ordinary result admission.');
     }
 
     public function testNoRepairNeededWhenSessionIsCleanlyTerminal(): void

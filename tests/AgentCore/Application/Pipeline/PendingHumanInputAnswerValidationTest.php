@@ -32,7 +32,6 @@ use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
-use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchCoordination;
@@ -185,7 +184,6 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
         $store = new InMemoryCommandStore();
         $mailbox = new CommandMailboxPolicy($store);
         $handler = new AdvanceRunHandler(
-            deferred: new InMemoryDeferredToolCompletionRepository(),
             commandMailboxPolicy: $mailbox,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),

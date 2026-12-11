@@ -22,7 +22,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
-use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Compaction\BeforeCompactionHookInterface;
 use Ineersa\CodingAgent\Compaction\CompactionHookContextDTO;
@@ -135,7 +134,7 @@ final class CompactRunHandlerTest extends TestCase
         );
         $guard = $this->createStub(PreLlmCompactionGuardInterface::class);
         $guard->method('shouldCompactBeforeLlmStep')->willReturn(true);
-        $advance = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $advance = new AdvanceRunHandler(
             new CommandMailboxPolicy(new InMemoryCommandStore()),
             new EventFactory(),
             tracer: new RunTracer(new NullLogger()),

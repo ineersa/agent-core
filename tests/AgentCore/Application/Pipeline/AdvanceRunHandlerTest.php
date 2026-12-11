@@ -22,7 +22,6 @@ use Ineersa\AgentCore\Tests\Support\Builder\AdvanceRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
-use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -35,7 +34,7 @@ final class AdvanceRunHandlerTest extends TestCase
         $commandMailboxPolicy = new CommandMailboxPolicy(
             commandStore: $commandStore,
         );
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -86,7 +85,7 @@ final class AdvanceRunHandlerTest extends TestCase
     {
         $runId = 'run-advance-redelivery';
         $commandStore = new InMemoryCommandStore();
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: new CommandMailboxPolicy($commandStore),
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -149,7 +148,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -207,7 +206,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -258,7 +257,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -301,7 +300,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -337,7 +336,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -377,7 +376,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -420,7 +419,7 @@ final class AdvanceRunHandlerTest extends TestCase
         $commandMailboxPolicy = new CommandMailboxPolicy(
             commandStore: $commandStore,
         );
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -482,7 +481,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -570,7 +569,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -616,7 +615,7 @@ final class AdvanceRunHandlerTest extends TestCase
         );
         $commandBus = new TestMessageBus();
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -681,7 +680,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -728,7 +727,7 @@ final class AdvanceRunHandlerTest extends TestCase
         );
         $commandBus = new TestMessageBus();
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
@@ -771,7 +770,7 @@ final class AdvanceRunHandlerTest extends TestCase
             commandStore: $commandStore,
         );
 
-        $handler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $handler = new AdvanceRunHandler(
             commandMailboxPolicy: $commandMailboxPolicy,
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),

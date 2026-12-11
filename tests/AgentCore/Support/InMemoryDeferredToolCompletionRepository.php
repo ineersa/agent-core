@@ -82,11 +82,6 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         return null !== $id ? $this->findMetadataByDeferredId($id) : null;
     }
 
-    public function runRequiresContinuation(string $runId): bool
-    {
-        return false;
-    }
-
     public function status(string $deferredId): ?DeferredToolCompletionStatusEnum
     {
         return $this->byDeferredId[$deferredId]['status'] ?? null;

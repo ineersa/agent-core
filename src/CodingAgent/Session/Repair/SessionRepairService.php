@@ -40,6 +40,10 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 final readonly class SessionRepairService implements SessionRepairServiceInterface
 {
+    /** The removed code-mode tool, whose pending calls repair fails. */
+    private const string REMOVED_CODE_MODE_TOOL = 'code_mode';
+    private const string REMOVED_CODE_MODE_RESULT = 'Code mode was removed in this version of Hatfield. This code_mode script\'s result is lost; it was not retried.';
+
     private const string SYNTHETIC_FAILED_TOOL_MESSAGE = 'Tool result unavailable: the run failed before the result was committed.';
 
     private ToolExecutionEndPayloadCodec $toolExecutionEndPayloadCodec;
@@ -80,6 +84,10 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
                         postCommitEffects: $decision->effects,
                         postCommitActions: $decision->actions,
                     );
+                    // Settle only once the answer is durable: a failed commit leaves them pending for another repair.
+                    foreach ($decision->settledDeferredIds as $deferredId) {
+                        $this->deferred->markCompleted($deferredId);
+                    }
                     if ([] !== $decision->events) {
                         $this->logger->info('session_repair.completed', [
                             'run_id' => $runId,
@@ -195,6 +203,10 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         }
 
         $storedState = $this->activeRunContext->requireLoaded($runId);
+        $removed = $this->failRemovedCodeModeCalls($runId, $apply, $storedState, $sorted, $leadingActions);
+        if (null !== $removed) {
+            return $removed;
+        }
 
         if ($storedState->isStreaming) {
             $this->logRefusal($runId, SessionRepairRefusalReasonEnum::ActiveStreaming);
@@ -966,8 +978,53 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
     private function isDeferredChildCall(RunState $state, string $toolCallId): bool
     {
-        return $this->deferredBatches->hasLaunchedPendingParentToolCall($state->runId, $state->turnNo, $toolCallId)
-            || null !== $this->deferred->findOneBy(['runId' => $state->runId, 'turnNo' => $state->turnNo, 'stepId' => $state->activeStepId, 'toolCallId' => $toolCallId, 'status' => DeferredToolCompletionStatusEnum::Pending]);
+        if ($this->deferredBatches->hasLaunchedPendingParentToolCall($state->runId, $state->turnNo, $toolCallId)) {
+            return true;
+        }
+        $pending = $this->deferred->findOneBy(['runId' => $state->runId, 'turnNo' => $state->turnNo, 'stepId' => $state->activeStepId, 'toolCallId' => $toolCallId, 'status' => DeferredToolCompletionStatusEnum::Pending]);
+
+        // A code_mode call can no longer complete, so it is not deferred work to wait for.
+        return null !== $pending && self::REMOVED_CODE_MODE_TOOL !== $pending->toolName;
+    }
+
+    /**
+     * Code mode was removed, so a code_mode call left pending by an older
+     * version can never complete. Fail it with a synthetic, non-retryable
+     * result so its turn can finish. A call that already has a durable end,
+     * or whose run has ended, needs no result: its row is only settled.
+     *
+     * @param list<RunEvent> $events
+     * @param list<object>   $leadingActions
+     */
+    private function failRemovedCodeModeCalls(string $runId, bool $apply, RunState $state, array $events, array $leadingActions): RepairResult|SessionRepairPlan|null
+    {
+        $pending = $this->deferred->findBy(['runId' => $runId, 'toolName' => self::REMOVED_CODE_MODE_TOOL, 'status' => DeferredToolCompletionStatusEnum::Pending], ['id' => 'ASC']);
+        if ([] === $pending) {
+            return null;
+        }
+        $ended = $this->hasTerminalAgentEnd($events);
+        $effects = [];
+        $answered = [];
+        foreach ($pending as $row) {
+            if ($ended || $this->hasDurableToolEnd($events, $row->toolCallId)) {
+                if ($apply) {
+                    $this->deferred->markCompleted($row->deferredId);
+                }
+                continue;
+            }
+            $correlation = $this->deferred->findByDeferredId($row->deferredId)
+                ?? throw new \UnexpectedValueException('Pending code_mode call has no correlation.');
+            $effects[] = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => self::REMOVED_CODE_MODE_RESULT]], ['retryable' => false], true, ['message' => self::REMOVED_CODE_MODE_RESULT, 'retryable' => false]);
+            $answered[] = $row->deferredId;
+        }
+        if ([] === $effects) {
+            return null;
+        }
+        if (!$apply) {
+            return new RepairResult(false, false, 'Pending code_mode calls can be failed: code mode was removed. Repair available.');
+        }
+
+        return new SessionRepairPlan($state, $state, [], $leadingActions, new RepairResult(false, false, 'Pending code_mode calls failed: code mode was removed and their results are lost.', activeOperationsRedriven: \count($effects)), $effects, $answered);
     }
 
     /**

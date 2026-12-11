@@ -18,6 +18,7 @@ final readonly class SessionRepairPlan
      * @param list<RunEvent> $events
      * @param list<object>   $actions
      * @param list<object>   $effects
+     * @param list<string>   $settledDeferredIds pending deferred calls the committed events or effects answer
      */
     public function __construct(
         public RunState $previousState,
@@ -26,6 +27,7 @@ final readonly class SessionRepairPlan
         public array $actions,
         public RepairResult $result,
         public array $effects = [],
+        public array $settledDeferredIds = [],
     ) {
     }
 }

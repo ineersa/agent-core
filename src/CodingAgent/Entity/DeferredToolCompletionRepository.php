@@ -122,12 +122,7 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
 
         $accepted ??= DeferredToolCompletionStatusEnum::Pending === $status ? $this->payloads->findFirstResult($reference) : null;
 
-        return new DeferredToolCompletionMetadataDTO($row['deferred_id'], $reference, $status, null !== $row['ready_at'] ? new \DateTimeImmutable($row['ready_at']) : null, null !== $row['backgrounded_at'] ? new \DateTimeImmutable($row['backgrounded_at']) : null, $accepted, null === $row['interruption_reason'] ? null : DeferredToolInterruptionReasonEnum::from($row['interruption_reason']), (bool) $row['continuation_required']);
-    }
-
-    public function runRequiresContinuation(string $runId): bool
-    {
-        return false !== $this->getEntityManager()->getConnection()->fetchOne('SELECT 1 FROM tool_deferred_completion d LEFT JOIN background_completion_receipt r ON r.deferred_id = d.deferred_id WHERE d.continuation_required = 1 AND (d.run_id = ? OR r.destination_run_id = ?) LIMIT 1', [$runId, $runId]);
+        return new DeferredToolCompletionMetadataDTO($row['deferred_id'], $reference, $status, null !== $row['ready_at'] ? new \DateTimeImmutable($row['ready_at']) : null, null !== $row['backgrounded_at'] ? new \DateTimeImmutable($row['backgrounded_at']) : null, $accepted, null === $row['interruption_reason'] ? null : DeferredToolInterruptionReasonEnum::from($row['interruption_reason']));
     }
 
     public function status(string $deferredId): ?DeferredToolCompletionStatusEnum
