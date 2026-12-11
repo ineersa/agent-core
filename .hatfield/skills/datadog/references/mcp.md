@@ -6,9 +6,9 @@ The Datadog MCP URL requests the `core`, `alerting`, `dashboards`, and `widgets`
 
 Every Datadog MCP call requires a short `telemetry.intent`. Never call internal `_dd_*` tools or tools marked `do-not-call`.
 
-Call `searchTools(query, "datadog", 3)` directly as PHP and take `['matches']`. Return only candidate names and short description excerpts. Describe the selected exact tool with `describeTool(name)` for its full schema, then execute it with `mcp_tool(name, args)`. Avoid overlapping searches and full server listings. Project large results inside code mode. If a saved result is one-line JSON, parse it and return selected fields or aggregates rather than line-reading the whole payload again.
+When the `datadog_*` tools are declared, call them directly. Otherwise reach them in bash: find candidates with `hatfield mcp search <query> --server datadog --limit 3`, read the selected tool's full schema with `hatfield mcp describe datadog`, then call it with `hatfield mcp <tool> --<arg> <value>`. Avoid overlapping searches and full server listings. If a saved result is one-line JSON, select fields or aggregates with `jq` rather than line-reading the whole payload again.
 
-A tool contract that requires `datadog/ddsql` refers to a server-provided guide, not a local filesystem path. Discover and describe the read-only Datadog skill listing and loading tools in code mode. List matching guide names with headers (unless the exact name is known), then load the official guide before making DDSQL calls. If it cannot be loaded, report the blocker rather than guessing SQL or bypassing the requirement.
+A tool contract that requires `datadog/ddsql` refers to a server-provided guide, not a local filesystem path. Discover and describe the read-only Datadog skill listing and loading tools first. List matching guide names with headers (unless the exact name is known), then load the official guide before making DDSQL calls. If it cannot be loaded, report the blocker rather than guessing SQL or bypassing the requirement.
 
 ## Dashboard tools
 
