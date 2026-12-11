@@ -27,11 +27,9 @@ Extensions may implement `ConfigurableExtensionInterface::getConfiguration()` to
 
 ## Changes
 
-Removals ship with the next Hatfield release tag.
-
-- `Tool\ToolRegistrationDTO::runtimeDefinition` is removed, with the code-mode runtime it
-  served. An extension that still passes `runtimeDefinition:` fails when it constructs the
-  DTO, with PHP's unknown named parameter error; drop the argument.
+Changes to this package, removals included, are listed with each Hatfield release in
+the [changelog](https://github.com/ineersa/agent-core/blob/main/CHANGELOG.md). They ship
+with that release's tag.
 
 ## Install
 

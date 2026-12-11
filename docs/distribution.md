@@ -100,6 +100,15 @@ publication for that target. The group allows one running and one pending job;
 with three overlapping runs, a newer job can replace the pending one. A replaced
 job is cancelled; if it belonged to a tag run, that release is not published.
 
+## Changelog
+
+Every release adds a section for its version to the root `CHANGELOG.md` before its
+tag is pushed: breaking changes first, with what users and extension authors must do,
+then upgrade notes, additions and fixes. Extension API changes are listed there too;
+the package README points to it. The release that removes code mode and adds the
+`hatfield` CLI is `0.2.0`, tagged `v0.2.0`, because it breaks settings, MCP
+configuration and the Extension API.
+
 ## Installer
 
 No repository checkout is required. The installer defaults to PHAR and installs

@@ -195,7 +195,7 @@ resolution does not depend on process CWD.
 
 ## Versioning
 
-Treat this package as a published API. Additive methods may appear; do not rely on host-private classes. Removals are listed under Changes in the package [README](../README.md) and ship with the next release tag.
+Treat this package as a published API. Additive methods may appear; do not rely on host-private classes. Changes, removals included, are listed with each Hatfield release in the [changelog](https://github.com/ineersa/agent-core/blob/main/CHANGELOG.md) and ship with that release's tag.
 
 ## Session context
 

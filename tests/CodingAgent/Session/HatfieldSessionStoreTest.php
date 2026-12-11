@@ -544,7 +544,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $deleter = new HatfieldSessionStore($container->get(AppConfig::class), $container->get(EntityManagerInterface::class), $container->get(EventDispatcherInterface::class), $factory);
         $payloads = $container->get(SessionToolPayloadStore::class);
         $payloads->withStorage($run, function () use ($run, $payloads, $deleter): void {
-            $payloads->publish(new ExecuteToolCall($run, 1, 'step', 1, 'key', 'call', 'code_mode', [], 0));
+            $payloads->publish(new ExecuteToolCall($run, 1, 'step', 1, 'key', 'call', 'bash', [], 0));
             try {
                 $deleter->deleteSession($run);
                 $this->fail('Deletion cannot cross a live publication guard.');

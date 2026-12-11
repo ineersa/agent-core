@@ -283,11 +283,11 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
         $this->assertSame($completion, $producer->dispatch($completion)->getMessage());
     }
 
-    public function testProducerSealsCodeModeWithoutPreparingExecutionAndReusesIdentity(): void
+    public function testProducerSealsAToolCallWithoutPreparingExecutionAndReusesIdentity(): void
     {
         $container = self::getContainer();
-        $run = $container->get(HatfieldSessionStore::class)->createSession('owner prepared code_mode');
-        $code = new ExecuteToolCall($run, 1, 'step', 1, 'key', 'code-call', 'code_mode', ['script' => 'return 1;'], 0, mode: 'parallel');
+        $run = $container->get(HatfieldSessionStore::class)->createSession('owner prepared read');
+        $read = new ExecuteToolCall($run, 1, 'step', 1, 'key', 'read-call', 'read', ['path' => 'a.txt'], 0, mode: 'parallel');
         $other = new ExecuteToolCall($run, 1, 'step', 1, 'other-key', 'echo-call', 'echo', ['text' => 'hi'], 1, mode: 'parallel');
         $batches = $container->get(ToolBatchStoreInterface::class);
         $admitted = TestToolBatchRegistration::register(
@@ -296,12 +296,12 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
             $run,
             1,
             'step',
-            [$code, $other],
+            [$read, $other],
         );
         $this->assertCount(2, $admitted);
 
         $deferred = $container->get(DeferredToolCompletionRepository::class);
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'code-call'));
+        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'read-call'));
         $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'echo-call'));
 
         $published = [];
@@ -310,8 +310,8 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
             new HandleMessageMiddleware(new HandlersLocator([
                 ToolPayloadMessage::class => [function (ToolPayloadMessage $message) use (&$published, $deferred, $run): ToolPayloadMessage {
                     $published[] = $message;
-                    if ('code-call' === $message->reference->toolCallId) {
-                        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'code-call');
+                    if ('read-call' === $message->reference->toolCallId) {
+                        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'read-call');
                         $this->assertNull($metadata, 'Publishing intent must not allocate deferred execution.');
                     }
 
@@ -320,15 +320,15 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
             ])),
         ]);
 
-        $sealed = $bus->dispatch($code);
+        $sealed = $bus->dispatch($read);
         $this->assertInstanceOf(ToolPayloadMessage::class, $sealed->getMessage());
-        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'code-call');
+        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'read-call');
         $this->assertNull($metadata);
         $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'echo-call'));
 
-        $repeat = $bus->dispatch($code);
+        $repeat = $bus->dispatch($read);
         $this->assertInstanceOf(ToolPayloadMessage::class, $repeat->getMessage());
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'code-call'));
+        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'read-call'));
 
         $otherSealed = $bus->dispatch($other);
         $this->assertInstanceOf(ToolPayloadMessage::class, $otherSealed->getMessage());

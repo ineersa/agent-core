@@ -83,6 +83,10 @@ variables, not committed project settings.
 Run the same installer command again to upgrade to the latest release. Keep
 `--static` if you use the native format.
 
+Before upgrading, read the release's section of the
+[changelog](https://github.com/ineersa/agent-core/blob/main/CHANGELOG.md). It lists
+breaking changes and what to do about them.
+
 To select a specific release, append `--version=vX.Y.Z` after `bash -s --`.
 For example, replace `vX.Y.Z` below with a published release tag:
 
