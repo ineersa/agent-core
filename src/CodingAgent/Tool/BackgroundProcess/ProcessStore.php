@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\BackgroundProcess;
 
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
@@ -23,9 +24,8 @@ use Symfony\Component\Clock\Clock;
  * Runtime reads do not retain managed process entities.
  * Schema is managed by Doctrine migrations.
  *
- * Bash rows always record a PID. Rows without one were left by the removed
- * code-mode runtime; the queries that list, supervise, recover or expire bash
- * work skip them with `pid IS NOT NULL`.
+ * Rows with a `code_mode_id` were left by the removed code-mode runtime; the
+ * queries that list, supervise, recover or expire bash work skip them.
  */
 final class ProcessStore
 {
@@ -233,7 +233,7 @@ final class ProcessStore
             return [];
         }
 
-        return array_map($this->hydrateSnapshot(...), $this->entityManager->getConnection()->fetchAllAssociative('SELECT * FROM background_process WHERE session_id IN (?) AND pid IS NOT NULL AND finished_at IS NULL ORDER BY id', [$runIds], [ArrayParameterType::STRING]));
+        return array_map($this->hydrateSnapshot(...), $this->entityManager->getConnection()->fetchAllAssociative('SELECT * FROM background_process WHERE session_id IN (?) AND code_mode_id IS NULL AND finished_at IS NULL ORDER BY id', [$runIds], [ArrayParameterType::STRING]));
     }
 
     public function snapshot(int $recordId): ?BashProcessRecordDTO
@@ -252,7 +252,7 @@ final class ProcessStore
     /** @return list<BashProcessRecordDTO> */
     public function sessionSnapshots(string $runId): array
     {
-        return array_map($this->hydrateSnapshot(...), $this->entityManager->getConnection()->fetchAllAssociative('SELECT * FROM background_process WHERE session_id = ? AND pid IS NOT NULL ORDER BY id', [$runId]));
+        return array_map($this->hydrateSnapshot(...), $this->entityManager->getConnection()->fetchAllAssociative('SELECT * FROM background_process WHERE session_id = ? AND code_mode_id IS NULL ORDER BY id', [$runId]));
     }
 
     /** @return list<BashProcessRecordDTO> */
@@ -298,6 +298,23 @@ final class ProcessStore
             ->orderBy('p.id')->setMaxResults($limit)->fetchAllAssociative();
     }
 
+    /** @return array<string, list<int>> row IDs left by the removed code-mode runtime, by status path */
+    public function codeModeRecords(int $limit): array
+    {
+        $records = [];
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT id, status_path FROM background_process WHERE code_mode_id IS NOT NULL ORDER BY id LIMIT ?', [$limit], [ParameterType::INTEGER]) as $row) {
+            $records[(string) $row['status_path']][] = (int) $row['id'];
+        }
+
+        return $records;
+    }
+
+    /** @param list<int> $ids */
+    public function deleteCodeModeRecords(array $ids): void
+    {
+        $this->entityManager->getConnection()->executeStatement('DELETE FROM background_process WHERE id IN (?) AND code_mode_id IS NOT NULL', [$ids], [ArrayParameterType::INTEGER]);
+    }
+
     /** @param list<int> $ids
      * @return list<array<string, mixed>>
      */
@@ -331,7 +348,7 @@ final class ProcessStore
             SET finished_at = exits.finished_at, exit_code = COALESCE(p.exit_code, exits.exit_code),
                 status = CASE WHEN p.status = ? THEN p.status ELSE exits.terminal END, updated_at = ?
             FROM exits
-            WHERE p.id = exits.id AND p.finished_at IS NULL AND p.status IN (?, ?)
+            WHERE p.id = exits.id AND p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN (?, ?)
             SQL, $parameters);
     }
 
@@ -492,14 +509,14 @@ final class ProcessStore
         return $this->entityManager->getConnection()->createQueryBuilder()
             ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.status')
             ->from('background_process', 'p')
-            ->where("p.pid IS NOT NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
+            ->where("p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
     }
 
     private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder
     {
         // Never observe PIDs or repair status from this cross-controller query.
         return $this->entityManager->getConnection()->createQueryBuilder()->select('p.*')->from('background_process', 'p')
-            ->where('p.pid IS NOT NULL AND p.finished_at < :cutoff AND p.status IN (:terminal)')
+            ->where('p.code_mode_id IS NULL AND p.finished_at < :cutoff AND p.status IN (:terminal)')
             ->andWhere("(p.backgrounded_at IS NULL OR EXISTS (SELECT 1 FROM background_completion_receipt r WHERE r.identity = 'background-process-' || p.id AND r.disposition = :consumed))")
             ->setParameter('cutoff', $cutoff->format('Y-m-d H:i:s'))
             ->setParameter('terminal', [BackgroundProcessStatusEnum::Finished->value, BackgroundProcessStatusEnum::FinishedUnclean->value, BackgroundProcessStatusEnum::Stopped->value], ArrayParameterType::STRING)

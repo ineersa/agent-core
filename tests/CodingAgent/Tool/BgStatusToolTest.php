@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
@@ -146,12 +147,12 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
 
     public function testARowTheRemovedCodeModeLeftIsNoBgStatusEntry(): void
     {
-        // The removed code-mode runtime kept its scripts in process rows without a pid,
-        // and their background flag on the deferred completion. No process is started here.
-        self::getContainer()->get(ProcessStore::class)->insertRecord([
+        // The removed code-mode runtime marked its rows with code_mode_id. No process is started here.
+        $id = self::getContainer()->get(ProcessStore::class)->insertRecord([
             'session_id' => self::TEST_SESSION, 'command' => 'code_mode',
             'log_path' => $this->tmpDir.'/script.log', 'status_path' => $this->tmpDir.'/script.status',
         ]);
+        self::getContainer()->get(Connection::class)->update('background_process', ['code_mode_id' => 'invocation'], ['id' => $id]);
 
         $listed = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
         $this->assertSame([], Toon::decode($listed)['processes']);

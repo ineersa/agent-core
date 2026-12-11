@@ -119,8 +119,8 @@ Chunks without acquired locks skip the catalog read.
   most 500 terminal Bash records older than one day. Accepted jobs additionally
   require consumed completion receipts. It rechecks eligibility under the exact
   nonblocking sidecar lock and deletes PID, status, log, then row; it never probes
-  PIDs or changes status. Orphan files, running rows and the PID-less rows the
-  removed code-mode runtime left are excluded.
+  PIDs or changes status. Orphan files, running rows and the rows the removed
+  code-mode runtime left are excluded.
   Bounded evidence intentionally permits same-intent re-execution if a result was
   not committed before a crash and the session is repaired only after retention.
 - `BackgroundProcessRecoveryTask` separately examines at most 500 unfinished Bash
@@ -146,9 +146,16 @@ Chunks without acquired locks skip the catalog read.
   does not protect against arbitrary filesystem mutation.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
-- Rows without a PID were left by the removed code-mode runtime. Listing,
-  supervision, recovery and retention all filter on `pid IS NOT NULL`, so they
-  stay inert; their rows and native files are not removed.
+- Rows with a `code_mode_id` were left by the removed code-mode runtime. Bash
+  listing, supervision, recovery and retention skip them. Each recovery pass also
+  retires them: it selects at most 500 such rows and the `code-mode-*` sidecar
+  sets its directory scan finds (any of `.pid`, `.log` or `.status`, since a live
+  host has no status yet). Under each set's sidecar lock it stops a host only
+  when `ownedPgid()` proves the PID file names that set's live wrapper, then
+  deletes the rows and the set. A PID it cannot prove is never signalled. Script
+  workspaces (`hcm*` in the system temp directory) are left to temp cleanup.
+  The `code_mode_id` and `code_mode_launch` columns stay mapped until a later
+  schema change drops them.
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).
 

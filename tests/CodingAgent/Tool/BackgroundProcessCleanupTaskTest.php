@@ -124,9 +124,9 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->job(['finished_at' => null, 'status' => 'stopped']),
             $this->job(['status' => 'running']),
             $this->job(['status' => 'unknown']),
-            // Rows the removed code-mode runtime left keep no pid.
-            $this->job(['pid' => null, 'command' => 'code_mode']),
-            $this->job(['pid' => null, 'command' => 'code_mode', 'status' => 'running', 'finished_at' => null]),
+            // Rows the removed code-mode runtime left are the recovery task's to retire.
+            $this->job(['code_mode_id' => 'fenced-code-mode']),
+            $this->job(['code_mode_id' => 'running-code-mode', 'status' => 'running', 'finished_at' => null]),
         ];
         foreach ([null, 'pending', 'forwarding', 'consumed'] as $disposition) {
             $id = $this->job(['backgrounded_at' => '2026-12-01 00:00:00', 'completion_notified_at' => '2026-12-01 01:00:00']);
@@ -298,8 +298,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
-            INSERT INTO background_process (pid, session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
-            SELECT 2147483647, 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         ($this->task)();
         $this->assertNull($this->store->snapshot($first));
@@ -316,8 +316,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 33999)
-            INSERT INTO background_process (pid, session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
-            SELECT 2147483647, 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         foreach ($this->connection->fetchAllAssociative('SELECT log_path, status_path FROM background_process ORDER BY finished_at, id LIMIT 500') as $row) {
             foreach ([$row['log_path'], $row['status_path'], substr($row['status_path'], 0, -7).'.pid'] as $path) {

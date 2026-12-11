@@ -47,10 +47,69 @@ final class BackgroundProcessRecoveryTask
         if (\count($candidates) < self::BATCH_SIZE) {
             $this->afterId = 0;
         }
-        $orphans = $this->orphanCandidates($cutoff);
+        [$orphans, $codeModeFiles] = $this->orphanCandidates($cutoff);
         $keys = array_unique([...array_values($paths), ...$orphans]);
         foreach (array_chunk($keys, ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
             $this->recoverChunk($chunk, $paths, $initial, $orphans, $cutoff);
+        }
+        $this->retireCodeMode($codeModeFiles);
+    }
+
+    /**
+     * Retire what the removed code-mode runtime left: its rows, its
+     * `code-mode-*` sidecars and any host still running that this storage
+     * directory provably owns. Once retired, nothing is left to find.
+     *
+     * @param list<string> $files canonical status paths of code-mode sidecar sets
+     */
+    private function retireCodeMode(array $files): void
+    {
+        $records = $this->store->codeModeRecords(self::BATCH_SIZE);
+        $byStatus = [];
+        foreach ($records as $statusPath => $ids) {
+            $canonical = ProcessLifecycle::canonicalSidecarPath($statusPath);
+            if (null === $canonical) {
+                // No storage directory, so no sidecars or host to prove: only the row is left.
+                $this->store->deleteCodeModeRecords($ids);
+                continue;
+            }
+            $byStatus[$canonical] = [...$byStatus[$canonical] ?? [], ...$ids];
+        }
+        foreach ($files as $status) {
+            $byStatus[$status] ??= [];
+        }
+        foreach (array_chunk(array_keys($byStatus), ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
+            $locks = $this->lifecycle->trySidecarLocks($chunk);
+            try {
+                foreach ($locks as $status => $lock) {
+                    $this->retireCodeModeSet($status, $byStatus[$status]);
+                }
+            } finally {
+                foreach ($locks as $lock) {
+                    $lock->release();
+                }
+            }
+        }
+    }
+
+    /** @param list<int> $ids Caller holds the exact sidecar lock. */
+    private function retireCodeModeSet(string $status, array $ids): void
+    {
+        try {
+            // The wrapper's PID file and command line prove ownership; ownedPgid()
+            // refuses a reused PID, so nothing unproven is signalled.
+            $pid = $this->lifecycle->readPidFile($status);
+            if (null !== $pid && null !== $this->lifecycle->ownedPgid($pid, $status)
+                && 'KILL' === $this->lifecycle->stopProcess($pid, $pid, $status)->signalSent && $this->lifecycle->isAlive($pid)) {
+                // Still exiting after KILL: retry on a later pass.
+                return;
+            }
+            if ([] !== $ids) {
+                $this->store->deleteCodeModeRecords($ids);
+            }
+            $this->lifecycle->deleteLockedRecordSidecars(substr($status, 0, -7).'.log', $status);
+        } catch (\Throwable $exception) {
+            $this->logFailure($exception, null);
         }
     }
 
@@ -115,7 +174,7 @@ final class BackgroundProcessRecoveryTask
         }
     }
 
-    /** @return list<string> */
+    /** @return array{list<string>, list<string>} bash orphan status paths, then code-mode sidecar status paths */
     private function orphanCandidates(\DateTimeImmutable $cutoff): array
     {
         $directory = $this->config->storageDir;
@@ -124,16 +183,22 @@ final class BackgroundProcessRecoveryTask
             || $directory !== realpath($directory)) {
             $this->files = null;
 
-            return [];
+            return [[], []];
         }
         // Carry the unsorted directory stream, not an inventory, across passes.
         // Mutation/restart may skip or repeat positions; a wrong position only
         // delays work. Every candidate is freshly validated under its exact lock.
         $this->files ??= new \FilesystemIterator($directory, \FilesystemIterator::SKIP_DOTS);
         $orphans = [];
+        $codeMode = [];
         for ($scanned = 0; $scanned < self::BATCH_SIZE && $this->files->valid(); ++$scanned) {
             $name = $this->files->getFilename();
             $this->files->next();
+            // A live code-mode host has no status file yet, so any sibling names its set.
+            if (1 === preg_match('/^(code-mode-[a-f0-9]{64}-[a-f0-9]{64})\.(?:pid|log|status)$/D', $name, $matches)) {
+                $codeMode[$directory.'/'.$matches[1].'.status'] = true;
+                continue;
+            }
             if (1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', $name)) {
                 continue;
             }
@@ -146,7 +211,7 @@ final class BackgroundProcessRecoveryTask
             $this->files = null;
         }
 
-        return $orphans;
+        return [$orphans, array_keys($codeMode)];
     }
 
     /** @return array{exit: NativeProcessExitDTO, finishedAt: \DateTimeImmutable}|null */
