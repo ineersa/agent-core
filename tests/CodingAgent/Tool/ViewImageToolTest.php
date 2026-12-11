@@ -24,9 +24,9 @@ use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageGatingConvertHook;
 use Ineersa\CodingAgent\Tool\ImageProcessing\RunVisionCheckService;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
@@ -483,7 +483,7 @@ final class ViewImageToolTest extends TestCase
         $contentText = \sprintf('Image attached: %s (image/png, 1x1, %d bytes).', $imagePath, filesize($imagePath));
         $this->assertSame([['type' => 'text', 'text' => $contentText]], $toolResult->content);
         // The nested toolbox used to return the raw metadata array; it must still do so.
-        $nested = new CodeModeNestedToolExecutor($contextAccessor, new ServiceLocator([
+        $nested = new NestedToolExecutor($contextAccessor, new ServiceLocator([
             'toolbox' => static fn () => $toolbox,
             'registry' => static fn () => $registry,
         ]));

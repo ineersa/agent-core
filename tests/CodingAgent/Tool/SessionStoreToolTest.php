@@ -22,7 +22,7 @@ use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\SessionStoreTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
@@ -208,7 +208,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
         $this->assertNotNull(self::getContainer()->get(ToolRegistryInterface::class)->toolDefinition('session_store'));
         $token = $this->createStub(CancellationTokenInterface::class);
         $context = new ToolContext($id, 1, 'script', 'code_mode', $token, null);
-        $executor = self::getContainer()->get(CodeModeNestedToolExecutor::class);
+        $executor = self::getContainer()->get(NestedToolExecutor::class);
 
         return self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
             static fn () => $executor->execute('nested', 'session_store', ['action' => $action] + $args, $context, $token));

@@ -45,6 +45,11 @@ final class RuntimeProcessConfig
         'HATFIELD_CODE_MODE_REPLY_SLOT',
         'HATFIELD_TOOLS',
         'HATFIELD_TOOLS_EXCLUDED',
+        'HATFIELD_TOOL_SURFACE',
+        // The owner of `hatfield` CLI calls: set again by bash for its own call only.
+        'HATFIELD_CLI',
+        'HATFIELD_CLI_RUN',
+        'HATFIELD_CLI_OWNER',
         'HATFIELD_SQLITE_QUEUE_DATABASE',
         'HATFIELD_SQLITE_QUEUE_ENDPOINT',
         'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',

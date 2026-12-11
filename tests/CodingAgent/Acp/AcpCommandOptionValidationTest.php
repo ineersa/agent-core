@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -84,45 +85,46 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
     {
         yield 'nothing given' => [
             'options' => [],
-            'excluded' => 'code_mode',
+            'excluded' => '',
             'arguments' => ['--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => true,
         ];
         yield 'code mode asked for' => [
             'options' => ['--tools' => 'code_mode'],
-            'excluded' => 'code_mode',
+            'excluded' => '',
             'arguments' => ['--tools=code_mode', '--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => 'code_mode', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'env' => ['HATFIELD_TOOLS' => 'code_mode', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => false,
         ];
         yield 'another tool excluded' => [
             'options' => ['--tools-excluded' => 'bash'],
-            'excluded' => 'bash,code_mode',
+            'excluded' => 'bash',
             'arguments' => ['--tools-excluded=bash,code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'bash,code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'bash,code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => true,
         ];
         yield 'code mode excluded already' => [
             'options' => ['--tools-excluded' => 'code_mode'],
             'excluded' => 'code_mode',
             'arguments' => ['--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => true,
         ];
     }
 
     /**
-     * Every session runs with code mode off, whatever the settings say; the project of this class has it on. The
-     * tool is always among the excluded tools the startup applies, so no process of a session offers it. An
-     * exclusion wins over the allowlist, so `--tools` cannot bring the tool back.
+     * Every session runs on the direct surface, so with code mode off, whatever the settings say; the project of
+     * this class has it on. The surface adds the tool to the exclusions every process of a session is started
+     * with, and travels in their environment to the consumers and their child runs. An exclusion wins over the
+     * allowlist, so `--tools` cannot bring the tool back.
      *
      * @param array<string, string> $options
      * @param list<string>          $arguments
      * @param array<string, string> $env
      */
     #[DataProvider('toolOptionsOfTheAgent')]
-    public function testTheAgentAlwaysStartsWithCodeModeAmongItsExcludedTools(array $options, string $excluded, array $arguments, array $env, bool $edit): void
+    public function testTheAgentAlwaysStartsOnTheDirectSurfaceWithoutCodeMode(array $options, string $excluded, array $arguments, array $env, bool $edit): void
     {
         $container = self::getContainer();
         // The premise: with code mode off in the settings, the setting alone would keep the tool out.
@@ -131,7 +133,8 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $this->runTheAgentUpToItsStartup($options);
 
         $filter = $container->get(ToolFilterRuntimeConfig::class);
-        $this->assertSame($excluded, $filter->toolsExcluded, 'The exclusions the startup applied do not hold the tool of code mode once.');
+        $this->assertSame(ToolSurfaceModeEnum::Direct, $filter->surface, 'The agent does not run on the direct surface.');
+        $this->assertSame($excluded, $filter->toolsExcluded, 'The startup changed the exclusions it was given.');
         // What the controller of every session is started with, and what a consumer that replaces one inherits.
         $this->assertSame($arguments, $filter->controllerArgs(), 'The controller of a session would be started with other tool options.');
         $this->assertSame($env, $filter->processEnv(), 'The processes of a session would inherit other tool options.');

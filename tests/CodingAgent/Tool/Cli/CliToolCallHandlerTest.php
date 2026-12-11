@@ -1,0 +1,457 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\CodingAgent\Tests\Tool\Cli;
+
+use Amp\NullCancellation;
+use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
+use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerSupervisor;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
+use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
+use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
+use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler;
+use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
+use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
+use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\SqliteQueue\Messenger\Transport;
+use Ineersa\SqliteQueue\Messenger\TransportFactory;
+use Psr\Log\NullLogger;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+
+use function Amp\async;
+use function Amp\delay;
+
+/**
+ * The `hatfield` CLI end to end: a real bash call runs the per-session shim,
+ * the CLI boots, sends its request over a live session broker on the `tool`
+ * queue, and this test consumes that queue with the handler, as the tool
+ * consumer does.
+ *
+ * @covers \Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler
+ * @covers \Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand
+ *
+ * @requires OS Linux
+ */
+final class CliToolCallHandlerTest extends IsolatedKernelTestCase
+{
+    private const string PROBE = 'cli_probe';
+
+    private string $tmpDir;
+
+    private string $runId;
+
+    /** One broker for the class: a booted container keeps the endpoint it first read. */
+    private static ?SessionSqliteQueueBrokerSupervisor $broker = null;
+
+    private static SessionSqliteQueuePaths $paths;
+
+    private static string $brokerDir;
+
+    private static ?string $previousEndpoint = null;
+
+    private string $probeMarker;
+
+    /** Unique per test: native bash paths derive from run and call, and run IDs repeat across tests. */
+    private string $callId;
+
+    public static function tearDownAfterClass(): void
+    {
+        if (null !== self::$broker) {
+            if (null === self::$previousEndpoint) {
+                unset($_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT']);
+            } else {
+                $_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT'] = self::$previousEndpoint;
+            }
+            self::$broker->shutdownUntil(microtime(true) + 5.0);
+            self::$broker = null;
+            // The shim directory the bash calls created beside the broker endpoint.
+            $bin = self::$paths->endpointDirectory().'/bin';
+            if (str_starts_with($bin, '/tmp/hq-') && is_dir($bin) && !is_link($bin)) {
+                (new Filesystem())->remove($bin);
+            }
+            TestDirectoryIsolation::removeDirectory(self::$brokerDir);
+        }
+        parent::tearDownAfterClass();
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->tmpDir = TestDirectoryIsolation::createOsTempDir('cli-tool-call');
+        $this->callId = 'tc-cli-'.bin2hex(random_bytes(6));
+        $container = self::getContainer();
+        $this->runId = $container->get(HatfieldSessionStore::class)->createSession('CliToolCallHandlerTest');
+        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($this->runId, RunStatus::Running));
+        if (null === self::$broker) {
+            self::$brokerDir = TestDirectoryIsolation::createOsTempDir('cli-tool-call-broker');
+            $entry = \dirname(__DIR__, 4).'/bin/console';
+            $locator = $this->createStub(AppExecutableLocator::class);
+            $locator->method('path')->willReturn($entry);
+            $locator->method('command')->willReturn([\PHP_BINARY, $entry]);
+            self::$broker = new SessionSqliteQueueBrokerSupervisor(new NullLogger(), new RuntimeProcessConfig($locator, self::$brokerDir));
+            self::$paths = SessionSqliteQueuePaths::forSession(self::$brokerDir, 'cli-tool-call');
+            self::$broker->start(self::$paths);
+            // Read when the command, the handler and bash are built, as in a session's tool consumer.
+            self::$previousEndpoint = $_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT'] ?? null;
+            $_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT'] = self::$paths->endpointPath;
+        }
+
+        // A tool that reports the context a CLI call gives it, or waits for its cancellation.
+        // The registry outlives a test, so the marker is the class's.
+        $this->probeMarker = self::$brokerDir.'/probe-entered';
+        @unlink($this->probeMarker);
+        $accessor = $container->get(StackToolExecutionContextAccessor::class);
+        $marker = $this->probeMarker;
+        $container->get(ToolRegistryInterface::class)->registerTool(
+            name: self::PROBE,
+            description: 'Probe the CLI call context. Second sentence.',
+            handler: new class($accessor, $marker) {
+                public function __construct(private StackToolExecutionContextAccessor $accessor, private string $marker)
+                {
+                }
+
+                /** @param array<string, mixed> $arguments */
+                public function __invoke(array $arguments): string
+                {
+                    $context = $this->accessor->requireCurrent();
+                    if ('wait' === ($arguments['mode'] ?? null)) {
+                        touch($this->marker);
+                        // Safety cap only: the test cancels the run once the marker exists.
+                        $deadline = hrtime(true) + 10_000_000_000;
+                        while (!$context->cancellationToken()->isCancellationRequested() && hrtime(true) < $deadline) {
+                            delay(0.01);
+                        }
+                        throw new ToolCallException($context->cancellationToken()->isCancellationRequested() ? 'probe cancelled' : 'probe was never cancelled', retryable: false);
+                    }
+
+                    return json_encode([
+                        'human' => $context->allowsHumanInput(),
+                        'programmatic' => $context->programmaticOutput(),
+                        'count' => $arguments['count'] ?? null,
+                        'tags' => $arguments['tags'] ?? null,
+                    ], \JSON_THROW_ON_ERROR);
+                }
+            },
+            promptLine: 'probe',
+            parametersJsonSchema: ['type' => 'object', 'properties' => [
+                'mode' => ['type' => 'string', 'enum' => ['context', 'wait']],
+                'count' => ['type' => 'integer', 'description' => 'How many.'],
+                'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
+            ], 'required' => ['mode']],
+            // A tool code mode also reaches: with code mode on, as in this project, the others leave the allowlist.
+            runtimeDefinition: 'function cli_probe(string $mode, ?int $count = null, ?array $tags = null)',
+        );
+    }
+
+    protected function tearDown(): void
+    {
+        (new Filesystem())->remove(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($this->runId));
+        TestDirectoryIsolation::removeDirectory($this->tmpDir);
+        parent::tearDown();
+    }
+
+    public function testToolsAreReachedByTheirGroupAndPrintedAsADirectCallReturnsThem(): void
+    {
+        $output = $this->runBash(implode('; ', [
+            self::cli('tools bg_status --action list'),
+            self::cli('tools '.self::PROBE.' --mode context --count 3 --json \'{"tags":["a"]}\''),
+            self::cli('tools'),
+            self::cli('tools '.self::PROBE.' --help'),
+            // Refused: the direct tools, by name, whether or not this run registers them; the wrong group.
+            self::cli('tools bash --command true'),
+            self::cli('tools code_mode --code x'),
+            self::cli('tools ask_human --question x'),
+            self::cli('tools subagent'),
+            self::cli('mcp bg_status --action list'),
+            // Usage: a tool's own validation, a flag the schema lacks, a list passed as a flag, an unknown tool.
+            self::cli('tools bg_status --action bogus'),
+            self::cli('tools '.self::PROBE.' --mode context --nope 1'),
+            self::cli('tools '.self::PROBE.' --mode context --tags a'),
+            self::cli('tools no_such_tool'),
+            self::cli('tools '.self::PROBE.' positional'),
+            // The call failed: the tool's own error, unchanged.
+            self::cli('tools bg_status --action log --pid 999999'),
+        ]));
+
+        $sections = self::sections($output);
+        $this->assertSame(0, $sections[0]['exit'], $output);
+        $this->assertStringContainsString('No background processes tracked', $sections[0]['text']);
+        // The tool's own text, and the context of every CLI call: no human input, the direct call's output.
+        $this->assertSame([0, '{"human":false,"programmatic":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
+        $this->assertSame(0, $sections[2]['exit']);
+        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait> [--count <integer>] --json', $sections[2]['text']);
+        $this->assertStringContainsString('Probe the CLI call context.', $sections[2]['text']);
+        $this->assertStringNotContainsString('Second sentence', $sections[2]['text']);
+        $this->assertDoesNotMatchRegularExpression('/^\s+(bash|read|edit|ask_human),/m', $sections[2]['text']);
+        $this->assertSame(0, $sections[3]['exit']);
+        $this->assertStringContainsString('How many.', $sections[3]['text']);
+        foreach ([4, 5, 6, 7, 8] as $refused) {
+            $this->assertSame(3, $sections[$refused]['exit'], $sections[$refused]['text']);
+        }
+        $this->assertStringContainsString('Tool \\"bash\\" is not available through hatfield: call it directly.', $sections[4]['text']);
+        $this->assertStringContainsString('Run it with: hatfield tools bg_status.', $sections[8]['text']);
+        foreach ([9, 10, 11, 12, 13] as $usage) {
+            $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
+        }
+        $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[9]['text']);
+        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[9]['text']);
+        $this->assertStringContainsString('Unknown flag --nope.', $sections[10]['text']);
+        $this->assertStringContainsString('pass it with --json', $sections[11]['text']);
+        $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[12]['text']);
+        $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[13]['text']);
+        $this->assertSame(1, $sections[14]['exit'], $sections[14]['text']);
+        $this->assertStringContainsString('error:', $sections[14]['text']);
+    }
+
+    public function testTheOwningCallsToolSetDecides(): void
+    {
+        $resolved = [];
+        $toolSets = $this->createStub(ToolSetResolverInterface::class);
+        $toolSets->method('resolve')->willReturnCallback(static function (string $ref, ?int $turn, ?string $run) use (&$resolved): ActiveToolSet {
+            $resolved[] = [$ref, $turn, $run];
+
+            return new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', self::PROBE]);
+        });
+
+        $output = $this->runBash(self::cli('tools '.self::PROBE.' --mode context').'; '.self::cli('tools bg_status --action list'), toolSets: $toolSets);
+
+        $sections = self::sections($output);
+        $this->assertSame(0, $sections[0]['exit'], $output);
+        $this->assertSame(3, $sections[1]['exit'], $output);
+        $this->assertStringContainsString('Tool \\"bg_status\\" is not in the active execution allowlist.', $sections[1]['text']);
+        // The owning call's own run and turn, with its batch's tool set reference.
+        $this->assertSame([['toolset:run:'.$this->runId.':turn:1', 1, $this->runId]], array_unique($resolved, \SORT_REGULAR));
+    }
+
+    public function testRunCancellationCancelsARunningCliCall(): void
+    {
+        $marker = $this->probeMarker;
+        $status = $this->createStub(RunOperationalStatusReaderInterface::class);
+        $status->method('findOperationalStatus')->willReturnCallback(static fn () => new RunOperationalStatusDTO(
+            file_exists($marker) ? RunStatus::Cancelling : RunStatus::Running, 0,
+        ));
+
+        $sections = self::sections($this->runBash(self::cli('tools '.self::PROBE.' --mode wait'), status: $status));
+
+        $this->assertSame(1, $sections[0]['exit']);
+        $this->assertStringContainsString('probe cancelled', $sections[0]['text']);
+    }
+
+    public function testARequestIsRefusedWithoutARunningOwningBashCall(): void
+    {
+        $handler = $this->handler();
+        $replies = $this->transport(CliToolCallHandler::REPLY_QUEUE_PREFIX.str_repeat('a', 32));
+        $request = fn (string $owner, string $name = 'bg_status'): CliToolCallDTO => new CliToolCallDTO(str_repeat('a', 32), $this->runId, $owner, 'tools', 'call', $name, flags: ['action' => 'list']);
+        try {
+            // A hand-written request: no owner, a bash call that never ran, then one that ran and exited.
+            $this->runBash('true');
+            foreach (['not json', json_encode([1, 'step-cli', 'never-ran']), json_encode([1, 'step-cli', $this->callId])] as $owner) {
+                $handler($request((string) $owner));
+                $reply = $this->receive($replies);
+                $this->assertSame(3, $reply->exitCode, $reply->output);
+            }
+            $this->assertStringContainsString('no longer running', $reply->output);
+            // The direct tools are refused before the owner is even looked at.
+            $handler($request('not json', 'bash'));
+            $this->assertSame(3, $this->receive($replies)->exitCode);
+        } finally {
+            $replies->close();
+        }
+    }
+
+    public function testAScheduledOrScriptBashCallOwnsNoCliCall(): void
+    {
+        // No step: the bash call of a scheduled job, run without a model turn.
+        $output = $this->runBash('echo "owner=${HATFIELD_CLI_OWNER:-none} shim=${HATFIELD_CLI:-none}"', stepId: null);
+
+        $this->assertStringContainsString('owner=none shim=none', $output);
+    }
+
+    public function testTheDirectSurfaceHasNoCli(): void
+    {
+        $filters = self::getContainer()->get(ToolFilterRuntimeConfig::class);
+        $filters->surface = ToolSurfaceModeEnum::Direct;
+        $replies = $this->transport(CliToolCallHandler::REPLY_QUEUE_PREFIX.str_repeat('b', 32));
+        try {
+            $output = $this->runBash('echo "owner=${HATFIELD_CLI_OWNER:-none} shim=${HATFIELD_CLI:-none}"');
+            $this->assertStringContainsString('owner=none shim=none', $output);
+
+            // A hand-written request naming the call is refused too.
+            ($this->handler())(new CliToolCallDTO(str_repeat('b', 32), $this->runId, (string) json_encode([1, 'step-cli', $this->callId]), 'tools', 'list'));
+            $reply = $this->receive($replies);
+            $this->assertSame(3, $reply->exitCode);
+            $this->assertStringContainsString('not available in this session', $reply->output);
+        } finally {
+            $filters->surface = ToolSurfaceModeEnum::Cli;
+            $replies->close();
+        }
+    }
+
+    public function testABackgroundedBashCallUsesItsLaunchingTurnAfterItsBatchIsGone(): void
+    {
+        $result = $this->tmpDir.'/background.out';
+        $resolved = [];
+        $toolSets = $this->createStub(ToolSetResolverInterface::class);
+        $toolSets->method('resolve')->willReturnCallback(static function (string $ref, ?int $turn, ?string $run) use (&$resolved): ActiveToolSet {
+            $resolved[] = [$ref, $turn, $run];
+
+            return new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'bg_status']);
+        });
+        // The batch of a backgrounded call is settled and deleted while its job runs.
+        $batches = $this->createStub(ToolBatchStoreInterface::class);
+
+        $this->runBash(self::cli('tools bg_status --action list').' > '.escapeshellarg($result.'.tmp').' 2>&1; echo "exit=$?" >> '.escapeshellarg($result.'.tmp').'; mv '.escapeshellarg($result.'.tmp').' '.escapeshellarg($result),
+            toolSets: $toolSets, batches: $batches, backgrounded: true, until: static fn (): bool => file_exists($result));
+
+        $text = (string) file_get_contents($result);
+        $this->assertStringContainsString('exit=0', $text);
+        $this->assertSame([['registered', 1, $this->runId]], array_unique($resolved, \SORT_REGULAR));
+    }
+
+    /**
+     * Runs one bash call of a model turn while consuming the `tool` queue with
+     * the handler, and returns the call's output.
+     *
+     * @param (\Closure(): bool)|null $until for a backgrounded call: consume until this holds
+     */
+    private function runBash(
+        string $command,
+        ?ToolSetResolverInterface $toolSets = null,
+        ?RunOperationalStatusReaderInterface $status = null,
+        ?ToolBatchStoreInterface $batches = null,
+        ?string $stepId = 'step-cli',
+        bool $backgrounded = false,
+        ?\Closure $until = null,
+    ): string {
+        $container = self::getContainer();
+        if (null !== $stepId) {
+            $real = $container->get(ToolBatchStoreInterface::class);
+            TestToolBatchRegistration::register(new ToolBatchCollector($real), $real, $this->runId, 1, $stepId, [new ExecuteToolCall(
+                runId: $this->runId, turnNo: 1, stepId: $stepId, attempt: 1, idempotencyKey: 'bash-'.$this->callId, toolCallId: $this->callId,
+                toolName: 'bash', args: ['command' => $command, 'backgrounded' => $backgrounded], orderIndex: 0,
+                toolsRef: 'toolset:run:'.$this->runId.':turn:1',
+            )]);
+        }
+        $handler = $this->handler($toolSets, $status, $batches);
+        $requests = $this->transport('tool');
+        $done = false;
+        $consumer = async(function () use ($requests, $handler, &$done): void {
+            while (!$done) {
+                foreach ($requests->get() as $envelope) {
+                    $requests->ack($envelope);
+                    $message = $envelope->getMessage();
+                    $this->assertInstanceOf(CliToolCallDTO::class, $message);
+                    $handler($message);
+                }
+                $requests->wait(100, new NullCancellation());
+            }
+        });
+        $context = new ToolContext($this->runId, 1, $this->callId, 'bash', $this->createStub(CancellationTokenInterface::class), 60, stepId: $stepId);
+        try {
+            $result = $container->get(StackToolExecutionContextAccessor::class)->with($context,
+                static fn (): ToolResult => $container->get(BashTool::class)(new BashArgumentsDTO(command: $command, backgrounded: $backgrounded)));
+            if (null !== $until) {
+                // Safety cap only: the job's own output file is the readiness signal.
+                $deadline = hrtime(true) + 20_000_000_000;
+                while (!$until() && hrtime(true) < $deadline) {
+                    delay(0.02);
+                }
+            }
+        } finally {
+            $done = true;
+            $consumer->await();
+            $requests->close();
+        }
+
+        return MessageContentText::join($result->content, textPartsOnly: true);
+    }
+
+    private function handler(?ToolSetResolverInterface $toolSets = null, ?RunOperationalStatusReaderInterface $status = null, ?ToolBatchStoreInterface $batches = null): CliToolCallHandler
+    {
+        $container = self::getContainer();
+
+        return new CliToolCallHandler(
+            $container->get(ValidatorInterface::class),
+            $batches ?? $container->get(ToolBatchStoreInterface::class),
+            $container->get(BackgroundProcessManager::class),
+            $status ?? $container->get(RunOperationalStatusReaderInterface::class),
+            $container->get(StackToolExecutionContextAccessor::class),
+            $container->get(NestedToolExecutor::class),
+            $toolSets ?? $container->get(ToolSetResolverInterface::class),
+            $container->get(ToolRegistryInterface::class),
+            $container->get(RegistryBackedToolbox::class),
+            $container->get(McpDiscoveryService::class),
+            $container->get(NormalizerInterface::class),
+            $container->get(ToolFilterRuntimeConfig::class),
+            new TransportFactory(),
+            new PhpSerializer(),
+            new NullLogger(),
+            self::$paths->endpointPath,
+        );
+    }
+
+    private function transport(string $queue): Transport
+    {
+        return (new TransportFactory())->createTransport('sqlite-queue://'.$queue, ['endpoint' => self::$paths->endpointPath], new PhpSerializer());
+    }
+
+    private function receive(Transport $replies): CliToolCallReplyDTO
+    {
+        // The handler sent the reply before returning; a bounded wait covers broker delivery.
+        for ($attempt = 0; $attempt < 50; ++$attempt) {
+            foreach ($replies->get() as $envelope) {
+                $replies->ack($envelope);
+                $reply = $envelope->getMessage();
+                $this->assertInstanceOf(CliToolCallReplyDTO::class, $reply);
+
+                return $reply;
+            }
+            $replies->wait(100, new NullCancellation());
+        }
+        $this->fail('No reply arrived.');
+    }
+
+    private static function cli(string $arguments): string
+    {
+        return 'echo "<<<"; "$HATFIELD_CLI" '.$arguments.'; echo ">>> $?"';
+    }
+
+    /** @return list<array{exit: int, text: string}> */
+    private static function sections(string $output): array
+    {
+        preg_match_all('/<<<\n(.*?)>>> (\d+)/s', $output, $matches, \PREG_SET_ORDER);
+
+        return array_map(static fn (array $match): array => ['exit' => (int) $match[2], 'text' => $match[1]], $matches);
+    }
+}

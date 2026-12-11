@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tests\Tool\CodeMode;
+namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
@@ -13,8 +13,8 @@ use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,7 +25,7 @@ use Symfony\AI\Agent\Toolbox\ToolResult as ToolboxResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
-final class CodeModeNestedToolExecutorTest extends TestCase
+final class NestedToolExecutorTest extends TestCase
 {
     private const array CONTENT = [['type' => 'text', 'text' => 'presentation']];
 
@@ -144,7 +144,7 @@ final class CodeModeNestedToolExecutorTest extends TestCase
             static fn (ToolCall $call): ToolboxResult => $value instanceof \Throwable
                 ? throw ToolExecutionException::executionFailed($call, $value) : new ToolboxResult($call, $value),
         );
-        $executor = new CodeModeNestedToolExecutor(
+        $executor = new NestedToolExecutor(
             new StackToolExecutionContextAccessor(),
             new ServiceLocator(['toolbox' => static fn () => $toolbox, 'registry' => static fn () => $registry]),
         );

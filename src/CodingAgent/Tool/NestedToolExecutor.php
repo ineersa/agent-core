@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tool\CodeMode;
+namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
@@ -20,8 +19,15 @@ use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Result\ToolCall;
 
-/** Invokes the normal toolbox under the script owner's nested execution context. */
-final readonly class CodeModeNestedToolExecutor
+/**
+ * Invokes the normal toolbox under an owner's nested execution context: a code
+ * mode script's call, or a `hatfield` CLI call made from a running bash call.
+ *
+ * A script gets a value it can branch on (structured content when the tool has
+ * it); a CLI call gets the text a direct call returns, and an argument
+ * validation failure unchanged, so the CLI can report it as a usage error.
+ */
+final readonly class NestedToolExecutor
 {
     private const string TOOLBOX_LOCATOR_KEY = 'toolbox';
 
@@ -40,6 +46,7 @@ final readonly class CodeModeNestedToolExecutor
         array $arguments,
         ?ToolContext $parentContext,
         CancellationTokenInterface $cancelToken,
+        bool $programmatic = true,
     ): mixed {
         $nestedContext = new ToolContext(
             runId: $parentContext?->runId() ?? '',
@@ -56,16 +63,16 @@ final readonly class CodeModeNestedToolExecutor
             allowsHumanInput: $parentContext?->allowsHumanInput() ?? true,
             retainOutput: $parentContext?->retainOutput() ?? false,
             attachmentOwnerToolCallId: $parentContext?->attachmentOwnerToolCallId(),
-            programmaticOutput: true,
+            programmaticOutput: $programmatic,
         );
 
-        return $this->contextAccessor->with($nestedContext, function () use ($name, $arguments, $toolCallId): mixed {
+        return $this->contextAccessor->with($nestedContext, function () use ($name, $arguments, $toolCallId, $programmatic): mixed {
             try {
                 $toolboxResult = $this->toolbox()->execute(new ToolCall($toolCallId, $name, $arguments));
             } catch (ToolNotFoundException $exception) {
                 throw new ToolCallException($exception->getMessage(), retryable: false, previous: $exception);
             } catch (InvalidToolCallArgumentsException $exception) {
-                throw $this->invalidArguments($exception, $name);
+                throw $programmatic ? $this->invalidArguments($exception, $name) : $exception;
             } catch (ToolExecutionExceptionInterface $exception) {
                 // The call request handler reports it as a direct call reports it.
                 throw $exception->getPrevious() instanceof ToolCallException ? $exception->getPrevious() : $exception;
@@ -73,7 +80,7 @@ final readonly class CodeModeNestedToolExecutor
 
             $result = $toolboxResult->getResult();
             if (!$result instanceof ToolResult) {
-                return $result;
+                return $programmatic ? $result : ToolCallFailure::resultText($result);
             }
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
@@ -85,7 +92,7 @@ final readonly class CodeModeNestedToolExecutor
             }
             // A structured result stays data the script can branch on, even
             // when the tool reports it as unsuccessful (e.g. a nonzero exit).
-            if ($this->returnsStructuredContent($name, $result)) {
+            if ($programmatic && $this->returnsStructuredContent($name, $result)) {
                 return $result->structuredContent;
             }
             $text = MessageContentText::join($result->content, textPartsOnly: true);

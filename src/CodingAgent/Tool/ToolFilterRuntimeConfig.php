@@ -32,6 +32,12 @@ final class ToolFilterRuntimeConfig
      */
     public string $toolsExcluded = '';
 
+    /**
+     * The launch's tool surface. Workers receive it only through the environment,
+     * the controller through the code_mode exclusion it implies.
+     */
+    public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli;
+
     public function __construct(
         private readonly CodeModeConfig $codeModeConfig = new CodeModeConfig(),
     ) {
@@ -71,6 +77,11 @@ final class ToolFilterRuntimeConfig
                 $this->toolsExcluded = $fromEnv;
             }
         }
+
+        $surface = ToolSurfaceModeEnum::tryFrom(EnvironmentVariableReader::read('HATFIELD_TOOL_SURFACE') ?? '');
+        if (null !== $surface) {
+            $this->surface = $surface;
+        }
     }
 
     public function applyToRegistry(ToolRegistryInterface $toolRegistry): void
@@ -103,7 +114,8 @@ final class ToolFilterRuntimeConfig
     }
 
     /**
-     * Dedicated internal env values for messenger workers (and controller inheritance).
+     * Dedicated internal env values for messenger workers (and controller inheritance),
+     * the tool surface included, so a replaced consumer and every child run keep it.
      *
      * @return array<string, string>
      */
@@ -115,6 +127,7 @@ final class ToolFilterRuntimeConfig
         return [
             'HATFIELD_TOOLS' => $this->tools,
             'HATFIELD_TOOLS_EXCLUDED' => implode(',', $this->effectiveExcludedToolNames()),
+            'HATFIELD_TOOL_SURFACE' => $this->surface->value,
         ];
     }
 
@@ -137,7 +150,9 @@ final class ToolFilterRuntimeConfig
     private function effectiveExcludedToolNames(): array
     {
         $excluded = self::parseToolNameList($this->toolsExcluded);
-        if (!$this->codeModeConfig->enabled) {
+        // The direct surface keeps code mode out whatever the settings say; an
+        // exclusion wins over the allowlist, so --tools cannot bring it back.
+        if (!$this->codeModeConfig->enabled || ToolSurfaceModeEnum::Direct === $this->surface) {
             $excluded[] = CodeModeTool::NAME;
         }
 

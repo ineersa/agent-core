@@ -16,7 +16,7 @@ use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
@@ -51,7 +51,7 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         // The same tool called from a script of that step.
         $token = $this->createStub(CancellationTokenInterface::class);
         $owner = new ToolContext($run, 1, 'script', 'code_mode', $token, null, stepId: 'step-1');
-        $nested = $container->get(CodeModeNestedToolExecutor::class);
+        $nested = $container->get(NestedToolExecutor::class);
         $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
             static fn () => $nested->execute('nested-write', 'write', ['path' => $path, 'content' => 'x'], $owner, $token));
 
@@ -103,7 +103,7 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
 
         $token = $this->createStub(CancellationTokenInterface::class);
         $owner = new ToolContext($run, 1, 'script', 'code_mode', $token, null, stepId: 'step-1');
-        $nested = $container->get(CodeModeNestedToolExecutor::class);
+        $nested = $container->get(NestedToolExecutor::class);
         $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
             static fn () => $nested->execute('nested-bash', 'bash', ['command' => 'echo nested'], $owner, $token));
         $this->assertStringContainsString('nested', json_encode($result, \JSON_THROW_ON_ERROR));

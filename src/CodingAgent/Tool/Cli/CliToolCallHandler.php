@@ -1,0 +1,462 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\CodingAgent\Tool\Cli;
+
+use HelgeSverre\Toon\Toon;
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
+use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
+use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
+use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
+use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Tool\AskHumanTool;
+use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
+use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
+use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\EditFileTool;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
+use Ineersa\CodingAgent\Tool\ReadFileTool;
+use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
+use Ineersa\CodingAgent\Tool\ReplaceTool;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\CodingAgent\Tool\ViewImageTool;
+use Ineersa\CodingAgent\Tool\WriteFileTool;
+use Ineersa\SqliteQueue\Messenger\TransportFactory;
+use Psr\Log\LoggerInterface;
+use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+
+/**
+ * Runs one `hatfield` CLI request for the bash call that owns it.
+ *
+ * Every request proves its owner again: the bash invocation's wrapper must
+ * still run (expiry is its exit) and, while its batch exists, the canonical
+ * call must be that bash call. The reach rule follows: `hatfield mcp` reaches
+ * MCP tools, `hatfield tools` every other tool of the run's allowlist except
+ * the ones the model calls directly. The tool then runs through the nested
+ * executor without human input: approval applied once, to the bash command.
+ * A CLI call is not a canonical tool call; it is audited in the logs only.
+ */
+#[AsMessageHandler(fromTransport: 'tool')]
+final readonly class CliToolCallHandler
+{
+    public const string REPLY_QUEUE_PREFIX = 'cli_reply.';
+
+    /** Called directly by the model, or never reachable from a bash call: the caller is already bash. */
+    public const array UNREACHABLE = [
+        BashTool::NAME,
+        CodeModeTool::NAME,
+        ReadFileTool::NAME,
+        WriteFileTool::NAME,
+        EditFileTool::NAME,
+        ReplaceTool::NAME,
+        ReplaceTool::ALL_NAME,
+        AskHumanTool::NAME,
+        ViewImageTool::NAME,
+        SubagentToolHandler::NAME,
+        AgentResumeToolHandler::NAME,
+        AgentSteerTool::NAME,
+        AgentRetrieveTool::NAME,
+        AgentCancelTool::NAME,
+        NotifyParentTool::NAME,
+    ];
+
+    private const int EXIT_FAILED = 1;
+
+    private const int EXIT_USAGE = 2;
+
+    private const int EXIT_REFUSED = 3;
+
+    public function __construct(
+        private ValidatorInterface $validator,
+        private ToolBatchStoreInterface $batches,
+        private BackgroundProcessManager $processes,
+        private RunOperationalStatusReaderInterface $status,
+        private StackToolExecutionContextAccessor $contexts,
+        private NestedToolExecutor $executor,
+        private ToolSetResolverInterface $toolSets,
+        private ToolRegistryInterface $registry,
+        private RegistryBackedToolbox $toolbox,
+        private McpDiscoveryService $discovery,
+        private NormalizerInterface $normalizer,
+        private ToolFilterRuntimeConfig $toolFilters,
+        private TransportFactory $transports,
+        #[Autowire(service: 'messenger.transport.native_php_serializer')] private SerializerInterface $serializer,
+        private LoggerInterface $logger,
+        #[Autowire('%env(HATFIELD_SQLITE_QUEUE_ENDPOINT)%')] private string $endpoint,
+    ) {
+    }
+
+    public function __invoke(CliToolCallDTO $request): void
+    {
+        if (1 !== preg_match('/^[a-f0-9]{32}$/D', $request->requestId)) {
+            // No reply queue can be named for it; the sender waits on its own valid ID.
+            $this->logger->warning('cli_tool_call.unaddressable', [
+                'component' => 'tool.cli', 'event_type' => 'cli_tool_call.unaddressable',
+                'run_id' => $request->runId, 'session_id' => $request->runId,
+            ]);
+
+            return;
+        }
+        try {
+            [$exitCode, $output] = $this->handle($request);
+        } catch (\Throwable $error) {
+            // Answered, not rethrown: a redelivered request would run its tool again.
+            $this->logger->error('cli_tool_call.failed', [
+                'component' => 'tool.cli', 'event_type' => 'cli_tool_call.failed',
+                'run_id' => $request->runId, 'session_id' => $request->runId, 'exception' => $error,
+            ]);
+            [$exitCode, $output] = [self::EXIT_FAILED, self::failure($error)];
+        }
+        $this->logger->info('cli_tool_call.completed', [
+            'component' => 'tool.cli', 'event_type' => 'cli_tool_call.completed',
+            'run_id' => $request->runId, 'session_id' => $request->runId,
+            'group' => $request->group, 'operation' => $request->operation,
+            'tool_name' => 'call' === $request->operation ? $request->name : null,
+            'exit_code' => $exitCode,
+        ]);
+        try {
+            $transport = $this->transports->createTransport('sqlite-queue://'.self::REPLY_QUEUE_PREFIX.$request->requestId, ['endpoint' => $this->endpoint], $this->serializer);
+            try {
+                $transport->send(new Envelope(new CliToolCallReplyDTO($request->requestId, $exitCode, $output)));
+            } finally {
+                $transport->close();
+            }
+        } catch (\Throwable $error) {
+            // Intentional degradation, not a retry: redelivery would run the tool again.
+            // The CLI keeps waiting until its bash call ends.
+            $this->logger->error('cli_tool_call.reply_failed', [
+                'component' => 'tool.cli', 'event_type' => 'cli_tool_call.reply_failed',
+                'run_id' => $request->runId, 'session_id' => $request->runId, 'exception' => $error,
+            ]);
+        }
+    }
+
+    /**
+     * The call line of a tool: each top-level property a flag, optional ones in
+     * brackets, enums inline. Lists and objects go through --json.
+     *
+     * @param array<string, mixed>|null $parameters
+     */
+    public static function usage(string $group, string $name, ?array $parameters): string
+    {
+        $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
+        $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
+        $parts = ['hatfield', $group, $name];
+        $nested = [];
+        foreach ($properties as $property => $schema) {
+            $type = self::type($schema);
+            if (\in_array($type, ['array', 'object'], true)) {
+                $nested[] = (string) $property;
+                continue;
+            }
+            $enum = \is_array($schema) && \is_array($schema['enum'] ?? null) ? implode('|', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $schema['enum'])) : null;
+            $flag = '--'.$property.('boolean' === $type ? '' : ' <'.($enum ?? $type ?? 'value').'>');
+            $parts[] = \in_array($property, $required, true) ? $flag : '['.$flag.']';
+        }
+        if ([] !== $nested) {
+            $parts[] = "--json '{".implode(', ', array_map(static fn (string $property): string => '"'.$property.'": …', $nested))."}'";
+        }
+
+        return implode(' ', $parts);
+    }
+
+    /** @return array{int, string} */
+    private function handle(CliToolCallDTO $request): array
+    {
+        if (ToolSurfaceModeEnum::Cli !== $this->toolFilters->surface) {
+            return self::refused('The hatfield CLI is not available in this session: every tool is a direct tool.');
+        }
+        if (0 !== $this->validator->validate($request)->count() || ([] !== $request->arguments && array_is_list($request->arguments))) {
+            return self::usageError('Invalid hatfield CLI request.');
+        }
+        $owner = json_decode($request->owner, true);
+        if (!\is_array($owner) || !\is_int($owner[0] ?? null) || !\is_string($owner[1] ?? null) || !\is_string($owner[2] ?? null)) {
+            return self::refused('No bash call owns this request: run hatfield from a bash tool call.');
+        }
+        [$turn, $stepId, $toolCallId] = $owner;
+        $state = $this->processes->invocationState($request->runId, $request->owner);
+        $call = $this->batches->loadCall($request->runId, $turn, $stepId, $toolCallId);
+        // A settled batch is gone; only a backgrounded bash call outlives it.
+        if (null === $state || !$state['running'] || (null === $call ? !$state['backgrounded'] : BashTool::NAME !== $call->toolName)) {
+            return self::refused('The bash call that ran hatfield is no longer running.');
+        }
+        $parent = new RunCancellationToken($this->status, $request->runId);
+        $token = new class($parent, $state['backgrounded'], fn (): bool => true !== ($this->processes->invocationState($request->runId, $request->owner)['running'] ?? false)) implements CancellationTokenInterface {
+            public function __construct(private CancellationTokenInterface $parent, private bool $backgrounded, private \Closure $exited)
+            {
+            }
+
+            public function isCancellationRequested(): bool
+            {
+                // A backgrounded bash call outlives its turn, as its own job does.
+                return ($this->exited)() || (!$this->backgrounded && $this->parent->isCancellationRequested());
+            }
+        };
+        if ($token->isCancellationRequested()) {
+            return self::refused('The bash call that ran hatfield is no longer running.');
+        }
+        // All resolvers key on run and turn; a backgrounded call's batch may be gone.
+        $active = $this->toolSets->resolve($call->toolsRef ?? 'registered', $turn, $request->runId);
+
+        try {
+            return match ($request->operation) {
+                'servers' => [0, self::toon(['servers' => array_values(array_map(static fn ($server): array => [
+                    'server' => $server->serverName, 'tools' => \count($server->tools), 'description' => $server->description ?? '',
+                ], $this->discovery->availableServers($active, $request->runId)))])],
+                'search' => $this->search($request, $active),
+                'list' => [0, self::toon(['tools' => array_map(fn (string $name): array => [
+                    'name' => $name, 'usage' => self::usage($request->group, $name, $this->parameters($name)), 'summary' => self::firstSentence($this->registry->toolDefinition($name)->description ?? ''),
+                ], $this->reachable($request->group, $active))])],
+                'describe' => $this->describe($request, $active),
+                default => $this->call($request, $active, $turn, $stepId, $toolCallId, $call?->parentModel, $token),
+            };
+        } catch (McpDiscoveryNotAvailableException $exception) {
+            return self::usageError($exception->getMessage(), 'List them with: hatfield mcp servers, or hatfield mcp search <query>.');
+        }
+    }
+
+    /** @return array{int, string} */
+    private function search(CliToolCallDTO $request, ActiveToolSet $active): array
+    {
+        if ('' === trim($request->name)) {
+            return self::usageError('Missing search query.', 'hatfield mcp search <query> [--server <name>] [--limit <1-100>]');
+        }
+        try {
+            $flags = $this->typedFlags($request->flags, ['properties' => ['server' => ['type' => 'string'], 'limit' => ['type' => 'integer']]]);
+        } catch (\InvalidArgumentException $exception) {
+            return self::usageError($exception->getMessage(), 'hatfield mcp search <query> [--server <name>] [--limit <1-100>]');
+        }
+        $limit = $flags['limit'] ?? 20;
+        if (!\is_int($limit) || $limit < 1 || $limit > 100) {
+            return self::usageError('--limit must be between 1 and 100.');
+        }
+        $result = $this->discovery->searchTools($active, $request->runId, $request->name, $flags['server'] ?? null, $limit);
+
+        return [0, self::toon($this->normalizer->normalize($result))];
+    }
+
+    /** @return array{int, string} */
+    private function describe(CliToolCallDTO $request, ActiveToolSet $active): array
+    {
+        $target = trim($request->name);
+        if ('mcp' === $request->group && '' !== $target && !str_contains($target, '/') && null === $this->registry->toolDefinition($target)) {
+            $server = $this->discovery->describeServer($active, $request->runId, $target, 100);
+
+            return [0, self::toon($this->normalizer->normalize($server))];
+        }
+        $name = $target;
+        if ('mcp' === $request->group && str_contains($target, '/')) {
+            // server/tool names the tool as its server does, or by its Hatfield name.
+            [$server, $tool] = explode('/', $target, 2);
+            $name = null;
+            foreach ($this->discovery->availableServers($active, $request->runId)[$server]->tools ?? [] as $candidate) {
+                if ($tool === $candidate->mcpName || $tool === $candidate->hatfieldName) {
+                    $name = $candidate->hatfieldName;
+                }
+            }
+            if (null === $name) {
+                throw new McpDiscoveryNotAvailableException('MCP tool not available.');
+            }
+        }
+        $refusal = $this->reach($request->group, $name, $active);
+        if (null !== $refusal) {
+            return $refusal;
+        }
+        $definition = $this->registry->toolDefinition($name);
+        $parameters = $this->parameters($name);
+        $arguments = [];
+        foreach (\is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [] as $property => $schema) {
+            $arguments[] = [
+                'name' => (string) $property,
+                'type' => self::type($schema) ?? 'any',
+                'required' => \in_array($property, \is_array($parameters['required'] ?? null) ? $parameters['required'] : [], true),
+                'description' => \is_array($schema) && \is_string($schema['description'] ?? null) ? $schema['description'] : '',
+            ];
+        }
+
+        return [0, self::toon([
+            'name' => $name,
+            'usage' => self::usage($request->group, $name, $parameters),
+            'description' => $definition->description ?? '',
+            'arguments' => $arguments,
+            'guidelines' => $definition->promptGuidelines ?? [],
+        ])];
+    }
+
+    /** @return array{int, string} */
+    private function call(CliToolCallDTO $request, ActiveToolSet $active, int $turn, string $stepId, string $ownerId, ?string $parentModel, CancellationTokenInterface $token): array
+    {
+        $refusal = $this->reach($request->group, $request->name, $active);
+        if (null !== $refusal) {
+            return $refusal;
+        }
+        $parameters = $this->parameters($request->name);
+        $usage = self::usage($request->group, $request->name, $parameters);
+        try {
+            $arguments = [...$request->arguments, ...$this->typedFlags($request->flags, $parameters)];
+        } catch (\InvalidArgumentException $exception) {
+            return self::usageError($exception->getMessage(), 'Call it as '.$usage.'.');
+        }
+        $owner = new ToolContext($request->runId, $turn, $ownerId, BashTool::NAME, $token, null, 0, stepId: $stepId, parentModel: $parentModel, allowsHumanInput: false);
+        $id = 'cli-'.$request->requestId;
+        try {
+            $value = $this->contexts->with($owner, fn (): mixed => $this->executor->execute($id, $request->name, $arguments, $owner, $token, programmatic: false));
+        } catch (InvalidToolCallArgumentsException $exception) {
+            return [self::EXIT_USAGE, self::failure(ToolCallFailure::invalidArguments($exception, 'hatfield '.$request->group.' '.$request->name, $usage, $parameters))];
+        } catch (\Throwable $error) {
+            // The original error, as a direct call's failure carries it.
+            return [self::EXIT_FAILED, self::failure($error)];
+        }
+        if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension || !\is_string($value)) {
+            return [self::EXIT_FAILED, self::toon(['error' => 'Deferred or interactive results are not supported in hatfield CLI calls.', 'hint' => null, 'retryable' => false])];
+        }
+
+        return [0, $value];
+    }
+
+    /**
+     * The reach rule, enforced here whatever the client sent.
+     *
+     * @return array{int, string}|null
+     */
+    private function reach(string $group, string $name, ActiveToolSet $active): ?array
+    {
+        // Refused by name first, whether or not this run registers it.
+        if (\in_array($name, self::UNREACHABLE, true)) {
+            return self::refused(\sprintf('Tool "%s" is not available through hatfield: call it directly.', $name));
+        }
+        $definition = $this->registry->toolDefinition($name);
+        if (null === $definition || !\in_array($name, $active->allowListNames, true)) {
+            return null === $definition
+                ? self::usageError(\sprintf('Unknown tool "%s".', $name), 'mcp' === $group ? 'Find it with: hatfield mcp search <query>.' : 'List them with: hatfield tools.')
+                : self::refused(\sprintf('Tool "%s" is not in the active execution allowlist.', $name));
+        }
+        $isMcp = $definition->handler instanceof McpToolHandler;
+        if ('mcp' === $group && !$isMcp) {
+            return self::refused(\sprintf('Tool "%s" is not an MCP tool.', $name), \sprintf('Run it with: hatfield tools %s.', $name));
+        }
+        if ('tools' === $group && $isMcp) {
+            return self::refused(\sprintf('Tool "%s" is an MCP tool.', $name), \sprintf('Run it with: hatfield mcp %s.', $name));
+        }
+
+        return null;
+    }
+
+    /** @return list<string> */
+    private function reachable(string $group, ActiveToolSet $active): array
+    {
+        return array_values(array_filter($active->allowListNames, fn (string $name): bool => null === $this->reach($group, $name, $active)));
+    }
+
+    /** @return array<string, mixed>|null */
+    private function parameters(string $name): ?array
+    {
+        foreach ($this->toolbox->getTools() as $tool) {
+            if ($tool->getName() === $name) {
+                return $tool->getParameters();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, string|true|list<string>> $flags
+     * @param array<string, mixed>|null               $parameters
+     *
+     * @return array<string, mixed>
+     *
+     * @throws \InvalidArgumentException a usage error, with the message the CLI prints
+     */
+    private function typedFlags(array $flags, ?array $parameters): array
+    {
+        $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
+        $typed = [];
+        foreach ($flags as $flag => $raw) {
+            if (!\array_key_exists($flag, $properties)) {
+                throw new \InvalidArgumentException(\sprintf('Unknown flag --%s.', $flag));
+            }
+            if (\is_array($raw)) {
+                throw new \InvalidArgumentException(\sprintf('Flag --%s is given more than once.', $flag));
+            }
+            $type = self::type($properties[$flag]);
+            $typed[$flag] = match ($type) {
+                'boolean' => true === $raw || \in_array($raw, ['true', '1'], true) ? true
+                    : (\in_array($raw, ['false', '0'], true) ? false : throw new \InvalidArgumentException(\sprintf('Flag --%s takes true or false.', $flag))),
+                'integer' => \is_string($raw) && 1 === preg_match('/^-?\d+$/D', $raw) ? (int) $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes an integer.', $flag)),
+                'number' => \is_string($raw) && is_numeric($raw) ? $raw + 0 : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a number.', $flag)),
+                'array', 'object' => throw new \InvalidArgumentException(\sprintf('Argument %s is a list or object: pass it with --json.', $flag)),
+                default => \is_string($raw) ? $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a value.', $flag)),
+            };
+        }
+
+        return $typed;
+    }
+
+    private static function type(mixed $schema): ?string
+    {
+        $type = \is_array($schema) ? ($schema['type'] ?? null) : null;
+        if (\is_array($type)) {
+            $type = array_values(array_filter($type, static fn (mixed $entry): bool => 'null' !== $entry))[0] ?? null;
+        }
+
+        return \is_string($type) ? $type : null;
+    }
+
+    private static function firstSentence(string $text): string
+    {
+        $line = trim(explode("\n", $text, 2)[0]);
+
+        return 1 === preg_match('/^.*?[.!?](?=\s|$)/u', $line, $match) ? $match[0] : $line;
+    }
+
+    private static function failure(\Throwable $error): string
+    {
+        $failure = ToolCallFailure::describe($error);
+
+        return self::toon(['error' => $failure['error'], 'hint' => $failure['hint'], 'retryable' => $failure['retryable']]);
+    }
+
+    /** @return array{int, string} */
+    private static function refused(string $error, ?string $hint = null): array
+    {
+        return [self::EXIT_REFUSED, self::toon(['error' => $error, 'hint' => $hint])];
+    }
+
+    /** @return array{int, string} */
+    private static function usageError(string $error, ?string $hint = null): array
+    {
+        return [self::EXIT_USAGE, self::toon(['error' => $error, 'hint' => $hint])];
+    }
+
+    private static function toon(mixed $value): string
+    {
+        return Toon::encode($value)."\n";
+    }
+}

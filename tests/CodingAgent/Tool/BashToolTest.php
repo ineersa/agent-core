@@ -68,7 +68,8 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\BgStatusTool;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -1443,6 +1444,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
             outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
+            cli: self::getContainer()->get(HatfieldCliCommand::class),
             config: $this->bashConfig,
         );
     }
@@ -1570,7 +1572,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $registry = new ToolRegistry();
         $registry->registerTool(name: 'bash', description: 'bash', handler: $this->makeBashTool(), promptLine: 'bash');
         $toolbox = new RegistryBackedToolbox($registry, new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()), NativeToolSchemaProbe::schemaFactory());
-        $executor = new CodeModeNestedToolExecutor($this->contextAccessor, new ServiceLocator([
+        $executor = new NestedToolExecutor($this->contextAccessor, new ServiceLocator([
             'toolbox' => static fn () => $toolbox,
             'registry' => static fn () => $registry,
         ]));

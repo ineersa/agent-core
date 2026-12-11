@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\LogTailResult;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeCancellationToken;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Psr\Log\LoggerInterface;
@@ -44,6 +45,7 @@ final class BashTool implements HatfieldToolProviderInterface
         private readonly ToolPayloadStoreInterface $payloads,
         private readonly OutputCap $outputCap,
         private readonly SessionScratchDirectory $scratch,
+        private readonly HatfieldCliCommand $cli,
         private readonly BashToolConfig $config = new BashToolConfig(),
     ) {
     }
@@ -81,6 +83,13 @@ final class BashTool implements HatfieldToolProviderInterface
                     throw new ToolCallException('Background launch requires a top-level Bash tool invocation or a code mode script.', retryable: false);
                 }
             }
+            $invocationKey = $outerInvocation && null !== $context ? json_encode([$context->turnNo(), $context->stepId(), $toolCallId], \JSON_THROW_ON_ERROR) : null;
+            $environment = null === $sessionId || '' === $sessionId ? [] : $this->scratch->environment($sessionId);
+            // Only a model turn's own bash call owns `hatfield` CLI calls: a script's
+            // or a scheduled bash call (no step) gets no owner, so the CLI refuses.
+            if (null !== $invocationKey && null !== $context?->stepId() && null !== $sessionId && '' !== $sessionId) {
+                $environment = [...$environment, ...$this->cli->ownerEnvironment($sessionId, $invocationKey)];
+            }
             $startResult = $this->manager->start(
                 $command,
                 $sessionId,
@@ -91,9 +100,9 @@ final class BashTool implements HatfieldToolProviderInterface
                 $outerInvocation || $arguments->backgrounded ? $toolCallId : null,
                 $backgroundDeadline,
                 backgroundRequested: $arguments->backgrounded,
-                invocationKey: $outerInvocation && null !== $context ? json_encode([$context->turnNo(), $context->stepId(), $toolCallId], \JSON_THROW_ON_ERROR) : null,
+                invocationKey: $invocationKey,
                 foregroundDeadlineNanoseconds: $deadline,
-                environment: null === $sessionId || '' === $sessionId ? [] : $this->scratch->environment($sessionId),
+                environment: $environment,
             );
             $pid = $startResult->pid;
             $statusPath = $startResult->statusPath;
