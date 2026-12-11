@@ -152,6 +152,68 @@ export function readTranscriptTail(transcriptPath) {
     }
 }
 
+/**
+ * Inspects the tail of AGY's compact transcript JSONL to distinguish a real
+ * newly submitted USER_INPUT turn from an internal wake-up (such as
+ * `agy agentapi send-message`, background task completion, or subagent reply),
+ * which re-fires `PreInvocation` (`invocationNum: 0`) with a stale `lastUserInput`.
+ *
+ * @return {{ lastUserInputOffset: number | null, hasUserInputAfterLastResponse: boolean } | null}
+ */
+export function inspectTranscriptUserInput(transcriptPath) {
+    if (typeof transcriptPath !== 'string' || !transcriptPath.startsWith('/') || transcriptPath.includes('\0')) {
+        return null;
+    }
+    if (!existsSync(transcriptPath)) return null;
+    let fd;
+    try {
+        fd = openSync(transcriptPath, 'r');
+        const { size } = fstatSync(fd);
+        if (size <= 0) {
+            return { lastUserInputOffset: null, hasUserInputAfterLastResponse: false };
+        }
+        const length = Math.min(size, maxTailBytes);
+        const start = size - length;
+        const buffer = Buffer.alloc(length);
+        const read = readSync(fd, buffer, 0, length, start);
+        let pos = 0;
+        if (start > 0) {
+            const nl = buffer.indexOf(0x0a, 0);
+            if (nl < 0 || nl + 1 >= read) {
+                return { lastUserInputOffset: null, hasUserInputAfterLastResponse: false };
+            }
+            pos = nl + 1;
+        }
+        let lastUserInputOffset = null;
+        let lastPlannerResponseOffset = null;
+        while (pos < read) {
+            const nl = buffer.indexOf(0x0a, pos);
+            const end = nl >= 0 && nl < read ? nl : read;
+            const line = buffer.toString('utf8', pos, end).trim();
+            if (line) {
+                try {
+                    const entry = JSON.parse(line);
+                    if (entry?.type === 'USER_INPUT') lastUserInputOffset = start + pos;
+                    else if (entry?.type === 'PLANNER_RESPONSE') lastPlannerResponseOffset = start + pos;
+                } catch { /* skip malformed line */ }
+            }
+            pos = end + 1;
+        }
+        return {
+            lastUserInputOffset,
+            hasUserInputAfterLastResponse: lastUserInputOffset !== null &&
+                (lastPlannerResponseOffset === null || lastUserInputOffset > lastPlannerResponseOffset),
+        };
+    } catch (error) {
+        diagnostic('transcript_inspect_failed', error);
+        return null;
+    } finally {
+        if (fd !== undefined) {
+            try { closeSync(fd); } catch { /* ignore close failure */ }
+        }
+    }
+}
+
 export function deliverViaAgentApi(conversationId, title, content, timeoutMs = 15_000) {
     const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE || 'agy';
     const args = ['agentapi', 'send-message', `--title=${title}`, conversationId, content];

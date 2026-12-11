@@ -33,8 +33,10 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
     const dir = mkdtempSync(join(tmpdir(), 'h360-agy-hook-'));
     chmodSync(dir, 0o700);
     const sock = join(dir, 'status.sock');
-    const transcript = join(dir, 'transcript_full.jsonl');
-    writeFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Done!', input_tokens: 500, cache_read_tokens: 1500 }) + '\n');
+    const transcript = join(dir, 'transcript.jsonl');
+    const transcriptFull = join(dir, 'transcript_full.jsonl');
+    writeFileSync(transcript, '');
+    writeFileSync(transcriptFull, JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Done!', input_tokens: 500, cache_read_tokens: 1500 }) + '\n');
 
     const received = [];
     const server = createServer(socket => {
@@ -66,6 +68,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
         assert.equal(r1.code, 0, r1.stderr);
         assert.equal(r1.stdout, '');
 
+        writeFileSync(transcript, JSON.stringify({ type: 'USER_INPUT', content: 'Build it' }) + '\n');
         const r2 = await runHook(env, JSON.stringify({
             hookEventName: 'PreInvocation',
             conversationId: CONV_ID,
@@ -112,6 +115,23 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
         assert.equal(r6.code, 0, r6.stderr);
         assert.equal(r6.stdout, '');
 
+        // Simulated agentapi wake-up: PLANNER_RESPONSE was appended, no new USER_INPUT.
+        writeFileSync(transcript, [
+            JSON.stringify({ type: 'USER_INPUT', content: 'Build it' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Done!' }),
+        ].join('\n') + '\n');
+        const r7 = await runHook(env, JSON.stringify({
+            hookEventName: 'PreInvocation',
+            conversationId: CONV_ID,
+            rootConversationId: CONV_ID,
+            invocationNum: 0,
+            lastUserInput: 'Build it',
+            modelName: 'gemini-4-neon-high',
+            transcriptPath: transcript,
+        }));
+        assert.equal(r7.code, 0, r7.stderr);
+        assert.equal(r7.stdout, '');
+
         const kinds = received.map(m => m.kind);
         assert.deepEqual(kinds, [
             'session.snapshot',
@@ -126,6 +146,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             'turn.ended',
             'session.snapshot',
             'notification',
+            'session.snapshot',
         ]);
         // Sequences must be strictly increasing across all frames.
         for (let i = 1; i < received.length; ++i) {

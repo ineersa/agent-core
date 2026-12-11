@@ -33,7 +33,7 @@ export function workerEvents(previous, state, hook, fields, extras = {}) {
     if (state.transcriptPath && state.transcriptPath !== state.transcriptReported) {
         add('session.transcript', { path: state.transcriptPath });
     }
-    if (extras.startedTurn && typeof hook.lastUserInput === 'string' && hook.lastUserInput !== '') {
+    if (extras.userPromptSubmitted && typeof hook.lastUserInput === 'string' && hook.lastUserInput !== '') {
         const prompt = boundedText(hook.lastUserInput);
         if (prompt !== null) add('prompt.submitted', { origin: 'unknown', text: prompt });
         else diagnostic('prompt_text_unrepresentable');

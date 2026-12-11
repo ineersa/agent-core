@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readTranscriptTail } from '../src/agy-api.mjs';
+import { inspectTranscriptUserInput, readTranscriptTail } from '../src/agy-api.mjs';
 import { mapTerminationReason, observe, snapshot } from '../src/lifecycle.mjs';
 import { formatInboundMail } from '../src/mcp-server.mjs';
 import { capabilities } from '../src/protocol.mjs';
@@ -55,7 +55,7 @@ test('full AGY lifecycle emits snapshot and worker events including ask_question
     assert.equal(r2.state.turn.status, 'working');
     const snap2 = snapshot(r2.state);
     assert.equal(snap2.model, 'gemini-4-neon-high');
-    const w2 = workerEvents(r1.state, r2.state, preInv0, snap2, { startedTurn: r2.startedTurn });
+    const w2 = workerEvents(r1.state, r2.state, preInv0, snap2, { userPromptSubmitted: r2.userPromptSubmitted });
     assert.deepEqual(w2.map(e => e.kind), ['prompt.submitted']);
     assert.equal(w2[0].fields.origin, 'unknown');
     assert.equal(w2[0].fields.text.text, 'Fix the failing test');
@@ -216,4 +216,83 @@ test('formatInboundMail distinguishes peer messages, app notices, and worker cop
     const copy = formatInboundMail({ id: 'm3', from: 'w1', to: 'w2', cc: 'otter-11', text: 'FYI', replyTo: null }, 'otter-11');
     assert.equal(copy.title, 'Agent mail copy from w1 to w2');
     assert.match(copy.body, /Copied message from w1 to w2/);
+});
+
+test('agentapi wake-up does not emit prompt.submitted while real user prompts (even identical text) do', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-prompt-'));
+    try {
+        const tx = join(dir, 'transcript.jsonl');
+        // In AGY, USER_INPUT is already written to transcript.jsonl before SessionStart fires.
+        writeFileSync(tx, JSON.stringify({ type: 'USER_INPUT', content: 'yes' }) + '\n');
+
+        const startHook = { hookEventName: 'SessionStart', conversationId: CONV_A, rootConversationId: CONV_A, transcriptPath: tx };
+        const s1 = observe(null, startHook);
+        s1.state.capabilitiesReported = true;
+        s1.state.transcriptReported = tx;
+
+        // Turn 1: real user prompt already in transcript.jsonl (no PLANNER_RESPONSE yet).
+        const pre1 = { hookEventName: 'PreInvocation', conversationId: CONV_A, rootConversationId: CONV_A, invocationNum: 0, lastUserInput: 'yes', transcriptPath: tx };
+        const t1 = observe(s1.state, pre1, { transcriptUserInput: inspectTranscriptUserInput(tx) });
+        assert.equal(t1.startedTurn, true);
+        assert.equal(t1.userPromptSubmitted, true);
+        assert.deepEqual(
+            workerEvents(s1.state, t1.state, pre1, snapshot(t1.state), { userPromptSubmitted: t1.userPromptSubmitted }).map(e => e.kind),
+            ['prompt.submitted'],
+        );
+
+        // Turn 1 completes with PLANNER_RESPONSE.
+        writeFileSync(tx, [
+            JSON.stringify({ type: 'USER_INPUT', content: 'yes' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'done' }),
+        ].join('\n') + '\n');
+        const stop1 = observe(t1.state, { hookEventName: 'Stop', conversationId: CONV_A, rootConversationId: CONV_A, terminationReason: 'NO_TOOL_CALL', fullyIdle: true });
+
+        // Turn 2: agentapi send-message wake-up fires PreInvocation (invocationNum: 0) with stale lastUserInput
+        // and NO new USER_INPUT step in transcript.jsonl.
+        const pre2 = { hookEventName: 'PreInvocation', conversationId: CONV_A, rootConversationId: CONV_A, invocationNum: 0, lastUserInput: 'yes', transcriptPath: tx };
+        const t2 = observe(stop1.state, pre2, { transcriptUserInput: inspectTranscriptUserInput(tx) });
+        assert.equal(t2.startedTurn, true);
+        assert.equal(t2.state.turn.status, 'working');
+        assert.equal(t2.userPromptSubmitted, false);
+        assert.deepEqual(
+            workerEvents(stop1.state, t2.state, pre2, snapshot(t2.state), { userPromptSubmitted: t2.userPromptSubmitted }).map(e => e.kind),
+            [],
+        );
+
+        // Turn 2 finishes with SYSTEM_MESSAGE + PLANNER_RESPONSE, then Turn 3 has a real user prompt with identical text ("yes").
+        writeFileSync(tx, [
+            JSON.stringify({ type: 'USER_INPUT', content: 'yes' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'done' }),
+            JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'Agent mail' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'ack' }),
+            JSON.stringify({ type: 'USER_INPUT', content: 'yes' }),
+        ].join('\n') + '\n');
+        const stop2 = observe(t2.state, { hookEventName: 'Stop', conversationId: CONV_A, rootConversationId: CONV_A, terminationReason: 'NO_TOOL_CALL', fullyIdle: true });
+        const pre3 = { hookEventName: 'PreInvocation', conversationId: CONV_A, rootConversationId: CONV_A, invocationNum: 0, lastUserInput: 'yes', transcriptPath: tx };
+        const t3 = observe(stop2.state, pre3, { transcriptUserInput: inspectTranscriptUserInput(tx) });
+        assert.equal(t3.userPromptSubmitted, true);
+        assert.deepEqual(
+            workerEvents(stop2.state, t3.state, pre3, snapshot(t3.state), { userPromptSubmitted: t3.userPromptSubmitted }).map(e => e.kind),
+            ['prompt.submitted'],
+        );
+
+        // Lazy resume (no SessionStart state): agentapi wake-up has PLANNER_RESPONSE last -> no prompt.submitted.
+        writeFileSync(tx, [
+            JSON.stringify({ type: 'USER_INPUT', content: 'yes' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'done' }),
+        ].join('\n') + '\n');
+        const lazyWake = observe(null, pre2, { transcriptUserInput: inspectTranscriptUserInput(tx) });
+        assert.equal(lazyWake.userPromptSubmitted, false);
+
+        // Lazy resume on real user turn has USER_INPUT after PLANNER_RESPONSE -> emits prompt.submitted.
+        writeFileSync(tx, [
+            JSON.stringify({ type: 'USER_INPUT', content: 'yes' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'done' }),
+            JSON.stringify({ type: 'USER_INPUT', content: 'next' }),
+        ].join('\n') + '\n');
+        const lazyUser = observe(null, { ...pre3, lastUserInput: 'next' }, { transcriptUserInput: inspectTranscriptUserInput(tx) });
+        assert.equal(lazyUser.userPromptSubmitted, true);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

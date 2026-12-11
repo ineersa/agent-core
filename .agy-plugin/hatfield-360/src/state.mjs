@@ -89,6 +89,7 @@ export function readState(path) {
             (s.snapshotReported !== undefined && typeof s.snapshotReported !== 'boolean') ||
             (s.transcriptReported !== undefined && (!text(s.transcriptReported, 4096) || !s.transcriptReported.startsWith('/') || s.transcriptReported.includes('\0'))) ||
             (s.transcriptPath !== undefined && (!text(s.transcriptPath, 4096) || !s.transcriptPath.startsWith('/') || s.transcriptPath.includes('\0'))) ||
+            (s.lastUserInputOffset !== undefined && s.lastUserInputOffset !== null && (!Number.isSafeInteger(s.lastUserInputOffset) || s.lastUserInputOffset < 0)) ||
             !validContext(s.context) ||
             !count(s.activeSubagents) ||
             !(s.turn === null || (object(s.turn) && uuid(s.turn.id) &&

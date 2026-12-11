@@ -40,6 +40,7 @@ function selectSession(previous, hook, sequence) {
         negotiationKey: previous?.negotiationKey,
         transcriptPath: undefined,
         transcriptReported: undefined,
+        lastUserInputOffset: null,
     };
 }
 
@@ -66,6 +67,7 @@ export function observe(previous, hook, extras = {}) {
     let refreshTitle = false;
     let sampleSubagents = false;
     let startedTurn = false;
+    let userPromptSubmitted = false;
     let resolvedWaitsOnResume = false;
 
     const model = normalizeModel(hook.modelName);
@@ -79,7 +81,8 @@ export function observe(previous, hook, extras = {}) {
             refreshTitle = true;
         }
     } else if (event === 'PreInvocation') {
-        if (!state || state.session !== session) {
+        const resumedWithoutState = !state || state.session !== session;
+        if (resumedWithoutState) {
             // `--conversation` resume skips SessionStart; lazily initialize the session epoch here.
             state = selectSession(state, hook, sequence);
             refreshTitle = true;
@@ -92,6 +95,19 @@ export function observe(previous, hook, extras = {}) {
             state.activeSubagents = null;
             refreshTitle = true;
             startedTurn = true;
+            const tx = extras.transcriptUserInput;
+            if (tx) {
+                if (!resumedWithoutState && state.lastUserInputOffset !== null && state.lastUserInputOffset !== undefined) {
+                    userPromptSubmitted = tx.lastUserInputOffset !== null && tx.lastUserInputOffset !== state.lastUserInputOffset;
+                } else {
+                    userPromptSubmitted = tx.lastUserInputOffset !== null && tx.hasUserInputAfterLastResponse;
+                }
+                if (tx.lastUserInputOffset !== null) {
+                    state.lastUserInputOffset = tx.lastUserInputOffset;
+                }
+            } else {
+                userPromptSubmitted = typeof hook.lastUserInput === 'string' && hook.lastUserInput !== '';
+            }
         } else {
             const hadTools = Object.keys(state.tools).length > 0;
             const modelChanged = model !== null && model !== previous?.model;
@@ -151,6 +167,7 @@ export function observe(previous, hook, extras = {}) {
         refreshTitle,
         sampleSubagents,
         startedTurn,
+        userPromptSubmitted,
         resolvedWaitsOnResume,
     };
 }

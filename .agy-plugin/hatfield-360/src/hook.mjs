@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { countActiveSubagents, fetchConversationTitle, readTranscriptTail } from './agy-api.mjs';
+import { countActiveSubagents, fetchConversationTitle, inspectTranscriptUserInput, readTranscriptTail } from './agy-api.mjs';
 import { launch } from './launch.mjs';
 import { observe, snapshot } from './lifecycle.mjs';
 import { diagnostic, object, send, text, WorkerEventsUnsupportedError } from './protocol.mjs';
@@ -59,6 +59,9 @@ async function report() {
 
     const endpointAvailable = existsSync(endpoint);
     const tail = !notify && hook.hookEventName === 'Stop' ? readTranscriptTail(hook.transcriptPath) : { text: null, context: null };
+    const transcriptUserInput = !notify && hook.hookEventName === 'PreInvocation'
+        ? inspectTranscriptUserInput(hook.transcriptPath)
+        : null;
     const titlePromise = !notify && endpointAvailable && typeof hook.conversationId === 'string' &&
         ['SessionStart', 'PreInvocation', 'Stop'].includes(hook.hookEventName)
         ? fetchConversationTitle(hook.conversationId, deadline - 500)
@@ -84,7 +87,7 @@ async function report() {
             kind = 'notification';
             fields = { title: hook.title, body: hook.body };
         } else {
-            const result = observe(previous, hook, { assistantText: tail.text, context: tail.context });
+            const result = observe(previous, hook, { assistantText: tail.text, context: tail.context, transcriptUserInput });
             if (!result) return false;
             state = result.state;
             kind = result.kind;
@@ -97,7 +100,7 @@ async function report() {
             fields = snapshot(state);
             reports = workerEvents(before, state, hook, fields, {
                 assistantText: tail.text,
-                startedTurn: result.startedTurn,
+                userPromptSubmitted: result.userPromptSubmitted,
                 resolvedWaitsOnResume: result.resolvedWaitsOnResume,
             });
             for (const r of reports) {
