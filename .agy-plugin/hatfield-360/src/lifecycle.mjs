@@ -1,0 +1,179 @@
+import { randomUUID } from 'node:crypto';
+import { id, object, text, uuid } from './protocol.mjs';
+
+const maxResponse = 1000;
+
+function trimResponse(value) {
+    if (typeof value !== 'string' || !value.trim() || /\p{Surrogate}/u.test(value)) return null;
+    const scalars = [...value];
+    return scalars.length <= maxResponse ? value : '…' + scalars.slice(1 - maxResponse).join('');
+}
+
+function normalizeModel(value) {
+    return text(value, 200) && value.trim() !== '' ? value.trim() : null;
+}
+
+export function mapTerminationReason(reason, errorText) {
+    if (typeof errorText === 'string' && errorText.trim() !== '') return 'failed';
+    if (reason === 'USER_CANCELED') return 'cancelled';
+    if (reason === 'NO_TOOL_CALL' || reason === 'INJECTED_RESPONSE' || reason === '' || reason === undefined) {
+        return 'completed';
+    }
+    return 'failed';
+}
+
+function selectSession(previous, hook, sequence) {
+    return {
+        session: hook.conversationId,
+        epoch: sequence,
+        sequence,
+        model: normalizeModel(hook.modelName),
+        title: previous?.session === hook.conversationId ? previous.title : null,
+        turn: null,
+        tools: {},
+        activeSubagents: null,
+        context: null,
+        capabilitiesReported: previous?.capabilitiesReported ?? false,
+        contextSupported: previous?.contextSupported ?? false,
+        workerEventsUnsupported: previous?.workerEventsUnsupported ?? false,
+        snapshotReported: false,
+        negotiationKey: previous?.negotiationKey,
+        transcriptPath: undefined,
+        transcriptReported: undefined,
+    };
+}
+
+/**
+ * Pure AGY hook state machine.
+ *
+ * Returns `{ state, kind, refreshTitle, sampleSubagents, startedTurn, resolvedPreInvocation }`
+ * or `null` when the hook should be ignored (e.g. subagent conversation or no-op step).
+ */
+export function observe(previous, hook, extras = {}) {
+    if (!object(hook)) return null;
+    const event = hook.hookEventName;
+    const session = hook.conversationId;
+    if (!uuid(session)) return null;
+    // Subagent conversations carry a distinct rootConversationId; never overwrite the pane's main session.
+    if (typeof hook.rootConversationId === 'string' && hook.rootConversationId !== '' && hook.rootConversationId !== session) {
+        return null;
+    }
+
+    const sequence = (previous?.sequence ?? 0) + 1;
+    if (!Number.isSafeInteger(sequence)) return null;
+
+    let state = previous ? structuredClone(previous) : null;
+    let refreshTitle = false;
+    let sampleSubagents = false;
+    let startedTurn = false;
+    let resolvedWaitsOnResume = false;
+
+    const model = normalizeModel(hook.modelName);
+
+    if (event === 'SessionStart') {
+        if (state && state.session === session) {
+            if (model) state.model = model;
+            refreshTitle = true;
+        } else {
+            state = selectSession(state, hook, sequence);
+            refreshTitle = true;
+        }
+    } else if (event === 'PreInvocation') {
+        if (!state || state.session !== session) {
+            // `--conversation` resume skips SessionStart; lazily initialize the session epoch here.
+            state = selectSession(state, hook, sequence);
+            refreshTitle = true;
+        }
+        if (model) state.model = model;
+        const isFirstCall = hook.invocationNum === 0 || !state.turn || state.turn.status !== 'working';
+        if (isFirstCall) {
+            state.turn = { id: randomUUID(), status: 'working' };
+            state.tools = {};
+            state.activeSubagents = null;
+            refreshTitle = true;
+            startedTurn = true;
+        } else {
+            const hadTools = Object.keys(state.tools).length > 0;
+            const modelChanged = model !== null && model !== previous?.model;
+            if (!hadTools && !modelChanged) return null;
+            if (hadTools) {
+                resolvedWaitsOnResume = Object.values(state.tools).some(t => t.wait !== null);
+                state.tools = {};
+            }
+        }
+    } else if (event === 'PreToolUse') {
+        if (!state || state.session !== session) return null;
+        if (!state.turn || state.turn.status !== 'working') return null;
+        const toolCall = hook.toolCall;
+        if (!object(toolCall) || !id(toolCall.id) || !text(toolCall.name, 128) || toolCall.name === '') return null;
+        if (model) state.model = model;
+        if (Object.keys(state.tools).length >= 32) {
+            const oldest = Object.keys(state.tools)[0];
+            delete state.tools[oldest];
+        }
+        state.tools[toolCall.id] = {
+            name: toolCall.name,
+            wait: toolCall.name === 'ask_question' ? sequence : null,
+        };
+    } else if (event === 'PostToolUse') {
+        if (!state || state.session !== session) return null;
+        const toolId = hook.toolCall?.id;
+        if (!id(toolId) || !Object.hasOwn(state.tools, toolId)) return null;
+        delete state.tools[toolId];
+    } else if (event === 'Stop') {
+        if (!state || state.session !== session) {
+            state = selectSession(state, hook, sequence);
+        }
+        if (model) state.model = model;
+        if (!state.turn || state.turn.status !== 'working') {
+            state.turn = { id: state.turn?.id ?? randomUUID(), status: 'working' };
+        }
+        const status = mapTerminationReason(hook.terminationReason, hook.error);
+        state.turn = { id: state.turn.id, status };
+        if (status === 'completed') {
+            const finalText = trimResponse(extras.assistantText);
+            if (finalText) state.turn.response = finalText;
+        }
+        if (extras.context !== undefined && extras.context !== null) {
+            state.context = extras.context;
+        }
+        state.tools = {};
+        refreshTitle = true;
+        sampleSubagents = true;
+    } else {
+        return null;
+    }
+
+    state.sequence = sequence;
+    return {
+        state,
+        kind: 'session.snapshot',
+        refreshTitle,
+        sampleSubagents,
+        startedTurn,
+        resolvedWaitsOnResume,
+    };
+}
+
+export function snapshot(state) {
+    let attention = null;
+    let activeTool = null;
+    for (const tool of Object.values(state.tools ?? {})) {
+        activeTool = tool.name;
+        if (tool.wait !== null && (attention === null || tool.wait < Number(attention.id))) {
+            attention = { id: String(tool.wait), reason: 'question' };
+        }
+    }
+    return {
+        provider: 'agy',
+        title: state.title,
+        turn: state.turn,
+        attention,
+        tool: activeTool,
+        activeSubagents: state.activeSubagents,
+        backgroundScripts: null,
+        schedules: null,
+        ...(state.contextSupported === true && state.model != null ? { model: state.model } : {}),
+        ...(state.contextSupported === true && state.context != null ? { context: state.context } : {}),
+    };
+}

@@ -71,7 +71,7 @@ final class MailTools
             /**
              * Start a worker: a new assistant in its own Hatfield 360 pane, in a workspace folder, with $prompt as its first turn.
              *
-             * $provider is 'claude' or 'hatfield'; $folder as list_peers() lists it under folders. With $session the worker
+             * $provider is 'claude', 'hatfield' or 'agy'; $folder as list_peers() lists it under folders. With $session the worker
              * opens that saved conversation instead and $prompt is its next turn. You get a notice when its turn finishes.
              *
              * @return array{worker: string} The worker's name.
@@ -147,7 +147,7 @@ final class MailTools
             'reasoning' => ['type' => 'string', 'description' => "The provider's reasoning or effort level, overriding the configured one."],
         ];
         $this->registerTool('start_worker', 'Start a worker: a new assistant in its own Hatfield 360 pane, in a folder of the open workspace, with your prompt as its first turn. Returns its name. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn.', [
-            'provider' => ['type' => 'string', 'enum' => ['claude', 'hatfield'], 'description' => 'Which assistant to start.'],
+            'provider' => ['type' => 'string', 'enum' => ['claude', 'hatfield', 'agy'], 'description' => 'Which assistant to start.'],
             'folder' => ['type' => 'string', 'description' => 'A workspace folder name, as list_peers lists it under folders.'],
             'prompt' => ['type' => 'string', 'maxLength' => self::MAX_TEXT_LENGTH, 'description' => 'The task: everything the worker needs, since it starts without your context.'],
             ...$launch,

@@ -1,0 +1,192 @@
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { basename, dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { diagnostic, text } from './protocol.mjs';
+
+const maxTailBytes = 262_144;
+const maxTitle = 1024;
+
+function callConversationService(method, payload, deadline) {
+    const address = process.env.ANTIGRAVITY_LS_ADDRESS;
+    const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    if (!address || !csrf) return Promise.resolve(null);
+    const remaining = Math.min(250, Math.floor(deadline - performance.now()));
+    if (remaining <= 10) return Promise.resolve(null);
+    const colon = address.lastIndexOf(':');
+    if (colon <= 0) return Promise.resolve(null);
+    const hostname = address.slice(0, colon);
+    const port = Number(address.slice(colon + 1));
+    if (!Number.isInteger(port) || port <= 0) return Promise.resolve(null);
+
+    const body = JSON.stringify(payload);
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = value => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+        };
+        const req = httpRequest({
+            hostname,
+            port,
+            path: `/product.v1.ConversationService/${method}`,
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Connect-Protocol-Version': '1',
+                'x-antigravity-csrf-token': csrf,
+                'Content-Length': Buffer.byteLength(body),
+            },
+        }, res => {
+            const chunks = [];
+            let size = 0;
+            res.on('data', chunk => {
+                size += chunk.length;
+                if (size > 524_288) { req.destroy(); finish(null); return; }
+                chunks.push(chunk);
+            });
+            res.on('end', () => {
+                if (res.statusCode !== 200) { finish(null); return; }
+                try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+                catch (error) { diagnostic('conversation_service_parse_failed', error); finish(null); }
+            });
+        });
+        const timer = setTimeout(() => { req.destroy(); finish(null); }, remaining);
+        req.on('error', error => { diagnostic('conversation_service_failed', error); finish(null); });
+        req.write(body);
+        req.end();
+    });
+}
+
+function normalizeTitle(value) {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    if (!trimmed || /\p{Surrogate}/u.test(trimmed)) return null;
+    const chars = [...trimmed];
+    return chars.length <= maxTitle ? trimmed : chars.slice(0, maxTitle).join('');
+}
+
+export async function fetchConversationTitle(conversationId, deadline) {
+    const data = await callConversationService('GetConversation', { conversationId }, deadline);
+    if (!data || typeof data !== 'object') return null;
+    return normalizeTitle(data.annotations?.title) ?? normalizeTitle(data.state?.summary);
+}
+
+export async function countActiveSubagents(conversationId, deadline) {
+    const data = await callConversationService('ListConversations', {
+        parentConversationId: conversationId,
+        pageSize: 100,
+        includeArchived: false,
+    }, deadline);
+    if (!data || !Array.isArray(data.conversations)) return null;
+    let running = 0;
+    for (const conv of data.conversations) {
+        if (conv?.state?.runState === 'RUN_STATE_RUNNING') ++running;
+    }
+    return running <= 1024 ? running : 1024;
+}
+
+/**
+ * Reads the tail of an AGY JSONL transcript to extract the latest
+ * PLANNER_RESPONSE text and token usage (if present).
+ *
+ * @return {{ text: string | null, context: { usedTokens: number, windowTokens: null } | null }}
+ */
+export function readTranscriptTail(transcriptPath) {
+    if (typeof transcriptPath !== 'string' || !transcriptPath.startsWith('/') || transcriptPath.includes('\0')) {
+        return { text: null, context: null };
+    }
+    // Prefer transcript_full.jsonl for untruncated assistant replies when present.
+    let target = transcriptPath;
+    if (basename(transcriptPath) === 'transcript.jsonl') {
+        const full = join(dirname(transcriptPath), 'transcript_full.jsonl');
+        if (existsSync(full)) target = full;
+    }
+    if (!existsSync(target)) return { text: null, context: null };
+    let fd;
+    try {
+        fd = openSync(target, 'r');
+        const { size } = fstatSync(fd);
+        if (size <= 0) return { text: null, context: null };
+        const length = Math.min(size, maxTailBytes);
+        const start = size - length;
+        const buffer = Buffer.alloc(length);
+        const read = readSync(fd, buffer, 0, length, start);
+        let raw = buffer.toString('utf8', 0, read);
+        if (start > 0) {
+            const nl = raw.indexOf('\n');
+            if (nl >= 0) raw = raw.slice(nl + 1);
+        }
+        const lines = raw.split('\n');
+        let lastText = null;
+        let lastContext = null;
+        for (let i = lines.length - 1; i >= 0; --i) {
+            const line = lines[i].trim();
+            if (!line) continue;
+            let entry;
+            try { entry = JSON.parse(line); }
+            catch { continue; }
+            if (entry?.type !== 'PLANNER_RESPONSE') continue;
+            if (lastContext === null && typeof entry.input_tokens === 'number' && Number.isSafeInteger(entry.input_tokens) && entry.input_tokens >= 0) {
+                const cached = typeof entry.cache_read_tokens === 'number' && Number.isSafeInteger(entry.cache_read_tokens) && entry.cache_read_tokens >= 0
+                    ? entry.cache_read_tokens
+                    : 0;
+                lastContext = { usedTokens: entry.input_tokens + cached, windowTokens: null };
+            }
+            if (lastText === null && typeof entry.content === 'string' && entry.content.trim() !== '' && text(entry.content, 1_000_000)) {
+                lastText = entry.content;
+            }
+            if (lastText !== null && lastContext !== null) break;
+        }
+        return { text: lastText, context: lastContext };
+    } catch (error) {
+        diagnostic('transcript_read_failed', error);
+        return { text: null, context: null };
+    } finally {
+        if (fd !== undefined) {
+            try { closeSync(fd); } catch { /* ignore close failure */ }
+        }
+    }
+}
+
+export function deliverViaAgentApi(conversationId, title, content, timeoutMs = 15_000) {
+    const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE || 'agy';
+    const args = ['agentapi', 'send-message', `--title=${title}`, conversationId, content];
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = ok => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(ok);
+        };
+        const child = spawn(exe, args, {
+            stdio: ['ignore', 'ignore', 'pipe'],
+            env: { ...process.env, ANTIGRAVITY_CONVERSATION_ID: conversationId },
+        });
+        let stderr = '';
+        child.stderr.on('data', chunk => {
+            if (stderr.length < 2048) stderr += chunk.toString('utf8');
+        });
+        child.once('error', error => {
+            diagnostic('agentapi_delivery_failed', error);
+            finish(false);
+        });
+        child.once('close', code => {
+            if (code !== 0) {
+                diagnostic('agentapi_delivery_failed', new Error(`agentapi exited ${code}: ${stderr.trim()}`));
+                finish(false);
+                return;
+            }
+            finish(true);
+        });
+        const timer = setTimeout(() => {
+            try { child.kill('SIGTERM'); } catch { /* ignore */ }
+            diagnostic('agentapi_delivery_timeout', new Error('agentapi send-message timed out'));
+            finish(false);
+        }, timeoutMs);
+    });
+}

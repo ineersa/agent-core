@@ -44,20 +44,20 @@ final readonly class MailFrameValidator
                 \array_key_exists('agents', $frame) => [
                     'recent' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([new Assert\NotNull(), new Assert\Collection(allowExtraFields: true, fields: [
                         'session' => [$string, new Assert\NotNull()],
-                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude']), new Assert\NotNull()],
+                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude', 'agy']), new Assert\NotNull()],
                         'folder' => [$string, new Assert\NotNull()],
                         'title' => $string,
                         'lastActivity' => [$string, new Assert\NotNull()],
                     ])])]),
                     'closed' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([new Assert\NotNull(), new Assert\Collection(allowExtraFields: true, fields: [
                         'name' => [$string, new Assert\NotNull()],
-                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude']), new Assert\NotNull()],
+                        'provider' => [new Assert\Choice(choices: ['hatfield', 'claude', 'agy']), new Assert\NotNull()],
                         'folder' => [$string, new Assert\NotNull()],
                     ])])]),
                     'folders' => new Assert\Optional([new Assert\NotNull(), new Assert\Type('list'), new Assert\All([$string, new Assert\NotNull()])]),
                     'agents' => [new Assert\Type('list'), new Assert\All(constraints: [new Assert\Collection(allowExtraFields: true, fields: [
                         'name' => [$string, new Assert\NotNull()],
-                        'provider' => new Assert\Choice(choices: ['hatfield', 'claude', null]),
+                        'provider' => new Assert\Choice(choices: ['hatfield', 'claude', 'agy', null]),
                         'project' => $string,
                         'cwd' => [$string, new Assert\NotNull()],
                         'title' => $string,

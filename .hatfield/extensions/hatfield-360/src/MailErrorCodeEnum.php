@@ -44,7 +44,7 @@ enum MailErrorCodeEnum: string
             self::WorkersOff => 'Workers are turned off in Hatfield 360 Settings.',
             self::CapReached => 'You have as many open workers as Settings allows. Close one with close_worker first.',
             self::NoSession => "Your session hasn't reported to Hatfield 360 yet. Try again after your current turn.",
-            self::UnknownProvider => 'The provider must be "claude" or "hatfield".',
+            self::UnknownProvider => 'The provider must be "claude", "hatfield" or "agy".',
             self::UnknownFolder => 'That is not a folder of the open workspace. Run list_peers to see the folders you can use.',
             self::UnknownWorker => 'You have no worker by that name. Run list_peers with show "all" to see your open and closed workers.',
             self::NotYourWorker => 'That peer is not one of your workers.',

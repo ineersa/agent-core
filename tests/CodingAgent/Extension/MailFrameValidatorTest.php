@@ -34,6 +34,46 @@ final class MailFrameValidatorTest extends TestCase
         $this->assertNull($validator->decode('{"type":"result","id":1,"ok":true,"agents":[]}')->recent);
     }
 
+    public function testAgyProviderIsAcceptedInAgentsClosedAndRecent(): void
+    {
+        $validator = new MailFrameValidator();
+        $frame = [
+            'type' => 'result',
+            'id' => 1,
+            'ok' => true,
+            'agents' => [[
+                'name' => 'falcon-1',
+                'provider' => 'agy',
+                'project' => 'agent-core',
+                'cwd' => '/work',
+                'title' => 'AGY session',
+                'state' => 'idle',
+                'receiving' => true,
+                'you' => false,
+                'worker' => true,
+                'lead' => 'wren-1',
+                'yours' => true,
+            ]],
+            'closed' => [[
+                'name' => 'falcon-2',
+                'provider' => 'agy',
+                'folder' => 'agent-core',
+            ]],
+            'recent' => [[
+                'session' => '11111111-2222-4333-8444-555555555555',
+                'provider' => 'agy',
+                'folder' => 'agent-core',
+                'title' => 'Saved AGY session',
+                'lastActivity' => '2026-12-10T20:00:00.000Z',
+            ]],
+        ];
+
+        $decoded = $validator->decode(json_encode($frame, \JSON_THROW_ON_ERROR));
+        $this->assertSame('agy', $decoded->agents[0]['provider']);
+        $this->assertSame('agy', $decoded->closed[0]['provider']);
+        $this->assertSame('agy', $decoded->recent[0]['provider']);
+    }
+
     public static function invalidRecent(): iterable
     {
         yield 'null list' => [null];
