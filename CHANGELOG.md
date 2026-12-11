@@ -1,0 +1,93 @@
+# Changelog
+
+User- and extension-author-facing changes, newest release first. Each release adds
+its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
+
+## 0.2.0 (unreleased)
+
+The model now reaches most tools and MCP servers through a `hatfield` command in bash,
+and code mode is gone. This release has breaking changes for settings, MCP
+configuration and extensions.
+
+### Breaking changes
+
+- **Code mode is removed.** The `code_mode` tool, its PHP script runtime and all of
+  its settings (`tools.code_mode.*`) are gone. Leftover `tools.code_mode.*` keys are
+  ignored; remove them from your settings files. See
+  [Removed settings](docs/settings.md#removed-settings).
+- **`replace` and `replace_all` are removed.** These script-only file tools existed
+  only for code mode. Use `edit`, or `sed` in bash.
+- **The per-server MCP `discovery` setting is removed.** A `discovery` key in
+  `mcp.json` is ignored. How the model reaches MCP tools now follows the
+  tool surface.
+- **New `tools.surface` setting, default `cli`.** See [tool surfaces](docs/tools.md#tool-surfaces).
+  - `cli` (default, TUI and headless): the model is offered `bash`, `ask_human`,
+    `view_image` and the agent tools. It reaches every other tool, MCP and extension
+    tools included, from bash with `hatfield tools` and `hatfield mcp`. `read`,
+    `write` and `edit` are not offered, and `hatfield tools` does not reach them;
+    bash does their work. A run or subagent whose tools leave out bash is offered
+    all of its tools directly.
+  - On `cli`, a `--tools` list or an agent definition that names `read`, `write` or
+    `edit` gets no file tools, and an extension's tool call hooks for those tools do
+    not fire.
+  - `direct`: every tool and every MCP tool is offered directly with its schema, as
+    before.
+  - A call that a tool hook would send for approval is denied through the CLI, with
+    the hook's message. Such a tool runs only on `direct`.
+  - SafeGuard's path rules (writes outside the working directory, protected file
+    reads) apply to the `read`, `write` and `edit` tools, which `cli` doesn't offer.
+    On `cli`, file access goes through bash, which SafeGuard classifies as a command.
+- **ACP sessions always run `direct`**, whatever `tools.surface` says, so the editor
+  sees and approves each tool call. Bash in ACP gets no `hatfield` CLI.
+- **Extension API: `ToolRegistrationDTO::runtimeDefinition` is removed**, without a
+  deprecation period. An extension that still passes `runtimeDefinition:` fails when
+  it constructs the DTO, with PHP's unknown named parameter error; drop the argument.
+  On `cli`, the model learns an extension tool from the first sentence of its
+  `description` and its schema; see
+  [registering extension tools](.hatfield/extensions/extension-api/docs/extension-api-tools.md).
+
+### Upgrading
+
+- Code mode was off by default, so a default setup used to offer every tool
+  directly. To keep that, set `tools.surface: direct`.
+- A session from an older version that was waiting on a `code_mode` script cannot
+  continue on its own. Run `/repair` in it: the pending call fails with an error
+  result saying the script's result is lost, so the turn can finish. Repair also
+  stops that session's code mode scripts and removes their records and files, which
+  ends that work for older Hatfield versions too. Other sessions are not touched.
+  See [Repair safely](docs/session-storage.md#repair-safely).
+- This release has no database schema change. Older Hatfield versions can still use
+  the same project's database.
+
+### Added
+
+- **The `hatfield` CLI in bash.** On the `cli` surface, a bash call can run:
+  - `hatfield mcp servers`, `hatfield mcp search <query> [--server <name>] [--limit <n>]`
+    and `hatfield mcp describe <server>[/<tool>]` to find MCP tools;
+  - `hatfield mcp <tool> --<arg> <value> …` to call one;
+  - `hatfield tools` to list the run's other tools, `hatfield tools <tool> --help`
+    for one tool's arguments, and `hatfield tools <tool> --<arg> <value> …` to call it.
+- **Typed flags.** Each top-level argument is a `--flag` typed from the tool's
+  schema. A list or object flag takes JSON, and the usage line shows its shape.
+- **Output for scripts.** A successful call prints the tool's data as JSON for `jq`,
+  or its text unchanged. Errors, refusals and usage errors go to stderr. The exit
+  code tells them apart: `0` success, `1` the call failed, `2` usage, `3` refused.
+- **Prompting for the CLI.** On `cli`, bash's guidelines describe the commands, a
+  `<hatfield_tools>` context lists the tools `hatfield tools` reaches, and
+  `<mcp_servers>` lists the configured MCP servers.
+- A `hatfield` call belongs to the bash call that runs it: bash's timeout and the
+  run's cancellation stop it, and a scheduled bash job cannot use it.
+
+### Fixed
+
+- Prompt templates typed with capitals (`/Review`) expand.
+- A custom theme replaces a bundled theme of the same name.
+- Help texts for Ctrl+D, Ctrl+B, Ctrl+P and `/repair` are corrected, and `/hotkeys`
+  lists Ctrl+R.
+- The Hatfield 360 plugin for AGY finds session titles, reports turn completion and
+  delivers inbound mail without AGY's language-server variables.
+
+### Documentation
+
+- The guides served by `hatfield_docs` were reviewed against the code, and new
+  guides cover the system prompt, the CLI, themes, extensions and common tasks.

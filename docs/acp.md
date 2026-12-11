@@ -195,8 +195,8 @@ environment and win by name.
   session. A server that fails to start is logged with its error and the session
   runs without it. They are connected again when the process that holds them is
   replaced after it ended, so the session keeps their tools without a restart.
-- Their tools are declared directly, with their schemas, as for a configured
-  `direct` server, for the session and for subagents that inherit them.
+- Their tools are declared directly, with their schemas, like every MCP tool in an
+  ACP session, for the session and for subagents that inherit them.
   A `session/load` that does not give a server again removes it, and its tools,
   before the session runs a turn.
 - A declaration the agent cannot take is refused, and the session is created or

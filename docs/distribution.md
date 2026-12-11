@@ -100,6 +100,15 @@ publication for that target. The group allows one running and one pending job;
 with three overlapping runs, a newer job can replace the pending one. A replaced
 job is cancelled; if it belonged to a tag run, that release is not published.
 
+## Changelog
+
+Every release adds a section for its version to the root `CHANGELOG.md` before its
+tag is pushed: breaking changes first, with what users and extension authors must do,
+then upgrade notes, additions and fixes. Extension API changes are listed there too;
+the package README points to it. A release that breaks settings, configuration or
+the Extension API raises the minor version while the major version is 0; the next
+release is `0.2.0`, tagged `v0.2.0`.
+
 ## Installer
 
 No repository checkout is required. The installer defaults to PHAR and installs

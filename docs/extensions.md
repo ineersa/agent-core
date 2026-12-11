@@ -137,6 +137,9 @@ Built-in extensions cannot be uninstalled. Turn them off in **Configure** instea
 - The startup loaded-resources summary in the interactive terminal has an **Extensions** section with one row per enabled class. A class that failed to load is shown as disabled with its error message.
 - Failures are also logged. Logs are in `.hatfield/logs/` under the project directory (`logging.path`), one file per day. The default level is `warning`, so load failures are recorded.
 - Extension tools and commands appear in the tool catalog and the slash-command list after a successful load.
+  On the default `cli` [tool surface](tools.md#tool-surfaces) the model reaches extension
+  tools from bash: `hatfield tools` lists them and runs one. A call that a tool hook
+  would send for approval is denied there, so such a tool runs only on `direct`.
 
 ## Troubleshoot load failures
 
@@ -157,7 +160,7 @@ and they are not enabled by default.
 
 Built in and enabled by default (`Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension`).
 It checks `bash`, `write`, `edit` and `read` calls. Each call is allowed, blocked or sent for approval. It adds no tools or
-commands. Settings, categories and approval answers are in [Tool approvals](approvals.md).
+commands. The default `cli` tool surface offers no `write`, `edit` or `read`, so there only its bash rules apply. Settings, categories and approval answers are in [Tool approvals](approvals.md).
 
 ### Scheduling
 

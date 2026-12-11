@@ -69,19 +69,19 @@ final class LlmPlatformAdapterTest extends TestCase
     {
         $resolver = $this->createStub(ToolSetResolverInterface::class);
         $resolver->method('resolve')->willReturn(new ActiveToolSet(
-            toolNames: ['code_mode'],
-            allowListNames: ['code_mode', 'hidden_mcp_tool'],
+            toolNames: ['bash'],
+            allowListNames: ['bash', 'hidden_mcp_tool'],
         ));
         $toolbox = $this->createStub(ToolboxInterface::class);
         $toolbox->method('getTools')->willReturn([
-            new Tool(new ExecutionReference('code_mode_handler'), 'code_mode', 'Execute PHP', ['type' => 'object']),
+            new Tool(new ExecutionReference('bash_handler'), 'bash', 'Run a shell command', ['type' => 'object']),
             new Tool(new ExecutionReference('hidden_handler'), 'hidden_mcp_tool', 'Hidden schema', ['type' => 'object']),
         ]);
         $platform = $this->createMock(SymfonyPlatformInterface::class);
         $platform->expects($this->once())->method('invoke')->willReturnCallback(static function (string|Model $model, MessageBag $input, array $options): DeferredResult {
             self::assertSame('Stable system prefix', $input->getSystemMessage()?->getContent());
             self::assertCount(3, $input->getMessages());
-            self::assertSame(['code_mode'], array_map(static fn (Tool $tool): string => $tool->getName(), $options['tools']));
+            self::assertSame(['bash'], array_map(static fn (Tool $tool): string => $tool->getName(), $options['tools']));
 
             return self::deferredStream(static function (): \Generator {
                 yield new TextDelta('Done');

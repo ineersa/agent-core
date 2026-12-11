@@ -26,6 +26,23 @@ $api->registerTool(new ToolRegistrationDTO(
 ));
 ```
 
+How the model reaches the tool depends on the session's
+[tool surface](https://github.com/ineersa/agent-core/blob/main/docs/tools.md#tool-surfaces):
+
+- `cli` (the default): the tool is not offered to the model directly. The model
+  runs it from bash as `hatfield tools my_tool --path …`, one flag per top-level
+  property of `parametersJsonSchema`. It learns the tool from a `<hatfield_tools>`
+  context line built from that schema and the first sentence of `description`, so
+  make that sentence say what the tool does. `promptSummary` and `promptGuidelines`
+  appear only where the tool is offered directly.
+- `direct` (and every ACP session): the tool is declared with its schema, and
+  `promptSummary` and `promptGuidelines` go into the system prompt.
+
+A `hatfield tools` call cannot ask a human. A tool call hook that would send the call
+for approval denies it instead, with the hook's message, so a tool that needs approval
+only runs on `direct`. On `cli`, `read`, `write` and `edit` are not offered and the
+model edits files through bash, so hooks for those tools do not fire there.
+
 `outputSchema` is an optional JSON Schema for the tool's `structuredContent`. The
 model reads `content`; the schema is appended to the tool description it sees. With a
 declared schema, `hatfield tools` prints a successful call's `structuredContent` as

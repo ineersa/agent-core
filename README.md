@@ -152,6 +152,7 @@ can add tools and commands tailored to the repository.
 | You want to… | Read |
 |---|---|
 | Install, upgrade, or troubleshoot a release | [Installation and upgrades](docs/installation.md) |
+| See what changed in a release | [Changelog](CHANGELOG.md) |
 | Use the editor, navigate sessions, or cancel work | [Terminal usage](docs/terminal-usage.md) |
 | Configure Hatfield | [Settings](docs/settings.md) |
 | Connect a model provider | [Provider catalog](docs/ai-catalog.md), [model settings](docs/settings-models.md) |

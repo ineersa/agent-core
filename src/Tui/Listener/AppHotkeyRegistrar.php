@@ -97,7 +97,7 @@ final readonly class AppHotkeyRegistrar implements TuiListenerRegistrar
             context: 'Global',
             keys: ['ctrl+b'],
             action: 'Background tool',
-            description: 'Background one running Bash, code-mode or subagent tool in the visible session',
+            description: 'Background one running Bash or subagent tool in the visible session',
             source: 'core',
             priority: 24,
         ));
