@@ -9,6 +9,8 @@ use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\CLI\AgentStartup;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -66,6 +68,10 @@ final class AcpCommand
         bool $temporary = false,
     ): int {
         try {
+            // Every session runs with code mode off, whatever the settings say: the tool is always among the excluded
+            // ones, named once. An exclusion wins over the allowlist, so --tools cannot bring the tool back.
+            $toolsExcluded = implode(',', array_unique([...ToolFilterRuntimeConfig::parseToolNameList($toolsExcluded), CodeModeTool::NAME]));
+
             ($this->agentStartup)($cwd, false, [], [], false, [], $tools, $toolsExcluded);
 
             // Run pending database migrations before any session client accesses the DB.
