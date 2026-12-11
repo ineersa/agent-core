@@ -78,11 +78,14 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
             $ai = AiConfig::fromArray($settings);
             $resolver = new ReasoningOptionsResolver(new HatfieldModelCatalog($ai));
             $astra = $ai->providers['openai-codex']->models['gpt-6.3-astra'];
+            $this->assertSame('GPT-6.3 Astra', $astra->name);
             $this->assertSame(128000, $settings['providers']['openai-codex']['models']['gpt-6.3-astra']['max_tokens']);
             $this->assertSame(['text', 'image'], $astra->input);
             $this->assertTrue($astra->toolCalling);
             foreach (['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol'] as $id) {
                 foreach (['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as $level) {
+                    // Exercise raw resolver options here. Production clamps minimal to low
+                    // upstream; ModelResolverTest proves that composed path for every level.
                     $reasoning = $resolver->resolve(new AiModelReference('openai-codex', $id), $level);
                     $expected = \in_array($level, ['off', 'minimal'], true) ? [] : ['reasoning' => ['effort' => $level, 'summary' => 'auto']];
                     if ('gpt-6.3-astra' === $id && 'off' === $level) {
