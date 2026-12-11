@@ -198,8 +198,8 @@ not keep that file alive.
 
 Each session has one scratch directory for working files: large intermediate
 results, generated helper scripts and data handed between steps. The model is
-told its path at the start of the session, and `bash` commands and `code_mode`
-scripts receive it as `$HATFIELD_SCRATCH_DIR`. Subagents use their session's
+told its path at the start of the session, and `bash` commands receive it as
+`$HATFIELD_SCRATCH_DIR`. Subagents use their session's
 directory, so a child can hand a large result to its parent as a file.
 
 The directory is under the system temp directory, outside the project, so its
