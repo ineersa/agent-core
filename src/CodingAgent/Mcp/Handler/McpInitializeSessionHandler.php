@@ -16,7 +16,6 @@ use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
-use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
@@ -217,24 +216,6 @@ final class McpInitializeSessionHandler
             ]);
             $this->notifyRefreshFailure($message, $e, 'mcp_refresh_failed');
         }
-    }
-
-    /**
-     * Handle session disconnect — disconnect broker-owned clients.
-     */
-    #[AsMessageHandler(bus: 'agent.command.bus')]
-    public function onDisconnectSession(McpDisconnectSessionCommand $message): void
-    {
-        $this->logger->debug('MCP session disconnect — closing broker clients', [
-            'component' => 'mcp',
-            'event_type' => 'session.disconnect',
-            'mcp_event' => 'session.disconnect',
-            'run_id' => $message->runId,
-            'session_id' => $message->runId,
-            'correlation_id' => '' !== $message->correlationId ? $message->correlationId : null,
-        ]);
-
-        $this->connectionManager->disconnectAll($message->runId);
     }
 
     private function discoverTarget(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO

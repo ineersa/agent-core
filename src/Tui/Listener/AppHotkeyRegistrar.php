@@ -42,7 +42,7 @@ final readonly class AppHotkeyRegistrar implements TuiListenerRegistrar
             context: 'Global',
             keys: ['ctrl+d'],
             action: 'Exit TUI',
-            description: 'Exit the application cleanly when the editor is empty',
+            description: 'Exit the application cleanly',
             source: 'core',
             priority: 20,
         ));
@@ -83,12 +83,21 @@ final readonly class AppHotkeyRegistrar implements TuiListenerRegistrar
             priority: 25,
         ));
 
+        $this->hotkeyRegistry->add(new HotkeyBindingDTO(
+            context: 'Global',
+            keys: ['ctrl+r'],
+            action: 'Expand loaded resources',
+            description: 'Expand or collapse source paths in the startup loaded-resources block',
+            source: 'core',
+            priority: 25,
+        ));
+
         // ── Prompt history ────────────────────────────────────────
         $this->hotkeyRegistry->add(new HotkeyBindingDTO(
             context: 'Global',
             keys: ['ctrl+b'],
             action: 'Background tool',
-            description: 'Background one running Bash or subagent tool in the visible session',
+            description: 'Background one running Bash, code-mode or subagent tool in the visible session',
             source: 'core',
             priority: 24,
         ));
@@ -152,8 +161,8 @@ final readonly class AppHotkeyRegistrar implements TuiListenerRegistrar
         $this->hotkeyRegistry->add(new HotkeyBindingDTO(
             context: 'Model',
             keys: ['ctrl+p'],
-            action: 'Cycle model',
-            description: 'Switch to the next available model',
+            action: 'Cycle favourite model',
+            description: 'Switch to the next favourite model; does nothing without favourites',
             source: 'core',
             priority: 10,
         ));

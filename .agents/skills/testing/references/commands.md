@@ -20,7 +20,6 @@ Run commands from the exact worktree. Use `castor list` for unlisted tasks and o
 | `castor dead-code` | Unsupported callers and dead paths |
 | `castor docs:validate` | Built-in docs catalog and package-safe links |
 | `castor phar:ensure` | Build missing or stale PHAR |
-| `castor test:tui-update` | Refresh snapshots; no filter or PHAR ensure |
 | `castor llm:cassette:record` | Capture privately with configured `llama_cpp/flash` (explicit live operation) |
 
 ## Full gate

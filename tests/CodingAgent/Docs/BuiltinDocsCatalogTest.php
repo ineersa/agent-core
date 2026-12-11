@@ -215,6 +215,12 @@ final class BuiltinDocsCatalogTest extends TestCase
         $this->assertSame(['hello-world', 'hello-world-1', 'api-overview'], $slugs);
     }
 
+    public function testHeadingSlugsKeepUnderscoresLikeGitHub(): void
+    {
+        $this->assertSame('code_mode', BuiltinDocsCatalog::githubStyleHeadingSlug('code_mode'));
+        $this->assertSame('tools-and-code_mode', BuiltinDocsCatalog::githubStyleHeadingSlug('Tools and code_mode'));
+    }
+
     private function write(string $relative, string $contents): void
     {
         $path = $this->appRoot.'/'.$relative;

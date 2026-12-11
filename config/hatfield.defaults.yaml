@@ -16,7 +16,7 @@
 # Path placeholders supported:
 #   %kernel.project_dir%  App installation directory
 #   ~                     Home directory
-#   relative paths        Resolved against the settings file's containing directory
+#   relative paths        Resolved against the active project working directory
 
 # Choose the default model and reasoning.
 ai:
@@ -30,9 +30,9 @@ ai:
 tui:
     # Color theme used by the terminal interface.
     theme: cyberpunk
-    # Directories searched for custom themes.
+    # Directories searched for custom themes. Bundled themes load after these,
+    # so a custom theme replaces a bundled theme with the same name.
     theme_paths:
-        - '%kernel.project_dir%/config/themes'
         - '.hatfield/themes'
         - '~/.hatfield/themes'
 

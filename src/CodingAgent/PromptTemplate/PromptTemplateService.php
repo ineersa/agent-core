@@ -55,7 +55,8 @@ final class PromptTemplateService
             return $text;
         }
 
-        $templateName = $matches[1];
+        // Names are stored lowercased, matching how slash commands are dispatched.
+        $templateName = strtolower($matches[1]);
         $argsString = $matches[2] ?? '';
 
         foreach ($this->result()->templates as $template) {

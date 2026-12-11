@@ -34,8 +34,8 @@
 #   calls for the agent transport, McpExecuteToolCallRoutingMiddleware stamps
 #   MCP-backed calls for mcp, and ToolPayloadMiddleware stamps the remaining
 #   calls for tool.
-# - MCP lifecycle commands (McpInitializeSessionCommand, McpRefreshCatalogCommand,
-#   McpDisconnectSessionCommand) → mcp, consumed by the single mcp consumer.
+# - MCP lifecycle commands (McpInitializeSessionCommand, McpRefreshCatalogCommand)
+#   → mcp, consumed by the single mcp consumer.
 # - Result messages route to run_control so execution workers enqueue results
 #   instead of mutating run state, canonical events, or tool-batch state in
 #   llm/tool consumer processes. LlmStepResult and CompactionStepResult have
@@ -150,6 +150,5 @@ framework:
             Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep: llm
             Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand: mcp
             Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand: mcp
-            Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand: mcp
             # Generic extension-agent jobs only — no OM-specific message classes.
             Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobMessage: extension_agent

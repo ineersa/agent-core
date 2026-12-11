@@ -175,7 +175,7 @@ helpers inspect the current permitted catalog. `describeServer()` still returns
 scoped metadata and bounded tool summaries; broad configured descriptions are
 suppressed there when catalog filtering or tool-level scope excludes capabilities.
 
-Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#tool-surface).
+Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#code_mode).
 
 ## OAuth for HTTP servers
 
@@ -239,7 +239,7 @@ images and images that exceed the `tools.image` size or dimension limits remain
 available as files without being attached to the model request. Invalid base64
 produces a diagnostic for that block instead of a file.
 
-In [code mode](tools.md#tool-surface), `mcp_tool()` returns the full MCP result without
+In [code mode](tools.md#code_mode), `mcp_tool()` returns the full MCP result without
 `_meta`, including content blocks, `isError`, and optional `structuredContent`.
 Binary blocks reference the saved original file by `path` and decoded size
 (`bytes`) instead of carrying inline payloads. Normal output caps still apply
