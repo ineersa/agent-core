@@ -8,7 +8,7 @@
 # Refresh: hatfield providers:update
 # Interactive setup: bin/console setup
 
-version: 22
+version: 23
 
 providers:
     mistral:
@@ -208,6 +208,20 @@ providers:
             thinking_format: chatgpt
         auth_command: 'auth:chatgpt'
         models:
+            gpt-6.3-astra:
+                name: GPT-6.3 Astra
+                reasoning: true
+                compatibility:
+                    # Preserve the curated 272k tier, not the upstream raw window.
+                    pin_context_window: true
+                    # This model rejects reasoning efforts none and minimal.
+                    forced_thinking: true
+                thinking_level_map: { low: low, medium: medium, high: high, xhigh: xhigh, max: max }
+                tool_calling: true
+                input: [text, image]
+                context_window: 272000
+                max_tokens: 128000
+                cost: { input: 8.00, output: 40.00, cache_read: 0.40, cache_write: 10.00 }
             gpt-6.2-astra:
                 name: GPT-6.2 Astra
                 reasoning: true

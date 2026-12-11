@@ -92,16 +92,16 @@ YAML);
         TestDirectoryIsolation::removeDirectory($this->tmpDir);
     }
 
-    public function testExistingCatalogRefreshAddsGpt62ModelsAndPreservesCuratedWindows(): void
+    public function testExistingCatalogRefreshAddsGpt6ModelsAndPreservesCuratedWindows(): void
     {
         copy(\dirname(__DIR__, 4).'/config/ai-catalog.yaml', $this->catalogPath);
         $old = Yaml::parseFile($this->catalogPath);
         --$old['version'];
         $old['providers']['openai-codex']['enabled'] = true;
-        unset($old['providers']['openai-codex']['models']['gpt-6.2-astra'], $old['providers']['openai-codex']['models']['gpt-6.2-sol']);
+        unset($old['providers']['openai-codex']['models']['gpt-6.3-astra'], $old['providers']['openai-codex']['models']['gpt-6.2-astra'], $old['providers']['openai-codex']['models']['gpt-6.2-sol']);
         file_put_contents($this->userCatalogPath, Yaml::dump($old, 8, 4));
         $upstream = [];
-        foreach (['gpt-6.2-astra', 'gpt-6.2-sol'] as $id) {
+        foreach (['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol'] as $id) {
             // A changed, unpinned field proves upstream synchronization ran after rebase.
             $upstream[$id] = ['limit' => ['context' => 1050000, 'output' => 64000]];
         }
@@ -118,6 +118,10 @@ YAML);
             $this->assertTrue($model['compatibility']['pin_context_window']);
             $this->assertSame(64000, $model['max_tokens']);
         }
+        $astra = $updated['providers']['openai-codex']['models']['gpt-6.3-astra'];
+        $this->assertTrue($astra['compatibility']['forced_thinking']);
+        $this->assertSame(['low' => 'low', 'medium' => 'medium', 'high' => 'high', 'xhigh' => 'xhigh', 'max' => 'max'], $astra['thinking_level_map']);
+        $this->assertSame(['input' => 8.0, 'output' => 40.0, 'cache_read' => 0.4, 'cache_write' => 10.0], $astra['cost']);
     }
 
     public function testMistralMetadataRefreshPreservesNativeTransportAndCuratedModelList(): void

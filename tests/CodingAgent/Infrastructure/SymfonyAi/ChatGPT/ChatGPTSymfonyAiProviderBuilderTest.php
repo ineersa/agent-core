@@ -69,7 +69,7 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
 {
-    public function testBundledGpt62ModelsSerializeSupportedEffortsAndFunctionTools(): void
+    public function testBundledGpt6ModelsSerializeSupportedEffortsAndFunctionTools(): void
     {
         $home = TestDirectoryIsolation::createProjectTempDir('gpt62-chatgpt');
         try {
@@ -77,10 +77,17 @@ final class ChatGPTSymfonyAiProviderBuilderTest extends TestCase
             $settings['providers']['openai-codex']['enabled'] = true;
             $ai = AiConfig::fromArray($settings);
             $resolver = new ReasoningOptionsResolver(new HatfieldModelCatalog($ai));
-            foreach (['gpt-6.2-astra', 'gpt-6.2-sol'] as $id) {
+            $astra = $ai->providers['openai-codex']->models['gpt-6.3-astra'];
+            $this->assertSame(128000, $settings['providers']['openai-codex']['models']['gpt-6.3-astra']['max_tokens']);
+            $this->assertSame(['text', 'image'], $astra->input);
+            $this->assertTrue($astra->toolCalling);
+            foreach (['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol'] as $id) {
                 foreach (['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as $level) {
                     $reasoning = $resolver->resolve(new AiModelReference('openai-codex', $id), $level);
                     $expected = \in_array($level, ['off', 'minimal'], true) ? [] : ['reasoning' => ['effort' => $level, 'summary' => 'auto']];
+                    if ('gpt-6.3-astra' === $id && 'off' === $level) {
+                        $expected = ['reasoning' => ['effort' => 'low', 'summary' => 'auto']];
+                    }
                     $this->assertSame($expected, $reasoning);
                     $client = new MockHttpClient(static function (string $method, string $url, array $options) use ($id, $expected): MockResponse {
                         self::assertSame('POST', $method);
