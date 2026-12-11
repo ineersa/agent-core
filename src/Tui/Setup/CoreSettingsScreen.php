@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsResolutionDTO;
 use Ineersa\CodingAgent\Config\SettingsValueDTO;
 use Ineersa\CodingAgent\Config\SetupSettingsService;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -69,6 +70,7 @@ final class CoreSettingsScreen
             $help = 'Default: '.self::display($key, $default).' · '.$help;
             $choices = fn (): array => match ($key) {
                 'tui.theme' => $this->themes->getNames(),
+                'tools.surface' => array_column(ToolSurfaceModeEnum::cases(), 'value'),
                 'logging.level' => ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'],
                 'ai.default_model', 'compaction.model' => [self::inherit($key), ...$providers->configuredModelRefs()],
                 'ai.default_reasoning', 'compaction.thinking_level' => [self::inherit($key), ...ThinkingLevelEnum::values()],

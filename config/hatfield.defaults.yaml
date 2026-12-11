@@ -148,6 +148,11 @@ context_budget_reminders:
 # Override any value here in your home or project settings.
 #
 tools:
+    # Tool surface: cli offers bash, the agent tools, ask_human and view_image,
+    # and reaches every other tool and MCP through `hatfield` in bash; direct
+    # offers every tool and MCP tool. ACP always runs direct.
+    surface: cli
+
     image:
         # Maximum image file size in bytes (default: 10 MB).
         max_bytes: 10485760

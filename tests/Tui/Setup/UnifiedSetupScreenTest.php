@@ -338,6 +338,12 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertArrayNotHasKey('ai.http.timeout', $inventory['ai']);
         $this->assertArrayNotHasKey('runtime', $inventory);
         $this->assertArrayNotHasKey('tools.execution.max_parallelism', $inventory['tools']);
+        $this->assertSame('cli', $inventory['tools']['tools.surface']['sample']);
+        $this->assertStringContainsString('ACP always runs direct', $inventory['tools']['tools.surface']['help']);
+        // With no override, the setting resolves to its shipped default.
+        $settings = self::getContainer()->get(SetupSettingsService::class);
+        $surface = $settings->resolver->resolve($settings->load(), 'tools.surface');
+        $this->assertSame(['cli', SettingsLayerEnum::Defaults], [$surface->value, $surface->layer]);
         $this->assertSame(250000, $inventory['compaction']['compaction.compact_after_tokens']['sample']);
         $this->assertSame(200000, $inventory['context_budget_reminders']['context_budget_reminders.early_input_tokens']['sample']);
         $missing = [];
