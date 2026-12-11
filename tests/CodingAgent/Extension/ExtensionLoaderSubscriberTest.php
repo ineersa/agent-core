@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -43,7 +42,7 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
             $this->previousEnvironment[$name] = getenv($name);
         }
         $this->registry = new ToolRegistry();
-        foreach (['read', 'bash', CodeModeTool::NAME] as $name) {
+        foreach (['read', 'bash'] as $name) {
             $this->registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
         $this->filter = new ToolFilterRuntimeConfig();
@@ -104,16 +103,6 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame(['read', 'bash'], $this->registry->activeToolNames());
         $this->assertSame('', $this->filter->tools);
         $this->assertSame('', $this->filter->toolsExcluded);
-    }
-
-    public function testAnyCommandHidesCodeMode(): void
-    {
-        // Setup lists the registry's tools for agent definitions and never runs AgentStartup.
-        $this->inherit('', '');
-
-        $this->dispatch('setup');
-
-        $this->assertSame(['read', 'bash'], $this->registry->activeToolNames());
     }
 
     public function testANestedAgentStartsWithItsOwnFiltersWhatEverItInherited(): void

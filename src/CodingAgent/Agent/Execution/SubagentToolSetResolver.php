@@ -126,8 +126,6 @@ final readonly class SubagentToolSetResolver implements ToolSetResolverInterface
                 return null === $owner || isset($extensionAllowed[$owner]);
             };
             $filteredToolNames = array_values(array_filter($filteredToolNames, $ownerAllowed));
-            // Filter the allowlist on its own: script-only tools are executable
-            // without a provider schema, so they are absent from toolNames.
             $filteredAllowList = array_values(array_filter($filteredAllowList, $ownerAllowed));
             $allowedLookup = array_flip($filteredAllowList);
         }

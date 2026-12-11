@@ -12,7 +12,7 @@ A session starts with one system message: Hatfield's system prompt. When an [ACP
 1. Project instructions: one `<project_instructions path="...">` block per AGENTS.md file, inside `<project_context>`.
 2. Skills: `<skills_instructions>` with `<available_skills>`.
 3. Agent definitions: `<agents_instructions>` with `<available_agents>`.
-4. MCP server context, code-mode context and the session scratch directory, when present.
+4. MCP server context, the `hatfield` CLI's tool listing and the session scratch directory, when present.
 
 Your first message comes last. This context is rebuilt when a session starts and when a session is resumed.
 

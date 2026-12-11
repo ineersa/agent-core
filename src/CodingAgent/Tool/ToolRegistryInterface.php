@@ -54,8 +54,6 @@ interface ToolRegistryInterface
      * @param ToolExecutionMode         $executionMode        Execution mode (default: Sequential)
      * @param int|null                  $timeoutSeconds       Optional cooperative timeout budget for this tool; null means no ambient deadline
      * @param string|null               $extensionOwnerClass  Owning extension FQCN when registered by an extension; null for built-ins
-     * @param bool                      $scriptOnly           Callable only from code mode scripts; kept out of provider tool schemas
-     * @param string|null               $runtimeDefinition    PHP declaration of the tool's code mode function; null means no function
      *
      * @throws \InvalidArgumentException on empty name or description
      */
@@ -71,8 +69,6 @@ interface ToolRegistryInterface
         ?string $extensionOwnerClass = null,
         bool $mainOnly = false,
         ?array $outputJsonSchema = null,
-        bool $scriptOnly = false,
-        ?string $runtimeDefinition = null,
     ): void;
 
     /**
@@ -136,19 +132,6 @@ interface ToolRegistryInterface
      * @return array<string, list<string>> Map of tool name => ordered unique guidelines
      */
     public function permanentGuidelinesByTool(?array $names = null): array;
-
-    /**
-     * Return the code mode function declarations of the requested tools.
-     *
-     * Iterates permanent registration order. Only requested permanent tools that
-     * pass the visibility filter and carry a runtime definition contribute.
-     * Dynamic/MCP tools and unknown names are ignored.
-     *
-     * @param list<string> $names Requested tool names (the invocation's tool set)
-     *
-     * @return array<string, string> Map of tool name => declaration
-     */
-    public function runtimeDefinitions(array $names): array;
 
     /**
      * Set the allowed tool names (allowlist).

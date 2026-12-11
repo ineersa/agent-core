@@ -20,7 +20,7 @@ use Symfony\Component\Process\Process;
  * with exponential backoff, and gracefully stops them on shutdown.
  *
  * Tracks each instance by a composite key: transportName#instanceId.
- * The tool role consumes the tool, agent and code_mode_requests queues in one process.
+ * The tool role consumes the tool and agent queues in one process.
  *
  * Restart policy:
  * - Up to 3 restarts within a 60-second window per consumer key.
@@ -147,11 +147,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             $currentEnv = getenv();
             $env = \is_array($currentEnv) ? $currentEnv : $_ENV;
             $env['HATFIELD_CONSUMER_STDOUT_EVENTS'] = '1';
-            if ('tool' === $transportName) {
-                $env['HATFIELD_CODE_MODE_REPLY_SLOT'] = 'tool-'.$instanceId;
-            } elseif ('extension_agent' === $transportName) {
-                $env['HATFIELD_CODE_MODE_REPLY_SLOT'] = 'extension_agent';
-            }
 
             if (\in_array($transportName, ['llm', 'tool'], true)) {
                 // Same-process Fiber capacity replaces execution process pools.

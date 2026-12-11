@@ -82,11 +82,6 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         return null !== $id ? $this->findMetadataByDeferredId($id) : null;
     }
 
-    public function runRequiresContinuation(string $runId): bool
-    {
-        return false;
-    }
-
     public function status(string $deferredId): ?DeferredToolCompletionStatusEnum
     {
         return $this->byDeferredId[$deferredId]['status'] ?? null;
@@ -125,12 +120,6 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
             throw new \RuntimeException(\sprintf('Deferred id "%s" is not ready for backgrounding.', $deferredId));
         }
         $row['backgroundedAt'] = $acceptedAt;
-    }
-
-    // Native host state is exercised with the real repository, not this core fake.
-    public function acceptResultReference(string $deferredId, ToolPayloadReferenceDTO $reference): ToolPayloadReferenceDTO
-    {
-        throw new \LogicException('Native result retention requires the persistent repository.');
     }
 
     private function store(DeferredToolCompletionCorrelation $correlation, bool $stampReadyAt): DeferredToolCompletionCorrelation

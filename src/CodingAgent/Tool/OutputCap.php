@@ -44,7 +44,7 @@ final class OutputCap
      *
      * @var list<string>
      */
-    private const array DOCUMENT_REPORT_TOOL_NAMES = [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME, AgentRetrieveTool::NAME, CodeModeTool::NAME];
+    private const array DOCUMENT_REPORT_TOOL_NAMES = [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME, AgentRetrieveTool::NAME];
 
     private bool $cleanedUp = false;
 
@@ -209,8 +209,7 @@ final class OutputCap
 
     /**
      * Cap-selection precedence: a real path argument, then synthetic paths for
-     * document-report tools (including code_mode success and error text), otherwise
-     * the default cap. Other tools' errors intentionally stay at the default cap
+     * document-report tools, otherwise the default cap. Errors intentionally stay at the default cap
      * because they are status envelopes rather than documents.
      * Synthetic paths affect cap selection only and are never persisted or exposed.
      *
@@ -223,7 +222,7 @@ final class OutputCap
             return $path;
         }
 
-        if ($isError && CodeModeTool::NAME !== $toolName) {
+        if ($isError) {
             return null;
         }
 

@@ -46,8 +46,6 @@ final readonly class ToolDefinitionDTO
      * @param ToolExecutionMode         $executionMode        Execution mode for this tool (default: Sequential)
      * @param int|null                  $timeoutSeconds       Per-tool cooperative timeout budget in seconds; null means no ambient deadline
      * @param string|null               $extensionOwnerClass  Owning extension FQCN when registered by an extension; null for built-ins
-     * @param bool                      $scriptOnly           Callable only from code mode scripts: kept out of provider tool schemas, kept in the execution allowlist
-     * @param string|null               $runtimeDefinition    Hand-written PHP declaration (docblock plus `function <name>(...)` signature line, no body, no return type) of the tool's code mode function; null means no function
      */
     public function __construct(
         public readonly string $name,
@@ -61,8 +59,6 @@ final readonly class ToolDefinitionDTO
         public readonly ?string $extensionOwnerClass = null,
         public readonly bool $mainOnly = false,
         public readonly ?array $outputJsonSchema = null,
-        public readonly bool $scriptOnly = false,
-        public readonly ?string $runtimeDefinition = null,
     ) {
     }
 }

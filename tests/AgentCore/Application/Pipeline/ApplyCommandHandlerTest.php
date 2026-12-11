@@ -44,7 +44,6 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValid
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
-use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchCoordination;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
@@ -703,7 +702,7 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertInstanceOf(AdvanceRun::class, $commandBus->messages[0]);
         $this->assertStringStartsWith('post-cancel-advance-', $commandBus->messages[0]->stepId());
 
-        $advanceHandler = new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+        $advanceHandler = new AdvanceRunHandler(
             commandMailboxPolicy: new CommandMailboxPolicy($commandStore),
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),

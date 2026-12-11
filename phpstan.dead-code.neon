@@ -28,7 +28,6 @@ parameters:
         - .hatfield/extensions/
         - migrations/
         - bin/console
-        - src/CodingAgent/Tool/CodeMode/Resources/bootstrap.php.inc
     scanFiles:
         # Castor-only copy of .castor.stub.php, written by `castor dead-code`;
         # the full stub's Symfony classes would shadow vendor/.

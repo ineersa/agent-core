@@ -4,8 +4,6 @@ tools:
     # surface: cli (the default) reaches MCP and most tools through `hatfield` in bash; direct offers every tool.
     # ACP sessions always run direct.
     # Set bash.max_timeout_seconds to a positive integer to impose an operator cap.
-    code_mode:
-        enabled: true
 logging:
     level: info
     max_files: 2

@@ -18,7 +18,6 @@ final readonly class DeferredToolCompletionMetadataDTO
         public ?\DateTimeImmutable $backgroundedAt = null,
         public ?ToolPayloadReferenceDTO $acceptedResultReference = null,
         public ?DeferredToolInterruptionReasonEnum $interruptionReason = null,
-        public bool $continuationRequired = false,
     ) {
     }
 }

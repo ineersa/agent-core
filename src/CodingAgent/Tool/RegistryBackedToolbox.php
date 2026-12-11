@@ -258,11 +258,7 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
             $schema = (new JsonEncode())->encode((object) $definition->outputJsonSchema, JsonEncoder::FORMAT);
             $description .= $isMcp
                 ? "\n\nOutput schema (applies to the MCP structuredContent field): ".$schema
-                : "\n\nOutput schema (applies only when structured content is supplied): ".$schema
-                    ."\nIn code mode, its function returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.";
-        }
-        if ($isMcp) {
-            $description .= "\n\nIn code mode, mcp_tool() returns the complete MCP result envelope as a PHP array: content, isError, and structuredContent when supplied. Binary blocks use path and bytes for the saved original file instead of data or blob.";
+                : "\n\nOutput schema (applies only when structured content is supplied): ".$schema;
         }
 
         if (null !== $definition->parametersJsonSchema) {

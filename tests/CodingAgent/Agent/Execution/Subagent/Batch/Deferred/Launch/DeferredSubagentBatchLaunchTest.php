@@ -56,7 +56,6 @@ use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -471,7 +470,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             self::getContainer()->get(RunStartedMetadataReader::class),
             self::getContainer()->get(ModelResolver::class),
             self::getContainer()->get(McpContextBuilder::class),
-            self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             self::getContainer()->get(HatfieldToolsContextBuilder::class),
             self::getContainer()->get(SubagentToolSetResolver::class),
             self::getContainer()->get(ToolSurfaceToolSetResolver::class),

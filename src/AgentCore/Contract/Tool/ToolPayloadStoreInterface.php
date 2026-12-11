@@ -24,8 +24,6 @@ interface ToolPayloadStoreInterface
 
     public function withStorage(string $runId, callable $write): mixed;
 
-    public function publishFirstResult(ToolCallResult $message, ToolPayloadReferenceDTO $invocation): ToolPayloadReferenceDTO;
-
     public function findFirstResult(ToolPayloadReferenceDTO $invocation): ?ToolPayloadReferenceDTO;
 
     /** @return list<array{path: string, byte_count: int}> */

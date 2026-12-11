@@ -7,12 +7,10 @@ namespace Ineersa\CodingAgent\Runtime;
 use DateTimeImmutable as ImmutableDateTime;
 use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\ChildBackgroundCandidateDTO;
 
 /** Read-only presentation over existing native ownership and operational rows. */
 final readonly class BackgroundWorkSnapshotProvider
@@ -20,7 +18,6 @@ final readonly class BackgroundWorkSnapshotProvider
     public function __construct(
         private DeferredSubagentBatchRepository $batches,
         private BackgroundProcessRepository $processes,
-        private DeferredToolCompletionRepository $deferred,
         private ExtensionRecurringJobRegistry $recurringJobs,
     ) {
     }
@@ -52,19 +49,6 @@ final readonly class BackgroundWorkSnapshotProvider
             );
         }
 
-        $candidates = [];
-        foreach ($this->deferred->pendingOwnedCodeMode($rootRunId) as $row) {
-            $id = (string) $row['deferred_id'];
-            $runId = (string) $row['run_id'];
-            $call = (string) $row['tool_call_id'];
-            $label = "code_mode $call | run:$runId | invocation:$id";
-            if (null !== $row['backgrounded_at']) {
-                $work[] = new BackgroundWorkDTO($id, 'code_mode', $label, null === $row['interruption_reason'] ? 'running' : 'stopping', false, [$runId], startedAt: new ImmutableDateTime((string) $row['created_at']), toolCallId: $call);
-            } elseif ($runId === $rootRunId && null !== $row['ready_at'] && null === $row['interruption_reason']) {
-                $candidates[] = new ChildBackgroundCandidateDTO($id, $call, $label);
-            }
-        }
-
-        return new BackgroundWorkSnapshotDTO($children, $work, $candidates, $this->recurringJobs->sessionSchedules($rootRunId));
+        return new BackgroundWorkSnapshotDTO($children, $work, $this->recurringJobs->sessionSchedules($rootRunId));
     }
 }

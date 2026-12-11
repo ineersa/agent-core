@@ -37,11 +37,13 @@ The `user-context` messages follow the system message, each with its `metadata.s
   (`AgentsContextBuilder`).
 - `mcp_servers`: the configured MCP servers (`McpContextBuilder`), generated from
   configuration without connecting.
-- `code_mode_runtime`: the PHP functions that code-mode scripts can call
-  (`CodeModeRuntimeContextBuilder`).
+- `hatfield_tools`: the tools a run reaches through `hatfield tools` from bash
+  (`HatfieldToolsContextBuilder`).
 - `scratch_directory`: the session scratch directory (`SessionScratchDirectory`).
 
-The first four and `code_mode_runtime` are omitted when empty.
+The first four and `hatfield_tools` are omitted when empty. Sessions recorded before
+code mode was removed can still hold `code_mode_runtime`; a context refresh or
+compaction drops it.
 
 Child runs do not use the parent template. `AgentPromptBuilder` builds their system
 message from the definition body, followed by the child-safe harness in

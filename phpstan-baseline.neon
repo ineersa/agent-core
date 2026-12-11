@@ -289,12 +289,6 @@ parameters:
 			path: src/CodingAgent/PromptTemplate/PromptTemplateFrontmatterParser.php
 
 		-
-			message: '#^Constructor parameter \$codeMode of Ineersa\\CodingAgent\\Runtime\\Controller\\BackgroundProcessCompletionPoller is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Controller/BackgroundProcessCompletionPoller.php
-
-		-
 			message: '#^Constructor parameter \$extensionAllowlistReader of Ineersa\\CodingAgent\\Runtime\\Controller\\ExtensionSessionStartHookSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
@@ -341,12 +335,6 @@ parameters:
 			identifier: hatfield.silentCatch
 			count: 1
 			path: src/CodingAgent/Runtime/Messenger/FiberMessageExecutionStrategy.php
-
-		-
-			message: '#^Constructor parameter \$codeModeReplies of Ineersa\\CodingAgent\\Runtime\\Messenger\\LlmFiberConsumeCommand is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Messenger/LlmFiberConsumeCommand.php
 
 		-
 			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Runtime\\Messenger\\LlmFiberConsumeCommand is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
@@ -468,18 +456,6 @@ parameters:
 			count: 1
 			path: src/CodingAgent/Tool/BackgroundProcess/ProcessStore.php
 
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/Tool/CodeMode/CodeModeReplyTransportFactory.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/Tool/CodeMode/CodeModeTerminalReportHandler.php
 
 		-
 			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Tool\\ImageProcessing\\ImageAttachmentProcessor is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'

@@ -124,6 +124,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->job(['finished_at' => null, 'status' => 'stopped']),
             $this->job(['status' => 'running']),
             $this->job(['status' => 'unknown']),
+            // Rows the removed code-mode runtime left are the recovery task's to retire.
             $this->job(['code_mode_id' => 'fenced-code-mode']),
             $this->job(['code_mode_id' => 'running-code-mode', 'status' => 'running', 'finished_at' => null]),
         ];
@@ -372,37 +373,32 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         // PID reuse; an in-memory fixture cannot prove OS process survival.
         // Pipe readiness/release is the barrier. Three-second timeouts are only
         // safety caps, never synchronization or a required elapsed-time window.
-        foreach ([false, true] as $codeMode) {
-            $id = $this->job(['finished_at' => null, 'status' => 'running', 'code_mode_id' => $codeMode ? 'live-code-mode' : null]);
-            $log = $this->prefix($id).'.log';
-            $command = $codeMode
-                ? [\PHP_BINARY, '-r', 'echo getmypid()."\n"; fgets(STDIN); file_put_contents($argv[1], "alive");', $log]
-                : ['bash', '-c', 'printf "%s\\n" "$$"; IFS= read -r release; printf alive > "$1"', 'writer', $log];
-            $process = Process::start([...$namespace, ...$command]);
-            try {
-                $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
-                $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
-                $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
-                // A finished job may have the same numeric PID as this live job.
-                // Retention must remove its evidence without probing/signalling it.
-                $reusedPid = $this->job(['pid' => (int) $line]);
-                for ($i = 0; $i < 3; ++$i) {
-                    ($this->task)();
-                    $this->assertNull($this->store->snapshot($reusedPid));
-                    $this->assertSidecars($reusedPid, false);
-                    $this->assertSidecars($id, true);
-                    $this->assertSame('running', $this->store->snapshot($id)?->status->value);
-                    $this->assertSame('evidence', file_get_contents($log));
-                }
-                $process->getStdin()->write("release\n");
-            } finally {
-                // EOF releases even a failing assertion; no signal-based teardown.
-                $process->getStdin()->close();
-                $exit = $process->join(new TimeoutCancellation(3));
+        $id = $this->job(['finished_at' => null, 'status' => 'running']);
+        $log = $this->prefix($id).'.log';
+        $process = Process::start([...$namespace, 'bash', '-c', 'printf "%s\\n" "$$"; IFS= read -r release; printf alive > "$1"', 'writer', $log]);
+        try {
+            $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
+            $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
+            $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
+            // A finished job may have the same numeric PID as this live job.
+            // Retention must remove its evidence without probing/signalling it.
+            $reusedPid = $this->job(['pid' => (int) $line]);
+            for ($i = 0; $i < 3; ++$i) {
+                ($this->task)();
+                $this->assertNull($this->store->snapshot($reusedPid));
+                $this->assertSidecars($reusedPid, false);
+                $this->assertSidecars($id, true);
+                $this->assertSame('running', $this->store->snapshot($id)?->status->value);
+                $this->assertSame('evidence', file_get_contents($log));
             }
-            $this->assertSame(0, $exit);
-            $this->assertSame('alive', file_get_contents($log));
+            $process->getStdin()->write("release\n");
+        } finally {
+            // EOF releases even a failing assertion; no signal-based teardown.
+            $process->getStdin()->close();
+            $exit = $process->join(new TimeoutCancellation(3));
         }
+        $this->assertSame(0, $exit);
+        $this->assertSame('alive', file_get_contents($log));
     }
 
     /** @param array<string, mixed> $options */

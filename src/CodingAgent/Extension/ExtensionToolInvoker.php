@@ -18,7 +18,9 @@ use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
+use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\Hatfield\ExtensionApi\Tool\OutputReferenceDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationRequestDTO;
@@ -33,6 +35,13 @@ use Symfony\Component\Validator\Validation;
 /** Standalone invocations retain native policy, cancellation and result processing. */
 final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterface
 {
+    /** Tools that start deferred child work or ask the human: their outcome belongs to an agent loop. */
+    private const array UNSUPPORTED_TOOLS = [
+        SubagentToolHandler::NAME,
+        AgentResumeToolHandler::NAME,
+        AskHumanTool::NAME,
+    ];
+
     public function __construct(
         #[AutowireServiceClosure(ToolExecutorInterface::class)] private \Closure $executor,
         private StackToolExecutionContextAccessor $context,
@@ -79,7 +88,7 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         if (0 !== $violations->count()) {
             throw new ValidationFailedException($request, $violations);
         }
-        if (CodeModeUnsupportedTools::contains($request->toolName)) {
+        if (\in_array($request->toolName, self::UNSUPPORTED_TOOLS, true)) {
             $text = 'Standalone invocation cannot launch deferred work or request human input.';
 
             return new ToolInvocationResultDTO($request->invocationId, $request->toolName, true, false, [['type' => 'text', 'text' => $text]], $text);

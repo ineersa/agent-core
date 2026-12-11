@@ -83,7 +83,7 @@ final readonly class ExtensionSessionContext implements SessionContextInterface
         return new BackgroundSnapshotDTO(
             $sessionId,
             \count(array_filter($snapshot->children, static fn (BackgroundChildStatusDTO $child): bool => !(RunStatus::tryFrom($child->status)?->isTerminal() ?? false))),
-            \count(array_filter($snapshot->work, static fn (BackgroundWorkDTO $work): bool => !$work->terminal && \in_array($work->kind, ['bash', 'code_mode'], true))),
+            \count(array_filter($snapshot->work, static fn (BackgroundWorkDTO $work): bool => !$work->terminal && 'bash' === $work->kind)),
             $snapshot->schedules,
         );
     }

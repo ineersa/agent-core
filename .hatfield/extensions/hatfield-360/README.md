@@ -44,7 +44,7 @@ It is left out when the final message has no text, and never sent for working,
 failed or cancelled turns.
 Attention and tool markers still come from live events; the visible TUI
 prompt is not an equivalent inventory of attention occurrences.
-The extension reads owned nonterminal children and Bash/code-mode work through
+The extension reads owned nonterminal children and Bash work through
 the selected-session context. Ordinary events reuse the latest sample; selection,
 main completion, child or job lifecycle changes and polls read it again. An
 unavailable read reports `null`. After a successful main terminal event,

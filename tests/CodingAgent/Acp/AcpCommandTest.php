@@ -59,8 +59,7 @@ final class AcpCommandTest extends AcpProcessTestCase
         parent::setUp();
 
         file_put_contents($this->tempDir.'/notes.txt', 'hello from notes');
-        // Code mode is on in the settings of the project, as a project may have it: a session over ACP runs without
-        // it all the same.
+        // A project may still have the setting of the removed code-mode runtime: it loads, and offers no such tool.
         $this->extraSettings['tools']['code_mode']['enabled'] = true;
     }
 
@@ -248,8 +247,9 @@ final class AcpCommandTest extends AcpProcessTestCase
         $this->assertContains('client-echo_echo', $requests[2]['tools'], 'The session was offered the tool of its server');
         $this->assertStringContainsString('echo: from the client', $requests[3]['content'], 'The tool was called on the server the client gave');
 
-        // The project has code mode on. No request of either process was offered its tool: the session the first
-        // process started and the one the second process loaded have their tools directly.
+        // The project still has the setting of the removed code mode. No request of either process was offered such
+        // a tool: the session the first process started and the one the second process loaded have their tools
+        // directly.
         foreach ($requests as $request) {
             $this->assertNotContains('code_mode', $request['tools'], 'A session was offered the tool of code mode.');
         }

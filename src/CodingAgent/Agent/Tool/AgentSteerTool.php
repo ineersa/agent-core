@@ -27,7 +27,7 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
     {
         return $this->runtime->run(function () use ($arguments): DeferredToolCompletionOutcome {
             if (1 !== $this->context->depth()) {
-                throw new ToolCallException('agent_steer requires a top-level native tool call and is not supported inside code_mode.', retryable: false);
+                throw new ToolCallException('agent_steer requires a top-level native tool call.', retryable: false);
             }
 
             return $this->submissions->defer($this->context->requireCurrent(), ['text' => $arguments->text, 'artifact_id' => $arguments->artifact_id, 'agent_run_id' => $arguments->agent_run_id]);

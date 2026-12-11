@@ -29,7 +29,7 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     public function testTheRegistryFollowsTheCurrentCommandsAllowlistAfterStartup(?string $inherited, string $cliTools, array $expectedTools): void
     {
         $registry = new ToolRegistry();
-        foreach (['read', 'bash', 'code_mode'] as $name) {
+        foreach (['read', 'bash'] as $name) {
             $registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
         $filter = new ToolFilterRuntimeConfig();
@@ -49,17 +49,16 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     }
 
     /**
-     * No surface offers code mode. A launch's surface, `direct` for ACP, reaches its controller, its consumers,
-     * a consumer that replaces one, and the child runs they execute through the environment the launch gives
-     * them, over the setting's.
+     * A launch's surface, `direct` for ACP, reaches its controller, its consumers, a consumer that replaces one,
+     * and the child runs they execute through the environment the launch gives them, over the setting's.
      */
-    public function testNoSurfaceOffersCodeModeAndALaunchsSurfaceReachesEveryProcess(): void
+    public function testALaunchsSurfaceReachesEveryProcess(): void
     {
         $launch = new ToolFilterRuntimeConfig();
-        $this->assertSame(['--tools-excluded=code_mode'], $launch->controllerArgs());
+        $this->assertSame([], $launch->controllerArgs());
         $launch->surface = ToolSurfaceModeEnum::Direct;
         $env = $launch->processEnv();
-        $this->assertSame(['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'], $env);
+        $this->assertSame(['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => '', 'HATFIELD_TOOL_SURFACE' => 'direct'], $env);
 
         $previous = [];
         foreach ($env as $name => $value) {
@@ -81,7 +80,7 @@ final class ToolFilterRuntimeConfigTest extends TestCase
         }
 
         $registry = new ToolRegistry();
-        foreach (['code_mode', 'edit', 'bash'] as $name) {
+        foreach (['edit', 'bash'] as $name) {
             $registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
         $worker->applyToRegistry($registry);

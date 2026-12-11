@@ -67,11 +67,8 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
         if (\in_array($command, ConsumerSupervisor::WORKER_COMMANDS, true)
             || ('agent' === $command && $event->getInput()->hasParameterOption('--controller'))) {
             $this->toolFilterConfig->hydrateFromEnvironment();
+            $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
         }
-        // Every command applies the filters: without inherited ones they still
-        // hide code_mode, which no surface offers, for example in setup's
-        // tool list, which never runs AgentStartup.
-        $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
 
         if ([] !== $diagnostics) {
             $this->logger->warning('Extension startup diagnostics', [

@@ -482,7 +482,7 @@ final class ViewImageToolTest extends TestCase
         $this->assertFalse($toolResult->isError, 'Tool result should not be an error: '.($toolResult->content[0]['text'] ?? 'no content'));
         $contentText = \sprintf('Image attached: %s (image/png, 1x1, %d bytes).', $imagePath, filesize($imagePath));
         $this->assertSame([['type' => 'text', 'text' => $contentText]], $toolResult->content);
-        // The nested toolbox used to return the raw metadata array; it must still do so.
+        // A nested (CLI) call's result carries the raw metadata as its structured content.
         $nested = new NestedToolExecutor($contextAccessor, new ServiceLocator([
             'toolbox' => static fn () => $toolbox,
             'registry' => static fn () => $registry,
@@ -491,7 +491,7 @@ final class ViewImageToolTest extends TestCase
         $this->assertSame([
             'type' => 'view_image', ...$metadata, 'processed_dimensions' => false,
             'attachment_refs' => [['type' => 'image_ref', ...$metadata]],
-        ], $nested->execute('script-image', 'view_image', ['path' => $imagePath], null, $tokenCancelledFirst));
+        ], $nested->execute('nested-image', 'view_image', ['path' => $imagePath], null, $tokenCancelledFirst)->structuredContent);
 
         // 2. Build the domain ToolCallResult (simulating ExecuteToolCallWorker)
         $domainResult = new ToolCallResult(

@@ -49,7 +49,6 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
@@ -167,7 +166,6 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
-            codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
@@ -293,7 +291,6 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
-            codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),

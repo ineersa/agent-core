@@ -125,7 +125,7 @@ final class BuiltInSlashCommands
             ),
             new CommandMetadata(
                 name: 'bg',
-                description: 'Manage background Bash and code-mode work; Ctrl+\\ for agents',
+                description: 'Manage background Bash work; Ctrl+\\ for agents',
                 usage: '/bg',
                 acceptsArguments: false,
             ),

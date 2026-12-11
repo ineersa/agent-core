@@ -6,7 +6,6 @@ namespace Ineersa\AgentCore\Contract\Tool;
 
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\DeferredToolCompletionMetadataDTO;
-use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 
 /**
  * Cross-process durable store for deferred tool executions.
@@ -47,12 +46,6 @@ interface DeferredToolCompletionRepositoryInterface
     /** Owner readiness stamp after launch success, host ready, or communication acceptance. */
     public function markReady(string $deferredId): void;
 
-    /** Owner acceptance stamp after a deferred Bash/code-mode background handoff. */
+    /** Owner acceptance stamp after a deferred background handoff. */
     public function markBackgrounded(string $deferredId, \DateTimeImmutable $acceptedAt): void;
-
-    /** Old successor tokens require an explicit owner continuation after loss. */
-    public function runRequiresContinuation(string $runId): bool;
-
-    /** First immutable processed result wins; later publications are no-ops when equal. */
-    public function acceptResultReference(string $deferredId, ToolPayloadReferenceDTO $reference): ToolPayloadReferenceDTO;
 }

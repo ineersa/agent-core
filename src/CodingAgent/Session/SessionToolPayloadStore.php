@@ -47,13 +47,6 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $root], $this->logger);
     }
 
-    public function forWorkspaceReplies(string $runId, string $workspace): self
-    {
-        $this->root($runId);
-
-        return new self($this->paths, $this->serializer, $this->validator, $this->filesystem, ['run_id' => $runId, 'path' => $workspace.'/replies', 'workspace_replies' => true], $this->logger);
-    }
-
     public function publish(ExecuteToolCall|ExecuteShellToolCall|ToolCallResult $message): ToolPayloadReferenceDTO
     {
         $kind = match (true) {
@@ -92,21 +85,6 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
     public function withStorage(string $runId, callable $write): mixed
     {
         return $this->paths->withStorage($runId, $write);
-    }
-
-    public function publishFirstResult(ToolCallResult $message, ToolPayloadReferenceDTO $invocation): ToolPayloadReferenceDTO
-    {
-        return $this->withStorage($message->runId(), function () use ($message, $invocation): ToolPayloadReferenceDTO {
-            $this->assertIdentity($message, $invocation);
-            $first = $this->findFirstResult($invocation);
-            if (null !== $first) {
-                return $first;
-            }
-            $reference = $this->publish($message);
-            $this->filesystem->dumpFile($this->firstResultPath($reference), $this->serializer->serialize($reference, 'json'));
-
-            return $reference;
-        });
     }
 
     public function findFirstResult(ToolPayloadReferenceDTO $invocation): ?ToolPayloadReferenceDTO

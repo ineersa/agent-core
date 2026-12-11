@@ -136,7 +136,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
             extensionOwnerClass: ExtensionRegistrationContext::currentOwnerClass(),
             mainOnly: $tool->mainOnly,
             outputJsonSchema: $tool->outputSchema,
-            runtimeDefinition: $tool->runtimeDefinition,
         );
     }
 

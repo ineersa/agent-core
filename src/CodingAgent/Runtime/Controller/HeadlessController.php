@@ -171,15 +171,13 @@ final class HeadlessController
             $this->consumerSupervisor->launch('run_control');
             // Admission is configured independently for the llm and tool roles.
             $this->consumerSupervisor->launch('llm');
-            // One shared Fiber worker consumes the tool, durable agent, and
-            // code_mode_requests queues.
+            // One shared Fiber worker consumes the tool and durable agent queues.
             // Deferred child launch releases admission before the child finishes.
             $this->consumerSupervisor->launch('tool');
             // - run_control consumes StartRun, ApplyCommand, run results, and
             //   AdvanceRun/CompactRun transitions as the single state owner
             // - llm consumes ExecuteLlmStep and ExecuteCompactionStep
-            // - tool consumes generic tools, child launch/resume execution, and
-            //   code-mode nested call requests
+            // - tool consumes generic tools and child launch/resume execution
             // - mcp consumes McpInitializeSessionCommand, McpRefreshCatalogCommand,
             //   and MCP-backed tool calls stamped by
             //   McpExecuteToolCallRoutingMiddleware.

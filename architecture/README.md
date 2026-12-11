@@ -11,7 +11,7 @@ handlers **inside** the LLM and tool consumer processes.
 | Which processes own execution? | [Processes and queues](processes-and-queues.md), [runtime supervision](runtime.md), [ACP agent](acp.md) |
 | How does a prompt become an answer? | [Request lifecycle](request-lifecycle.md) |
 | What is durable, and what can recover? | [State and recovery](state-and-recovery.md), [session runtime storage](session-runtime.md) |
-| How do PHP scripts and recurring work run? | [Code mode and scheduling](code-mode-and-scheduling.md) |
+| How does recurring work run? | [Scheduling](scheduling.md) |
 | How are tools, approvals and MCP routed? | [Tools and MCP](tools-and-mcp.md) |
 | How do extensions and child agents run? | [Extensions and agents](extensions-and-agents.md), [agent communication](agent-communication.md) |
 | Who owns background work? | [Backgrounding](backgrounding.md) |
@@ -38,7 +38,7 @@ flowchart TB
     Controller -->|"Commands via in-process client"| Broker
     RC <-->|"run_control queue: commands, results, transitions"| Broker
     LLM <-->|"llm queue"| Broker
-    Tool <-->|"tool + agent + code_mode_requests queues"| Broker
+    Tool <-->|"tool + agent queues"| Broker
     MCP <-->|"mcp queue"| Broker
     Extension <-->|"extension_agent queue"| Broker
     Scheduler -->|"Recurring messages, e.g. extension jobs to tool"| Broker
@@ -46,7 +46,7 @@ flowchart TB
     RC --> State[("state.sqlite operational rows")]
     RC -.->|"stdout: committed runtime events"| Controller
     LLM -.->|"stdout: sequence-0 deltas"| Controller
-    Tool --> Scripts["Bash / PHP subprocesses"]
+    Tool --> Scripts["Bash subprocesses"]
     LLM --> Providers["Model providers"]
     MCP --> Servers["MCP servers"]
 ```
@@ -58,7 +58,7 @@ Every consumer writes runtime events to its stdout; the controller polls those
 pipes and forwards them to the TUI. Queue results return to `run_control`, the
 only process that changes run state. The scheduler generates recurring messages;
 it is not the durable deadline queue. See
-[scheduling](code-mode-and-scheduling.md#scheduling) for its dispatch path.
+[scheduling](scheduling.md) for its dispatch path.
 
 ## Code boundaries
 
@@ -104,7 +104,7 @@ A session's `session_id` equals its `run_id`. State transitions belong to
 
 - [Processes and queues](processes-and-queues.md) · [Runtime supervision](runtime.md)
 - [Request lifecycle](request-lifecycle.md) · [State and recovery](state-and-recovery.md) · [Session runtime storage](session-runtime.md)
-- [Code mode and scheduling](code-mode-and-scheduling.md) · [Tools and MCP](tools-and-mcp.md) · [Backgrounding](backgrounding.md)
+- [Scheduling](scheduling.md) · [Tools and MCP](tools-and-mcp.md) · [Backgrounding](backgrounding.md)
 - [Extensions and agents](extensions-and-agents.md) · [Agent communication](agent-communication.md)
 - [Context and projection](context-and-projection.md) · [History conversion](history-conversion.md) · [TUI](tui.md) · [ACP agent](acp.md)
 - [ORM freshness](orm-freshness-map.md) · [Build and observability](build-and-observability.md) · [Logging](logging.md)

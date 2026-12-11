@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Acp\AcpCommand;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -23,8 +22,8 @@ use Symfony\Component\Yaml\Yaml;
 /**
  * `hatfield acp` as the console runs it, up to where its agent would start. The option values are
  * checked before the agent speaks the protocol: an invalid value fails the command with its error,
- * and nothing of the protocol is written. The tool options reach the runtime with the tool of code
- * mode excluded, whatever the settings say. The agent process is never started, so this proves the
+ * and nothing of the protocol is written. The tool options reach the runtime on the direct surface,
+ * whatever the settings say. The agent process is never started, so this proves the
  * command itself, which the process scenarios of {@see AcpCommandTest} leave to their valid starts.
  */
 #[CoversClass(AcpCommand::class)]
@@ -86,49 +85,40 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         yield 'nothing given' => [
             'options' => [],
             'excluded' => '',
-            'arguments' => ['--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
+            'arguments' => [],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => '', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => true,
         ];
-        yield 'code mode asked for' => [
-            'options' => ['--tools' => 'code_mode'],
+        yield 'an allowlist without edit' => [
+            'options' => ['--tools' => 'read'],
             'excluded' => '',
-            'arguments' => ['--tools=code_mode', '--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => 'code_mode', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
+            'arguments' => ['--tools=read'],
+            'env' => ['HATFIELD_TOOLS' => 'read', 'HATFIELD_TOOLS_EXCLUDED' => '', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => false,
         ];
         yield 'another tool excluded' => [
             'options' => ['--tools-excluded' => 'bash'],
             'excluded' => 'bash',
-            'arguments' => ['--tools-excluded=bash,code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'bash,code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
-            'edit' => true,
-        ];
-        yield 'code mode excluded already' => [
-            'options' => ['--tools-excluded' => 'code_mode'],
-            'excluded' => 'code_mode',
-            'arguments' => ['--tools-excluded=code_mode'],
-            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'],
+            'arguments' => ['--tools-excluded=bash'],
+            'env' => ['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'bash', 'HATFIELD_TOOL_SURFACE' => 'direct'],
             'edit' => true,
         ];
     }
 
     /**
-     * Every session runs on the direct surface, so with code mode off, whatever the settings say; the project of
-     * this class has it on. The surface adds the tool to the exclusions every process of a session is started
-     * with, and travels in their environment to the consumers and their child runs. An exclusion wins over the
-     * allowlist, so `--tools` cannot bring the tool back.
+     * Every session runs on the direct surface, whatever the settings say; the project of this class asks for the
+     * cli surface. The surface travels in the environment of every process of a session to the consumers and their
+     * child runs, beside the tool options as they were given.
      *
      * @param array<string, string> $options
      * @param list<string>          $arguments
      * @param array<string, string> $env
      */
     #[DataProvider('toolOptionsOfTheAgent')]
-    public function testTheAgentAlwaysStartsOnTheDirectSurfaceWithoutCodeMode(array $options, string $excluded, array $arguments, array $env, bool $edit): void
+    public function testTheAgentAlwaysStartsOnTheDirectSurface(array $options, string $excluded, array $arguments, array $env, bool $edit): void
     {
         $container = self::getContainer();
-        // The premise: the settings ask for the cli surface and code mode, so only the command keeps them out.
-        $this->assertTrue($container->get(AppConfig::class)->tools->codeMode->enabled, 'The project does not have code mode on, so this test would prove nothing.');
+        // The premise: the settings ask for the cli surface, so only the command keeps it out.
         $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(AppConfig::class)->tools->surface, 'The project does not ask for the cli surface.');
 
         $this->runTheAgentUpToItsStartup($options);
@@ -140,21 +130,18 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $this->assertSame($arguments, $filter->controllerArgs(), 'The controller of a session would be started with other tool options.');
         $this->assertSame($env, $filter->processEnv(), 'The processes of a session would inherit other tool options.');
 
-        // The process of the agent itself: the tool is not one it offers or would run, and the tools stay direct.
-        $registry = $container->get(ToolRegistryInterface::class);
-        $this->assertNull($registry->toolDefinition(CodeModeTool::NAME), 'The agent would offer the tool of code mode.');
-        $this->assertNotContains(CodeModeTool::NAME, $registry->activeToolNames(), 'The tool of code mode is among the tools of the agent.');
+        // The process of the agent itself: the tools stay direct.
         $this->assertSame(
             $edit,
-            null !== $registry->toolDefinition(EditFileTool::NAME),
-            $edit ? 'The edit tool is not offered directly.' : 'The edit tool is offered although code mode alone was allowed.',
+            null !== $container->get(ToolRegistryInterface::class)->toolDefinition(EditFileTool::NAME),
+            $edit ? 'The edit tool is not offered directly.' : 'The edit tool is offered although the allowlist leaves it out.',
         );
     }
 
     protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
     {
-        // The project asks for the cli surface and code mode, as a project may: the command must run on the direct
-        // surface and exclude the tool all the same. The file is the one the harness wrote for this class, and its
+        // The project asks for the cli surface, as a project may: the command must run on the direct surface all
+        // the same. The file is the one the harness wrote for this class, and its
         // model catalog stays.
         $target = $classCwd.'/.hatfield/settings.yaml';
         self::assertSame($classCwd.'/.hatfield', realpath(\dirname($target)));
@@ -162,7 +149,6 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $settings = Yaml::parseFile($target);
         self::assertIsArray($settings);
         $settings['tools']['surface'] = 'cli';
-        $settings['tools']['code_mode']['enabled'] = true;
         file_put_contents($target, Yaml::dump($settings, 8, 4));
     }
 

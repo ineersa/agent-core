@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool\BackgroundProcess;
 
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\ORM\EntityManagerInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\BashProcessSnapshotDTO;
@@ -23,6 +23,11 @@ use Symfony\Component\Clock\Clock;
  * Durable process snapshots and owner decisions use the existing DBAL connection.
  * Runtime reads do not retain managed process entities.
  * Schema is managed by Doctrine migrations.
+ *
+ * Rows with a `code_mode_id` were left by the removed code-mode runtime; the
+ * queries that list, supervise, recover or expire bash work skip them. Only
+ * session repair retires them, one run at a time: older versions sharing this
+ * database may still own them.
  */
 final class ProcessStore
 {
@@ -47,8 +52,6 @@ final class ProcessStore
         $connection = $this->entityManager->getConnection();
         $connection->insert('background_process', [
             'pid' => $fields['pid'] ?? null,
-            'code_mode_id' => $fields['code_mode_id'] ?? null,
-            'code_mode_launch' => $fields['code_mode_launch'] ?? null,
             'pgid' => $fields['pgid'] ?? null,
             'session_id' => $fields['session_id'] ?? '',
             'command' => $fields['command'] ?? '',
@@ -69,35 +72,6 @@ final class ProcessStore
         ]);
 
         return (int) $connection->lastInsertId();
-    }
-
-    /** Called under the invocation sidecar lock with native startup evidence. */
-    public function observeCodeModeBackgroundJob(string $runId, string $id, bool $exited): void
-    {
-        $connection = $this->entityManager->getConnection();
-        // started_at claims the start observation only once admission has committed.
-        // finished_at is the existing launch fence, not a native exit observation.
-        if (0 !== $connection->executeStatement(<<<'SQL'
-            UPDATE background_process SET started_at = CURRENT_TIMESTAMP
-            WHERE session_id = :run AND code_mode_id = :id AND started_at IS NULL AND finished_at IS NULL
-              AND status = :running
-              AND EXISTS (SELECT 1 FROM tool_deferred_completion
-                WHERE run_id = :run AND deferred_id = :id AND tool_name = 'code_mode' AND backgrounded_at IS NOT NULL)
-            SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value])) {
-            $this->observations?->publish($runId, 'code-mode:'.$id, true);
-        }
-        if ($exited) {
-            // Foreground scripts never claim started_at, but still need terminal
-            // classification. Only a claimed background start owes an end event.
-            $ended = $connection->fetchAssociative(<<<'SQL'
-                UPDATE background_process SET status = :finished, updated_at = :now
-                WHERE session_id = :run AND code_mode_id = :id AND status = :running
-                RETURNING started_at
-                SQL, ['run' => $runId, 'id' => $id, 'running' => BackgroundProcessStatusEnum::Running->value, 'finished' => BackgroundProcessStatusEnum::Finished->value, 'now' => Clock::get()->now()->format('Y-m-d H:i:s')]);
-            if (false !== $ended && null !== $ended['started_at']) {
-                $this->observations?->publish($runId, 'code-mode:'.$id, false);
-            }
-        }
     }
 
     public function applyFinishedByRecord(int $recordId, string $runId, ?int $exitCode, BackgroundProcessStatusEnum $status, bool $stoppedByUser, \DateTimeImmutable $finishedAt): void
@@ -326,6 +300,23 @@ final class ProcessStore
             ->orderBy('p.id')->setMaxResults($limit)->fetchAllAssociative();
     }
 
+    /** @return array<string, list<int>> one run's row IDs left by the removed code-mode runtime, by status path */
+    public function codeModeRecords(string $runId): array
+    {
+        $records = [];
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT id, status_path FROM background_process WHERE session_id = ? AND code_mode_id IS NOT NULL ORDER BY id', [$runId]) as $row) {
+            $records[(string) $row['status_path']][] = (int) $row['id'];
+        }
+
+        return $records;
+    }
+
+    /** @param list<int> $ids */
+    public function deleteCodeModeRecords(string $runId, array $ids): void
+    {
+        $this->entityManager->getConnection()->executeStatement('DELETE FROM background_process WHERE session_id = ? AND id IN (?) AND code_mode_id IS NOT NULL', [$runId, $ids], [ParameterType::STRING, ArrayParameterType::INTEGER]);
+    }
+
     /** @param list<int> $ids
      * @return list<array<string, mixed>>
      */
@@ -509,47 +500,6 @@ final class ProcessStore
         return $decision;
     }
 
-    /** Read the retirement gates under the invocation sidecar lock. */
-    public function canRetireCodeModeRecord(int $recordId): bool
-    {
-        return (bool) $this->entityManager->getConnection()->fetchOne(<<<'SQL'
-            SELECT CASE WHEN d.id IS NOT NULL THEN
-                CASE WHEN json_valid(p.code_mode_launch) THEN json_type(p.code_mode_launch, '$.standaloneTurn') IS NOT 'integer' ELSE 0 END
-                AND d.status = :completed AND (d.backgrounded_at IS NULL OR EXISTS (
-                    SELECT 1 FROM background_completion_receipt r
-                    WHERE r.identity = d.deferred_id AND r.disposition = :consumed
-                ))
-            ELSE p.finished_at IS NOT NULL AND CASE WHEN json_valid(p.code_mode_launch) THEN
-                json_type(p.code_mode_launch, '$.standaloneTurn') = 'integer'
-            END END
-            FROM background_process p
-            LEFT JOIN tool_deferred_completion d ON d.deferred_id = p.code_mode_id
-                AND d.run_id = p.session_id AND d.tool_name = 'code_mode'
-            WHERE p.id = :id AND p.code_mode_id IS NOT NULL
-            SQL, [
-            'id' => $recordId,
-            'completed' => DeferredToolCompletionStatusEnum::Completed->value,
-            'consumed' => BackgroundCompletionDispositionEnum::Consumed->value,
-        ]);
-    }
-
-    /** Passive recovery never claims or settles a background notification. */
-    public function classifyForegroundCodeModeExit(int $recordId): void
-    {
-        $this->entityManager->getConnection()->executeStatement(<<<'SQL'
-            UPDATE background_process AS p SET status = :finished, updated_at = :now
-            WHERE p.id = :id AND p.code_mode_id IS NOT NULL AND p.status = :running AND p.started_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM tool_deferred_completion d
-                WHERE d.run_id = p.session_id AND d.deferred_id = p.code_mode_id
-                  AND d.tool_name = 'code_mode' AND d.backgrounded_at IS NOT NULL)
-            SQL, [
-            'id' => $recordId,
-            'finished' => BackgroundProcessStatusEnum::Finished->value,
-            'running' => BackgroundProcessStatusEnum::Running->value,
-            'now' => Clock::get()->now()->format('Y-m-d H:i:s'),
-        ]);
-    }
-
     /** @param list<int> $ids */
     private function expiredQueryForIds(array $ids, \DateTimeImmutable $cutoff): QueryBuilder
     {
@@ -559,14 +509,13 @@ final class ProcessStore
     private function recoveryQuery(): QueryBuilder
     {
         return $this->entityManager->getConnection()->createQueryBuilder()
-            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.code_mode_id', 'p.status')
+            ->select('p.id', 'p.session_id', 'p.status_path', 'p.log_path', 'p.status')
             ->from('background_process', 'p')
-            ->where("p.code_mode_id IS NOT NULL OR (p.finished_at IS NULL AND p.status IN ('running', 'stopped'))");
+            ->where("p.code_mode_id IS NULL AND p.finished_at IS NULL AND p.status IN ('running', 'stopped')");
     }
 
     private function expiredQuery(\DateTimeImmutable $cutoff): QueryBuilder
     {
-        // Code-mode finished_at is a launch fence, not proof of native exit.
         // Never observe PIDs or repair status from this cross-controller query.
         return $this->entityManager->getConnection()->createQueryBuilder()->select('p.*')->from('background_process', 'p')
             ->where('p.code_mode_id IS NULL AND p.finished_at < :cutoff AND p.status IN (:terminal)')

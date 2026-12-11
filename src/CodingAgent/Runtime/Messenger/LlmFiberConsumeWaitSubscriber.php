@@ -92,11 +92,7 @@ final class LlmFiberConsumeWaitSubscriber implements EventSubscriberInterface
         }
 
         $names = $event->getWorker()->getMetadata()->getTransportNames();
-        $reply = $command->replyReceiver();
-        if (null !== $reply) {
-            array_shift($names); // The private reply receiver has priority over shared work.
-        }
-        if (!\in_array($names, [['llm'], ['tool', 'agent', 'code_mode_requests']], true)) {
+        if (!\in_array($names, [['llm'], ['tool', 'agent']], true)) {
             return;
         }
         $owner = null;
@@ -111,10 +107,6 @@ final class LlmFiberConsumeWaitSubscriber implements EventSubscriberInterface
             }
             $owner ??= $receiver;
             $queues[] = $receiver->queueName();
-        }
-
-        if (null !== $reply) {
-            $queues[] = $reply->queueName();
         }
         $this->bind($event->getWorker(), $owner, $queues);
         $this->stopsByCommand[$command] = $this->stopsByWorker[$event->getWorker()];

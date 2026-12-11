@@ -438,6 +438,20 @@ class AppConfigTest extends TestCase
         $this->buildConfig();
     }
 
+    /** Settings saved before code mode was removed still load: its section is ignored. */
+    public function testALeftoverCodeModeSettingIsIgnored(): void
+    {
+        copy(self::shippedDefaultsPath(), $this->defaultsDir.'/hatfield.defaults.yaml');
+        $settings = $this->homeDir.'/.hatfield/settings.yaml';
+        $this->assertStringStartsWith($this->tmpDir.'/', $settings);
+        file_put_contents($settings, "tools:\n    code_mode:\n        enabled: true\n        timeout_seconds: 30\n");
+
+        $config = $this->buildConfig();
+
+        $this->assertSame(ToolSurfaceModeEnum::Cli, $config->tools->surface);
+        $this->assertSame(['enabled' => true, 'timeout_seconds' => 30], $config->raw['tools']['code_mode'] ?? null, 'The leftover section was read.');
+    }
+
     // ──────────────────────────────────────────────
     //  Helpers
     // ──────────────────────────────────────────────

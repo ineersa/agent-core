@@ -6,15 +6,11 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
-use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
-use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
-use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -29,48 +25,6 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
 final class NestedToolExecutorTest extends TestCase
 {
     private const array CONTENT = [['type' => 'text', 'text' => 'presentation']];
-
-    #[DataProvider('structuredValues')]
-    public function testStructuredValueIsReturnedWhateverItsJsonShape(mixed $value): void
-    {
-        foreach ([false, true] as $isError) {
-            $this->assertSame($value, $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: $isError, structuredContent: $value)));
-        }
-    }
-
-    /** @return iterable<string, array{mixed}> */
-    public static function structuredValues(): iterable
-    {
-        yield 'empty map' => [[]];
-        yield 'map' => [['value' => [null, false, 42]]];
-        yield 'list' => [[1, 'two', ['three' => 3.0]]];
-        yield 'scalar' => [42];
-        yield 'string' => ['text-shaped value'];
-        yield 'attachment-shaped data' => [['attachment_refs' => [['type' => 'image_ref', 'path' => 'opaque-data']]]];
-    }
-
-    public function testMcpErrorReturnsCompleteEnvelopeAsEncodableScriptData(): void
-    {
-        $raw = ['content' => [['type' => 'text', 'text' => 'Not found']], 'isError' => true, 'structuredContent' => (object) ['reason' => 'missing', 'empty' => new \stdClass()], '_meta' => ['not returned']];
-        $context = new ToolContext('run', 1, 'nested-call', 'fixture', new NullCancellationToken(), null);
-        $mapped = McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class))->map($raw, $context);
-        $value = $this->execute($mapped);
-
-        $this->assertSame(['content' => $raw['content'], 'isError' => true, 'structuredContent' => ['reason' => 'missing', 'empty' => []]], CodeModeValueCodec::assertEncodable($value, 'Nested tool result'));
-    }
-
-    public function testNullStructuredValueIsReturnedForToolWithOutputSchema(): void
-    {
-        $this->assertNull($this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT), outputSchema: []));
-    }
-
-    public function testToolWithoutOutputSchemaOrStructuredValueReturnsItsText(): void
-    {
-        $content = [['type' => 'text', 'text' => 'first'], ['type' => 'image_ref', 'path' => 'ignored'], ['type' => 'text', 'text' => 'second']];
-
-        $this->assertSame("first\nsecond", $this->execute(new ToolResult('nested-call', 'fixture', $content, ['raw_result' => null])));
-        $this->assertSame('', $this->execute(new ToolResult('nested-call', 'fixture', [])));
-    }
 
     public function testNativeArrayIsNotInterpretedAsTypedResult(): void
     {
@@ -136,17 +90,17 @@ final class NestedToolExecutorTest extends TestCase
     }
 
     /**
-     * A CLI call gets the value a script gets when the call succeeded: the raw value as the tool returned it
+     * A CLI call gets the value of a successful call: the raw value as the tool returned it
      * (a deferred outcome stays an object its handler refuses), or a successful typed result itself.
      */
     public function testACliCallGetsTheValueOfASuccessfulCall(): void
     {
-        $this->assertSame(['a' => 1], $this->execute(['a' => 1], programmatic: false));
+        $this->assertSame(['a' => 1], $this->execute(['a' => 1]));
         $outcome = new DeferredToolCompletionOutcome('deferred-1');
-        $this->assertSame($outcome, $this->execute($outcome, programmatic: false));
+        $this->assertSame($outcome, $this->execute($outcome));
         // A successful typed result is handed over whole: the CLI prints by where its value came from.
         $result = new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: ['items' => [1]]);
-        $this->assertSame($result, $this->execute($result, programmatic: false));
+        $this->assertSame($result, $this->execute($result));
     }
 
     /** A failed typed result stays a failure for a CLI call, structured content or not. */
@@ -154,10 +108,10 @@ final class NestedToolExecutorTest extends TestCase
     {
         $this->expectException(ToolCallException::class);
 
-        $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, structuredContent: ['exit' => 1]), programmatic: false);
+        $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, structuredContent: ['exit' => 1]));
     }
 
-    private function execute(mixed $value, ?array $outputSchema = null, bool $programmatic = true): mixed
+    private function execute(mixed $value, ?array $outputSchema = null): mixed
     {
         $registry = $this->createStub(ToolRegistryInterface::class);
         $registry->method('toolDefinition')->willReturn(new ToolDefinitionDTO('fixture', 'Fixture.', new \stdClass(), outputJsonSchema: $outputSchema));
@@ -171,6 +125,6 @@ final class NestedToolExecutorTest extends TestCase
             new ServiceLocator(['toolbox' => static fn () => $toolbox, 'registry' => static fn () => $registry]),
         );
 
-        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken(), $programmatic);
+        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken());
     }
 }

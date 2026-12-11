@@ -52,7 +52,7 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         $owner = new ToolContext($run, 1, 'bash-call', 'bash', $token, null, stepId: 'step-1');
         $nested = $container->get(NestedToolExecutor::class);
         $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
-            static fn () => $nested->execute('nested-write', 'write', ['path' => $path, 'content' => 'x'], $owner, $token, programmatic: false));
+            static fn () => $nested->execute('nested-write', 'write', ['path' => $path, 'content' => 'x'], $owner, $token));
 
         $this->assertStringStartsWith('Successfully wrote', (string) $result);
         $this->assertSame("x\n", file_get_contents($path));

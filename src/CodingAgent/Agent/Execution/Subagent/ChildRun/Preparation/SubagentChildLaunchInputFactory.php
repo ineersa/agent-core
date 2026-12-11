@@ -24,7 +24,6 @@ use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
@@ -39,7 +38,6 @@ final class SubagentChildLaunchInputFactory
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
-        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $childToolSets,
         private readonly ToolSurfaceToolSetResolver $toolSurface,
@@ -111,10 +109,6 @@ final class SubagentChildLaunchInputFactory
             allowedExtensions: $effectiveExtensions,
             mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(BashTool::NAME, $allowedTools, true)),
         );
-        $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
-        if ('' !== $codeModeContext) {
-            array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE])]);
-        }
         $hatfieldTools = $this->hatfieldToolsContext->build($childTools->allowListNames);
         if ('' !== $hatfieldTools) {
             array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $hatfieldTools]], metadata: ['source' => HatfieldToolsContextBuilder::SOURCE])]);

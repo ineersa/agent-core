@@ -93,9 +93,6 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
         $this->assertFalse($direct->isError, $direct->text);
         $this->assertCount(1, $direct->outputs, 'Native capture and processor must not retain duplicate copies.');
         $this->assertStringContainsString($direct->outputs[0]->path, $direct->text);
-        $standaloneCodeMode = $invoker->invoke(new ToolInvocationRequestDTO($run, 'outer', 'code_mode', ['script' => 'return 42;'], true));
-        $this->assertTrue($standaloneCodeMode->isError);
-        $this->assertStringContainsString('Code-mode session broker unavailable.', $standaloneCodeMode->text);
 
         $container->get(OutputCap::class)->cleanupRun($run, 'test-retained-output');
         $reference = $direct->outputs[0];
@@ -161,6 +158,6 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
 
     protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
     {
-        file_put_contents($classCwd.'/.hatfield/settings.yaml', "tools:\n    code_mode:\n        enabled: true\nextensions:\n    enabled: []\n");
+        file_put_contents($classCwd.'/.hatfield/settings.yaml', "extensions:\n    enabled: []\n");
     }
 }

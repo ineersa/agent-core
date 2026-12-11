@@ -150,7 +150,6 @@ final class AppConfig
                 + ['path' => $cwd.'/'.BackgroundProcessConfig::STORAGE_PATH],
             'image' => array_intersect_key((array) ($tools['image'] ?? []), array_flip(['max_bytes', 'max_width', 'max_height'])),
             'bash' => array_intersect_key((array) ($tools['bash'] ?? []), array_flip(['default_timeout_seconds', 'max_timeout_seconds', 'log_tail_chars'])),
-            'code_mode' => (array) ($tools['code_mode'] ?? []),
         ];
     }
 

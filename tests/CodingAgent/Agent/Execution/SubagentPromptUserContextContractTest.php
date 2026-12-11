@@ -193,7 +193,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(ToolFilterRuntimeConfig::class)->surface);
         $registry = $container->get(ToolRegistryInterface::class);
-        // As every command's startup applies them: they hide code_mode.
+        // As every command's startup applies them.
         $container->get(ToolFilterRuntimeConfig::class)->applyToRegistry($registry);
         $parentRunId = 'parent-cli-child';
         $parentState = new RunState(
@@ -221,12 +221,11 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         ), static fn () => $service->execute($parentRunId, 'cli-worker', 'Edit a file'));
 
         // A child with every tool has bash, so its prologue lists what `hatfield tools` reaches, just before its
-        // scratch directory, and no surface offers code mode.
+        // scratch directory.
         $childRunId = $pipelineRunner->lastStartInput?->runId ?? '';
         $messages = $pipelineRunner->lastStartInput->messages ?? [];
         $this->assertSame('hatfield_tools', $messages[\count($messages) - 3]->metadata['source'] ?? null);
         $this->assertStringContainsString('hatfield tools bg_status --action', PromptContractTestSupport::messageText($messages[\count($messages) - 3]));
-        $this->assertSame([], array_filter($messages, static fn (AgentMessage $message): bool => 'code_mode_runtime' === ($message->metadata['source'] ?? null)));
 
         // Its requests declare only the direct tools; the CLI still reaches the others.
         $resolver = new ToolSurfaceToolSetResolver(new SubagentToolSetResolver(
@@ -238,7 +237,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertContains('bash', $child->toolNames);
         $this->assertNotContains('read', $child->toolNames);
         $this->assertNotContains('bg_status', $child->toolNames);
-        $this->assertNotContains('code_mode', $child->toolNames);
         $this->assertContains('bg_status', $child->allowListNames);
         $this->assertStringNotContainsString('<tool name="read">', PromptContractTestSupport::messageText($messages[0]));
     }

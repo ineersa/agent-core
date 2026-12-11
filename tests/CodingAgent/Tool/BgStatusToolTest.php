@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
@@ -144,21 +145,17 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $this->assertNotSame($private->pid, $data['processes'][0]['pid']);
     }
 
-    public function testBackgroundScriptsAreNotBgStatusEntries(): void
+    public function testARowTheRemovedCodeModeLeftIsNoBgStatusEntry(): void
     {
-        // bg_status covers background Bash only; background code mode scripts are
-        // listed and stopped from /bg. A script's process row is never accepted
-        // on its own (the background flag lives on its deferred completion), so
-        // its pid is unknown to list, log and stop. No process is started here.
-        self::getContainer()->get(ProcessStore::class)->insertRecord([
-            'pid' => 999998, 'code_mode_id' => 'script-invocation', 'session_id' => self::TEST_SESSION,
-            'command' => 'code_mode', 'log_path' => $this->tmpDir.'/script.log', 'status_path' => $this->tmpDir.'/script.status',
+        // The removed code-mode runtime marked its rows with code_mode_id. No process is started here.
+        $id = self::getContainer()->get(ProcessStore::class)->insertRecord([
+            'session_id' => self::TEST_SESSION, 'command' => 'code_mode',
+            'log_path' => $this->tmpDir.'/script.log', 'status_path' => $this->tmpDir.'/script.status',
         ]);
+        self::getContainer()->get(Connection::class)->update('background_process', ['code_mode_id' => 'invocation'], ['id' => $id]);
 
         $listed = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
         $this->assertSame([], Toon::decode($listed)['processes']);
-        $this->expectExceptionMessage('No background process found with PID 999998 for this session.');
-        $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'log', pid: 999998)));
     }
 
     public function testListEmpty(): void

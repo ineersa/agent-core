@@ -81,7 +81,7 @@ The agent can read and edit files and execute commands with your local permissio
 Inspect changes before committing them. Approval policy can block a call or ask you
 to authorize it, but tool access is not a sandbox. See [approvals](approvals.md).
 
-Press Ctrl+B during a `bash`, `code_mode`, `subagent` or `agent_resume` call to background it.
+Press Ctrl+B during a `bash`, `subagent` or `agent_resume` call to background it.
 If more than one call can be backgrounded, a picker lists them; Enter or Ctrl+B confirms and Esc cancels.
 Open `/bg` to inspect or cancel background work without a model call, or ask the agent
 to use `bg_status` for background Bash jobs. See

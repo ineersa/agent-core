@@ -43,7 +43,6 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
-use Ineersa\AgentCore\Tests\Support\InMemoryDeferredToolCompletionRepository;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
@@ -484,7 +483,7 @@ final class CommandMailboxPolicyTest extends TestCase
                     serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
                     maxPendingCommands: $maxPendingCommands,
                 ),
-                new AdvanceRunHandler(new InMemoryDeferredToolCompletionRepository(),
+                new AdvanceRunHandler(
                     commandMailboxPolicy: $commandMailboxPolicy,
                     eventFactory: new EventFactory(),
                     tracer: new RunTracer(new NullLogger()),

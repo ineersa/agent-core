@@ -27,11 +27,6 @@ final readonly class BackgroundCompletionConsumptionPolicy implements CommandCon
         return null !== $id && true === $this->deferred->findMetadataByDeferredId($id)?->interruptionReason?->preventsContinuation();
     }
 
-    public function parked(?string $id): bool
-    {
-        return null !== $id && true === $this->deferred->findMetadataByDeferredId($id)?->continuationRequired;
-    }
-
     /** @param array<string, mixed> $origin */
     public function notificationInterruption(array $origin, RunState $state): bool
     {
@@ -64,7 +59,7 @@ final readonly class BackgroundCompletionConsumptionPolicy implements CommandCon
         }
         // Receipt admission is passive. Do not launch a divergent turn from a
         // selected prefix; explicit continuation at the tip can drain it later.
-        if (!$interrupted && ($this->parked($receipt->deferredId) || $this->events->hasForwardTail($state->runId, $state->turnNo))) {
+        if (!$interrupted && $this->events->hasForwardTail($state->runId, $state->turnNo)) {
             return new CommandConsumptionDecisionDTO(defer: true);
         }
         $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);

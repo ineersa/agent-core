@@ -25,6 +25,14 @@ Feature-specific UX stays in `.hatfield/extensions/<name>/` and must not add fea
 
 Extensions may implement `ConfigurableExtensionInterface::getConfiguration()` to expose their own native Symfony Config `ConfigurationInterface` without runtime registration. The tree root names the `extensions.settings` key; native node types, `info`, defaults, and validation describe the editable settings. Set the native node attribute `hatfield.model_picker` to `true` for a configured generation-model picker. Packages identify their extension entry class in `composer.json` under `extra.hatfield.extension`; configuration fields and validation stay in the extension.
 
+## Changes
+
+Removals ship with the next Hatfield release tag.
+
+- `Tool\ToolRegistrationDTO::runtimeDefinition` is removed, with the code-mode runtime it
+  served. An extension that still passes `runtimeDefinition:` fails when it constructs the
+  DTO, with PHP's unknown named parameter error; drop the argument.
+
 ## Install
 
 After a Hatfield `v*` release (and optionally Packagist):

@@ -46,17 +46,6 @@ final class OmToolRegistrationFactory
             ],
             handler: new SearchToolHandler($query),
             mainOnly: true,
-            runtimeDefinition: <<<'PHP'
-                /**
-                 * Search retained project memories across sessions by keyword and semantic relevance, not date.
-                 * Dates: inclusive YYYY-MM-DD or YYYY-MM-DD HH:MM. $limit: 1-50 (default 20).
-                 * Memories may be incomplete or stale; importance is recorded importance, not relevance.
-                 * truncated: candidate/result limit reached; partial: indexing incomplete.
-                 * Refusals return ok=false with error/message.
-                 * @return array{ok: bool, query?: string, count?: int, results?: list<array{kind: string, id: string, display_id: string, session_id: string, timestamp: string, content: string, importance?: string}>, truncated?: bool, partial?: bool, error?: string, message?: string}
-                 */
-                function memory_search(string $query, ?string $after = null, ?string $before = null, ?int $limit = null)
-                PHP,
             promptSummary: 'memory_search query [after] [before] [limit=20] — search retained memories across sessions',
             promptGuidelines: [
                 'Searches retained memories of earlier sessions: prior work, conversations, PRs, issues and unfinished tasks.',
@@ -88,14 +77,6 @@ final class OmToolRegistrationFactory
             ],
             handler: new RecallToolHandler($query),
             mainOnly: true,
-            runtimeDefinition: <<<'PHP'
-                /**
-                 * Retrieve a memory's exact historical source context. $id: full lowercase hex ID or unique 12-64-character prefix.
-                 * Ambiguous prefixes return ok=false, error='ambiguous_id' and candidates.
-                 * @return array{ok: bool, kind?: string, id?: string, session_id?: string, content?: string, source_refs?: list<array{run_id: string, seq: int}>, events?: list<array<string, mixed>>, timestamp?: string, error?: string, candidates?: list<array{id: string, content: string}>}
-                 */
-                function recall(string $id)
-                PHP,
             promptSummary: 'recall id — retrieve source context for a selected memory',
             promptGuidelines: [
                 'Returns the original wording, rationale, file paths, commands, errors, commits, user constraints and provenance behind a memory; it is historical, so the current repository or PR state may differ.',

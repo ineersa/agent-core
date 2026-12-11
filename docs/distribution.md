@@ -23,8 +23,7 @@ Internals: [phar-packaging.md](phar-packaging.md) · [static-packaging.md](stati
 Native releases are single-file per target. Amp SQLite workers relaunch the same
 fused binary through `--internal-sqlite-worker`. Foreground and background Bash
 use the installed runtime to launch their process groups and do not need a
-separate PHP CLI. Running `code_mode` scripts from a fused binary requires
-`php` on PATH.
+separate PHP CLI.
 
 Intel macOS is PHAR-only: install system PHP ≥ 8.5 with the required extensions
 and omit `--static`. Releases do not include an Intel macOS native binary.
@@ -64,9 +63,8 @@ does not verify.
 Packaged topology checks cover controller readiness, actual broker/worker and
 Messenger child paths, a queue roundtrip, and owned-process shutdown. Native
 topology also runs without a separate PHP executable on PATH. These checks do
-not run model-driven Bash or code-mode tool journeys or prove packaged tool
-cancellation; source tool tests and PHAR runtime-materialization checks remain
-separate coverage.
+not run model-driven Bash tool journeys or prove packaged tool cancellation;
+source tool tests remain separate coverage.
 
 Run `castor package:local` to build a fresh PHAR and a host-native binary from
 the current checkout, then install it as `~/.local/bin/hatfield`. Use

@@ -21,8 +21,8 @@
 #   registered) extension_agent use stock `messenger:consume <transport>`.
 # - llm and tool use the same-process Fiber consumer
 #   `hatfield:messenger:consume-llm --transport=llm|tool`. The single tool
-#   consumer reads the tool, agent and code_mode_requests transports; there is
-#   no separate agent consumer.
+#   consumer reads the tool and agent transports; there is no separate agent
+#   consumer.
 #
 # Routing:
 # - StartRun, ApplyCommand, ApplyShellCommand, AdvanceRun, CompactRun → run_control.
@@ -54,7 +54,6 @@
 
 parameters:
     env(HATFIELD_SQLITE_QUEUE_ENDPOINT): ''
-    env(HATFIELD_CODE_MODE_REQUESTS_TRANSPORT_DSN): 'in-memory://'
     env(HATFIELD_AGENT_TRANSPORT_DSN): 'sync://'
     env(HATFIELD_MCP_TRANSPORT_DSN): 'in-memory://'
     env(HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN): 'sync://'
@@ -101,9 +100,6 @@ framework:
             tool:
                 dsn: '%env(HATFIELD_TOOL_TRANSPORT_DSN)%'
                 serializer: 'messenger.transport.native_php_serializer'
-            code_mode_requests:
-                dsn: '%env(HATFIELD_CODE_MODE_REQUESTS_TRANSPORT_DSN)%'
-                serializer: messenger.transport.symfony_serializer
             agent:       '%env(HATFIELD_AGENT_TRANSPORT_DSN)%'
             mcp:         '%env(HATFIELD_MCP_TRANSPORT_DSN)%'
             # Dedicated async worker for extension-owned agent jobs (Observer, etc.).
@@ -117,12 +113,10 @@ framework:
                 dsn: '%env(HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN)%'
 
         routing:
-            Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO: code_mode_requests
             Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO: run_control
             # ToolPayloadMiddleware selects tool/agent/mcp/run_control through
             # TransportNamesStamp. Inline tool messages have no fallback route.
             Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO: run_control
-            Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO: run_control
             Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO: run_control
             Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO: run_control
             Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO: run_control

@@ -32,21 +32,15 @@ final readonly class CodingAgentToolSetResolver implements ToolSetResolverInterf
         // tool author/provider. Default is Sequential.
         $executionModes = [];
         $timeoutSeconds = [];
-        $scriptOnly = [];
         foreach ($this->toolRegistry->activeToolDefinitions() as $definition) {
-            if ($definition->scriptOnly) {
-                $scriptOnly[] = $definition->name;
-            }
             $executionModes[$definition->name] = $definition->executionMode->value;
             if (null !== $definition->timeoutSeconds && $definition->timeoutSeconds > 0) {
                 $timeoutSeconds[$definition->name] = $definition->timeoutSeconds;
             }
         }
 
-        // Script-only tools get no provider schema but stay executable, so
-        // code mode scripts can call them through the nested toolbox.
         return new ActiveToolSet(
-            toolNames: array_values(array_diff($toolNames, $scriptOnly)),
+            toolNames: $toolNames,
             allowListNames: $toolNames,
             executionModes: $executionModes,
             timeoutSeconds: $timeoutSeconds,

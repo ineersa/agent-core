@@ -54,7 +54,7 @@ final readonly class EditLockDiagnosticsService
             'attempts' => $attempts,
             'kernel_locks' => $locks,
             'processes' => $processes,
-            // Arguments may contain raw patches or code-mode scripts: never capture them.
+            // Arguments may contain raw patches: never capture them.
             'call_stack' => debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 24),
             // /proc is namespace/permission limited and racy. An inherited flock
             // can outlive its original PID; no match is NOT proof of no holder.

@@ -156,8 +156,7 @@ and they are not enabled by default.
 ### SafeGuard
 
 Built in and enabled by default (`Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension`).
-It checks `bash`, `write`, `edit`, `read` and code mode's `replace()` and `replace_all()`
-calls. Each call is allowed, blocked or sent for approval. It adds no tools or
+It checks `bash`, `write`, `edit` and `read` calls. Each call is allowed, blocked or sent for approval. It adds no tools or
 commands. Settings, categories and approval answers are in [Tool approvals](approvals.md).
 
 ### Scheduling
@@ -172,7 +171,7 @@ Enable it in one of two ways, then restart Hatfield or run `/reload`:
 
 It adds:
 
-- `schedule`, a main-only tool. `action` is `create`, `list` or `cancel`. `create` requires `tool` (`bash` or `code_mode`) and `every`, and accepts `arguments` and `for_seconds`. `cancel` requires `id`.
+- `schedule`, a main-only tool. `action` is `create`, `list` or `cancel`. `create` requires `tool` (`bash`) and `every`, and accepts `arguments` and `for_seconds`. `cancel` requires `id`.
 - `/schedule`, a terminal picker to list and cancel schedules.
 
 Usage examples are in [Background and recurring work](background-processes.md#recurring-work-schedule).

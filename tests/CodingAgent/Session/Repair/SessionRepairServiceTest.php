@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session\Repair;
 
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
 use Ineersa\AgentCore\Application\Handler\EffectDispatchFailedEvent;
@@ -11,19 +12,14 @@ use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
-use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
-use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolInterruptionReasonEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
-use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -34,7 +30,6 @@ use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
-use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
@@ -47,18 +42,15 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
-use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
-use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
@@ -70,7 +62,10 @@ use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
@@ -86,6 +81,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
     private const string TOOL_CALL_ID = 'call_00_abc';
 
     private const string STEP_ID = 'follow_up-xyz';
+    private ?ProcessLifecycle $processLifecycle = null;
 
     private string $projectDir = '';
 
@@ -103,141 +99,102 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
-    #[DataProvider('deferredRepairs')]
-    public function testDeferredRepairReusesProcessedEvidenceWithoutExecutingTools(bool $retained, bool $completed, bool $valid, ?RunStatus $liveStatus = null, bool $accepted = false, bool $backgrounded = false, ?string $interruption = null): void
+    /** @return iterable<string, array{string}> */
+    public static function pendingDeferredTools(): iterable
     {
-        $live = null !== $liveStatus;
+        yield 'removed code_mode' => ['code_mode'];
+        yield 'live deferred tool' => ['agent_steer'];
+    }
+
+    #[DataProvider('pendingDeferredTools')]
+    public function testRepairFailsOnlyACodeModeCallLeftPendingWhenCodeModeWasRemoved(string $tool): void
+    {
         $container = self::getContainer();
-        $run = $container->get(HatfieldSessionStore::class)->createSession('retained repair');
-        $call = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $run, 1, 'step', 2, 'exact-key', 'host', 'code_mode', ['script' => 'return 1;'], 0);
+        $run = $container->get(HatfieldSessionStore::class)->createSession('pending '.$tool);
+        $call = new DeferredToolCompletionCorrelation(Uuid::v7()->toRfc4122(), $run, 1, 'step', 2, 'exact-key', 'host', $tool, ['script' => 'return 1;'], 0);
         TestToolBatchRegistration::registerDeferredInvocation($container->get(ToolBatchStoreInterface::class), $call);
         $deferred = $container->get(DeferredToolCompletionRepository::class);
         $deferred->registerPending($call);
-        if ($backgrounded) {
-            $deferred->markReady($call->deferredId);
-            $deferred->markBackgrounded($call->deferredId, new \DateTimeImmutable());
-        }
-        $terminal = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($call, [['type' => 'text', 'text' => 'FIRST']], [], false);
-        if ($retained) {
-            $payloads = $container->get(ToolPayloadStoreInterface::class);
-            $invocation = $deferred->findMetadataByDeferredId($call->deferredId)->reference;
-            $reference = $payloads->publishFirstResult($terminal, $invocation);
-            $em = $container->get(EntityManagerInterface::class);
-            $connection = $em->getConnection();
-            $connection->beginTransaction();
-            $deferred->acceptResultReference($call->deferredId, $reference);
-            $connection->rollBack();
-            $em->clear();
-            $this->assertNull($connection->fetchOne('SELECT accepted_result_reference_json FROM tool_deferred_completion WHERE deferred_id = ?', [$call->deferredId]));
-            $this->assertEquals($reference, $deferred->findMetadataByDeferredId($call->deferredId)->acceptedResultReference, 'First immutable reference survives failed SQL admission.');
-            $changed = new ToolCallResult($run, 1, 'step', 2, 'exact-key', 'host', 0, ['tool_name' => 'code_mode', 'content' => [['type' => 'text', 'text' => 'SECOND']]]);
-            $this->assertEquals($reference, $payloads->publishFirstResult($changed, $invocation));
-            if ($accepted) {
-                $deferred->acceptResultReference($call->deferredId, $reference);
-            }
-        }
-        if ($completed) {
-            $deferred->markCompleted($call->deferredId);
-            if ($live) {
-                // Seed the durable admission cut, with its AdvanceRun send lost.
-                $identity = 'receipt-'.$call->deferredId;
-                $container->get(BackgroundCompletionReceiptRepository::class)->record(new BackgroundCompletionReceiptDTO($identity, $run, $run, $run, $run, 'FIRST', 'FIRST', BackgroundCompletionDispositionEnum::Pending, $call->deferredId, $invocation));
-                $container->get(CommandStoreInterface::class)->enqueue(new PendingCommand($run, 'append_message', $identity, ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'FIRST']]]]));
-            }
-        }
-        if (!$live) {
-            $deferred->interrupt($call->deferredId, DeferredToolInterruptionReasonEnum::ControllerLost);
-            $deferred->requireContinuation($call->deferredId, true);
-        }
-        if (null !== $interruption) {
-            $deferred->interrupt($call->deferredId, DeferredToolInterruptionReasonEnum::from($interruption));
-        }
+        // An older version parked the run for an explicit continuation; nothing reads the flag now.
+        $container->get(EntityManagerInterface::class)->getConnection()->executeStatement('UPDATE tool_deferred_completion SET continuation_required = 1 WHERE deferred_id = ?', [$call->deferredId]);
         $specs = [
             ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['messages' => []]],
             ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 1, 'step_id' => 'step']],
-            ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => ['step_id' => $valid ? 'step' : 'foreign', 'assistant_message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'host', 'name' => 'code_mode', 'arguments' => $call->arguments, 'order_index' => 0]]]]],
+            ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => ['step_id' => 'step', 'assistant_message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'host', 'name' => $tool, 'arguments' => $call->arguments, 'order_index' => 0]]]]],
         ];
-        if ($completed || $backgrounded) {
-            $specs[] = ['type' => RunEventTypeEnum::ToolCallAcknowledged->value, 'payload' => $container->get(ToolExecutionEndPayloadCodec::class)->toEventPayload($terminal)];
-        }
-        if (!$live || ($completed && !$backgrounded) || true === $liveStatus?->isTerminal()) {
-            $specs[] = ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => ['reason' => $live && RunStatus::Failed !== $liveStatus ? 'completed' : 'failed']];
-        }
         $this->persistRunEvents($run, (new EventFactory())->eventsFromSpecs($run, 1, 1, $specs));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState($run, $completed && $live && !$backgrounded ? RunStatus::Completed : ($liveStatus ?? RunStatus::Failed), version: 1, turnNo: 1, lastSeq: \count($specs), activeStepId: 'step', pendingToolCalls: $completed || $backgrounded ? [] : ['host' => false], currentOperation: $backgrounded && RunStatus::Running === $liveStatus ? new CurrentOperationDTO(2, 'unrelated', 1, 'other-key') : null));
+        $store->loadRecovered(new RunState($run, RunStatus::Running, version: 1, turnNo: 1, lastSeq: \count($specs), activeStepId: 'step', pendingToolCalls: ['host' => false]));
         $bus = new TestMessageBus();
         $service = $this->createService($store, commandBus: $bus);
+
         $dry = $service->repair($run, false, Uuid::v7()->toRfc4122());
-        $this->assertSame($valid ? null : SessionRepairRefusalReasonEnum::AmbiguousPendingWork, $dry->refusalReason);
-        $this->assertSame([], $bus->messages);
         $applied = $service->repair($run, true, Uuid::v7()->toRfc4122());
-        if (null !== $interruption) {
-            $this->assertSame([], $bus->messages, 'Controller-loss evidence cannot authorize delivery after cancellation or history discard.');
-            $this->assertFalse($deferred->runRequiresContinuation($run));
-            $this->assertSame(DeferredToolInterruptionReasonEnum::from($interruption), $deferred->findMetadataByDeferredId($call->deferredId)->interruptionReason);
-            $this->assertSame(RunStatus::Failed, $store->requireLoaded($run)->status);
 
-            return;
-        }
-        if (!$valid) {
-            $this->assertSame(SessionRepairRefusalReasonEnum::AmbiguousPendingWork, $applied->refusalReason);
-            $this->assertSame([], $bus->messages);
-            $this->assertTrue($deferred->runRequiresContinuation($run));
-
-            return;
-        }
+        $this->assertNull($dry->refusalReason);
         $this->assertNull($applied->refusalReason);
-        $results = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof ToolCallResult));
-        $this->assertCount(!$completed && ($retained || !$live) ? 1 : 0, $results);
-        $metadata = $deferred->findMetadataByDeferredId($call->deferredId);
-        $this->assertSame($completed ? DeferredToolCompletionStatusEnum::Completed : DeferredToolCompletionStatusEnum::Pending, $metadata->status, 'Transport dispatch is not durable result admission.');
-        $this->assertSame($live ? null : DeferredToolInterruptionReasonEnum::ControllerLost, $metadata->interruptionReason);
-        if ([] !== $results) {
-            if ($retained) {
-                $this->assertEquals($terminal, $results[0]);
-            } else {
-                $this->assertTrue($results[0]->isError);
-                $this->assertFalse($results[0]->error['retryable']);
-            }
-            $this->assertSame(2, $results[0]->attempt());
-            $this->assertSame('exact-key', $results[0]->idempotencyKey());
+        if ('code_mode' !== $tool) {
+            $this->assertSame([], $bus->messages, 'A live deferred call is still awaited, never failed.');
+            $this->assertSame(DeferredToolCompletionStatusEnum::Pending, $deferred->status($call->deferredId));
+
+            return;
         }
-        if ($live) {
-            $advances = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AdvanceRun));
-            $this->assertCount($completed && !$backgrounded ? 1 : 0, $advances);
-            $this->assertSame([...$results, ...$advances], $bus->messages, 'Repair only redrives processed evidence or an idle admitted mailbox, never the host, processors or an unrelated LLM operation.');
-            if (!$completed) {
-                $this->assertSame($liveStatus, $store->requireLoaded($run)->status, 'Ordinary result redelivery leaves continuation to result/mailbox admission.');
-            }
-            $this->assertFalse($metadata->continuationRequired);
-            $this->assertCount($backgrounded || $completed ? 1 : 0, array_filter($this->readEvents($run), static fn (array $event): bool => RunEventTypeEnum::ToolCallAcknowledged->value === $event['type']));
-        } elseif ($completed) {
-            $this->assertSame(RunStatus::Running, $store->requireLoaded($run)->status);
-            $events = $this->readEvents($run);
-            $last = $events[array_key_last($events)];
-            $this->assertSame('continue', $last['payload']['kind']);
-            $runtime = $container->get(RuntimeEventMapper::class)->toRuntimeEvent(new RunEvent($run, $last['seq'], 1, $last['type'], $last['payload']));
-            $this->assertNotSame('user.message_submitted', $runtime?->type);
-        }
+        $this->assertCount(1, $bus->messages);
+        $result = $bus->messages[0];
+        $this->assertInstanceOf(ToolCallResult::class, $result);
+        $this->assertSame(['host', 2, 'exact-key'], [$result->toolCallId, $result->attempt(), $result->idempotencyKey()]);
+        $this->assertTrue($result->isError);
+        $this->assertFalse($result->error['retryable']);
+        $this->assertSame('Code mode was removed in this version of Hatfield. This code_mode script\'s result is lost; it was not retried.', $result->result['content'][0]['text']);
+        $this->assertSame(DeferredToolCompletionStatusEnum::Completed, $deferred->status($call->deferredId), 'Settled once its result was committed.');
+        $this->assertSame(RunStatus::Running, $store->requireLoaded($run)->status, 'The result reaches the turn through ordinary result admission.');
     }
 
-    public static function deferredRepairs(): iterable
+    public function testApplyingRepairRetiresOnlyTheRepairedRunsCodeModeWork(): void
     {
-        foreach (['stopped', 'cancelled', 'history_discarded'] as $reason) {
-            yield 'controller loss then '.$reason => [true, false, true, null, false, true, $reason];
+        // A real wrapper proves native ownership; the host blocks opening a FIFO
+        // nobody writes, so it runs until repair stops it. Three seconds is only a safety cap.
+        $runId = '1';
+        $this->persistRunEvents($runId, (new EventFactory())->eventsFromSpecs($runId, 1, 1, [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['messages' => []]],
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 1, 'step_id' => 'follow_up-1']],
+            ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => ['reason' => 'completed']],
+        ]));
+        $runStore = new TestActiveRunContext();
+        $runStore->loadRecovered(new RunState(runId: $runId, status: RunStatus::Completed, version: 1, turnNo: 1, lastSeq: 3, model: 'test-model'));
+        $service = $this->createService($runStore);
+        $lifecycle = $this->processLifecycle();
+        $finished = $this->codeModeSet($runId, 'finished', "0\n");
+        $rowless = $this->codeModeSet($runId, 'rowless', "0\n", row: false);
+        $other = $this->codeModeSet('other-run', 'finished', "0\n");
+        $live = $this->backgroundDirectory().'/code-mode-'.hash('sha256', $runId).'-'.hash('sha256', 'live');
+        $fifo = $this->projectDir.'/host.fifo';
+        $this->assertTrue(posix_mkfifo($fifo, 0o600));
+        $host = $lifecycle->launchProcess('exec cat '.escapeshellarg($fifo), $live.'.pid', $live.'.log', $live.'.status')['pid'];
+        try {
+            $liveRow = $this->codeModeRow($runId, $live, 'live');
+
+            $service->repair($runId, false, Uuid::v4()->toRfc4122());
+            $this->assertTrue($lifecycle->isAlive($host), 'A preview retires nothing.');
+            $this->assertFileExists($finished['prefix'].'.pid');
+
+            $this->assertNull($service->repair($runId, true, Uuid::v4()->toRfc4122())->refusalReason);
+            $this->assertFalse($lifecycle->isAlive($host));
+        } finally {
+            if ($lifecycle->isAlive($host)) {
+                $lifecycle->withSidecarLock($live.'.status', static fn () => $lifecycle->stopProcess($host, $host, $live.'.status'));
+            }
         }
-        yield 'live host without terminal evidence is not rerun or failed' => [false, false, true, RunStatus::Running];
-        yield 'parent failure does not invent a terminal for a live host' => [false, false, true, RunStatus::Failed];
-        yield 'live controller repairs first reference after SQL rollback' => [true, false, true, RunStatus::Running];
-        yield 'live controller repairs accepted result while another LLM operation runs' => [true, false, true, RunStatus::Running, true, true];
-        yield 'live controller redrives background result without prematurely reviving completed owner' => [true, false, true, RunStatus::Completed, true, true];
-        yield 'admitted receipt with lost advance explicitly resumes idle owner' => [true, true, true, RunStatus::Running];
-        yield 'admitted receipt never duplicates unrelated LLM operation' => [true, true, true, RunStatus::Running, false, true];
-        yield 'first processed result after parent failure' => [true, false, true];
-        yield 'lost host without terminal evidence' => [false, false, true];
-        yield 'completed caller stays completed' => [true, true, true];
-        yield 'canonical invocation mismatch refuses authorization' => [true, false, false];
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $this->assertSame([$other['id']], array_map(intval(...), $connection->fetchFirstColumn('SELECT id FROM background_process WHERE id IN (?) ORDER BY id', [[$finished['id'], $liveRow, $other['id']]], [ArrayParameterType::INTEGER])));
+        foreach ([$finished['prefix'], $rowless['prefix'], $live] as $prefix) {
+            foreach (['pid', 'log', 'status'] as $extension) {
+                $this->assertFileDoesNotExist($prefix.'.'.$extension);
+            }
+        }
+        foreach (['pid', 'log', 'status'] as $extension) {
+            $this->assertFileExists($other['prefix'].'.'.$extension, 'Another run\'s code-mode work is untouched.');
+        }
     }
 
     public function testNoRepairNeededWhenSessionIsCleanlyTerminal(): void
@@ -1147,8 +1104,9 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ),
             deferredBatches: self::getContainer()->get(DeferredSubagentBatchRepository::class),
             deferred: self::getContainer()->get(DeferredToolCompletionRepository::class),
-            payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
-            receipts: self::getContainer()->get(BackgroundCompletionReceiptRepository::class),
+            processes: self::getContainer()->get(ProcessStore::class),
+            processLifecycle: $this->processLifecycle(),
+            backgroundProcesses: new BackgroundProcessConfig(storageDir: $this->backgroundDirectory()),
             sources: new class($eventStore) implements RunHistorySourceProviderInterface {
                 public function __construct(private SessionRunEventStore $store)
                 {
@@ -1160,6 +1118,41 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
                 }
             },
         );
+    }
+
+    private function backgroundDirectory(): string
+    {
+        $directory = $this->projectDir.'/.hatfield/tmp/bg';
+        TestDirectoryIsolation::ensureDirectory($directory);
+
+        return $directory;
+    }
+
+    private function processLifecycle(): ProcessLifecycle
+    {
+        $this->processLifecycle ??= new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->backgroundDirectory()), new NullLogger(), new LockFactory(new FlockStore($this->backgroundDirectory())), TestProcessRuntime::source());
+
+        return $this->processLifecycle;
+    }
+
+    /** A row as the removed code-mode runtime wrote it: no PID, its invocation in code_mode_id. */
+    private function codeModeRow(string $runId, string $prefix, string $invocation): int
+    {
+        $id = self::getContainer()->get(ProcessStore::class)->insertRecord(['session_id' => $runId, 'command' => 'code_mode', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()->update('background_process', ['code_mode_id' => $runId.':'.$invocation], ['id' => $id]);
+
+        return $id;
+    }
+
+    /** @return array{prefix: string, id: ?int} */
+    private function codeModeSet(string $runId, string $invocation, string $status, bool $row = true): array
+    {
+        $prefix = $this->backgroundDirectory().'/code-mode-'.hash('sha256', $runId).'-'.hash('sha256', $invocation);
+        foreach (['pid' => 'evidence', 'log' => 'evidence', 'status' => $status] as $extension => $content) {
+            file_put_contents($prefix.'.'.$extension, $content);
+        }
+
+        return ['prefix' => $prefix, 'id' => $row ? $this->codeModeRow($runId, $prefix, $invocation) : null];
     }
 
     private function createStaleCancellationRunStore(string $runId, bool $unresolvedTool): TestActiveRunContext

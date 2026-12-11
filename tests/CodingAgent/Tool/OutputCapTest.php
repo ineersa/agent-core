@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
@@ -112,7 +111,7 @@ final class OutputCapTest extends TestCase
                 return new SymfonyToolResult($call, str_repeat('x', 30000));
             }
         };
-        $processor = new OutputCapToolResultProcessor($cap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($cap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $executor = new ToolExecutor(
             resultStore: new ToolExecutionResultStore(),
             toolbox: $toolbox, contextAccessor: $accessor, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()), toolResultProcessors: [$processor],
@@ -532,25 +531,13 @@ final class OutputCapTest extends TestCase
         ];
         yield 'failed subagent is default' => ['subagent', ['agent' => 'scout', 'task' => 'x'], true, null];
         yield 'bash remains default' => ['bash', ['command' => 'ls'], false, null];
-        yield 'code_mode success is document' => [
-            'code_mode',
-            ['script' => 'return 1;'],
-            false,
-            'handoff-report.md',
-        ];
-        yield 'code_mode error is document' => [
-            'code_mode',
-            ['script' => 'throw new RuntimeException("x");'],
-            true,
-            'handoff-report.md',
-        ];
     }
 
     public function testBashFieldBudgetAcrossPrimaryAndReplay(): void
     {
         $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
-        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class));
         $hook = new OutputCapLlmTransformHook($cap, $serializer);
         $lower = new OutputCapLlmTransformHook($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5)), $serializer);
         $call = new ToolCall('bash-cap', 'bash', [], 0, runId: 'test-run');
@@ -600,7 +587,7 @@ final class OutputCapTest extends TestCase
     {
         $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
-        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($cap, $serializer, $this->createStub(ToolPayloadStoreInterface::class));
         $call = new ToolCall('structured-cap', 'fixture', [], 0, runId: 'test-run');
         $text = [['type' => 'text', 'text' => 'summary']];
 
@@ -641,7 +628,7 @@ final class OutputCapTest extends TestCase
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $hook = new OutputCapLlmTransformHook($outputCap, AttributeSerializerValidatorTestFactory::denormalizer());
 
         $body = str_repeat('D', 25000);
@@ -704,7 +691,7 @@ final class OutputCapTest extends TestCase
     public function testHatfieldDocsReadOverDocCapIsCappedAtFiftyK(): void
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
-        $processor = new OutputCapToolResultProcessor($this->outputCap($cfg), AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($this->outputCap($cfg), AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $body = str_repeat('Z', 50001);
         $toolCall = new ToolCall(
             toolCallId: 'call-docs-over',

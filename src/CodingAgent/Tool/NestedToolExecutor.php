@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
-use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -13,21 +12,18 @@ use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Psr\Container\ContainerInterface;
-use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Result\ToolCall;
 
 /**
- * Invokes the normal toolbox under an owner's nested execution context: a code
- * mode script's call, or a `hatfield` CLI call made from a running bash call.
+ * Invokes the normal toolbox under an owner's nested execution context: a
+ * `hatfield` CLI call made from a running bash call.
  *
- * A script gets a value it can branch on (structured content when the tool has
- * it). A CLI call gets the same value when the call succeeded, and otherwise the
- * failure a direct call reports; an argument validation failure and a hook's
- * refusal come unchanged, so the CLI can report them as a usage error and a
- * refusal.
+ * A successful call returns its result; a failure is the failure a direct call
+ * reports. An argument validation failure and a hook's refusal come unchanged,
+ * so the CLI can report them as a usage error and a refusal.
  */
 final readonly class NestedToolExecutor
 {
@@ -48,7 +44,6 @@ final readonly class NestedToolExecutor
         array $arguments,
         ?ToolContext $parentContext,
         CancellationTokenInterface $cancelToken,
-        bool $programmatic = true,
     ): mixed {
         $nestedContext = new ToolContext(
             runId: $parentContext?->runId() ?? '',
@@ -56,7 +51,6 @@ final readonly class NestedToolExecutor
             toolCallId: $toolCallId,
             toolName: $name,
             cancellationToken: $cancelToken,
-            // The live token follows deadline changes when the script detaches.
             timeoutSeconds: null,
             orderIndex: 0,
             humanInputAnswer: null,
@@ -65,16 +59,13 @@ final readonly class NestedToolExecutor
             allowsHumanInput: $parentContext?->allowsHumanInput() ?? true,
             retainOutput: $parentContext?->retainOutput() ?? false,
             attachmentOwnerToolCallId: $parentContext?->attachmentOwnerToolCallId(),
-            programmaticOutput: $programmatic,
         );
 
-        return $this->contextAccessor->with($nestedContext, function () use ($name, $arguments, $toolCallId, $programmatic): mixed {
+        return $this->contextAccessor->with($nestedContext, function () use ($name, $arguments, $toolCallId): mixed {
             try {
                 $toolboxResult = $this->toolbox()->execute(new ToolCall($toolCallId, $name, $arguments));
             } catch (ToolNotFoundException $exception) {
                 throw new ToolCallException($exception->getMessage(), retryable: false, previous: $exception);
-            } catch (InvalidToolCallArgumentsException $exception) {
-                throw $programmatic ? $this->invalidArguments($exception, $name) : $exception;
             } catch (ToolExecutionExceptionInterface $exception) {
                 // The call request handler reports it as a direct call reports it.
                 throw $exception->getPrevious() instanceof ToolCallException ? $exception->getPrevious() : $exception;
@@ -95,28 +86,19 @@ final readonly class NestedToolExecutor
             }
             // A CLI call prints by where its value came from, so a success gets the
             // result itself; a failure stays a failure.
-            if (!$programmatic && !$result->isError) {
+            if (!$result->isError) {
                 return $result;
             }
-            // A structured result stays data the script can branch on, even
-            // when the tool reports it as unsuccessful (e.g. a nonzero exit).
-            if ($programmatic && $this->returnsStructuredContent($name, $result)) {
-                return $result->structuredContent;
-            }
             $text = MessageContentText::join($result->content, textPartsOnly: true);
-            if ($result->isError) {
-                throw new ToolCallException('' !== trim($text) ? $text : 'Nested tool returned an error.', retryable: false);
-            }
 
-            return $text;
+            throw new ToolCallException('' !== trim($text) ? $text : 'Nested tool returned an error.', retryable: false);
         });
     }
 
     /**
-     * The single rule choosing a typed result's script value: its structured
-     * content when the value is present, or when the tool declares an output
-     * schema and succeeded (so a declared null stays null); otherwise the
-     * tool's text. A failure without structured content keeps its diagnostic.
+     * Whether a typed result prints as its structured content: when the value is
+     * present, or when the tool declares an output schema and succeeded (so a
+     * declared null stays null); otherwise it prints as the tool's text.
      */
     public function returnsStructuredContent(string $name, ToolResult $result): bool
     {
@@ -124,30 +106,11 @@ final readonly class NestedToolExecutor
             || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);
     }
 
-    /** The validation failure of a script call, with the call written as the script writes it. */
-    private function invalidArguments(InvalidToolCallArgumentsException $exception, string $name): ToolCallException
-    {
-        $parameters = null;
-        foreach ($this->toolbox()->getTools() as $tool) {
-            if ($tool->getName() === $name) {
-                $parameters = $tool->getParameters();
-            }
-        }
-        $declaration = $this->registry()->toolDefinition($name)?->runtimeDefinition;
-        if (null !== $declaration) {
-            $signature = preg_replace(['#/\*\*.*?\*/#s', '/^\s*function\s+/', '/\s+/'], ['', '', ' '], $declaration) ?? $declaration;
-
-            return ToolCallFailure::invalidArguments($exception, $name.'()', trim($signature), $parameters);
-        }
-
-        return ToolCallFailure::invalidArguments($exception, \sprintf("mcp_tool('%s')", $name), \sprintf("mcp_tool('%s', [%s])", $name, ToolCallFailure::argumentFields($parameters)), $parameters);
-    }
-
     private function registry(): ToolRegistryInterface
     {
         $registry = $this->toolboxLocator->get(self::REGISTRY_LOCATOR_KEY);
         if (!$registry instanceof ToolRegistryInterface) {
-            throw new \LogicException(\sprintf('Code-mode toolbox locator must return ToolRegistryInterface, got %s.', get_debug_type($registry)));
+            throw new \LogicException(\sprintf('Nested toolbox locator must return ToolRegistryInterface, got %s.', get_debug_type($registry)));
         }
 
         return $registry;
@@ -156,12 +119,12 @@ final readonly class NestedToolExecutor
     private function toolbox(): ToolboxInterface
     {
         if (!$this->toolboxLocator->has(self::TOOLBOX_LOCATOR_KEY)) {
-            throw new \LogicException('Code-mode toolbox locator is missing the toolbox entry.');
+            throw new \LogicException('Nested toolbox locator is missing the toolbox entry.');
         }
 
         $toolbox = $this->toolboxLocator->get(self::TOOLBOX_LOCATOR_KEY);
         if (!$toolbox instanceof ToolboxInterface) {
-            throw new \LogicException(\sprintf('Code-mode toolbox locator must return ToolboxInterface, got %s.', get_debug_type($toolbox)));
+            throw new \LogicException(\sprintf('Nested toolbox locator must return ToolboxInterface, got %s.', get_debug_type($toolbox)));
         }
 
         return $toolbox;

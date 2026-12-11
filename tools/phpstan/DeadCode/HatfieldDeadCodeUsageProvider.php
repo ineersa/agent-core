@@ -60,7 +60,7 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
         RunStartedToolsScopeDTO::class,
         SubagentProgressSnapshotDTO::class,
         LibrarianResponseDTO::class,
-        // CodeModeCallRequestHandler normalizes these discovery replies with Serializer.
+        // CliToolCallHandler normalizes these discovery replies with Serializer.
         McpServerDescriptionDTO::class,
         McpToolDescriptionDTO::class,
         McpToolSearchResultDTO::class,

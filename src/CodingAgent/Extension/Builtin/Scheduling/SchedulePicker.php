@@ -37,7 +37,7 @@ final class SchedulePicker implements ExtensionCommandHandlerInterface
         $runId = $this->session->getSessionId();
         $items = [];
         foreach ($this->schedules->all($runId) as $row) {
-            $target = $row->arguments['command'] ?? $row->arguments['script'] ?? '';
+            $target = $row->arguments['command'] ?? '';
             $target = \is_string($target) ? StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\r", "\n"], ' ', $target))) : '';
             $next = $this->schedules->recurring($row)->getTrigger()->getNextRunDate(new \DateTimeImmutable());
             $items[] = ['value' => $row->id, 'label' => \sprintf('%s | %s %s | every %s | next %s | expires %s', $row->id, $row->tool, mb_strimwidth($target, 0, 80, '…'), $row->every, $next?->format(\DateTimeInterface::ATOM) ?? 'none', $row->expiresAt?->format(\DateTimeInterface::ATOM) ?? 'on close')];

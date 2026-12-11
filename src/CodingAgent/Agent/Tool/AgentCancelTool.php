@@ -58,7 +58,7 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
     private function requestCancellation(AgentCancelArgumentsDTO $arguments): array
     {
         if (1 !== $this->context->depth()) {
-            throw new ToolCallException('agent_cancel requires a top-level native tool call and is not supported inside code_mode.', retryable: false);
+            throw new ToolCallException('agent_cancel requires a top-level native tool call.', retryable: false);
         }
 
         $parent = $this->context->requireCurrent()->runId();

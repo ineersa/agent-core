@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
@@ -22,8 +21,6 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
-
-use function Symfony\Component\String\u;
 
 /**
  * Integration contract proof: a large tool result passing through the generic
@@ -59,7 +56,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
     public function testOversizedMcpEnvelopeRetainsAttachmentReferenceWithoutBase64(): void
     {
         $payloads = $this->createStub(ToolPayloadStoreInterface::class);
-        $resultProcessor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads, $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $resultProcessor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads);
         $rawBinary = base64_encode(str_repeat("a\x00", 400));
         $payloads->method('saveAttachment')->willReturn($this->tmpDir.'/audio.wav');
         $mapped = McpResultMapperFixture::create($payloads)->map(['content' => [['type' => 'audio', 'data' => $rawBinary, 'mimeType' => 'audio/wav']], 'isError' => false], new ToolContext('test-run', 1, 'call-1', 'mcp_fixture', new NullCancellationToken(), null));
@@ -76,7 +73,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
 
     public function testStructuredOnlyOverflowRetainsArtifactAndDropsCanonicalMap(): void
     {
-        $processor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50)), AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50)), AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $call = new ToolCall('call-1', 'fixture', [], 0, runId: 'test-run');
         $small = new ToolResult('call-1', 'fixture', [], structuredContent: []);
         $this->assertSame($small, $processor->process($small, $call));
@@ -93,7 +90,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         // Cap set low so our test text triggers capping.
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50, docCap: 50);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $rawSentinel = 'RAW_SENTINEL_'.bin2hex(random_bytes(8));
         $largeText = str_repeat('A', 300).$rawSentinel;
@@ -173,7 +170,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
     {
         $processor = new OutputCapToolResultProcessor(
             $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 10)),
-            AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+            AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $result = new ToolResult('call-run', 'bash', [['type' => 'text', 'text' => str_repeat('x', 20)]], [], false);
         $explicit = new ToolCall('call-run', 'bash', [], 0, runId: 'explicit-run', context: ['run_id' => 'context-run']);
         $processed = $processor->process($result, $explicit);
@@ -201,7 +198,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         // cap artefact is rendered tool output text (plain content; read the original path for follow-up inspection).
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50, docCap: 50);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $largeText = str_repeat('B', 300).'GENERIC_SENTINEL_'.bin2hex(random_bytes(8));
 
@@ -247,7 +244,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5000, docCap: 5000);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $smallText = 'Small result text';
 
@@ -286,7 +283,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 5000);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $result = new ToolResult(
             toolCallId: 'call-3',
@@ -315,7 +312,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
     {
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $handoff = str_repeat('S', 30000);
         $result = new ToolResult(
@@ -345,7 +342,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         // Thesis: non-report tools without a path still cap at defaultCap.
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
         $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
 
         $large = str_repeat('B', 25000);
         $result = new ToolResult(
@@ -370,39 +367,6 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertArrayHasKey('output_cap', $details);
         $this->assertSame(20000, $details['output_cap']['cap']);
         $this->assertTrue($details['output_cap']['capped']);
-    }
-
-    public function testSuccessfulCodeModeBetweenDefaultAndDocCapStaysInline(): void
-    {
-        $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 20000, docCap: 50000);
-        $outputCap = $this->outputCap($cfg);
-        $processor = new OutputCapToolResultProcessor($outputCap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
-
-        $body = str_repeat('C', 25000)."\ncode_mode diagnostics\nstdout:\nout";
-        $this->assertGreaterThan(20000, u($body)->length());
-        $this->assertLessThan(50000, u($body)->length());
-
-        $result = new ToolResult(
-            toolCallId: 'call-code-mode-1',
-            toolName: 'code_mode',
-            content: [['type' => 'text', 'text' => $body]],
-            details: ['raw_result' => $body],
-            isError: false,
-        );
-        $toolCall = new ToolCall(
-            toolCallId: 'call-code-mode-1',
-            toolName: 'code_mode',
-            arguments: ['script' => 'echo "out"; return "x";'],
-            orderIndex: 3,
-            runId: 'test-run',
-        );
-
-        $processed = $processor->process($result, $toolCall);
-
-        $this->assertSame($body, $processed->content[0]['text'] ?? null);
-        $details = \is_array($processed->details) ? $processed->details : [];
-        $this->assertArrayNotHasKey('model_notifications', $details);
-        $this->assertArrayNotHasKey('output_cap', $details);
     }
 
     private function outputCap(OutputCapConfig $config): OutputCap

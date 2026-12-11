@@ -7,7 +7,6 @@ tools:
     - read
     - bash
     - view_image
-    - code_mode
     - 'mcp:datadog_*'
 skills:
     - datadog

@@ -28,18 +28,12 @@ final readonly class ToolContext
         private bool $allowsHumanInput = true,
         private bool $retainOutput = false,
         private ?string $attachmentOwnerToolCallId = null,
-        private bool $programmaticOutput = false,
     ) {
     }
 
     public function allowsHumanInput(): bool
     {
         return $this->allowsHumanInput;
-    }
-
-    public function programmaticOutput(): bool
-    {
-        return $this->programmaticOutput;
     }
 
     public function retainOutput(): bool
