@@ -62,7 +62,7 @@ final readonly class HatfieldCliClient
         hatfield tools <tool> --<arg> <value> …  call a tool
         Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
         Exit 0: the tool's output, JSON data or its text. On stderr: 1 the call failed, 2 usage, 3 refused.
-        In a session's bash, hatfield passes a tool's flags through. Run by hand, put -- before them: bin/console tools -- bg_status --action list.
+        In a session's bash, hatfield passes a tool's flags through. Run by hand, put -- before them: hatfield tools -- bg_status --action list.
         TEXT;
 
     public function __construct(

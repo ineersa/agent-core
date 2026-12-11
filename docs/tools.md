@@ -119,7 +119,7 @@ tools is listed too.
 lines. Every other `hatfield` command, `hatfield --help` and `hatfield list`
 included, behaves in a session's bash as anywhere else. In a session's bash,
 `hatfield` passes a tool's flags through unchanged. Run by hand, outside a
-session, put `--` before the tool and its flags (`bin/console tools -- bg_status
+session, put `--` before the tool and its flags (`hatfield tools -- bg_status
 --action list`); without it the console reads them as its own options. Outside a
 session's bash call the commands answer that no bash call owns them (exit `3`).
 
