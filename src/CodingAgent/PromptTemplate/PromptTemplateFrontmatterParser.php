@@ -19,8 +19,7 @@ use Symfony\Component\Yaml\Yaml;
  *  - UTF-8 BOM is stripped (via shared extractor).
  *  - If no valid frontmatter, metadata is empty and body is the normalized
  *    original content.
- *  - Unknown frontmatter keys (including Pi's argument-hint) are ignored;
- *    only 'description' (string) is read.
+ *  - Reads string 'description' and 'argument-hint'; unknown keys are ignored.
  *  - Invalid YAML produces a diagnostic; the body is still returned with
  *    empty metadata so the template remains usable (local degradation).
  *
@@ -39,7 +38,7 @@ final class PromptTemplateFrontmatterParser
      * @param string $raw      raw file bytes (may contain CRLF or CR)
      * @param string $filePath absolute file path for diagnostics context
      *
-     * @return array{body: string, description: string, diagnostics: list<PromptTemplateDiagnostic>}
+     * @return array{body: string, description: string, argumentHint: ?string, diagnostics: list<PromptTemplateDiagnostic>}
      */
     public function parse(string $raw, string $filePath): array
     {
@@ -50,11 +49,13 @@ final class PromptTemplateFrontmatterParser
             return [
                 'body' => $extraction['body'],
                 'description' => '',
+                'argumentHint' => null,
                 'diagnostics' => [],
             ];
         }
 
         $description = '';
+        $argumentHint = null;
         $diagnostics = [];
         $yamlBlock = $extraction['yamlBlock'];
 
@@ -64,6 +65,9 @@ final class PromptTemplateFrontmatterParser
                 if (\is_array($parsed)) {
                     if (isset($parsed['description']) && \is_string($parsed['description']) && '' !== trim($parsed['description'])) {
                         $description = trim($parsed['description']);
+                    }
+                    if (isset($parsed['argument-hint']) && \is_string($parsed['argument-hint']) && '' !== trim($parsed['argument-hint'])) {
+                        $argumentHint = trim($parsed['argument-hint']);
                     }
                 }
             } catch (\Throwable $e) {
@@ -80,6 +84,7 @@ final class PromptTemplateFrontmatterParser
         return [
             'body' => $extraction['body'],
             'description' => $description,
+            'argumentHint' => $argumentHint,
             'diagnostics' => $diagnostics,
         ];
     }

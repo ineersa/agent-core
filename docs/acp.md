@@ -67,6 +67,12 @@ does not resolve it.
 
 - The agent does not offer `session/list`, `session/resume`, `session/delete` or `session/set_mode`; the protocol answers them as unsupported. Sessions are resumed with `session/load` only.
 - `session/new` creates a stored session of the project.
+- After the response to `session/new` or `session/load`, the agent sends one
+  `available_commands_update` listing prompt templates from the user, project and settings sources, with their
+  command names and descriptions. A template with `argument-hint` frontmatter also carries that
+  input hint. Type `/<template> args` to expand it. No update is sent when there are no templates;
+  discovery failures are logged and the session continues without the list. The list is not
+  refreshed during the session.
 - `session/load` resumes a stored session and replays its conversation before it answers: user and
   assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
   the session, the request is answered with a JSON-RPC error that carries the original message, and
@@ -248,7 +254,10 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - Hatfield's own MCP tools and those of servers the client gave may be missing from
   the model's first request of a new session: their discovery starts with the first
   prompt and is not ordered before it.
-- A prompt is plain text: terminal slash commands have no effect over ACP.
+- Prompt templates are advertised and expand as `/<template> args`. Skills are not advertised:
+  `/skill:<name>` is not expanded over ACP; only the terminal builds the skill context.
+  Terminal-only commands such as `/model`, `/usage`, and extension slash commands have no effect
+  over ACP and are not advertised.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
   a controller that crashed and while the runtime of a failed session stops, the agent answers
   nothing else until the controller is up or down.
