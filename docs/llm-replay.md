@@ -16,11 +16,12 @@ A live recording attempt can fail if the model does not follow the tool instruct
 
 Run `castor llm:cassette:record --reasoning` with the same provider. This scenario has its own fixed request: one trivial `echo` tool call with `reasoning_effort: low`. The capture run only passes when the model reasons and then calls the tool without visible text. `castor test --filter=ReasoningToolCallCassetteTest` replays the promoted `reasoning-tool-call.json`: through the project converter the reasoning is stored once, and through the unmodified upstream converter it is repeated after the tool call, which the test pins as a characterization of the installed `symfony/ai-generic-platform` version.
 
-### Live MCP discovery fixture comparison
+### Live MCP tool-surface comparison
 
 Run `castor llm:cassette:record --mcp` with an enabled local generic
-`llama_cpp/flash` provider using `/chat/completions`. It runs direct and codemode
-against isolated 2-tool and 26-tool STDIO fixture catalogs. It prints the private
-capture directory, which retains outcomes, observed result paths, helper names,
-and request sizes—not the fixture's raw provider payloads. The run does not
+`llama_cpp/flash` provider using `/chat/completions`. It runs the `cli` and `direct`
+tool surfaces against an isolated 2-tool STDIO fixture: on `cli` the model must reach
+it through `hatfield mcp` in bash, on `direct` through its declared tool. It prints
+the private capture directory, which retains outcomes, observed result paths, bash
+commands, declared tool names and request sizes—not the fixture's raw provider payloads. The run does not
 promote a replay fixture or write operator settings.

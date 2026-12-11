@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when configuring, connecting, authorizing or debugging MCP servers, or calling MCP tools from code mode.
+description: Read when configuring, connecting, authorizing or debugging MCP servers, or finding and calling MCP tools.
 ---
 
 # MCP Client Configuration
@@ -38,7 +38,6 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
       "timeoutMs": 30000,
       "startupTimeoutMs": 30000,
       "availability": "all",
-      "discovery": "direct",
       "description": "Search project reference material",
       "excludeTools": []
     },
@@ -67,13 +66,12 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
-| `discovery` | `direct` (declared tool schemas under code mode) or `codemode` (`<mcp_servers>` listing and discovery helpers); see below | `direct` |
-| `description` | Optional configured server introduction (string or null) | Alias plus `use describeServer()` in generated context |
+| `description` | Optional configured server introduction (string or null) | Alias plus `run hatfield mcp describe <alias>` in generated context |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the
 derived transport (`args`, `env` or `cwd` on an HTTP server; `headers` or `oauth` on a STDIO
-server) are ignored rather than rejected.
+server) are ignored rather than rejected, as is `discovery`, a removed setting.
 
 `env` and `headers` values may reference environment variables as `${NAME}`. A
 referenced variable that is unset or empty fails configuration loading. Use this to
@@ -137,38 +135,30 @@ processes running. Treat MCP servers as untrusted process boundaries.
 - You cannot run slash commands yourself. Ask the user to run `/mcp reconnect`, `/mcp auth <server>` or `/mcp logout <server>` when one is needed.
 - You cannot complete a browser sign-in. For OAuth, ask the user to run `hatfield mcp:auth <server>` in their terminal.
 
-## Discover MCP tools in code mode
+## Find MCP tools
 
-On the default `cli` [tool surface](tools.md#tool-surfaces), no MCP tool is declared
-to a run that has bash: the model finds and calls them with `hatfield mcp`, and
-`<mcp_servers>` lists every server in scope. Code mode is no longer offered, so
-`discovery` has no effect; it is being removed. The rest of this section describes
-code mode as it was.
+How the model reaches a server's tools depends on the [tool surface](tools.md#tool-surfaces):
 
-When the invoking agent can use `code_mode`, `discovery` decides how the model
-reaches a server's tools:
+| Surface | What the model gets |
+|---|---|
+| `cli` (the default), with bash | No declared MCP tools: the servers in `<mcp_servers>`, found with `hatfield mcp search <query>` and `hatfield mcp describe <server>` in bash, and called with `hatfield mcp <tool> --<arg> <value> …` |
+| `direct` (always in ACP), or a run without bash | Every permitted tool declared directly, with its schema; no `<mcp_servers>` listing |
 
-| Code mode | `discovery` | What the model gets |
-|---|---|---|
-| On | `direct` | Each permitted tool declared directly, with its schema; no `<mcp_servers>` entry |
-| On | `codemode` | No declared tools: the server in `<mcp_servers>`, found from scripts with `searchTools()`, `describeTool()` and `describeServer()` |
-| Off, or outside the agent's tool scope | either | Every permitted tool declared directly, with its schema |
+Servers a client gives through ACP are reached the same way. None of this grants or
+revokes tool permissions; server availability and child grants decide which tools a
+run has. Declared tools follow the catalog: a new session's first request may lack
+them until discovery has written it.
 
-`mcp_tool(name, arguments)` calls any permitted MCP tool from a script in either
-mode (see [tools](tools.md#tool-surface)). Servers a client gives through ACP are
-`direct`. None of this grants or revokes tool permissions; server availability and
-child grants decide which tools a run has. Declared tools follow the catalog: a
-new session's first request may lack them until discovery has written it.
+The `<mcp_servers>` generated context comes from configuration, without waiting for
+servers to connect. Each permitted server appears as its alias and configured
+`description`, or as the alias plus `run hatfield mcp describe <alias>` when the
+description is omitted or blank.
 
-The `<mcp_servers>` generated context lists only `codemode` servers. It comes from
-configuration, without waiting for servers to connect. Each permitted server appears as its alias and
-configured `description`, or as the alias plus `use describeServer()` when the description is omitted or blank.
-
-Parent tool filters also apply to the listing. Excluding `code_mode` removes the
-discovery channel; an explicit `--tools` list must permit an MCP-owned tool for a
-server to appear. With only `--tools-excluded`, affected MCP namespaces are omitted
-conservatively because configuration alone cannot prove another tool is available.
-These rules do not change execution permissions or wait for a catalog.
+Parent tool filters also apply to the listing. An explicit `--tools` list must permit
+an MCP-owned tool for a server to appear. With only `--tools-excluded`, affected MCP
+namespaces are omitted conservatively because configuration alone cannot prove
+another tool is available. These rules do not change execution permissions or wait
+for a catalog.
 
 The channel sits alongside skills and agents before the conversation. Resume and
 `/reload` replace it through the normal generated-context refresh, including removed
@@ -176,12 +166,10 @@ servers. Compaction preserves it with the other prologue messages. `/mcp reconne
 refreshes live tools; use `/reload` to refresh configuration-derived guidance.
 Ordinary context-refresh cache behavior applies; no cache-hit guarantee is made.
 
-The listing is not a connection-readiness guarantee or a permission grant. Discovery
-helpers inspect the current permitted catalog. `describeServer()` still returns
-scoped metadata and bounded tool summaries; broad configured descriptions are
-suppressed there when catalog filtering or tool-level scope excludes capabilities.
-
-Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#code_mode).
+The listing is not a connection-readiness guarantee or a permission grant.
+`hatfield mcp describe <server>` returns scoped metadata and bounded tool summaries;
+broad configured descriptions are suppressed there when catalog filtering or
+tool-level scope excludes capabilities.
 
 ## OAuth for HTTP servers
 

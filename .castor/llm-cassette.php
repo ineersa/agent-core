@@ -13,7 +13,7 @@ require_once __DIR__.'/../vendor/autoload.php';
 require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/shared.php';
 
-#[AsTask(name: 'llm:cassette:record', description: 'Record privately with llama_cpp/flash (use --mcp for the live discovery fixture comparison, --reasoning for the reasoning tool-call stream)')]
+#[AsTask(name: 'llm:cassette:record', description: 'Record privately with llama_cpp/flash (use --mcp for the live MCP tool-surface comparison, --reasoning for the reasoning tool-call stream)')]
 function llm_cassette_record(bool $mcp = false, bool $reasoning = false): void
 {
     $root = project_root_dir();
@@ -37,7 +37,7 @@ function llm_cassette_record(bool $mcp = false, bool $reasoning = false): void
         }
         // Only the project path records; the upstream replay of the same cassette stays offline.
         $selection = match (true) {
-            $mcp => 'tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php',
+            $mcp => 'tests/CodingAgent/Runtime/Controller/E2E/McpToolSurfaceLiveTest.php',
             $reasoning => '--filter='.escapeshellarg('ReasoningToolCallCassetteTest::testReasoningBeforeAToolCallIsStoredOnce'),
             default => '--filter=ConfiguredModelAgentRunnerCassetteTest',
         };

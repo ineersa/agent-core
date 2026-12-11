@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Mcp\Tool;
 
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
-
 /**
  * Creates per-tool {@see McpToolHandler} instances carrying static
  * MCP identity (serverName, mcpName) and a shared {@see McpToolInvoker}.
@@ -26,12 +24,11 @@ final class McpToolHandlerFactory
     /**
      * @param array<string, mixed>|null $outputSchema
      */
-    public function create(string $serverName, string $mcpName, ?array $outputSchema = null, McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct): McpToolHandler
+    public function create(string $serverName, string $mcpName, ?array $outputSchema = null): McpToolHandler
     {
         return new McpToolHandler(
             serverName: $serverName,
             mcpName: $mcpName,
-            discovery: $discovery,
             invoker: $this->invoker,
             outputSchema: $outputSchema,
         );

@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
@@ -39,7 +38,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $store = $container->get(McpToolCatalogStoreInterface::class);
         $catalog = new McpToolCatalogDTO(runId: 'scope', servers: [
-            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools, description: 'Unscoped private metadata', discovery: McpServerDiscoveryEnum::CodeMode),
+            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: $tools, description: 'Unscoped private metadata'),
             'b' => new McpServerCatalogEntryDTO('b', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$direct]),
         ]);
         $store->write('scope', $catalog);
@@ -79,7 +78,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         }
         // A refresh must replace metadata even when registration identities match.
         $store->write('scope', new McpToolCatalogDTO(runId: 'scope', servers: [
-            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tools[0]], description: 'Refreshed protocol description', discovery: McpServerDiscoveryEnum::CodeMode),
+            'a' => new McpServerCatalogEntryDTO('a', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tools[0]], description: 'Refreshed protocol description'),
         ]));
         $registrar->registerUsingCatalogFrom('scope', 'scope');
         $this->assertStringContainsString('Refreshed protocol description', $service->describeServer($active, 'scope', 'a')->description);
@@ -94,7 +93,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
     public function testConfiguredDescriptionRequiresFullRunScope(): void
     {
         $container = self::getContainer();
-        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', discovery: McpServerDiscoveryEnum::CodeMode, description: 'Configured summary')]);
+        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', description: 'Configured summary')]);
         $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'scope', 'hash', ['fixture' => [
             'status' => 'connected', 'transport' => 'stdio', 'description' => 'Protocol summary',
             'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'private', 'inputSchema' => []]],
@@ -115,7 +114,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
     public function testCatalogExclusionsSuppressBroadDescriptionEvenWithFullRunScope(): void
     {
         $container = self::getContainer();
-        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', excludeTools: ['secret'], discovery: McpServerDiscoveryEnum::CodeMode)]);
+        $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', excludeTools: ['secret'])]);
         $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'filtered', 'hash', ['fixture' => [
             'status' => 'connected', 'transport' => 'stdio', 'description' => 'Provides secret capability',
             'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'secret', 'inputSchema' => []]],

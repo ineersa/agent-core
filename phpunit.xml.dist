@@ -12,7 +12,7 @@
         <testsuite name="coding-agent">
             <directory>tests/CodingAgent</directory>
             <!-- Live-only: selected explicitly by the Castor MCP cassette recorder. -->
-            <exclude>tests/CodingAgent/Runtime/Controller/E2E/McpDiscoveryLiveTest.php</exclude>
+            <exclude>tests/CodingAgent/Runtime/Controller/E2E/McpToolSurfaceLiveTest.php</exclude>
         </testsuite>
         <testsuite name="tui">
             <directory>tests/Tui</directory>

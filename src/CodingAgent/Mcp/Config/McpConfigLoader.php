@@ -337,7 +337,8 @@ final class McpConfigLoader
     }
 
     /**
-     * Inject server name, drop non-user transportType, ignore transport-inapplicable fields.
+     * Inject server name, drop non-user transportType and the removed discovery setting, ignore
+     * transport-inapplicable fields.
      *
      * @param array<string, mixed> $data
      *
@@ -347,7 +348,8 @@ final class McpConfigLoader
     {
         $payload = $this->stripTransportInapplicableFields($data);
         $payload['name'] = $name;
-        unset($payload['transportType']);
+        // `discovery` is a removed setting: a file that still has it loads, and the value is ignored.
+        unset($payload['transportType'], $payload['discovery']);
 
         return $payload;
     }

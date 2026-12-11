@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
@@ -110,7 +109,7 @@ final class SubagentChildLaunchInputFactory
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
-            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true), \in_array(BashTool::NAME, $allowedTools, true)),
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(BashTool::NAME, $allowedTools, true)),
         );
         $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
         if ('' !== $codeModeContext) {

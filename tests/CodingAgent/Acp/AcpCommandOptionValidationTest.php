@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Ineersa\CodingAgent\Acp\AcpCommand;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
@@ -129,7 +128,7 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         // The premise: the settings ask for the cli surface and code mode, so only the command keeps them out.
-        $this->assertTrue($container->get(CodeModeConfig::class)->enabled, 'The project does not have code mode on, so this test would prove nothing.');
+        $this->assertTrue($container->get(AppConfig::class)->tools->codeMode->enabled, 'The project does not have code mode on, so this test would prove nothing.');
         $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(AppConfig::class)->tools->surface, 'The project does not ask for the cli surface.');
 
         $this->runTheAgentUpToItsStartup($options);
