@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool\Cli;
 
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -58,7 +57,7 @@ final class HatfieldCliCommandTest extends TestCase
         return new HatfieldCliCommand(
             new TransportFactory(),
             new PhpSerializer(),
-            new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false)),
+            new ToolFilterRuntimeConfig(),
             new RuntimeProcessConfig($locator, $this->tmpDir),
             new NullLogger(),
             $this->tmpDir.'/broker.sock',

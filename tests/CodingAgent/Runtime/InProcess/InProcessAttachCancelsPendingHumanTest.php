@@ -50,6 +50,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
 
@@ -169,6 +170,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
+            toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
         );
@@ -294,6 +296,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
+            toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
         );

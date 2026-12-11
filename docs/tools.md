@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when choosing a Hatfield tool, using code mode or nested tool calls, interpreting capped or failed tool output, or finding optional tools.
+description: Read when choosing a Hatfield tool or tool surface, using the hatfield CLI or nested tool calls, interpreting capped or failed tool output, or finding optional tools.
 ---
 
 # Tools
@@ -21,7 +21,7 @@ bypass approvals or sandbox it.
 | `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. |
 | `session_store` | Keep small JSON working values for this conversation and its subagents. |
-| `code_mode` | Opt-in PHP scripts calling tools as PHP functions. When on, the model sees only direct tools; see [tool surface](#tool-surface). |
+| `code_mode` | No longer offered on either [tool surface](#tool-surfaces); it is being removed. |
 | `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |
@@ -44,8 +44,28 @@ MCP tools use server-advertised runtime names and schemas. See [agents](agents.m
 ## Limit the tool set
 
 `hatfield --tools=a,b` shows the model only the listed tools. `hatfield --tools-excluded=a,b`
-hides the listed tools. `hatfield acp` accepts the same flags and always excludes
-`code_mode`. These filters restrict what the model sees; they do not sandbox anything.
+hides the listed tools. `hatfield acp` accepts the same flags. Neither surface offers
+`code_mode`, and `--tools` cannot bring it back. These filters restrict what the model
+sees; they do not sandbox anything.
+
+## Tool surfaces
+
+`tools.surface` in [settings](settings.md#tool-surface) chooses how the model reaches
+the tools of a run:
+
+- `cli` (default, TUI and headless): the model is offered only `bash`, `ask_human`,
+  `view_image` and the agent tools (`subagent`, `agent_resume`, `agent_steer`,
+  `agent_retrieve`, `agent_cancel`, `notify_parent`). Every other tool, MCP and
+  extension tools included, is reached from bash with the
+  [hatfield CLI](#the-hatfield-cli-in-bash). `read`, `write` and `edit` are not
+  offered; bash does their work. A run or subagent whose tools leave out bash has no
+  CLI, so it is offered all of its tools directly.
+- `direct`: every tool, `read`, `write`, `edit` and every MCP tool included, is offered
+  directly with its schema, and bash has no CLI. ACP sessions always run `direct`,
+  whatever the setting says (see [ACP](acp.md)).
+
+Subagents run on the surface of their session. A model call to a tool the run was not
+offered is refused with the list of offered tools.
 
 ## The hatfield CLI in bash
 
@@ -197,6 +217,10 @@ session removes its directory when it is deleted. Nothing restricts commands to
 this directory; it is a convention.
 
 ## code_mode
+
+Code mode is no longer offered on either [tool surface](#tool-surfaces), and
+`tools.code_mode.enabled` has no effect; code mode is being removed. The rest of
+this section describes it as it was.
 
 ### Tool surface
 

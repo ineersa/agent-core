@@ -184,13 +184,13 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [MCP manager](../src/CodingAgent/Mcp/Client/McpConnectionManager.php),
 [MCP shutdown](../src/CodingAgent/Mcp/Messenger/McpWorkerShutdownSubscriber.php),
 [MCP tool registrar](../src/CodingAgent/Mcp/Tool/McpToolRegistrar.php),
-[code-mode discovery resolver](../src/CodingAgent/Mcp/Tool/McpDiscoveryToolSetResolver.php),
+[tool surface resolver](../src/CodingAgent/Tool/ToolSurfaceToolSetResolver.php),
 [MCP context builder](../src/CodingAgent/Mcp/Context/McpContextBuilder.php),
 [MCP config loader](../src/CodingAgent/Mcp/Config/McpConfigLoader.php),
 [Messenger routes](../config/packages/messenger.yaml).
 
-Code-mode discovery projects provider-visible names only after main/child permission
-resolution. `McpDiscoveryToolSetResolver` only selects declarations; `ActiveToolSet`
+The tool surface projects provider-visible names only after main/child permission
+resolution. `ToolSurfaceToolSetResolver` only selects declarations; `ActiveToolSet`
 carries no prompt text. `McpDiscoveryService` exposes typed search, tool-description
 and server-description methods over one permission-scoped catalog view. The existing
 code-mode broker validates wire arguments, dispatches those methods and normalizes

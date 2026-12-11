@@ -141,6 +141,16 @@ Full compaction behavior: [compaction.md](compaction.md).
 
 Parent reminders are off by default. Subagent reminders remain on by default. Each flag affects only its run kind. Reminder flags and thresholds do not control automatic compaction or context-limit enforcement.
 
+### Tool surface
+
+| Key | Meaning | Default |
+|---|---|---|
+| `tools.surface` | `cli`: the model is offered bash, `ask_human`, `view_image` and the agent tools, and reaches every other tool, MCP tools included, through the `hatfield` CLI in bash. `direct`: every tool is offered directly with its schema. | `cli` |
+
+ACP sessions always run `direct`, whatever the setting says. A run whose tools leave
+out bash is offered all of its tools directly. Restart Hatfield after changing it.
+See [tools.md](tools.md#tool-surfaces).
+
 ### Tool execution
 
 There is **no** global tool timeout. Each blocking tool sets its own deadline, such
@@ -194,7 +204,7 @@ Model `max_tokens` is descriptive catalog metadata, not an enforced output limit
 
 | Key | Meaning | Default |
 |---|---|---|
-| `tools.code_mode.enabled` | Make the `code_mode` tool visible and callable, and move the other tools into scripts | `false` |
+| `tools.code_mode.enabled` | No effect: neither tool surface offers `code_mode`, which is being removed | `false` |
 
 `code_mode` runs arbitrary PHP in an owned subprocess. Keep it disabled until you
 want that capability. Direct PHP filesystem and process calls inside the script

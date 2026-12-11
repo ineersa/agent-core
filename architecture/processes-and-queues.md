@@ -101,6 +101,15 @@ allowlist, and runs the tool through `NestedToolExecutor` without human input. T
 reply goes on a per-request `cli_reply.<id>` queue. The ACP agent selects the
 `direct` surface, which bash gets no owner on and the handler refuses.
 
+The surface comes from the `tools.surface` setting, which the DI container passes to
+`ToolFilterRuntimeConfig`; a process whose launch passed `HATFIELD_TOOL_SURFACE`
+(the ACP agent forces `direct`) takes that instead. On the `cli` surface,
+`ToolSurfaceToolSetResolver` offers a run that has bash only
+`CLI_DIRECT_TOOLS` and keeps every tool in its execution allowlist, which is what
+the CLI reaches. `ProviderToolSurfaceSubscriber` refuses a model call to a tool the
+run was not offered; a CLI call runs nested, below the bash call, and is not checked
+against the offered set.
+
 The model learns the CLI only on the `cli` surface and only with bash in its tool
 set. `SystemPromptBuilder` adds `HatfieldCliCommand::PROMPT_GUIDELINES` to bash's
 guidelines when it builds the prompt, since the surface is set after tools are

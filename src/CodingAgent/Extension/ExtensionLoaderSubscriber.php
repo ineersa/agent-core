@@ -65,7 +65,7 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
             $this->toolFilterConfig->hydrateFromEnvironment();
         }
         // Every command applies the filters: without inherited ones they still
-        // hide the tools settings disable (code_mode), for example in setup's
+        // hide code_mode, which no surface offers, for example in setup's
         // tool list, which never runs AgentStartup.
         $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
 

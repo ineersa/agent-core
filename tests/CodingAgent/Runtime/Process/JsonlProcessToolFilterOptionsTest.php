@@ -8,7 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -92,11 +91,7 @@ PHP);
         putenv('HATFIELD_TOOLS=read');
         putenv('HATFIELD_TOOLS_EXCLUDED=bash');
         try {
-            $dump = $this->startAndCapture(
-                tools: '',
-                toolsExcluded: '',
-                codeModeEnabled: true,
-            );
+            $dump = $this->startAndCapture(tools: '', toolsExcluded: '');
         } finally {
             putenv(false === $inheritedTools ? 'HATFIELD_TOOLS' : 'HATFIELD_TOOLS='.$inheritedTools);
             putenv(false === $inheritedExcluded ? 'HATFIELD_TOOLS_EXCLUDED' : 'HATFIELD_TOOLS_EXCLUDED='.$inheritedExcluded);
@@ -106,30 +101,17 @@ PHP);
         $this->assertContains('--controller', $dump['argv']);
         foreach ($dump['argv'] as $arg) {
             $this->assertStringStartsNotWith('--tools=', $arg);
-            $this->assertStringStartsNotWith('--tools-excluded=', $arg);
         }
-        // The inherited 'read' and 'bash' must not reach the controller (proc_open drops the empty overrides).
-        $this->assertNull($dump['env']['HATFIELD_TOOLS']);
-        $this->assertNull($dump['env']['HATFIELD_TOOLS_EXCLUDED']);
-    }
-
-    public function testDefaultDisabledCodeModeAppearsInExcludedArgvAndEnv(): void
-    {
-        $dump = $this->startAndCapture(tools: '', toolsExcluded: '');
-
+        // The inherited 'read' and 'bash' must not reach the controller (proc_open drops the empty override);
+        // only code_mode, which no surface offers, is excluded.
         $this->assertContains('--tools-excluded=code_mode', $dump['argv']);
-        $this->assertSame('code_mode', $dump['env']['HATFIELD_TOOLS_EXCLUDED']);
-        foreach ($dump['argv'] as $arg) {
-            $this->assertStringStartsNotWith('--tools=', $arg);
-        }
         $this->assertNull($dump['env']['HATFIELD_TOOLS']);
+        $this->assertSame('code_mode', $dump['env']['HATFIELD_TOOLS_EXCLUDED']);
     }
 
     public function testConfiguredFiltersAppearInArgvAndEnvOnEverySpawn(): void
     {
-        // Keep code_mode enabled so this case isolates explicit CLI denylist
-        // propagation without the default-off code_mode injection.
-        $toolFilter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+        $toolFilter = new ToolFilterRuntimeConfig();
         $toolFilter->tools = 'read,bash';
         $toolFilter->toolsExcluded = 'bash';
 
@@ -139,9 +121,9 @@ PHP);
         $first = $this->waitForDump($firstDumpFile);
 
         $this->assertContains('--tools=read,bash', $first['argv']);
-        $this->assertContains('--tools-excluded=bash', $first['argv']);
+        $this->assertContains('--tools-excluded=bash,code_mode', $first['argv']);
         $this->assertSame('read,bash', $first['env']['HATFIELD_TOOLS']);
-        $this->assertSame('bash', $first['env']['HATFIELD_TOOLS_EXCLUDED']);
+        $this->assertSame('bash,code_mode', $first['env']['HATFIELD_TOOLS_EXCLUDED']);
 
         // Second client shares the same ToolFilterRuntimeConfig and proves
         // immutable config reuse at the common spawnProcess() seam. This does
@@ -158,10 +140,10 @@ PHP);
     /**
      * @return array{argv: list<string>, env: array{HATFIELD_TOOLS: ?string, HATFIELD_TOOLS_EXCLUDED: ?string}}
      */
-    private function startAndCapture(string $tools, string $toolsExcluded, bool $codeModeEnabled = false): array
+    private function startAndCapture(string $tools, string $toolsExcluded): array
     {
         $dumpFile = $this->tmpDir.'/dump-'.bin2hex(random_bytes(4)).'.json';
-        $toolFilter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: $codeModeEnabled));
+        $toolFilter = new ToolFilterRuntimeConfig();
         $toolFilter->tools = $tools;
         $toolFilter->toolsExcluded = $toolsExcluded;
 

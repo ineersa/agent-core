@@ -18,16 +18,9 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
-use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
-use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
-use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
-use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
-use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
@@ -41,7 +34,7 @@ use Ineersa\CodingAgent\Tool\ReplaceTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
-use Ineersa\CodingAgent\Tool\ViewImageTool;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Ineersa\CodingAgent\Tool\WriteFileTool;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\LoggerInterface;
@@ -71,21 +64,13 @@ final readonly class CliToolCallHandler
 
     /** Called directly by the model, or never reachable from a bash call: the caller is already bash. */
     public const array UNREACHABLE = [
-        BashTool::NAME,
+        ...ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS,
         CodeModeTool::NAME,
         ReadFileTool::NAME,
         WriteFileTool::NAME,
         EditFileTool::NAME,
         ReplaceTool::NAME,
         ReplaceTool::ALL_NAME,
-        AskHumanTool::NAME,
-        ViewImageTool::NAME,
-        SubagentToolHandler::NAME,
-        AgentResumeToolHandler::NAME,
-        AgentSteerTool::NAME,
-        AgentRetrieveTool::NAME,
-        AgentCancelTool::NAME,
-        NotifyParentTool::NAME,
     ];
 
     private const int EXIT_FAILED = 1;

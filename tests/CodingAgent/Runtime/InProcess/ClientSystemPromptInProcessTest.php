@@ -13,7 +13,6 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
@@ -22,6 +21,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Yaml\Yaml;
@@ -257,7 +257,7 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
     private function hatfieldSystemPrompt(): string
     {
         // The tool lines are those of the top-level set a new session's first request sends.
-        $toolNames = McpDiscoveryToolSetResolver::surface(self::getContainer()->get(SubagentToolSetResolver::class)->resolveForLaunch('registered', null, null))->toolNames;
+        $toolNames = self::getContainer()->get(ToolSurfaceToolSetResolver::class)->narrow(self::getContainer()->get(SubagentToolSetResolver::class)->resolveForLaunch('registered', null, null))->toolNames;
 
         return self::getContainer()->get(SystemPromptBuilder::class)->build($toolNames);
     }

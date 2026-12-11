@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -30,11 +29,10 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     public function testTheRegistryFollowsTheCurrentCommandsAllowlistAfterStartup(?string $inherited, string $cliTools, array $expectedTools): void
     {
         $registry = new ToolRegistry();
-        foreach (['read', 'bash'] as $name) {
+        foreach (['read', 'bash', 'code_mode'] as $name) {
             $registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
-        // Code mode enabled: no tool is excluded by settings, so the registry needs no code_mode tool.
-        $filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+        $filter = new ToolFilterRuntimeConfig();
 
         // Extension loading applies the allowlist inherited from an enclosing Hatfield,
         // as hydrateFromEnvironment() stores it. Set directly so the HATFIELD_TOOLS*
@@ -51,15 +49,15 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     }
 
     /**
-     * A launch on the direct surface (ACP) keeps code mode out of every process, whatever the settings say, and
-     * its consumers, a consumer that replaces one, and the child runs they execute read the surface back from the
-     * environment the launch gives them.
+     * No surface offers code mode. A launch's surface, `direct` for ACP, reaches its controller, its consumers,
+     * a consumer that replaces one, and the child runs they execute through the environment the launch gives
+     * them; without it a process starts from the setting.
      */
-    public function testTheDirectSurfaceKeepsCodeModeOutAndReachesEveryWorker(): void
+    public function testNoSurfaceOffersCodeModeAndALaunchsSurfaceReachesEveryProcess(): void
     {
-        $launch = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
-        $launch->surface = ToolSurfaceModeEnum::Direct;
+        $launch = new ToolFilterRuntimeConfig();
         $this->assertSame(['--tools-excluded=code_mode'], $launch->controllerArgs());
+        $launch->surface = ToolSurfaceModeEnum::Direct;
         $env = $launch->processEnv();
         $this->assertSame(['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => 'code_mode', 'HATFIELD_TOOL_SURFACE' => 'direct'], $env);
 
@@ -69,7 +67,8 @@ final class ToolFilterRuntimeConfigTest extends TestCase
             $_SERVER[$name] = $value;
         }
         try {
-            $worker = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+            // The setting says `cli`; the launch's surface wins.
+            $worker = new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Cli);
             $worker->hydrateFromEnvironment();
         } finally {
             foreach ($previous as $name => $value) {
@@ -88,5 +87,7 @@ final class ToolFilterRuntimeConfigTest extends TestCase
         $worker->applyToRegistry($registry);
         $this->assertSame(ToolSurfaceModeEnum::Direct, $worker->surface);
         $this->assertSame(['edit', 'bash'], $registry->activeToolNames());
+
+        $this->assertSame(ToolSurfaceModeEnum::Direct, new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Direct)->surface, 'Without a launch, the setting decides.');
     }
 }

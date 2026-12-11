@@ -29,12 +29,10 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
@@ -45,10 +43,11 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -64,8 +63,8 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     private const string PARENT = 'parent-tool-list';
     private const string EXTENSION_TOOL = 'fixture_extension_tool';
 
-    #[DataProvider('codeModes')]
-    public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(bool $codeMode): void
+    #[DataProvider('surfaces')]
+    public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(ToolSurfaceModeEnum $surface): void
     {
         $container = self::getContainer();
         $registry = $container->get(ToolRegistryInterface::class);
@@ -85,11 +84,10 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             parametersJsonSchema: ['type' => 'object', 'properties' => []],
             extensionOwnerClass: 'Fixture\\UnselectedExtension',
         );
-        (new ToolFilterRuntimeConfig(new CodeModeConfig($codeMode)))->applyToRegistry($registry);
+        $filters = $container->get(ToolFilterRuntimeConfig::class);
+        $filters->surface = $surface;
+        $filters->applyToRegistry($registry);
         $tools = ['read', 'bash', self::EXTENSION_TOOL];
-        if ($codeMode) {
-            $tools[] = CodeModeTool::NAME;
-        }
 
         $eventStore = new InMemoryEventStore();
         $runner = PipelineCapturingAgentRunner::create($eventStore);
@@ -97,6 +95,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $service = SubagentExecutionServiceFactory::build([
             'catalog' => new AgentDefinitionCatalog([new AgentDefinitionDTO(name: 'lister', description: 'Lister', tools: $tools, instructions: 'List.')]),
             'policyResolver' => new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig()),
+            'toolFilters' => $filters,
             'promptBuilder' => new AgentPromptBuilder($container->get(SystemPromptBuilder::class)),
             'skillsContextBuilder' => $container->get(SkillsContextBuilder::class),
             'artifactRegistry' => $container->get(AgentArtifactRegistry::class),
@@ -131,14 +130,14 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $prompt = PromptContractTestSupport::messageText($runner->lastStartInput->messages[0]);
 
         // The set the child's requests declare, now that its run_started exists.
-        $provider = (new McpDiscoveryToolSetResolver(new SubagentToolSetResolver(
+        $provider = (new ToolSurfaceToolSetResolver(new SubagentToolSetResolver(
             $container->get(CodingAgentToolSetResolver::class),
             $metadata,
             $registry,
-        ), $registry))->resolve('registered', 1, $child)->toolNames;
+        ), $filters))->resolve('registered', 1, $child)->toolNames;
         $this->assertNotContains(self::EXTENSION_TOOL, $provider);
-        $this->assertSame($codeMode, \in_array(CodeModeTool::NAME, $provider, true));
-        $this->assertSame(!$codeMode, \in_array('read', $provider, true));
+        $this->assertContains('bash', $provider);
+        $this->assertSame(ToolSurfaceModeEnum::Direct === $surface, \in_array('read', $provider, true));
         $this->assertStringNotContainsString('FIXTURE_EXTENSION_GUIDE', $prompt);
         foreach ($registry->activeToolDefinitions() as $tool) {
             if ([] !== $tool->promptGuidelines) {
@@ -147,11 +146,11 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         }
     }
 
-    /** @return iterable<string, array{bool}> */
-    public static function codeModes(): iterable
+    /** @return iterable<string, array{ToolSurfaceModeEnum}> */
+    public static function surfaces(): iterable
     {
-        yield 'code mode off' => [false];
-        yield 'code mode on' => [true];
+        yield 'cli' => [ToolSurfaceModeEnum::Cli];
+        yield 'direct' => [ToolSurfaceModeEnum::Direct];
     }
 
     private function parentState(): RunStateRebuilderInterface

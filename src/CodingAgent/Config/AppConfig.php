@@ -143,7 +143,7 @@ final class AppConfig
     {
         // Only operator settings cross the serializer boundary; storage roots
         // are derived from the same cwd used to resolve all application paths.
-        return [
+        return array_intersect_key($tools, ['surface' => true]) + [
             'output_cap' => array_intersect_key((array) ($tools['output_cap'] ?? []), array_flip(['default_cap', 'doc_cap']))
                 + ['path' => $cwd.'/'.OutputCapConfig::STORAGE_PATH],
             'background_process' => array_intersect_key((array) ($tools['background_process'] ?? []), ['log_tail_chars' => true])

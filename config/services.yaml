@@ -402,6 +402,11 @@ services:
     arguments:
       - '@Ineersa\CodingAgent\Config\AppConfig'
 
+  # The tool surface starts from the tools.surface setting; a launch's own processes inherit its surface instead.
+  Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig:
+    arguments:
+      $surface: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.surface'
+
   # CodeModeConfig is derived from AppConfig and autowireable.
   # Code mode stays off when no PHP CLI can run its scripts.
   Ineersa\CodingAgent\Config\CodeModeConfig:
@@ -981,12 +986,12 @@ services:
   Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface:
     alias: Ineersa\CodingAgent\Repository\RunRelationshipReader
 
-  Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver:
+  Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver:
     arguments:
       $inner: '@Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver'
 
   Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface:
-    alias: Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver
+    alias: Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver
 
   # RegistryBackedToolbox — reads ToolRegistry definitions and exposes them through
   # the Symfony AI ToolboxInterface so the existing Execution pipeline can invoke

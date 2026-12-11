@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Utility\CommaSeparatedListParser;
 use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
 
@@ -33,14 +32,16 @@ final class ToolFilterRuntimeConfig
     public string $toolsExcluded = '';
 
     /**
-     * The launch's tool surface. Workers receive it only through the environment,
-     * the controller through the code_mode exclusion it implies.
+     * The launch's tool surface: the `tools.surface` setting, unless this process
+     * belongs to a launch that passed its own down (ACP forces `direct`).
      */
-    public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli;
+    public ToolSurfaceModeEnum $surface;
 
-    public function __construct(
-        private readonly CodeModeConfig $codeModeConfig = new CodeModeConfig(),
-    ) {
+    public function __construct(ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli)
+    {
+        // A launch passes its surface to its controller, workers and child runs through the
+        // environment; every user-facing launch drops the variable, so only those inherit it.
+        $this->surface = ToolSurfaceModeEnum::tryFrom(EnvironmentVariableReader::read('HATFIELD_TOOL_SURFACE') ?? '') ?? $surface;
     }
 
     /**
@@ -76,11 +77,6 @@ final class ToolFilterRuntimeConfig
             if (null !== $fromEnv && '' !== $fromEnv) {
                 $this->toolsExcluded = $fromEnv;
             }
-        }
-
-        $surface = ToolSurfaceModeEnum::tryFrom(EnvironmentVariableReader::read('HATFIELD_TOOL_SURFACE') ?? '');
-        if (null !== $surface) {
-            $this->surface = $surface;
         }
     }
 
@@ -150,11 +146,9 @@ final class ToolFilterRuntimeConfig
     private function effectiveExcludedToolNames(): array
     {
         $excluded = self::parseToolNameList($this->toolsExcluded);
-        // The direct surface keeps code mode out whatever the settings say; an
-        // exclusion wins over the allowlist, so --tools cannot bring it back.
-        if (!$this->codeModeConfig->enabled || ToolSurfaceModeEnum::Direct === $this->surface) {
-            $excluded[] = CodeModeTool::NAME;
-        }
+        // Neither surface offers code mode, whatever the settings say; an exclusion
+        // wins over the allowlist, so --tools cannot bring it back.
+        $excluded[] = CodeModeTool::NAME;
 
         return array_values(array_unique($excluded));
     }

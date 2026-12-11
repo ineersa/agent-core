@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Extension\ExtensionLoaderSubscriber;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
@@ -43,11 +42,10 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
             $this->previousEnvironment[$name] = getenv($name);
         }
         $this->registry = new ToolRegistry();
-        foreach (['read', 'bash'] as $name) {
+        foreach (['read', 'bash', CodeModeTool::NAME] as $name) {
             $this->registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
         }
-        // Code mode enabled: no tool is excluded by settings, so the registry needs no code_mode tool.
-        $this->filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+        $this->filter = new ToolFilterRuntimeConfig();
     }
 
     protected function tearDown(): void
@@ -107,11 +105,9 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('', $this->filter->toolsExcluded);
     }
 
-    public function testAnyCommandHidesTheToolsSettingsDisable(): void
+    public function testAnyCommandHidesCodeMode(): void
     {
         // Setup lists the registry's tools for agent definitions and never runs AgentStartup.
-        $this->registry->registerTool(name: CodeModeTool::NAME, description: 'code', handler: new class {}, promptLine: 'code');
-        $this->filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false));
         $this->inherit('', '');
 
         $this->dispatch('setup');

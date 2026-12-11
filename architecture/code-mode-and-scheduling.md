@@ -72,21 +72,15 @@ only the shared worker delivers completion to `run_control`.
 
 ### Tool surface and script functions
 
-When `code_mode` is in a tool set, `McpDiscoveryToolSetResolver` (the outermost
-tool set resolver) narrows the provider-facing `toolNames` to the direct tools in
-`CodeModeUnsupportedTools::DIRECT`, plus `DIRECT_AND_SCRIPT` (`bash`), which
-stays a script function too, and the MCP tools of `direct` servers: their
-`McpToolHandler` carries the server's `discovery` setting, which
-`McpToolRegistrar` passes at registration and includes in its fingerprint, so a
-changed setting re-registers the tools. `allowListNames` keeps every other tool
-executable from scripts, `codemode` servers' MCP tools through `mcp_tool()`.
-Each request resolves its tool set with the run id, so a run's direct MCP tools
-follow its catalog, server availability and, for a child, its grant; children
-resolve through the same chain, so a child whose tool set includes `code_mode`
-switches too. Without the hatfield CLI (see
-[processes and queues](processes-and-queues.md)), `McpContextBuilder` lists only
-`codemode` servers in `<mcp_servers>`; servers an ACP client gives have no
-`discovery` setting and are `direct`.
+`ToolFilterRuntimeConfig` excludes `code_mode` on both tool surfaces, so no run
+is offered it; the code-mode runtime below remains until it is removed. The
+code-mode switch of the provider-facing tool set is gone: `ToolSurfaceToolSetResolver`
+(the outermost tool set resolver) narrows a `cli` run that has bash to
+`ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS` and keeps `allowListNames`
+unchanged, so the hatfield CLI (see [processes and queues](processes-and-queues.md))
+reaches every other tool. Each request resolves its tool set with the run id, so a
+run's MCP tools follow its catalog, server availability and, for a child, its grant;
+children resolve through the same chain.
 
 A run's system prompt carries guidelines for exactly the tools its requests
 declare, MCP tools aside (they have none); the built-in template lists no tool
@@ -95,7 +89,7 @@ and before discovery registers any MCP tool,
 so `SubagentToolSetResolver::resolveForLaunch()` gives the set from the launch
 scope (none for a top-level run, the child's allowed tools and extensions for a
 child) with the rules `resolve()` applies later, and
-`McpDiscoveryToolSetResolver::surface()` applies the code-mode switch. Tool
+`ToolSurfaceToolSetResolver::narrow()` applies the surface. Tool
 guidelines, and prompt lines for a custom template's `{available_tools_list}`,
 come from that set's `toolNames`.
 
@@ -122,9 +116,7 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
   it like `tool`, after checking that the tool has a definition.
 - The `tool` operation, sent by the bootstrap's `mcp_tool()`, accepts MCP tools
   only (`McpToolHandler`). Others are refused with a hint to call the function
-  when the tool has one. `McpDiscoveryToolSetResolver` also drops from the
-  execution allowlist every built-in tool that is neither direct, a function nor
-  MCP (`edit`); extension tools stay in it for their extensions' own calls.
+  when the tool has one.
 - `CodeModeRuntimeContextBuilder` renders the declarations of the parent's or
   child's tool set as generated `code_mode_runtime` context. The `code_mode`
   guidelines describe the runtime and name no functions, so the system prompt

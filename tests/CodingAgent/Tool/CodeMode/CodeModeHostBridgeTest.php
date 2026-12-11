@@ -62,7 +62,9 @@ use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeTerminalReportDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
@@ -229,7 +231,15 @@ final class CodeModeHostBridgeTest extends IsolatedKernelTestCase
                 }
             });
             $toolbox = $container->get(ToolboxInterface::class);
-            $outcome = $accessor->with($context, static fn () => $toolbox->execute(new ToolCall('broker-launch', 'code_mode', ['script' => $script, 'timeout_seconds' => 90]))->getResult());
+            // No surface offers code mode any more; until it is removed, the direct surface lets a model call reach it.
+            $filters = $container->get(ToolFilterRuntimeConfig::class);
+            $surface = $filters->surface;
+            $filters->surface = ToolSurfaceModeEnum::Direct;
+            try {
+                $outcome = $accessor->with($context, static fn () => $toolbox->execute(new ToolCall('broker-launch', 'code_mode', ['script' => $script, 'timeout_seconds' => 90]))->getResult());
+            } finally {
+                $filters->surface = $surface;
+            }
             $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $outcome);
             $this->assertTrue($client->wait('code_mode_requests', 3000));
             $newTransport = static fn () => (new TransportFactory())->createTransport(

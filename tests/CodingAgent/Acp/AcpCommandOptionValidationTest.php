@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Ineersa\CodingAgent\Acp\AcpCommand;
+use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -127,8 +128,9 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
     public function testTheAgentAlwaysStartsOnTheDirectSurfaceWithoutCodeMode(array $options, string $excluded, array $arguments, array $env, bool $edit): void
     {
         $container = self::getContainer();
-        // The premise: with code mode off in the settings, the setting alone would keep the tool out.
+        // The premise: the settings ask for the cli surface and code mode, so only the command keeps them out.
         $this->assertTrue($container->get(CodeModeConfig::class)->enabled, 'The project does not have code mode on, so this test would prove nothing.');
+        $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(AppConfig::class)->tools->surface, 'The project does not ask for the cli surface.');
 
         $this->runTheAgentUpToItsStartup($options);
 
@@ -152,13 +154,15 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
 
     protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
     {
-        // Code mode is on in the settings of the project, as a project may have it: the command must exclude the
-        // tool all the same. The file is the one the harness wrote for this class, and its model catalog stays.
+        // The project asks for the cli surface and code mode, as a project may: the command must run on the direct
+        // surface and exclude the tool all the same. The file is the one the harness wrote for this class, and its
+        // model catalog stays.
         $target = $classCwd.'/.hatfield/settings.yaml';
         self::assertSame($classCwd.'/.hatfield', realpath(\dirname($target)));
         self::assertFalse(is_link($target));
         $settings = Yaml::parseFile($target);
         self::assertIsArray($settings);
+        $settings['tools']['surface'] = 'cli';
         $settings['tools']['code_mode']['enabled'] = true;
         file_put_contents($target, Yaml::dump($settings, 8, 4));
     }

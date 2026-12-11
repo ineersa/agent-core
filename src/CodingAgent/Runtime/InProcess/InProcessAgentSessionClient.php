@@ -23,7 +23,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
@@ -51,6 +50,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
@@ -101,6 +101,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $toolSets,
+        private readonly ToolSurfaceToolSetResolver $toolSurface,
         private readonly SessionScratchDirectory $scratch,
         private readonly McpClientServerCatalogPruner $mcpClientServers,
         private readonly ?RuntimeEventSinkInterface $transientSink = null,
@@ -409,7 +410,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // after a blank line: every provider still receives one system message, and the
         // context refresh on attach replaces Hatfield's text and the client's together.
         $launchTools = $this->toolSets->resolveForLaunch('registered', null, null);
-        $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($launchTools)->toolNames);
+        $systemPromptText = $this->systemPromptBuilder->build($this->toolSurface->narrow($launchTools)->toolNames);
         $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
         if (null !== $clientSystemPrompt) {
             $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;

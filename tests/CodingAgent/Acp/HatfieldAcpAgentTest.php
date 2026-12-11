@@ -59,7 +59,6 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
@@ -81,6 +80,7 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
+use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -149,8 +149,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
     public function testAnInheritedExclusionClearedByEmptyCliFiltersStillHidesAskHumanFromAClientWithoutForms(): void
     {
-        // With code mode enabled no tool is excluded by settings, so empty CLI filters leave an empty denylist.
-        $filter = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: true));
+        // Empty CLI filters leave a denylist of code_mode only, which no surface offers.
+        $filter = new ToolFilterRuntimeConfig();
         self::getContainer()->set(ToolFilterRuntimeConfig::class, $filter);
 
         // Extension loading applies the exclusion inherited from an enclosing Hatfield.
@@ -172,7 +172,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
         // So the capability decision sees ask_human and records its exclusion for every run of the connection.
         $this->assertNull($this->toolRegistry()->toolDefinition(AskHumanTool::NAME));
-        $this->assertSame([AskHumanTool::NAME], $this->excludedTools());
+        $this->assertSame([AskHumanTool::NAME, CodeModeTool::NAME], $this->excludedTools());
     }
 
     public function testALoadTheRuntimeFailsIsAnsweredWithItsErrorAndTheSessionIsLoadedAgainAfterIt(): void

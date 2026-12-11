@@ -139,6 +139,12 @@ processes running. Treat MCP servers as untrusted process boundaries.
 
 ## Discover MCP tools in code mode
 
+On the default `cli` [tool surface](tools.md#tool-surfaces), no MCP tool is declared
+to a run that has bash: the model finds and calls them with `hatfield mcp`, and
+`<mcp_servers>` lists every server in scope. Code mode is no longer offered, so
+`discovery` has no effect; it is being removed. The rest of this section describes
+code mode as it was.
+
 When the invoking agent can use `code_mode`, `discovery` decides how the model
 reaches a server's tools:
 
