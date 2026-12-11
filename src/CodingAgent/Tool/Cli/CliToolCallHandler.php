@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
@@ -407,11 +408,25 @@ final readonly class CliToolCallHandler
             // A hook stopped the call: its refusal, as a direct call reports it.
             return self::refused(ToolCallFailure::resultText($value->result));
         }
-        if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension || !\is_string($value)) {
+        if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension) {
             return [self::EXIT_FAILED, self::toon(['error' => 'Deferred or interactive results are not supported in hatfield CLI calls.', 'hint' => null, 'retryable' => false])];
         }
-
-        return [0, $value];
+        // An MCP tool's structured value is the server's whole result: print the server's own
+        // structured content, else its text parts.
+        if (\is_array($value) && $this->registry->toolDefinition($request->name)?->handler instanceof McpToolHandler) {
+            $value = \array_key_exists('structuredContent', $value) ? $value['structuredContent']
+                : MessageContentText::join(\is_array($value['content'] ?? null) ? $value['content'] : [], textPartsOnly: true);
+        }
+        if (\is_string($value) || $value instanceof \Stringable) {
+            // A tool's own text, unchanged.
+            return [0, (string) $value];
+        }
+        try {
+            // Data, as JSON for jq.
+            return [0, json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR)."\n"];
+        } catch (\JsonException $error) {
+            return [self::EXIT_FAILED, self::failure($error)];
+        }
     }
 
     /**

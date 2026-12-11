@@ -209,6 +209,7 @@ final class SystemPromptBuilderTest extends TestCase
 
         $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash', 'other']));
         $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash']));
+        $this->assertStringContainsString("A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq '.[].title'`; errors go to stderr with a nonzero exit.", $block);
         // No bash to run hatfield from, or the direct surface (ACP): no CLI.
         $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry)->build(['other']));
         $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry, surface: ToolSurfaceModeEnum::Direct)->build(['bash', 'other']));

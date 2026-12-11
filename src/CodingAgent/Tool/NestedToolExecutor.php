@@ -10,9 +10,6 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
-use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
-use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
-use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Psr\Container\ContainerInterface;
@@ -27,9 +24,10 @@ use Symfony\AI\Platform\Result\ToolCall;
  * mode script's call, or a `hatfield` CLI call made from a running bash call.
  *
  * A script gets a value it can branch on (structured content when the tool has
- * it); a CLI call gets the text a direct call returns, and an argument
- * validation failure and a hook's refusal unchanged, so the CLI can report them
- * as a usage error and a refusal.
+ * it). A CLI call gets the same value when the call succeeded, and otherwise the
+ * failure a direct call reports; an argument validation failure and a hook's
+ * refusal come unchanged, so the CLI can report them as a usage error and a
+ * refusal.
  */
 final readonly class NestedToolExecutor
 {
@@ -84,9 +82,8 @@ final readonly class NestedToolExecutor
 
             $result = $toolboxResult->getResult();
             if (!$result instanceof ToolResult) {
-                // Deferred and interactive outcomes, and a hook's refusal, stay objects for the caller to refuse.
-                return $programmatic || $result instanceof DeferredToolCompletionOutcome || $result instanceof ToolExecutionHumanInputSuspension
-                    || $result instanceof ToolExecutionRefusal ? $result : ToolCallFailure::resultText($result);
+                // As the tool returned it; deferred and interactive outcomes, and a hook's refusal, stay objects for the caller to refuse.
+                return $result;
             }
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);
@@ -97,8 +94,9 @@ final readonly class NestedToolExecutor
                 throw new ToolCallException($failure, retryable: false);
             }
             // A structured result stays data the script can branch on, even
-            // when the tool reports it as unsuccessful (e.g. a nonzero exit).
-            if ($programmatic && $this->returnsStructuredContent($name, $result)) {
+            // when the tool reports it as unsuccessful (e.g. a nonzero exit). A
+            // CLI call gets it only on success: a failure stays a failure.
+            if (($programmatic || !$result->isError) && $this->returnsStructuredContent($name, $result)) {
                 return $result->structuredContent;
             }
             $text = MessageContentText::join($result->content, textPartsOnly: true);

@@ -22,7 +22,11 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerSupervisor;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
@@ -151,9 +155,15 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 }
 
                 /** @param array<string, mixed> $arguments */
-                public function __invoke(array $arguments): string
+                public function __invoke(array $arguments): string|ToolResult
                 {
                     $context = $this->accessor->requireCurrent();
+                    if (\in_array($arguments['mode'] ?? null, ['structured', 'failed'], true)) {
+                        // A typed result with data; a failed one carries its data too.
+                        $failed = 'failed' === $arguments['mode'];
+
+                        return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => $failed ? 'probe failed' : 'probe data']], isError: $failed, structuredContent: ['items' => [['id' => 1, 'title' => 'first']], 'exit' => $failed ? 1 : 0]);
+                    }
                     if ('wait' === ($arguments['mode'] ?? null)) {
                         touch($this->marker);
                         // Safety cap only: the test cancels the run, or releases the probe, once the marker exists.
@@ -181,7 +191,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             promptLine: 'probe',
             // The shape an MCP catalog hydrates: only the root is an array, nested objects stay objects.
             parametersJsonSchema: (array) json_decode('{"type": "object", "properties": {
-                "mode": {"type": "string", "enum": ["context", "wait"]},
+                "mode": {"type": "string", "enum": ["context", "wait", "structured", "failed"]},
                 "count": {"type": "integer", "description": "How many."},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "fields": {"type": "object", "properties": {"priority": {"type": "string", "enum": ["low", "high"]}}}
@@ -232,7 +242,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         // The tool's own text, and the context of every CLI call: no human input, the direct call's output.
         $this->assertSame([0, '{"human":false,"programmatic":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
         $this->assertSame(0, $sections[2]['exit']);
-        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait> [--count <integer>] [--tags <string[]>] [--fields <{priority?: low|high}>]', $sections[2]['text']);
+        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait|structured|failed> [--count <integer>] [--tags <string[]>] [--fields <{priority?: low|high}>]', $sections[2]['text']);
         $this->assertStringContainsString('Probe the CLI call context.', $sections[2]['text']);
         $this->assertStringNotContainsString('Second sentence', $sections[2]['text']);
         $this->assertDoesNotMatchRegularExpression('/^\s+(bash|read|edit|ask_human),/m', $sections[2]['text']);
@@ -259,6 +269,57 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
         $this->assertSame(0, $sections[16]['exit'], $sections[16]['text']);
         $this->assertStringStartsWith('Hatfield ', trim($sections[16]['text']));
+    }
+
+    /**
+     * A call prints data as JSON for jq and text unchanged; a failure writes nothing to stdout,
+     * only to stderr, with its exit code, even when the failed result carries data.
+     */
+    public function testACallPrintsDataAsJsonAndFailuresOnStderr(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools '.self::PROBE.' --mode structured'),
+            // The tool's own text, unchanged.
+            self::cli('tools bg_status --action list'),
+            // Failures, with stderr dropped: nothing reaches stdout.
+            'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action log --pid 999999 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action bogus 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bash --command true 2>/dev/null; echo ">>> $?"',
+            // The same failure with stdout dropped: it is all on stderr.
+            'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>&1 >/dev/null; echo ">>> $?"',
+        ])));
+
+        $this->assertSame([0, '{"items":[{"id":1,"title":"first"}],"exit":0}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        $this->assertSame(0, $sections[1]['exit']);
+        $this->assertStringStartsWith('processes[0]:', $sections[1]['text']);
+        foreach ([2 => 1, 3 => 1, 4 => 2, 5 => 3] as $index => $exit) {
+            $this->assertSame([$exit, ''], [$sections[$index]['exit'], $sections[$index]['text']]);
+        }
+        $this->assertSame(1, $sections[6]['exit']);
+        $this->assertStringContainsString('error: probe failed', $sections[6]['text']);
+    }
+
+    /** An MCP call prints the server's structured content as JSON, else its text parts. */
+    public function testAnMcpCallPrintsTheServersStructuredContentOrItsText(): void
+    {
+        $container = self::getContainer();
+        $servers = $this->createStub(McpConnectionManagerInterface::class);
+        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => 'structured' === ($arguments['q'] ?? null)
+            ? ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]]
+            : ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false]);
+        $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
+        $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
+        $toolSets = $this->createStub(ToolSetResolverInterface::class);
+        $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
+        try {
+            $sections = self::sections($this->runBash(self::cli('mcp fixture_lookup --q structured').'; '.self::cli('mcp fixture_lookup --q text'), toolSets: $toolSets));
+        } finally {
+            $container->get(ToolRegistryInterface::class)->removeDynamicTool('fixture_lookup');
+        }
+
+        $this->assertSame([0, '{"total":2,"ids":["a","b"]}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        $this->assertSame([0, "first part\nsecond part"], [$sections[1]['exit'], trim($sections[1]['text'])]);
     }
 
     /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */

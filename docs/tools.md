@@ -57,9 +57,14 @@ no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
 the others; bash, the file tools, `code_mode`, `ask_human`, `view_image` and the
 agent tools are refused, since the model calls them directly.
 
-On success `hatfield` prints the tool's own output, as a direct call returns it.
-Everything else it prints (lists, descriptions, errors) is TOON. The exit code
-tells the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
+On success a call prints the tool's result on stdout: its data as JSON, for `jq`
+(`hatfield mcp list_issues --state open | jq '.[].title'`), or its text unchanged
+when the tool returns text. A native or extension tool's data is its structured
+content or its raw value; an MCP tool's is the server's `structuredContent`, and
+without one the call prints the text parts. Lists, descriptions and help are TOON.
+Errors, refusals and usage errors are TOON on stderr, so stdout carries only a
+success; the model still sees them, since bash merges both. The exit code tells
+the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
 `retryable`, with the tool's own error text), `2` usage (unknown tool or flag, bad
 JSON, invalid arguments), `3` refused (no running bash call owns it, a direct tool,
 a tool outside the run's allowlist, or a hook stopped the call, with the hook's own

@@ -16,6 +16,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Envelope;
@@ -28,8 +29,9 @@ use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
  * `tool` transport and prints the host's reply. The host checks the owner,
  * applies the reach rule and types flags from the tool's schema.
  *
- * Exit codes: 0 the tool returned (its own output), 1 the call failed,
- * 2 usage, 3 refused. Everything else it prints is TOON.
+ * Exit codes: 0 the tool returned, 1 the call failed, 2 usage, 3 refused. A
+ * call prints the tool's data as JSON, or its text unchanged; everything else
+ * it prints is TOON, and only exit 0 writes to stdout.
  */
 #[AsCommand(name: 'hatfield:cli', description: 'Run MCP and extension tools from a bash tool call (hatfield mcp …, hatfield tools …)', hidden: true)]
 final readonly class HatfieldCliCommand
@@ -49,6 +51,7 @@ final readonly class HatfieldCliCommand
         '`hatfield` in bash runs the tools in <hatfield_tools> and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
         'MCP tools: `hatfield mcp servers`, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find them; `hatfield mcp <tool> --<arg> <value> …` calls one.',
         'A list or object argument is JSON on its own flag: `--labels \'["ui"]\' --fields \'{"priority": "high"}\'`; the usage line shows its shape.',
+        'A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq \'.[].title\'`; errors go to stderr with a nonzero exit.',
         'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused: not available through hatfield, or a hook stopped the call.',
     ];
 
@@ -61,7 +64,7 @@ final readonly class HatfieldCliCommand
         hatfield tools <tool> --help             a tool's arguments
         hatfield tools <tool> --<arg> <value> …  call a tool
         Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
-        Exit 0: the tool's output. 1: the call failed. 2: usage. 3: refused.
+        Exit 0: the tool's output, JSON data or its text. On stderr: 1 the call failed, 2 usage, 3 refused.
         TEXT;
 
     public function __construct(
@@ -248,9 +251,10 @@ final readonly class HatfieldCliCommand
         return [$flags, null];
     }
 
+    /** Only a success writes to stdout, so `| jq` never reads an error; the bash wrapper merges stderr for the model. */
     private function print(OutputInterface $output, int $exitCode, string $text): int
     {
-        $output->write($text, false, OutputInterface::OUTPUT_RAW);
+        (0 !== $exitCode && $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output)->write($text, false, OutputInterface::OUTPUT_RAW);
 
         return $exitCode;
     }
