@@ -40,6 +40,18 @@ final readonly class HatfieldCliCommand
 
     public const string ENV_SHIM = 'HATFIELD_CLI';
 
+    /**
+     * Bash's system-prompt guidelines on the `cli` surface: the same text for every run there.
+     *
+     * @var list<string>
+     */
+    public const array PROMPT_GUIDELINES = [
+        '`hatfield` in bash runs the tools in <hatfield_tools> and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
+        'MCP tools: `hatfield mcp servers`, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find them; `hatfield mcp <tool> --<arg> <value> …` calls one.',
+        'A list or object argument is JSON on its own flag: `--labels \'["ui"]\' --fields \'{"priority": "high"}\'`; the usage line shows its shape.',
+        'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused: not available through hatfield, or a hook stopped the call.',
+    ];
+
     private const string HELP = <<<'TEXT'
         hatfield mcp servers                     MCP servers in scope
         hatfield mcp search <query> [--server <name>] [--limit <n>]

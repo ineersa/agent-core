@@ -47,6 +47,7 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSup
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -204,6 +205,7 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
+            'hatfieldToolsContext' => self::getContainer()->get(HatfieldToolsContextBuilder::class),
             'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),

@@ -180,6 +180,31 @@ final readonly class CliToolCallHandler
     }
 
     /**
+     * The tools a group reaches in a tool set, as `hatfield tools` lists them and the
+     * `<hatfield_tools>` context shows them: the schema-built usage line and the
+     * description's first sentence.
+     *
+     * @param list<string> $allowList
+     *
+     * @return list<array{name: string, usage: string, summary: string}>
+     */
+    public function toolRows(string $group, array $allowList): array
+    {
+        $rows = [];
+        foreach ($allowList as $name) {
+            if (null === $this->reach($group, $name, $allowList)) {
+                $rows[] = [
+                    'name' => $name,
+                    'usage' => self::usage($group, $name, $this->parameters($name)),
+                    'summary' => self::firstSentence($this->registry->toolDefinition($name)->description ?? ''),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
      * A JSON value's shape, TypeScript-like: `string[]`, `{priority?: low|high}`. Cut to
      * `…` past depth 2 or about 80 characters; a schema without one type (`anyOf`, no
      * type) is `json`.
@@ -274,9 +299,7 @@ final readonly class CliToolCallHandler
                     'server' => $server->serverName, 'tools' => \count($server->tools), 'description' => $server->description ?? '',
                 ], $this->discovery->availableServers($active, $request->runId)))])],
                 'search' => $this->search($request, $active),
-                'list' => [0, self::toon(['tools' => array_map(fn (string $name): array => [
-                    'name' => $name, 'usage' => self::usage($request->group, $name, $this->parameters($name)), 'summary' => self::firstSentence($this->registry->toolDefinition($name)->description ?? ''),
-                ], $this->reachable($request->group, $active))])],
+                'list' => [0, self::toon(['tools' => $this->toolRows($request->group, $active->allowListNames)])],
                 'describe' => $this->describe($request, $active),
                 default => $this->call($request, $active, $turn, $stepId, $toolCallId, $call?->parentModel, $token),
             };
@@ -328,7 +351,7 @@ final readonly class CliToolCallHandler
                 throw new McpDiscoveryNotAvailableException('MCP tool not available.');
             }
         }
-        $refusal = $this->reach($request->group, $name, $active);
+        $refusal = $this->reach($request->group, $name, $active->allowListNames);
         if (null !== $refusal) {
             return $refusal;
         }
@@ -359,7 +382,7 @@ final readonly class CliToolCallHandler
     /** @return array{int, string} */
     private function call(CliToolCallDTO $request, ActiveToolSet $active, int $turn, string $stepId, string $ownerId, ?string $parentModel, CancellationTokenInterface $token): array
     {
-        $refusal = $this->reach($request->group, $request->name, $active);
+        $refusal = $this->reach($request->group, $request->name, $active->allowListNames);
         if (null !== $refusal) {
             return $refusal;
         }
@@ -394,16 +417,18 @@ final readonly class CliToolCallHandler
     /**
      * The reach rule, enforced here whatever the client sent.
      *
+     * @param list<string> $allowList
+     *
      * @return array{int, string}|null
      */
-    private function reach(string $group, string $name, ActiveToolSet $active): ?array
+    private function reach(string $group, string $name, array $allowList): ?array
     {
         // Refused by name first, whether or not this run registers it.
         if (\in_array($name, self::UNREACHABLE, true)) {
             return self::refused(\sprintf('Tool "%s" is not available through hatfield: call it directly.', $name));
         }
         $definition = $this->registry->toolDefinition($name);
-        if (null === $definition || !\in_array($name, $active->allowListNames, true)) {
+        if (null === $definition || !\in_array($name, $allowList, true)) {
             return null === $definition
                 ? self::usageError(\sprintf('Unknown tool "%s".', $name), 'mcp' === $group ? 'Find it with: hatfield mcp search <query>.' : 'List them with: hatfield tools.')
                 : self::refused(\sprintf('Tool "%s" is not in the active execution allowlist.', $name));
@@ -417,12 +442,6 @@ final readonly class CliToolCallHandler
         }
 
         return null;
-    }
-
-    /** @return list<string> */
-    private function reachable(string $group, ActiveToolSet $active): array
-    {
-        return array_values(array_filter($active->allowListNames, fn (string $name): bool => null === $this->reach($group, $name, $active)));
     }
 
     /**

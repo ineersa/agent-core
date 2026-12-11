@@ -82,9 +82,10 @@ executable from scripts, `codemode` servers' MCP tools through `mcp_tool()`.
 Each request resolves its tool set with the run id, so a run's direct MCP tools
 follow its catalog, server availability and, for a child, its grant; children
 resolve through the same chain, so a child whose tool set includes `code_mode`
-switches too. `McpContextBuilder` lists only `codemode` servers in
-`<mcp_servers>`; servers an ACP client gives have no `discovery` setting and are
-`direct`.
+switches too. Without the hatfield CLI (see
+[processes and queues](processes-and-queues.md)), `McpContextBuilder` lists only
+`codemode` servers in `<mcp_servers>`; servers an ACP client gives have no
+`discovery` setting and are `direct`.
 
 A run's system prompt carries guidelines for exactly the tools its requests
 declare, MCP tools aside (they have none); the built-in template lists no tool

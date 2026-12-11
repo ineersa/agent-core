@@ -23,9 +23,9 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * With code mode on, the mcp_servers context lists the `codemode` servers only: a `direct` server's tools are
- * provider tools, and a server an ACP client gave at session/new or session/load has no discovery setting, so it
- * is `direct` and never listed there. The runner is replaced by one that only records what it is given, so
+ * On the `cli` surface the mcp_servers context lists the configured servers in scope, which `hatfield mcp` reaches
+ * from bash. It is built from the configuration alone, so a server an ACP client gave at session/new or
+ * session/load is never listed there. The runner is replaced by one that only records what it is given, so
  * no model turn runs.
  *
  * @covers \Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient::start
@@ -35,8 +35,8 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
 {
     private const array CLIENT_SERVER = ['name' => 'client-docs', 'command' => 'not-launched', 'args' => []];
 
-    /** The `codemode` server alone: neither the `direct` one nor the client's. */
-    private const string LISTING = "<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\nconfigured: Configured service\n</mcp_servers>";
+    /** Both configured servers, whatever their discovery setting, and not the client's. */
+    private const string LISTING = "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\nconfigured: Configured service\nplain: Plain service\n</mcp_servers>";
 
     private StartCapturingNoopAgentRunner $runner;
 
@@ -48,7 +48,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         $this->runner->starts = [];
     }
 
-    public function testAStartListsTheCodemodeServersAndNotTheServersTheClientGave(): void
+    public function testAStartListsTheConfiguredServersAndNotTheServersTheClientGave(): void
     {
         $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession();
 

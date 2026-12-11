@@ -10,9 +10,11 @@ use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -31,24 +33,26 @@ final readonly class McpContextBuilder
     }
 
     /**
-     * Lists the `codemode` servers in scope. With code mode on, a `direct` server's tools are generated
-     * functions listed in code_mode_runtime instead; a server a client gave has no discovery setting, so
-     * it is `direct`.
+     * Lists the servers in scope. On the `cli` surface, with bash, `hatfield mcp` reaches every server, so
+     * every one is listed. Otherwise only code mode lists servers: the `codemode` ones; with code mode on,
+     * a `direct` server's tools are generated functions listed in code_mode_runtime instead, and a server
+     * a client gave has no discovery setting, so it is `direct`.
      *
      * @param list<string>|null $allowedMcpTools Final scoped MCP names; null is the parent's global scope
      */
-    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true): string
+    public function build(?array $allowedMcpTools = null, bool $codeModeAllowed = true, bool $bashAllowed = true): string
     {
-        if (!$this->codeMode->enabled || !$codeModeAllowed) {
+        $parentScope = null === $allowedMcpTools;
+        // Read the existing runtime filters, not catalog readiness: for the parent, the
+        // tool must actually be available, not just globally enabled.
+        $cli = ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && $bashAllowed
+            && (!$parentScope || null !== $this->registry->toolDefinition(BashTool::NAME));
+        $scripts = $this->codeMode->enabled && $codeModeAllowed
+            && (!$parentScope || null !== $this->registry->toolDefinition(CodeModeTool::NAME));
+        if (!$cli && !$scripts) {
             return '';
         }
-        $parentScope = null === $allowedMcpTools;
         if ($parentScope) {
-            // Read the existing runtime filters, not catalog readiness. Native
-            // code_mode must actually be available, not just globally enabled.
-            if (null === $this->registry->toolDefinition(CodeModeTool::NAME)) {
-                return '';
-            }
             if ('' !== $this->toolFilters->tools) {
                 // Explicit CLI allowlists are validated against registered tools.
                 // Only MCP-owned entries can establish a server grant; a native
@@ -100,8 +104,8 @@ final readonly class McpContextBuilder
 
         $lines = [];
         foreach ($servers as $alias => $server) {
-            // Only `codemode` servers are listed: a `direct` server's tools are declared to the model.
-            if (!$server['listed'] || ($parentScope && !$server['forAll'])) {
+            // Without the CLI, only `codemode` servers are listed: a `direct` server's tools are declared to the model.
+            if ((!$cli && !$server['listed']) || ($parentScope && !$server['forAll'])) {
                 continue;
             }
             if (null !== $allowedMcpTools && !isset($permitted[$alias])) {
@@ -118,10 +122,14 @@ final readonly class McpContextBuilder
                 }
             }
             $description = trim($server['description']);
-            $lines[] = $alias.': '.('' !== $description ? $description : 'use describeServer()');
+            $lines[] = $alias.': '.('' !== $description ? $description : ($cli ? 'run hatfield mcp describe '.$alias : 'use describeServer()'));
         }
 
         // The line explaining the listing appears only with servers to list.
-        return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
+        $how = $cli
+            ? 'find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`'
+            : 'code_mode scripts discover and call their permitted tools';
+
+        return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope; ".$how.". Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
     }
 }

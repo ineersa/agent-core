@@ -14,10 +14,12 @@ use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 
 final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
 {
@@ -58,19 +60,42 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
     public function testScopedToolsCannotExposeOtherServersOrGrantCodeMode(): void
     {
         $builder = $this->builder(['one' => ['availability' => 'specific', 'description' => 'One service'], 'two' => ['description' => 'Other service']]);
-        $this->assertSame("<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\n</mcp_servers>", $builder->build(['one_read']));
+        $this->assertSame("<mcp_servers>\nMCP servers in your scope; code_mode scripts discover and call their permitted tools. Servers may still be connecting.\none: One service\n</mcp_servers>", $builder->build(['one_read'], bashAllowed: false));
         $this->assertSame('', $builder->build([]));
-        $this->assertSame('', $builder->build(['one_read'], codeModeAllowed: false));
+        $this->assertSame('', $builder->build(['one_read'], codeModeAllowed: false, bashAllowed: false));
         $this->assertSame('', $this->builder(['one' => []], enabled: false)->build());
+    }
+
+    /** `hatfield mcp` reaches every server from bash, so the cli surface lists them all; ACP's direct surface has no CLI. */
+    public function testTheCliListsEveryServerInScopeAndTheDirectSurfaceHasNoCli(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->registerTool(BashTool::NAME, 'Bash', static fn () => null, 'Bash');
+        $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
+        $servers = [
+            'global' => ['description' => 'Search public documentation'],
+            'blank' => ['description' => '  '],
+            'specialist' => ['availability' => 'specific', 'description' => 'Private telemetry'],
+            'direct' => ['discovery' => 'direct', 'description' => 'Declared directly'],
+        ];
+
+        $this->assertSame(
+            "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\nglobal: Search public documentation\nblank: run hatfield mcp describe blank\ndirect: Declared directly\n</mcp_servers>",
+            $this->builder($servers, enabled: false, registry: $registry)->build(),
+        );
+        // A child: its own grant decides, with bash among its tools.
+        $this->assertStringContainsString("\nspecialist: Private telemetry\n", $this->builder($servers, enabled: false, registry: $registry)->build(['specialist_read'], codeModeAllowed: false));
+        $this->assertSame('', $this->builder($servers, enabled: false, registry: $registry)->build(['specialist_read'], codeModeAllowed: false, bashAllowed: false));
+        $this->assertSame('', $this->builder($servers, enabled: false, registry: $registry, surface: ToolSurfaceModeEnum::Direct)->build());
     }
 
     public function testConfigNameMappingAndAmbiguousNamespacesFailClosed(): void
     {
         $builder = $this->builder(['foo' => [], 'foo_bar' => [], 'odd.alias' => []]);
-        $this->assertSame('', $builder->build(['foo_bar_read']));
-        $this->assertStringContainsString('odd.alias: use describeServer()', $builder->build(['odd_alias_read']));
+        $this->assertSame('', $builder->build(['foo_bar_read'], bashAllowed: false));
+        $this->assertStringContainsString('odd.alias: use describeServer()', $builder->build(['odd_alias_read'], bashAllowed: false));
         // A `direct` alias is not listed, but still makes a grant ambiguous: `foo_bar_read` may be `foo_bar`'s.
-        $this->assertSame('', $this->builder(['foo' => ['availability' => 'specific'], 'foo_bar' => ['discovery' => 'direct']])->build(['foo_bar_read']));
+        $this->assertSame('', $this->builder(['foo' => ['availability' => 'specific'], 'foo_bar' => ['discovery' => 'direct']])->build(['foo_bar_read'], bashAllowed: false));
     }
 
     public function testInvalidConfigIsLoggedWithoutBlockingLaunch(): void
@@ -106,7 +131,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
     }
 
-    private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null): McpContextBuilder
+    private function builder(array $servers, bool $enabled = true, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null, ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli): McpContextBuilder
     {
         $path = $this->directory.'/.hatfield/mcp.json';
         $this->assertSame($this->directory.'/.hatfield', realpath(\dirname($path)));
@@ -119,6 +144,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $loader = TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->directory, $this->directory), $this->directory);
 
         $filters = new ToolFilterRuntimeConfig(new CodeModeConfig($enabled));
+        $filters->surface = $surface;
         if (null === $registry) {
             $registry = new ToolRegistry();
             $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');

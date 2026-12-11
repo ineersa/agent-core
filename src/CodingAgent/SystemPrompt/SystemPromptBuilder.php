@@ -9,7 +9,11 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 
@@ -61,6 +65,7 @@ final readonly class SystemPromptBuilder
         private SettingsPathResolver $pathResolver,
         private StringTemplateRenderer $templateRenderer,
         private AppConfig $appConfig,
+        private ToolFilterRuntimeConfig $toolFilters,
         string $projectDir,
         private ?ExtensionHookRegistry $promptContributorProvider = null,
     ) {
@@ -367,9 +372,13 @@ final readonly class SystemPromptBuilder
      */
     private function buildGuidelinesForNames(array $allowedToolNames): string
     {
-        return $this->renderGroupedGuidelines(
-            $this->toolRegistry->permanentGuidelinesByTool($allowedToolNames),
-        );
+        $grouped = $this->toolRegistry->permanentGuidelinesByTool($allowedToolNames);
+        // The hatfield CLI runs from bash on the `cli` surface only; `direct` (ACP) has none.
+        if (ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && \in_array(BashTool::NAME, $allowedToolNames, true)) {
+            $grouped[BashTool::NAME] = [...$grouped[BashTool::NAME] ?? [], ...HatfieldCliCommand::PROMPT_GUIDELINES];
+        }
+
+        return $this->renderGroupedGuidelines($grouped);
     }
 
     /**

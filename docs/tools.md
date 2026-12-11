@@ -76,6 +76,15 @@ and output are. Other `hatfield` commands run in bash as usual, with the same
 Hatfield build as the session. ACP sessions offer every tool directly and have no CLI (see
 [ACP](acp.md)).
 
+When the run has bash, the model learns the CLI from its prompt. Bash's guidelines
+in the system prompt describe the commands and exit codes, the same text in every
+run. A `<hatfield_tools>` context message lists, one line each, the tools of the
+run's tool set that `hatfield tools` reaches: the call with its flags, then the
+first sentence of the tool's description. A subagent's list follows its own tools.
+`<mcp_servers>` lists the configured MCP servers in scope, whatever their
+`discovery` setting, and points at `hatfield mcp search` and `hatfield mcp describe`.
+ACP sessions get none of this.
+
 ## Output and failures
 
 Oversized text returns a bounded preview plus a saved-file inspection reference.
