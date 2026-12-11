@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { inspectTranscriptUserInput, readTranscriptTail } from '../src/agy-api.mjs';
+import { inspectTranscriptUserInput, parseResumedConversationId, readTranscriptTail } from '../src/agy-api.mjs';
 import { mapTerminationReason, observe, snapshot } from '../src/lifecycle.mjs';
 import { formatInboundMail } from '../src/mcp-server.mjs';
 import { capabilities } from '../src/protocol.mjs';
@@ -151,9 +151,43 @@ test('PreInvocation > 0 resolves ask_question if PostToolUse did not fire', () =
     const r2 = observe(r1.state, { hookEventName: 'PreToolUse', conversationId: CONV_A, toolCall: { id: 'q1', name: 'ask_question' } });
     const r3 = observe(r2.state, { hookEventName: 'PreInvocation', conversationId: CONV_A, invocationNum: 1 });
     assert.ok(r3);
-    assert.equal(r3.resolvedWaitsOnResume, true);
-    const w3 = workerEvents(r2.state, r3.state, { hookEventName: 'PreInvocation' }, snapshot(r3.state), { resolvedWaitsOnResume: true });
+    const w3 = workerEvents(r2.state, r3.state, { hookEventName: 'PreInvocation' }, snapshot(r3.state));
     assert.deepEqual(w3.map(e => e.kind), ['input.resolved']);
+});
+
+test('Stop and new turns emit input.resolved for interrupted ask_question waits before turn.ended', () => {
+    const r1 = observe(null, { hookEventName: 'PreInvocation', conversationId: CONV_A, invocationNum: 0, lastUserInput: 'hi' });
+    r1.state.capabilitiesReported = true;
+    const r2 = observe(r1.state, { hookEventName: 'PreToolUse', conversationId: CONV_A, toolCall: { id: 'q1', name: 'ask_question', args: { questions: [{ question: 'Continue?' }] } } });
+    const reqEvents = workerEvents(r1.state, r2.state, { hookEventName: 'PreToolUse', toolCall: { id: 'q1', name: 'ask_question', args: {} } }, snapshot(r2.state));
+    assert.deepEqual(reqEvents.map(e => e.kind), ['input.requested']);
+    const requestId = reqEvents[0].fields.requestId;
+
+    // Cancelled Stop clears state.tools and emits input.resolved BEFORE turn.ended.
+    const stopHook = { hookEventName: 'Stop', conversationId: CONV_A, terminationReason: 'USER_CANCELED', fullyIdle: true };
+    const r3 = observe(r2.state, stopHook);
+    const stopEvents = workerEvents(r2.state, r3.state, stopHook, snapshot(r3.state));
+    assert.deepEqual(stopEvents.map(e => e.kind), ['input.resolved', 'turn.ended']);
+    assert.equal(stopEvents[0].fields.requestId, requestId);
+    assert.equal(stopEvents[1].fields.reason, 'cancelled');
+
+    // A new turn starting without an intervening Stop also resolves the dangling wait.
+    const nextPre = { hookEventName: 'PreInvocation', conversationId: CONV_A, invocationNum: 0, lastUserInput: 'new turn' };
+    const r4 = observe(r2.state, nextPre);
+    const nextEvents = workerEvents(r2.state, r4.state, nextPre, snapshot(r4.state), { userPromptSubmitted: r4.userPromptSubmitted });
+    assert.deepEqual(nextEvents.map(e => e.kind), ['prompt.submitted', 'input.resolved']);
+    assert.equal(nextEvents[1].fields.requestId, requestId);
+});
+
+test('parseResumedConversationId extracts AGY resume flags and stops at --', () => {
+    assert.equal(parseResumedConversationId(['agy', `--conversation=${CONV_A}`]), CONV_A);
+    assert.equal(parseResumedConversationId(['agy', '--conversation', CONV_A, '--effort=low']), CONV_A);
+    assert.equal(parseResumedConversationId(['agy', `--resume=${CONV_B}`]), CONV_B);
+    assert.equal(parseResumedConversationId(['agy', '-r', CONV_B]), CONV_B);
+    assert.equal(parseResumedConversationId(['agy', `--conversation=${CONV_A}`, `--conversation=${CONV_B}`]), CONV_B);
+    assert.equal(parseResumedConversationId(['agy', '--', `--conversation=${CONV_A}`]), null);
+    assert.equal(parseResumedConversationId(['agy', '--conversation=not-a-uuid']), null);
+    assert.equal(parseResumedConversationId(['agy', '--effort=low']), null);
 });
 
 test('terminationReason maps completed, cancelled, and failed accurately without response on non-completed turns', () => {

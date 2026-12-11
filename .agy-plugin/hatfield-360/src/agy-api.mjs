@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { diagnostic, text } from './protocol.mjs';
+import { diagnostic, text, uuid } from './protocol.mjs';
 
 const maxTailBytes = 262_144;
 const maxTitle = 1024;
@@ -212,6 +212,83 @@ export function inspectTranscriptUserInput(transcriptPath) {
             try { closeSync(fd); } catch { /* ignore close failure */ }
         }
     }
+}
+
+export function parseResumedConversationId(argv) {
+    if (!Array.isArray(argv)) return null;
+    let found = null;
+    for (let i = 1; i < argv.length; ++i) {
+        const arg = argv[i];
+        if (typeof arg !== 'string') continue;
+        if (arg === '--') break;
+        const eq = arg.match(/^(?:--conversation|--resume|-r)=(.+)$/);
+        if (eq) {
+            found = uuid(eq[1]) ? eq[1] : null;
+            continue;
+        }
+        if (arg === '--conversation' || arg === '--resume' || arg === '-r') {
+            const next = argv[++i];
+            found = uuid(next) ? next : null;
+        }
+    }
+    return found;
+}
+
+const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash']);
+
+function readProcessInfo(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return null;
+    if (process.platform === 'linux') {
+        try {
+            const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+            const close = stat.lastIndexOf(')');
+            if (close < 0) return null;
+            const ppid = Number(stat.slice(close + 2).split(' ')[1]);
+            const raw = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+            const argv = raw.split('\0').filter(Boolean);
+            return { ppid: Number.isInteger(ppid) ? ppid : 0, argv };
+        } catch {
+            return null;
+        }
+    }
+    if (process.platform === 'darwin') {
+        try {
+            const line = execFileSync('ps', ['-o', 'ppid=,args=', '-p', String(pid)], {
+                encoding: 'utf8',
+                timeout: 1000,
+                stdio: ['ignore', 'pipe', 'ignore'],
+            }).trim();
+            const match = line.match(/^(\d+)\s+(.+)$/);
+            if (!match) return null;
+            return { ppid: Number(match[1]), argv: match[2].trim().split(/\s+/) };
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+/**
+ * Resolves the `--conversation=<id>` (or `--resume` / `-r`) argument from the
+ * host `agy` process so an idle resumed worker can receive its first inbound
+ * mail before any `PreInvocation` hook writes a launch state file.
+ *
+ * Walks past shell wrappers only and stops at the first non-shell ancestor so
+ * a non-resumed `agy` inside another agent's shell never inherits a grandparent
+ * conversation ID.
+ */
+export function detectResumedConversationId() {
+    let pid = process.ppid;
+    for (let depth = 0; depth < 4 && pid > 1; ++depth) {
+        const info = readProcessInfo(pid);
+        if (!info || info.argv.length === 0) break;
+        const found = parseResumedConversationId(info.argv);
+        if (found) return found;
+        const name = basename(info.argv[0]).replace(/^-/, '');
+        if (!SHELL_NAMES.has(name)) break;
+        pid = info.ppid;
+    }
+    return null;
 }
 
 export function deliverViaAgentApi(conversationId, title, content, timeoutMs = 15_000) {

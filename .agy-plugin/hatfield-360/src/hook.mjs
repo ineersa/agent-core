@@ -101,7 +101,6 @@ async function report() {
             reports = workerEvents(before, state, hook, fields, {
                 assistantText: tail.text,
                 userPromptSubmitted: result.userPromptSubmitted,
-                resolvedWaitsOnResume: result.resolvedWaitsOnResume,
             });
             for (const r of reports) {
                 if (r.kind === 'turn.ended') r.fields.pendingWork = pendingWork(hook, fields);

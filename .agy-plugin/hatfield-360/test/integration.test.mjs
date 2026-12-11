@@ -303,3 +303,150 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('hook.mjs resolves interrupted ask_question before turn.ended when Stop cancels the turn', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-cancel-wait-'));
+    chmodSync(dir, 0o700);
+    const sock = join(dir, 'status.sock');
+    const transcript = join(dir, 'transcript.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'USER_INPUT', content: 'Ask me' }) + '\n');
+
+    const received = [];
+    const server = createServer(socket => {
+        createInterface({ input: socket }).on('line', line => {
+            const msg = JSON.parse(line);
+            received.push(msg);
+            socket.write(JSON.stringify({ ok: true, status: 'accepted' }) + '\n');
+        });
+    });
+
+    await new Promise(resolve => server.listen(sock, resolve));
+    try {
+        const env = { H360_STATUS_ENDPOINT: sock, H360_STATUS_LAUNCH_ID: LAUNCH_ID, H360_STATUS_TOKEN: TOKEN };
+        await runHook(env, JSON.stringify({ hookEventName: 'SessionStart', conversationId: CONV_ID, rootConversationId: CONV_ID, transcriptPath: transcript }));
+        await runHook(env, JSON.stringify({ hookEventName: 'PreInvocation', conversationId: CONV_ID, rootConversationId: CONV_ID, invocationNum: 0, lastUserInput: 'Ask me', transcriptPath: transcript }));
+        await runHook(env, JSON.stringify({ hookEventName: 'PreToolUse', conversationId: CONV_ID, rootConversationId: CONV_ID, toolCall: { id: 'q1', name: 'ask_question', args: { questions: [{ question: 'Ready?' }] } } }));
+        // Cancel directly via Stop without PostToolUse.
+        await runHook(env, JSON.stringify({ hookEventName: 'Stop', conversationId: CONV_ID, rootConversationId: CONV_ID, terminationReason: 'USER_CANCELED', fullyIdle: true, transcriptPath: transcript }));
+
+        const requested = received.find(m => m.kind === 'input.requested');
+        const resolvedIdx = received.findIndex(m => m.kind === 'input.resolved');
+        const endedIdx = received.findIndex(m => m.kind === 'turn.ended');
+        assert.ok(requested, 'expected input.requested');
+        assert.ok(resolvedIdx >= 0, 'expected input.resolved on Stop cancellation');
+        assert.ok(endedIdx > resolvedIdx, 'expected input.resolved before turn.ended');
+        assert.equal(received[resolvedIdx].requestId, requested.requestId);
+        assert.equal(received[endedIdx].reason, 'cancelled');
+    } finally {
+        server.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('mcp-server.mjs delivers first inbound mail to an idle resumed worker before any hook writes state', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-resumed-mcp-'));
+    chmodSync(dir, 0o700);
+    const mailSock = join(dir, 'mail.sock');
+    const statusSock = join(dir, 'status.sock');
+    const deliveredLog = join(dir, 'delivered.jsonl');
+    const SWITCHED_CONV = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+
+    const fakeExe = join(dir, 'fake-agy');
+    writeFileSync(fakeExe, `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.argv.slice(2) }) + '\\n');
+`);
+    chmodSync(fakeExe, 0o755);
+
+    // Parent wrapper launched with --conversation=<CONV_ID> (just like `agy --conversation=<id>` on idle resume)
+    // spawning mcp-server.mjs with NO state file present yet.
+    const wrapper = join(dir, 'fake-agy-parent.mjs');
+    writeFileSync(wrapper, `
+import { spawn } from 'node:child_process';
+const child = spawn(process.execPath, [${JSON.stringify(join(pluginRoot, 'src', 'mcp-server.mjs'))}], {
+    env: process.env,
+    stdio: 'inherit',
+});
+child.once('close', code => process.exit(code ?? 0));
+`);
+
+    let mailSocket = null;
+    const mailServer = createServer(socket => {
+        mailSocket = socket;
+        createInterface({ input: socket }).on('line', line => {
+            const req = JSON.parse(line);
+            if (req.type === 'hello') {
+                socket.write(JSON.stringify({ type: 'hello', ok: true, name: 'hawk-9', worker: true }) + '\n');
+            }
+        });
+    });
+
+    await new Promise(resolve => mailServer.listen(mailSock, resolve));
+    const child = spawn(process.execPath, [wrapper, `--conversation=${CONV_ID}`], {
+        env: {
+            PATH: process.env.PATH,
+            H360_MAIL_ENDPOINT: mailSock,
+            H360_STATUS_ENDPOINT: statusSock,
+            H360_STATUS_LAUNCH_ID: LAUNCH_ID,
+            H360_STATUS_TOKEN: TOKEN,
+            ANTIGRAVITY_AGENTAPI_EXE: fakeExe,
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const waitForDeliveries = async expectedCount => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+            try {
+                const lines = readFileSync(deliveredLog, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+                if (lines.length >= expectedCount) return lines;
+            } catch { /* wait */ }
+            await new Promise(r => setTimeout(r, 50));
+        }
+        throw new Error(`Timed out waiting for ${expectedCount} deliveries`);
+    };
+
+    try {
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n');
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+        // Wait for mail hello so mailSocket is ready.
+        const connectDeadline = Date.now() + 5000;
+        while (!mailSocket && Date.now() < connectDeadline) {
+            await new Promise(r => setTimeout(r, 25));
+        }
+        assert.ok(mailSocket, 'expected mcp-server to connect to mail socket');
+
+        // 1. No state file exists yet; mail must still be delivered to CONV_ID from parent --conversation flag.
+        mailSocket.write(JSON.stringify({
+            type: 'mail',
+            message: { id: 'm-first', from: 'lead-1', text: 'Wake up and check tests', replyTo: null },
+        }) + '\n');
+        const first = await waitForDeliveries(1);
+        assert.equal(first[0].argv[3], CONV_ID);
+
+        // 2. Once a hook writes a state file for a switched conversation, state file takes precedence over startup flag.
+        writeFileSync(join(dir, `node-agy-status-${LAUNCH_ID}.json`), JSON.stringify({
+            session: SWITCHED_CONV,
+            epoch: 1,
+            sequence: 1,
+            model: null,
+            title: null,
+            turn: null,
+            tools: {},
+            activeSubagents: null,
+            context: null,
+        }), { mode: 0o600 });
+        mailSocket.write(JSON.stringify({
+            type: 'mail',
+            message: { id: 'm-second', from: 'lead-1', text: 'Second message', replyTo: null },
+        }) + '\n');
+        const both = await waitForDeliveries(2);
+        assert.equal(both[1].argv[3], SWITCHED_CONV);
+    } finally {
+        child.stdin.end();
+        await new Promise(resolve => child.once('close', resolve));
+        mailServer.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

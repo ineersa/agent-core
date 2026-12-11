@@ -47,10 +47,12 @@ export function workerEvents(previous, state, hook, fields, extras = {}) {
             add('input.requested', { requestId, ...details, prompt: boundedText(promptRaw) });
         }
     }
-    if (hook.hookEventName === 'PostToolUse' || extras.resolvedWaitsOnResume) {
-        for (const requestId of before.keys()) {
-            if (!after.has(requestId)) add('input.resolved', { requestId });
-        }
+    // In AGY, ask_question is synchronous and there is no PostToolUseFailure hook.
+    // Whenever any hook transition (PostToolUse, PreInvocation, Stop, or session
+    // switch) clears an active wait, emit input.resolved before turn.ended so
+    // Hatfield 360 never retains a stale needs-input request across later turns.
+    for (const requestId of before.keys()) {
+        if (!after.has(requestId)) add('input.resolved', { requestId });
     }
     if (hook.hookEventName === 'Stop' && state.turn) {
         const reason = state.turn.status;

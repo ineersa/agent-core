@@ -47,7 +47,7 @@ function selectSession(previous, hook, sequence) {
 /**
  * Pure AGY hook state machine.
  *
- * Returns `{ state, kind, refreshTitle, sampleSubagents, startedTurn, resolvedPreInvocation }`
+ * Returns `{ state, kind, refreshTitle, sampleSubagents, startedTurn, userPromptSubmitted }`
  * or `null` when the hook should be ignored (e.g. subagent conversation or no-op step).
  */
 export function observe(previous, hook, extras = {}) {
@@ -68,7 +68,6 @@ export function observe(previous, hook, extras = {}) {
     let sampleSubagents = false;
     let startedTurn = false;
     let userPromptSubmitted = false;
-    let resolvedWaitsOnResume = false;
 
     const model = normalizeModel(hook.modelName);
 
@@ -113,7 +112,6 @@ export function observe(previous, hook, extras = {}) {
             const modelChanged = model !== null && model !== previous?.model;
             if (!hadTools && !modelChanged) return null;
             if (hadTools) {
-                resolvedWaitsOnResume = Object.values(state.tools).some(t => t.wait !== null);
                 state.tools = {};
             }
         }
@@ -168,7 +166,6 @@ export function observe(previous, hook, extras = {}) {
         sampleSubagents,
         startedTurn,
         userPromptSubmitted,
-        resolvedWaitsOnResume,
     };
 }
 

@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { deliverViaAgentApi } from './agy-api.mjs';
+import { deliverViaAgentApi, detectResumedConversationId } from './agy-api.mjs';
 import { MailClient } from './mail-client.mjs';
 import { diagnostic, object, token, uuid } from './protocol.mjs';
 import { tryReadSessionId } from './state.mjs';
@@ -262,12 +262,14 @@ const pendingInbound = [];
 let flushingInbound = false;
 let retryTimer = null;
 
+const resumedConversationId = detectResumedConversationId();
+
 function resolveTargetConversationId() {
     if (statusEndpoint && uuid(launchId)) {
         const fromState = tryReadSessionId(dirname(statusEndpoint), launchId);
         if (fromState) return fromState;
     }
-    return null;
+    return resumedConversationId;
 }
 
 async function flushInbound() {
