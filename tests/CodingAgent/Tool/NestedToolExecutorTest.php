@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tests\Tool\CodeMode;
+namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolCallFailure;
@@ -10,11 +10,12 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeValueCodec;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,7 +26,7 @@ use Symfony\AI\Agent\Toolbox\ToolResult as ToolboxResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
-final class CodeModeNestedToolExecutorTest extends TestCase
+final class NestedToolExecutorTest extends TestCase
 {
     private const array CONTENT = [['type' => 'text', 'text' => 'presentation']];
 
@@ -134,8 +135,15 @@ final class CodeModeNestedToolExecutorTest extends TestCase
         }
     }
 
-    /** @param array<string, mixed>|null $outputSchema */
-    private function execute(mixed $value, ?array $outputSchema = null): mixed
+    /** A CLI call gets a direct call's text, but a deferred outcome stays an object its handler refuses. */
+    public function testACliCallGetsTextAndKeepsADeferredOutcome(): void
+    {
+        $this->assertSame('{"a":1}', $this->execute(['a' => 1], programmatic: false));
+        $outcome = new DeferredToolCompletionOutcome('deferred-1');
+        $this->assertSame($outcome, $this->execute($outcome, programmatic: false));
+    }
+
+    private function execute(mixed $value, ?array $outputSchema = null, bool $programmatic = true): mixed
     {
         $registry = $this->createStub(ToolRegistryInterface::class);
         $registry->method('toolDefinition')->willReturn(new ToolDefinitionDTO('fixture', 'Fixture.', new \stdClass(), outputJsonSchema: $outputSchema));
@@ -144,11 +152,11 @@ final class CodeModeNestedToolExecutorTest extends TestCase
             static fn (ToolCall $call): ToolboxResult => $value instanceof \Throwable
                 ? throw ToolExecutionException::executionFailed($call, $value) : new ToolboxResult($call, $value),
         );
-        $executor = new CodeModeNestedToolExecutor(
+        $executor = new NestedToolExecutor(
             new StackToolExecutionContextAccessor(),
             new ServiceLocator(['toolbox' => static fn () => $toolbox, 'registry' => static fn () => $registry]),
         );
 
-        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken());
+        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken(), $programmatic);
     }
 }

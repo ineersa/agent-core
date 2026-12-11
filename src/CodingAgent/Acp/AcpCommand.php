@@ -9,8 +9,8 @@ use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\CLI\AgentStartup;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -43,6 +43,7 @@ final class AcpCommand
         private readonly AcpAgentProcess $agentProcess,
         private readonly ModelSelectionService $modelSelectionService,
         private readonly LoggerInterface $logger,
+        private readonly ToolFilterRuntimeConfig $toolFilters,
     ) {
     }
 
@@ -68,9 +69,10 @@ final class AcpCommand
         bool $temporary = false,
     ): int {
         try {
-            // Every session runs with code mode off, whatever the settings say: the tool is always among the excluded
-            // ones, named once. An exclusion wins over the allowlist, so --tools cannot bring the tool back.
-            $toolsExcluded = implode(',', array_unique([...ToolFilterRuntimeConfig::parseToolNameList($toolsExcluded), CodeModeTool::NAME]));
+            // Every session runs on the direct surface: the client sees and approves each tool call, bash gets no
+            // hatfield CLI, and code mode stays off whatever the settings say. The surface reaches the controller,
+            // its consumers and every child run through the tool filters' arguments and environment.
+            $this->toolFilters->surface = ToolSurfaceModeEnum::Direct;
 
             ($this->agentStartup)($cwd, false, [], [], false, [], $tools, $toolsExcluded);
 

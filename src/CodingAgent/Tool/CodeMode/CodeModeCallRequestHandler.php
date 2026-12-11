@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\CodeMode\DTO\CodeModeCallRequestDTO;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
+use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -43,7 +44,7 @@ final readonly class CodeModeCallRequestHandler
         private CodeModeProcessOwner $processes,
         private RunOperationalStatusReaderInterface $status,
         private StackToolExecutionContextAccessor $contexts,
-        private CodeModeNestedToolExecutor $executor,
+        private NestedToolExecutor $executor,
         private ToolSetResolverInterface $toolSets,
         #[Autowire(service: 'agent.command.bus')] private MessageBusInterface $commands,
         private CodeModeReplyTransportFactory $replies,

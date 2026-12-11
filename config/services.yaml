@@ -929,7 +929,7 @@ services:
     arguments:
       $commandBus: '@agent.command.bus'
 
-  Ineersa\CodingAgent\Tool\CodeMode\CodeModeNestedToolExecutor:
+  Ineersa\CodingAgent\Tool\NestedToolExecutor:
     arguments:
       $toolboxLocator: !service_locator
         toolbox: '@Ineersa\CodingAgent\Tool\RegistryBackedToolbox'

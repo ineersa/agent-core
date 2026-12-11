@@ -34,6 +34,45 @@ Task-board and observational-memory tools come from optional extensions, not eve
 Hatfield installation. MCP tools use server-advertised runtime names/schemas.
 See [agents](agents.md), [MCP](mcp.md) and [background/scheduled work](background-processes.md).
 
+## The hatfield CLI in bash
+
+In the TUI and headless runs, a bash call can run `hatfield`, which reaches the MCP
+tools and the other tools of the run that the model does not call directly:
+
+```
+hatfield mcp servers
+hatfield mcp search <query> [--server <name>] [--limit <n>]
+hatfield mcp describe <server>[/<tool>]
+hatfield mcp <tool> --query … --limit 5
+hatfield tools
+hatfield tools bg_status --help
+hatfield tools bg_status --action list
+cat args.json | hatfield tools schedule --json -
+```
+
+Each top-level argument of a tool is a `--flag`, typed from its schema; lists and
+objects go in `--json '{…}'`, or `--json -` to read the JSON from stdin. There are
+no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
+the others; bash, the file tools, `code_mode`, `ask_human`, `view_image` and the
+agent tools are refused, since the model calls them directly.
+
+On success `hatfield` prints the tool's own output, as a direct call returns it.
+Everything else it prints (lists, descriptions, errors) is TOON. The exit code
+tells the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
+`retryable`, with the tool's own error text), `2` usage (unknown tool or flag, bad
+JSON, invalid arguments), `3` refused (no running bash call owns it, a direct tool,
+or a tool outside the run's allowlist).
+
+A `hatfield` call belongs to the bash call that runs it and ends with it: bash's
+timeout or the run's cancellation stops it. Approval applies once, to the bash
+command: an extension hook that would ask a human inside a `hatfield` call denies
+it instead. A backgrounded bash call keeps the tools of the turn that started it.
+A scheduled bash job has no owning call, so `hatfield` refuses it. A `hatfield`
+call is not a separate tool call in the session history; the bash call's command
+and output are. Other `hatfield` commands run in bash as usual, with the same
+Hatfield build as the session. ACP sessions offer every tool directly and have no CLI (see
+[ACP](acp.md)).
+
 ## Output and failures
 
 Oversized text returns a bounded preview plus a saved-file inspection reference.

@@ -181,12 +181,10 @@ final class BackgroundProcessManager
     ): StartResult {
         $runId = $sessionId ?? '';
         $scoped = '' !== $runId && null !== $toolCallId && '' !== $toolCallId;
-        $suffix = $scoped ? hash('sha256', $invocationKey ?? $toolCallId) : bin2hex(random_bytes(32));
-        $prefix = '' !== $runId ? hash('sha256', $runId).'-'.$suffix : $suffix;
-        $directory = $this->lifecycle->ensureStorageDir();
-        $pidFile = $directory.'/'.$prefix.'.pid';
-        $statusFile = $directory.'/'.$prefix.'.status';
-        $logFile = $directory.'/'.$prefix.'.log';
+        $prefix = $this->nativePathPrefix($runId, $scoped ? hash('sha256', $invocationKey ?? $toolCallId) : bin2hex(random_bytes(32)));
+        $pidFile = $prefix.'.pid';
+        $statusFile = $prefix.'.status';
+        $logFile = $prefix.'.log';
 
         $ownsInvocation = false;
         try {
@@ -285,6 +283,30 @@ final class BackgroundProcessManager
 
             throw $error;
         }
+    }
+
+    /**
+     * The state of the top-level Bash invocation started with $invocationKey in
+     * $runId, read from its native sidecars. The wrapper claims its PID sidecar
+     * before user code runs, while its row is inserted after native startup, so
+     * a command it runs can ask before the row exists. Null when that
+     * invocation never launched; running is false once its wrapper exited.
+     *
+     * @return array{running: bool, backgrounded: bool}|null
+     */
+    public function invocationState(string $runId, string $invocationKey): ?array
+    {
+        $statusPath = $this->nativePathPrefix($runId, hash('sha256', $invocationKey)).'.status';
+        $pid = $this->lifecycle->readPidFile($statusPath);
+        if (null === $pid) {
+            return null;
+        }
+        $id = $this->store->recordIdForStatusPath($statusPath, $runId);
+
+        return [
+            'running' => null !== $this->lifecycle->ownedPgid($pid, $statusPath),
+            'backgrounded' => null !== $id && null !== $this->store->snapshot($id)?->backgroundedAt,
+        ];
     }
 
     /**
@@ -842,6 +864,12 @@ final class BackgroundProcessManager
                 $onError($record, $error);
             }
         }
+    }
+
+    /** Sidecar path without extension: stable for a scoped invocation, unique otherwise. */
+    private function nativePathPrefix(string $runId, string $suffix): string
+    {
+        return $this->lifecycle->ensureStorageDir().'/'.('' !== $runId ? hash('sha256', $runId).'-'.$suffix : $suffix);
     }
 
     /** @param list<BashProcessRecordDTO> $records */

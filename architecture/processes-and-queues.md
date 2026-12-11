@@ -49,7 +49,7 @@ connection to `.hatfield/state.sqlite`.
 |---|---|
 | `run_control` | Serialized commands, results, canonical transitions and lifecycle metadata |
 | `llm` | `ExecuteLlmStep` and `ExecuteCompactionStep`; internal admission limit of **10** |
-| Shared `tool` | `tool`, `agent` and `code_mode_requests` queues: tools, direct shell, code-mode tool requests, child launch/resume, recurring extension jobs |
+| Shared `tool` | `tool`, `agent` and `code_mode_requests` queues: tools, direct shell, code-mode tool requests, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
 | `mcp` | MCP initialize/refresh/disconnect and MCP-backed tool calls; one consumer per session, serialized |
 | `extension_agent` | Ordinary extension-agent job dispatch; launched only if handlers are registered |
 | `scheduler_default` | Symfony Scheduler recurring messages, not a durable broker queue |
@@ -84,6 +84,22 @@ flowchart TD
     Stamp -->|Yes| Keep["Keep agent or mcp"]
     Stamp -->|No| ToolQ["Stamp tool"]
 ```
+
+`hatfield` CLI requests are not tool calls and skip this routing. A bash call of a
+model turn on the `cli` surface gets its owner (run, and the turn, step and call
+of its invocation), the broker endpoint and a per-launch `hatfield` shim, named by
+`HATFIELD_CLI` and put first on `PATH` (a launch without `PATH` keeps the shell's
+default one); all are session-internal variables. The shim sends `hatfield mcp …` and `hatfield tools …` to
+`hatfield:cli` (`HatfieldCliCommand`) through the app's own launch command, with
+`--cwd` set to the session's project; any other `hatfield` command runs that launch
+command unchanged, so `hatfield` in a session is always its own build. The CLI
+sends one `CliToolCallDTO` straight to the `tool` queue. `CliToolCallHandler` runs in the shared tool consumer, beside the
+bash call it serves: it checks on every request that the bash wrapper still runs
+(its PID sidecar, which exists before the bash row) and that the canonical call is
+that bash call while its batch exists, applies the reach rule and the run's
+allowlist, and runs the tool through `NestedToolExecutor` without human input. The
+reply goes on a per-request `cli_reply.<id>` queue. The ACP agent selects the
+`direct` surface, which bash gets no owner on and the handler refuses.
 
 Direct shell (`ExecuteShellToolCall`) uses the ordinary tool route.
 `ToolPayloadMiddleware` replaces large bodies with validated immutable file

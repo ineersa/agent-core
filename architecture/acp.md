@@ -37,6 +37,12 @@ flowchart TB
   the model given or the user's default, and the reasoning level as far as that
   model supports it. The controller reads the row when the first prompt starts
   the run, as it does for any session; a loaded session keeps its own values.
+- `AcpCommand` sets `ToolFilterRuntimeConfig::$surface` to `direct` before startup.
+  The surface adds `code_mode` to the exclusions in the controller's argv and
+  travels as `HATFIELD_TOOL_SURFACE` in its environment, which the consumers, a
+  consumer that replaces one, and the child runs they execute read back. On it
+  every tool is a provider tool, so each call and approval reaches the client;
+  bash gets no `hatfield` CLI owner and `CliToolCallHandler` refuses requests.
 
 ## One loop
 

@@ -211,7 +211,7 @@ output in both the text and the outcome for the model cap or the broker reply
 budget, whichever applies to the invocation. Retained references point to native
 command logs, not serialized results.
 
-`CodeModeNestedToolExecutor::returnsStructuredContent()` is the single rule that
+`NestedToolExecutor::returnsStructuredContent()` is the single rule that
 chooses a typed result's script value: structured content when the value is
 present, or when the tool declares an output schema and the call succeeded (a
 declared `null` stays `null`); otherwise the tool's text. MCP calls always provide structured
