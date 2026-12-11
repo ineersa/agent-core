@@ -20,6 +20,8 @@ final readonly class LoadedPromptTemplate
         public string $content,
         /** Absolute file path where the template was loaded from. */
         public string $filePath,
+        /** Optional user-facing argument hint from frontmatter. */
+        public ?string $argumentHint = null,
     ) {
     }
 }

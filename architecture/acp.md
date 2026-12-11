@@ -45,6 +45,18 @@ flowchart TB
   call and approval reaches the client; bash gets no `hatfield` CLI owner and
   `CliToolCallHandler` refuses requests.
 
+## Prompt-template commands
+
+After successfully creating or loading a session, `HatfieldAcpAgent` defers a single
+`available_commands_update` to the event loop. The SDK queues the response before
+yielding, so its FIFO writer sends the response before this notification.
+The existing `PromptTemplateService` catalog supplies names and descriptions; the
+loader retains optional `argument-hint` frontmatter for the SDK input hint. Empty
+catalogs send nothing, and discovery or notification failures are logged without
+failing the session. No TUI catalog is used: skills, terminal-only commands and
+extension slash commands are not advertised. Template expansion remains at the
+existing runtime boundary; `/skill:<name>` expansion is terminal-only.
+
 ## One loop
 
 The session client blocks while it boots a controller and otherwise yields

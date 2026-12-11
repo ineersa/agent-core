@@ -254,6 +254,7 @@ final class PromptTemplateLoader
             description: $description,
             content: $body,
             filePath: $filePath,
+            argumentHint: $parsed['argumentHint'],
         );
     }
 

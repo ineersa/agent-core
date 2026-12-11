@@ -55,12 +55,13 @@ final class PromptTemplateLoaderTest extends TestCase
 
     public function testAutoProjectDirectory(): void
     {
-        $this->writeFile($this->cwd.'/.hatfield/prompts/summarize.md', "Summarize this.\n");
+        $this->writeFile($this->cwd.'/.hatfield/prompts/summarize.md', "---\nargument-hint: <topic>\n---\nSummarize this.\n");
         $loader = $this->createLoader();
         $result = $loader->load();
 
         $this->assertCount(1, $result->templates);
         $this->assertSame('summarize', $result->templates[0]->name);
+        $this->assertSame('<topic>', $result->templates[0]->argumentHint);
     }
 
     public function testAutoDiscoveryOrderGlobalFirst(): void

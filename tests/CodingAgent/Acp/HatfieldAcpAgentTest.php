@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp;
 
+use Amp\DeferredFuture;
 use Amp\NullCancellation;
 use Amp\TimeoutCancellation;
 use Doctrine\DBAL\Exception as DatabaseException;
@@ -60,8 +61,16 @@ use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Markdown\MarkdownFrontmatterExtractor;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateArgumentParser;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateFrontmatterParser;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateLoader;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateSubstitutor;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -88,6 +97,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Revolt\EventLoop;
 
 use function Amp\async;
 use function Amp\Future\await;
@@ -102,6 +112,116 @@ use function Amp\Future\await;
 #[AllowMockObjectsWithoutExpectations]
 final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 {
+    #[TestWith([false, 'templates'])]
+    #[TestWith([true, 'templates'])]
+    #[TestWith([false, 'empty'])]
+    #[TestWith([true, 'empty'])]
+    #[TestWith([false, 'failure'])]
+    #[TestWith([true, 'failure'])]
+    public function testPromptTemplateAdvertisementFollowsTheSessionResponse(bool $load, string $catalog): void
+    {
+        $project = TestDirectoryIsolation::createProjectTempDir('acp-templates');
+        TestDirectoryIsolation::createHatfieldTree($project);
+        $failure = new \RuntimeException('template discovery unavailable');
+        $loaderLogger = $this->createStub(LoggerInterface::class);
+        $loaderLogger->method('warning')->willThrowException($failure);
+        if ('empty' !== $catalog) {
+            $directory = $project.'/.hatfield/prompts';
+            $this->assertFalse(is_link($project.'/.hatfield'));
+            mkdir($directory);
+            $this->assertStringStartsWith(realpath($project).'/', realpath($directory).'/');
+            if ('failure' === $catalog) {
+                file_put_contents($directory.'/broken.md', "---\ndescription: [\n---\nBroken");
+            }
+            file_put_contents($directory.'/review.md', "---\ndescription: Review changes\nargument-hint: <branch>\n---\nReview \$ARGUMENTS");
+            file_put_contents($directory.'/summary.md', "---\ndescription: Summarize changes\n---\nSummarize");
+        }
+        $templates = new PromptTemplateService(new PromptTemplateLoader(
+            new PromptsConfig(),
+            new PromptTemplatesRuntimeConfig(), new SettingsPathResolver($project, $project), $project,
+            new PromptTemplateFrontmatterParser(new MarkdownFrontmatterExtractor()), $loaderLogger,
+        ), new PromptTemplateArgumentParser(), new PromptTemplateSubstitutor());
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $load ? $store->createSession('Existing') : null;
+        $runtime = $load ? $this->attachingClient($sessionId) : $this->createStub(AgentSessionClient::class);
+        $logger = new TestLogger();
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$runtime], logger: $logger, registry: $registry, promptTemplates: $templates);
+
+        // The SDK handles a real request in memory, so the recorded order includes its response,
+        // not a test's imitation of when the handler would have answered.
+        $request = json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => $load ? 'session/load' : 'session/new',
+            'params' => ['cwd' => getcwd(), 'mcpServers' => [], ...($load ? ['sessionId' => $sessionId] : [])]], \JSON_THROW_ON_ERROR);
+        $closed = new DeferredFuture();
+        $answered = new DeferredFuture();
+        $sent = [];
+        $transport = $this->createMock(Transport::class);
+        $transport->method('receive')->willReturnCallback(static function () use (&$request, $closed): ?string {
+            if (null !== $request) {
+                $next = $request;
+                $request = null;
+
+                return $next;
+            }
+            $closed->getFuture()->await();
+
+            return null;
+        });
+        $transport->method('send')->willReturnCallback(static function (string $line) use (&$sent, $answered): void {
+            $message = json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
+            $sent[] = $message;
+            if (1 === ($message['id'] ?? null)) {
+                $answered->complete();
+            }
+        });
+        $transport->method('close')->willReturnCallback(static function () use ($closed): void {
+            if (!$closed->isComplete()) {
+                $closed->complete();
+            }
+        });
+        $connection = new AgentConnection(static fn () => $agent, $transport, $logger);
+        $agent->bind($connection, '9.9.9');
+        $reader = async($connection->run(...));
+        try {
+            $answered->getFuture()->await(new TimeoutCancellation(2));
+            // Drain the deferred notification and another loop turn to detect duplicates without timing waits.
+            for ($i = 0; $i < 2; ++$i) {
+                $turn = new DeferredFuture();
+                EventLoop::defer(static fn () => $turn->complete());
+                $turn->getFuture()->await(new TimeoutCancellation(2));
+            }
+            $this->assertArrayHasKey('result', $sent[0]);
+            if (!$load) {
+                $sessionId = $sent[0]['result']['sessionId'];
+            }
+            $this->assertMatchesRegularExpression('/^[0-9]+$/', $sessionId);
+            $this->assertCount('templates' === $catalog ? 2 : 1, $sent);
+            if ('templates' === $catalog) {
+                $this->assertSame('session/update', $sent[1]['method']);
+                $this->assertSame(['sessionId' => $sessionId, 'update' => [
+                    'sessionUpdate' => 'available_commands_update',
+                    'availableCommands' => [
+                        ['name' => 'review', 'description' => 'Review changes', 'input' => ['hint' => '<branch>']],
+                        ['name' => 'summary', 'description' => 'Summarize changes'],
+                    ],
+                ]], $sent[1]['params']);
+            }
+            if ('failure' === $catalog) {
+                $failures = array_values(array_filter($logger->records, static fn (array $record): bool => 'acp.available_commands_failed' === $record['message']));
+                $this->assertCount(1, $failures);
+                $this->assertSame($failure, $failures[0]['context']['exception']);
+                $this->assertSame($sessionId, $failures[0]['context']['session_id']);
+            }
+        } finally {
+            $connection->close();
+            $reader->await(new TimeoutCancellation(2));
+            foreach ($registry->all() as $session) {
+                $session->shutdown();
+            }
+            TestDirectoryIsolation::removeDirectory($project);
+        }
+    }
+
     public function testInitializeAnswersTheProtocolAndAdvertisesOnlyWhatTheAgentHas(): void
     {
         $this->agent()->bind($this->connection(), '9.9.9');
@@ -231,6 +351,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             self::getContainer()->get(ModelSelectionService::class),
             new NullLogger(),
             mcpConfigLoader: self::getContainer()->get(McpConfigLoader::class),
+            promptTemplates: self::getContainer()->get(PromptTemplateService::class),
         );
         $agent->bind($this->connection($transport), '9.9.9');
         $request = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
@@ -1038,6 +1159,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         ?AcpSessionRegistry &$registry = null,
         ?McpConfigLoader $mcpConfigLoader = null,
         ?RecordingAcpTransport $transport = null,
+        ?PromptTemplateService $promptTemplates = null,
     ): HatfieldAcpAgent {
         $store = self::getContainer()->get(HatfieldSessionStore::class);
         $transcripts = $this->createStub(SessionTranscriptProviderInterface::class);
@@ -1065,6 +1187,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             self::getContainer()->get(ModelSelectionService::class),
             $logger,
             $mcpConfigLoader ?? self::getContainer()->get(McpConfigLoader::class),
+            promptTemplates: $promptTemplates ?? self::getContainer()->get(PromptTemplateService::class),
         );
         $agent->bind($this->connection($transport), '9.9.9');
 

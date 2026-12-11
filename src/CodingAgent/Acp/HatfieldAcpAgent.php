@@ -11,6 +11,7 @@ use Ineersa\AcpSdk\Agent\ProtocolVersion;
 use Ineersa\AcpSdk\JsonNull;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
+use Ineersa\AcpSdk\Schema\AvailableCommand;
 use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\Error;
@@ -32,7 +33,9 @@ use Ineersa\AcpSdk\Schema\NoticeSeverity;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
+use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
+use Ineersa\AcpSdk\Schema\SessionUpdate\AvailableCommandsUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean;
@@ -41,17 +44,20 @@ use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionResponse;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
+use Ineersa\AcpSdk\Schema\UnstructuredCommandInput;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
+use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Psr\Log\LoggerInterface;
+use Revolt\EventLoop;
 
 /**
  * The ACP agent of one connection: routes the ACP methods to the sessions of the registry.
@@ -91,6 +97,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly ModelSelectionService $modelSelection,
         private readonly LoggerInterface $logger,
         private readonly McpConfigLoader $mcpConfigLoader,
+        private readonly PromptTemplateService $promptTemplates,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
     }
@@ -147,7 +154,10 @@ final class HatfieldAcpAgent extends Agent
             $this->sessionStore->updateMetadata($session->sessionId(), ['client_system_prompt' => $clientSystemPrompt]);
         }
 
-        return new NewSessionResponse(sessionId: $session->sessionId(), configOptions: $this->configOptions->for($session->sessionId()));
+        $response = new NewSessionResponse(sessionId: $session->sessionId(), configOptions: $this->configOptions->for($session->sessionId()));
+        $this->advertisePromptTemplates($session->sessionId());
+
+        return $response;
     }
 
     public function loadSession(LoadSessionRequest $request, Cancellation $cancellation): LoadSessionResponse
@@ -194,7 +204,10 @@ final class HatfieldAcpAgent extends Agent
             throw $e;
         }
 
-        return new LoadSessionResponse(configOptions: $this->configOptions->for($request->sessionId));
+        $response = new LoadSessionResponse(configOptions: $this->configOptions->for($request->sessionId));
+        $this->advertisePromptTemplates($request->sessionId);
+
+        return $response;
     }
 
     /**
@@ -235,6 +248,37 @@ final class HatfieldAcpAgent extends Agent
     public function cancel(CancelNotification $notification): void
     {
         $this->sessions->find($notification->sessionId)?->cancel();
+    }
+
+    private function advertisePromptTemplates(string $sessionId): void
+    {
+        // The SDK queues the handler's response before yielding. Deferring keeps this notification
+        // behind that response in its FIFO writer, even when the client is slow to read.
+        EventLoop::defer(function () use ($sessionId): void {
+            try {
+                $commands = [];
+                foreach ($this->promptTemplates->allPromptTemplateCommands() as $template) {
+                    $commands[] = new AvailableCommand(
+                        name: $template->name,
+                        description: $template->description,
+                        input: null === $template->argumentHint ? null : new UnstructuredCommandInput($template->argumentHint),
+                    );
+                }
+                if ([] !== $commands) {
+                    $this->connection()->sessionUpdate(new SessionNotification($sessionId, new AvailableCommandsUpdate($commands)));
+                }
+            } catch (\Throwable $e) {
+                // Advertisement is optional: discovery or a disconnected client must not fail the session.
+                $this->logger->warning('acp.available_commands_failed', [
+                    'component' => 'acp',
+                    'event_type' => 'acp.available_commands_failed',
+                    'run_id' => $sessionId,
+                    'session_id' => $sessionId,
+                    'reason' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
+            }
+        });
     }
 
     /**

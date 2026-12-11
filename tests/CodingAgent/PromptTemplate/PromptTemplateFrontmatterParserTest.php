@@ -35,6 +35,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
         // Non-frontmatter bodies preserve original whitespace (only CRLF normalization).
         $this->assertSame("Just a plain prompt with no frontmatter.\nSecond line.\n", $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
         $this->assertEmpty($result['diagnostics']);
     }
 
@@ -46,6 +47,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
         // No closing delimiter → treated as body, no frontmatter. Whitespace preserved.
         $this->assertSame("---\nsome text\nbut no closing ---\n", $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
         $this->assertEmpty($result['diagnostics']);
     }
 
@@ -56,6 +58,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
 
         $this->assertSame('Body after empty frontmatter.', $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
         $this->assertEmpty($result['diagnostics']);
     }
 
@@ -86,6 +89,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
 
         $this->assertSame('Template body.', $result['body']);
         $this->assertSame('My template', $result['description']);
+        $this->assertSame('<branch> <message>', $result['argumentHint']);
         $this->assertEmpty($result['diagnostics']);
     }
 
@@ -97,6 +101,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
 
         $this->assertSame('Body after bad frontmatter.', $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
         $this->assertCount(1, $result['diagnostics']);
         $this->assertSame('yaml_error', $result['diagnostics'][0]->type);
         $this->assertSame('/test/bad-template.md', $result['diagnostics'][0]->path);
@@ -109,6 +114,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
 
         $this->assertSame('First line of body.', $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
     }
 
     public function testDescriptionWhitespaceOnlyIgnored(): void
@@ -118,6 +124,7 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
 
         $this->assertSame('First line of body.', $result['body']);
         $this->assertSame('', $result['description']);
+        $this->assertNull($result['argumentHint']);
     }
 
     public function testYamlFrontmatterWithMultipleKeys(): void

@@ -84,7 +84,8 @@ expand in automatic messages or in answers to human-input questions.
 
 Only `description` affects help and completion. Without it, the first nonempty body
 line is used, cut to 60 characters and followed by `...` when longer. Unknown keys,
-including `argument-hint`, do nothing. Malformed YAML logs a warning and ignores the
+do nothing. The optional string `argument-hint` supplies the input hint when
+[ACP](acp.md) advertises the template; it does not change expansion. Malformed YAML logs a warning and ignores the
 metadata; the body is still the content after the frontmatter block.
 
 Templates are flat text substitution: no conditionals, model/reasoning override,
