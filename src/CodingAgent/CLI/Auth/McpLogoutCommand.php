@@ -15,7 +15,7 @@ use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'mcp:logout', description: 'Delete local OAuth credentials for an HTTP MCP server')]
+#[AsCommand(name: 'mcp:logout', description: 'Delete local OAuth credentials for an HTTP MCP server (for the user, in their own terminal)')]
 final readonly class McpLogoutCommand
 {
     public function __construct(private McpConfigLoader $config, private McpCredentialStorage $storage, private LoggerInterface $logger)
