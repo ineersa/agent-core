@@ -68,7 +68,7 @@ does not resolve it.
 - The agent does not offer `session/list`, `session/resume`, `session/delete` or `session/set_mode`; the protocol answers them as unsupported. Sessions are resumed with `session/load` only.
 - `session/new` creates a stored session of the project.
 - After the response to `session/new` or `session/load`, the agent sends one
-  `available_commands_update` listing prompt templates for the project and settings, with their
+  `available_commands_update` listing prompt templates from the user, project and settings sources, with their
   command names and descriptions. A template with `argument-hint` frontmatter also carries that
   input hint. Type `/<template> args` to expand it. No update is sent when there are no templates;
   discovery failures are logged and the session continues without the list. The list is not
