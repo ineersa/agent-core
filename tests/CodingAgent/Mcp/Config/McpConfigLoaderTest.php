@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Mcp\Config;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -88,8 +88,7 @@ JSON);
   "mcpServers": {
     "global": {
       "url": "https://example.test/mcp",
-      "availability": "specific",
-      "discovery": "codemode"
+      "availability": "specific"
     },
     "plain": {
       "url": "https://example.test/other"
@@ -104,8 +103,17 @@ JSON;
 
         $this->assertSame(McpServerAvailabilityEnum::Specific, $config->servers['global']->availability);
         $this->assertSame(McpServerAvailabilityEnum::All, $config->servers['plain']->availability);
-        $this->assertSame(McpServerDiscoveryEnum::CodeMode, $config->servers['global']->discovery);
-        $this->assertSame(McpServerDiscoveryEnum::Direct, $config->servers['plain']->discovery);
+    }
+
+    /** `discovery` is a removed setting: a file that still has it, with any value, loads as if it were absent. */
+    public function testALeftoverDiscoverySettingIsIgnored(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"old":{"command":"cmd","discovery":"codemode"},"odd":{"url":"https://example.test/mcp","discovery":"sometimes"}}}');
+
+        $config = $this->createLoader($this->projectDir)->load();
+
+        $this->assertSame(['old', 'odd'], array_keys($config->servers));
+        $this->assertEquals(new McpServerDefinitionDTO(name: 'old', command: 'cmd'), $config->servers['old']);
     }
 
     public function testReloadReadsUpdatedDescription(): void
@@ -643,7 +651,6 @@ JSON;
         yield 'startupTimeoutMs zero' => [['command' => 'cmd', 'startupTimeoutMs' => 0], 'startupTimeoutMs'];
         yield 'startupTimeoutMs negative' => [['command' => 'cmd', 'startupTimeoutMs' => -1], 'startupTimeoutMs'];
         yield 'description invalid' => [['command' => 'cmd', 'description' => 42], 'description'];
-        yield 'discovery invalid' => [['command' => 'cmd', 'discovery' => 'sometimes'], 'discovery'];
         yield 'availability invalid' => [['command' => 'cmd', 'availability' => 'sometimes'], 'availability'];
         yield 'availability non-string' => [['command' => 'cmd', 'availability' => 1], 'availability'];
 

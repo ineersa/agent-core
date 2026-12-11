@@ -32,7 +32,6 @@ use Ineersa\AgentCore\Tests\Support\TestSerializerFactory;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
@@ -93,10 +92,10 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $this->assertSame($this->isolatedCwd().'/.hatfield', realpath(\dirname($path)));
         $this->assertFalse(is_link($path));
         file_put_contents($path, json_encode(['mcpServers' => [
-            'fixture' => ['command' => 'not-launched', 'discovery' => 'codemode', 'description' => 'Fixture capability'],
-            'specialist' => ['command' => 'not-launched', 'discovery' => 'codemode', 'availability' => 'specific', 'description' => 'Private capability'],
+            'fixture' => ['command' => 'not-launched', 'description' => 'Fixture capability'],
+            'specialist' => ['command' => 'not-launched', 'availability' => 'specific', 'description' => 'Private capability'],
         ]], \JSON_THROW_ON_ERROR));
-        $container->set(McpContextBuilder::class, new McpContextBuilder($container->get(McpConfigLoader::class), new CodeModeConfig(true), new NullLogger(), $filters, $container->get(ToolRegistryInterface::class)));
+        $container->set(McpContextBuilder::class, new McpContextBuilder($container->get(McpConfigLoader::class), new NullLogger(), $filters, $container->get(ToolRegistryInterface::class)));
         $run = $container->get(HatfieldSessionStore::class)->createSession('configured MCP');
         $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Use the fixture', $run));
         $canonical = $this->pipelineRunner->lastStartInput->messages;

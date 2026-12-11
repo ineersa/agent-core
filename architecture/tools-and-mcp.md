@@ -197,15 +197,16 @@ code-mode broker validates wire arguments, dispatches those methods and normaliz
 their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
 store and restored by the PHP bootstrap, preserving nested object/list distinctions.
 
-`McpContextBuilder` reads configuration, not a live catalog. It renders eligible
-codemode server aliases with their configured descriptions, or `use describeServer()`
-when no description is configured. The parent uses global server availability and
-the existing runtime tool filters: code mode must be visible in the registry, and
-an explicit allowlist must contain an active MCP-owned tool for the server. Without
+`McpContextBuilder` reads configuration, not a live catalog. On the `cli` surface,
+with bash in the run's tool set, it renders eligible server aliases with their
+configured descriptions, or `run hatfield mcp describe <alias>` when no description
+is configured; otherwise it renders nothing, as every MCP tool is declared. The
+parent uses global server availability and the existing runtime tool filters: an
+explicit allowlist must contain an active MCP-owned tool for the server. Without
 an allowlist, a denylist touching a server namespace conservatively suppresses its
 introduction: config alone cannot prove that another permitted tool remains. No
 catalog is loaded or connection initiated to make this decision.
-Children use their final MCP scope and code-mode permission. Shared runtime
+Children use their final MCP scope and their own bash grant. Shared runtime
 name mapping avoids inventing a second namespace format. Ambiguous scoped names
 cannot establish a server grant and are omitted rather than guessed.
 

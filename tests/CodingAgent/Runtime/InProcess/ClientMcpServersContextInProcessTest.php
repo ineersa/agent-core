@@ -35,7 +35,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
 {
     private const array CLIENT_SERVER = ['name' => 'client-docs', 'command' => 'not-launched', 'args' => []];
 
-    /** Both configured servers, whatever their discovery setting, and not the client's. */
+    /** Both configured servers, and not the client's. */
     private const string LISTING = "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\nconfigured: Configured service\nplain: Plain service\n</mcp_servers>";
 
     private StartCapturingNoopAgentRunner $runner;
@@ -150,7 +150,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         ], 4, 2));
         // Never launched: the context is built from the configuration, and no MCP consumer runs here.
         file_put_contents($classCwd.'/.hatfield/mcp.json', json_encode(['mcpServers' => [
-            'configured' => ['command' => 'not-launched', 'description' => 'Configured service', 'discovery' => 'codemode'],
+            'configured' => ['command' => 'not-launched', 'description' => 'Configured service'],
             'plain' => ['command' => 'not-launched', 'description' => 'Plain service'],
         ]], \JSON_THROW_ON_ERROR));
     }

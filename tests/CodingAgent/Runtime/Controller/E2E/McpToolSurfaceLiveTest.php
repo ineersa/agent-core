@@ -17,7 +17,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Yaml\Yaml;
 
-final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
+/**
+ * Opt-in live comparison of the two tool surfaces with a real model and a real stdio MCP fixture: on `cli` the
+ * model reaches the fixture through `hatfield mcp` in bash, on `direct` it calls the fixture's declared tool.
+ */
+final class McpToolSurfaceLiveTest extends ControllerReplayE2eTestCase
 {
     protected function setUp(): void
     {
@@ -29,8 +33,8 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
         parent::setUp();
     }
 
-    #[DataProvider('modes')]
-    public function testFixture(string $mode, string $size): void
+    #[DataProvider('surfaces')]
+    public function testFixture(string $surface): void
     {
         $directory = realpath($this->tempDir.'/.hatfield');
         $this->assertSame($this->tempDir.'/.hatfield', $directory);
@@ -42,9 +46,8 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
         $this->assertFalse(is_link($audit));
         file_put_contents($target, json_encode(['mcpServers' => ['fixture' => [
             'command' => \PHP_BINARY,
-            'args' => [\dirname(__DIR__, 3).'/Mcp/Fixtures/stdio-echo-server.php', $size],
+            'args' => [\dirname(__DIR__, 3).'/Mcp/Fixtures/stdio-echo-server.php', 'small'],
             'env' => ['MCP_FIXTURE_REVERSE_AUDIT' => $audit],
-            'discovery' => $mode,
         ]]], \JSON_THROW_ON_ERROR));
         // Seed synchronously through the test container; no timed kernel-boot subprocess.
         $this->runId = ControllerReplayFixtureKernel::withContainer($this->tempDir, $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite', static function (ContainerInterface $container): string {
@@ -69,72 +72,79 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
         $this->writeCommand(['v' => 1, 'id' => 'mcp-start', 'type' => 'start_run', 'runId' => $this->runId,
             'payload' => ['prompt' => 'Use the fixture MCP server to reverse the string paperclip. Report the exact tool result; do not compute it yourself.']]);
         // Only this opt-in test exercises live model latency plus controller/MCP/PHP
-        // subprocesses. The 20-second timeout is a safety cap; terminal events synchronize it.
-        $events = $this->collectEventsUntil('run.completed', 20);
+        // subprocesses. The timeout is a safety cap; terminal events synchronize it.
+        $events = $this->collectEventsUntil('run.completed', 40);
         $this->stopProcess();
         $path = $this->tempDir.'/mcp-provider.json';
         $this->assertFileExists($path, $this->collectDiagnostics($events));
         $record = json_decode((string) file_get_contents($path), true, flags: \JSON_THROW_ON_ERROR);
         $proof = [];
-        $toolMessages = 0;
         $matchingPaths = [];
-        $helpers = [];
+        $commands = [];
         foreach ($record['interactions'] as $exchange) {
             $body = $exchange['request']['body'];
             $request = json_decode($body, true, flags: \JSON_THROW_ON_ERROR);
             $tools = array_column(array_column($request['tools'] ?? [], 'function'), 'name');
-            $context = str_contains($body, 'fixture: use describeServer()');
-            foreach ($request['messages'] as $message) {
-                if ('system' === $message['role']) {
-                    $this->assertStringNotContainsString('fixture: use describeServer()', json_encode($message['content'], \JSON_THROW_ON_ERROR));
-                }
-            }
-            $toolMessages = max($toolMessages, \count(array_filter($request['messages'], static fn (array $message): bool => 'tool' === $message['role'])));
+            // The decoded prompt: the raw body escapes `<` in strings.
+            $prompt = json_encode($request['messages'], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
             $calls = [];
             foreach ($request['messages'] as $message) {
                 foreach ($message['tool_calls'] ?? [] as $call) {
                     $calls[$call['id']] = $call['function']['name'];
-                    if ('code_mode' === $call['function']['name']) {
-                        foreach (['searchTools', 'describeTool', 'describeServer'] as $helper) {
-                            if (preg_match('/\\b'.$helper.'\\s*\\(/', $call['function']['arguments'])) {
-                                $helpers[$helper] = true;
-                            }
-                        }
+                    if ('bash' === $call['function']['name']) {
+                        $commands[$call['id']] = (string) (json_decode($call['function']['arguments'], true)['command'] ?? '');
                     }
                 }
-                if ('tool' === $message['role']) {
-                    $path = $calls[$message['tool_call_id']] ?? null;
-                    if (\in_array($path, ['fixture_reverse', 'code_mode'], true) && str_contains(json_encode($message['content'], \JSON_THROW_ON_ERROR), 'pilcrepap')) {
-                        $matchingPaths[$path] = true;
-                    }
+                if ('tool' === $message['role'] && str_contains(json_encode($message['content'], \JSON_THROW_ON_ERROR), 'pilcrepap')) {
+                    $matchingPaths[$calls[$message['tool_call_id']] ?? 'unknown'] = true;
                 }
             }
-            $proof[] = ['bytes' => \strlen($body), 'fixture_reverse' => \in_array('fixture_reverse', $tools, true), 'code_mode' => \in_array('code_mode', $tools, true), 'discovery_context' => $context, 'fixture_declarations' => \count(array_filter($tools, static fn (string $name): bool => str_starts_with($name, 'fixture_'))), 'status' => $exchange['response']['status']];
+            $proof[] = [
+                'bytes' => \strlen($body),
+                'tools' => $tools,
+                'fixture_declarations' => \count(array_filter($tools, static fn (string $name): bool => str_starts_with($name, 'fixture_'))),
+                'mcp_servers_context' => str_contains($prompt, '<mcp_servers>') && str_contains($prompt, 'fixture: run hatfield mcp describe fixture'),
+                'hatfield_tools_context' => str_contains($prompt, '<hatfield_tools>'),
+                'cli_guideline' => str_contains($prompt, '`hatfield` in bash'),
+                'status' => $exchange['response']['status'],
+            ];
         }
         $fixtureCalls = is_file($audit) ? file($audit, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) : [];
         $exactFixtureCall = \in_array('{"input":"paperclip","result":"pilcrepap"}', $fixtureCalls, true);
         $assistant = $this->indexByType($events)['assistant.message_completed'] ?? [];
         $final = trim((string) ($assistant[array_key_last($assistant)]['payload']['text'] ?? ''));
         $completed = array_any($events, fn (array $event): bool => 'run.completed' === $event['type'] && $this->runId === $event['runId']);
-        $success = $completed && $exactFixtureCall && [] !== $matchingPaths && str_contains($final, 'pilcrepap');
-        $report = ['mode' => $mode, 'size' => $size, 'success' => $success, 'run_completed' => $completed, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'provider_visible_tool_result_messages' => $toolMessages, 'metadata_helpers_in_submitted_scripts' => array_keys($helpers), 'requests' => $proof];
+        $expectedPath = 'cli' === $surface ? 'bash' : 'fixture_reverse';
+        $success = $completed && $exactFixtureCall && isset($matchingPaths[$expectedPath]) && str_contains($final, 'pilcrepap');
+        $report = ['surface' => $surface, 'success' => $success, 'run_completed' => $completed, 'exact_fixture_call' => $exactFixtureCall, 'matching_tool_result_paths' => array_keys($matchingPaths), 'bash_commands' => array_values($commands), 'final_contains_result' => str_contains($final, 'pilcrepap'), 'requests' => $proof];
         $capture = (string) getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
-        file_put_contents($capture.'/mcp-'.$size.'-'.$mode.'.json', json_encode($report, \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
-        $this->assertTrue($success, 'Expected the fixture to execute reverse(paperclip), return pilcrepap in a correlated tool result, and the final answer to report it.');
+        file_put_contents($capture.'/mcp-'.$surface.'.json', json_encode($report, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR));
+        $this->assertTrue($success, 'Expected the fixture to execute reverse(paperclip), return pilcrepap in a correlated '.$expectedPath.' result, and the final answer to report it.');
         $this->assertGreaterThanOrEqual(2, \count($proof));
         foreach ($proof as $request) {
-            $this->assertSame('direct' === $mode, $request['fixture_reverse']);
-            $this->assertSame('direct' === $mode ? ('large' === $size ? 26 : 2) : 0, $request['fixture_declarations']);
-            $this->assertSame('codemode' === $mode, $request['discovery_context']);
+            // cli: no MCP schema, the server listed for `hatfield mcp`; direct: the fixture's two tools declared, no listing.
+            $this->assertSame('cli' === $surface ? 0 : 2, $request['fixture_declarations']);
+            $this->assertSame('cli' === $surface, $request['mcp_servers_context']);
+            $this->assertSame('cli' === $surface, $request['hatfield_tools_context']);
+            $this->assertSame('cli' === $surface, $request['cli_guideline']);
+            $this->assertContains('bash', $request['tools']);
+            $this->assertNotContains('code_mode', $request['tools']);
+        }
+        if ('cli' === $surface) {
+            $this->assertNotEmpty(array_filter($commands, static fn (string $command): bool => str_contains($command, 'hatfield mcp')));
         }
     }
 
-    public static function modes(): iterable
+    public static function surfaces(): iterable
     {
-        yield 'small direct' => ['direct', 'small'];
-        yield 'small codemode' => ['codemode', 'small'];
-        yield 'large direct' => ['direct', 'large'];
-        yield 'large codemode' => ['codemode', 'large'];
+        yield 'cli' => ['cli'];
+        yield 'direct' => ['direct'];
+    }
+
+    /** The cli surface reaches MCP through bash, which the base class excludes. */
+    protected function controllerExtraArgs(): array
+    {
+        return [];
     }
 
     protected function tempDirPrefix(): string
@@ -152,11 +162,12 @@ final class McpDiscoveryLiveTest extends ControllerReplayE2eTestCase
         $dir = (string) getenv('HATFIELD_PRIVATE_CASSETTE_DIR');
         $connection = Yaml::parseFile($dir.'/connection.yaml');
 
-        return Yaml::dump(['ai' => ['default_model' => 'llama_cpp/flash', 'providers' => ['llama_cpp' => ExtensionAgentCassetteConnection::scenarioProvider($connection)]], 'tools' => ['code_mode' => ['enabled' => true]]]);
+        return Yaml::dump(['ai' => ['default_model' => 'llama_cpp/flash', 'providers' => ['llama_cpp' => ExtensionAgentCassetteConnection::scenarioProvider($connection)]], 'tools' => ['surface' => $this->providedData()[0]]]);
     }
 
     protected function replayExtraEnv(): array
     {
-        return ['HATFIELD_TEST_MCP_CAPTURE' => $this->tempDir.'/mcp-provider.json', 'DD_TRACE_ENABLED' => '0'];
+        // PATH lets the cli surface's bash run `hatfield`.
+        return ['HATFIELD_TEST_MCP_CAPTURE' => $this->tempDir.'/mcp-provider.json', 'DD_TRACE_ENABLED' => '0', 'PATH' => (string) getenv('PATH')];
     }
 }

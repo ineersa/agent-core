@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
-use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\DTO\McpOAuthConfigDTO;
 use PHPUnit\Framework\TestCase;
 
@@ -98,10 +97,6 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['a' => $a, 'b' => $b])));
         $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['b' => $b, 'a' => $a])));
         $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
-            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', discovery: McpServerDiscoveryEnum::CodeMode),
-            'b' => $b,
-        ])));
-        $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
             'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', excludeTools: ['x']),
             'b' => $b,
         ])));
@@ -129,7 +124,7 @@ final class McpToolCatalogBuilderTest extends TestCase
     {
         $config = new McpConfigDTO([
             'first' => new McpServerDefinitionDTO(name: 'first'),
-            'my server!' => new McpServerDefinitionDTO(name: 'my server!', discovery: McpServerDiscoveryEnum::CodeMode, description: 'Reads fixture data'),
+            'my server!' => new McpServerDefinitionDTO(name: 'my server!', description: 'Reads fixture data'),
             'broken' => new McpServerDefinitionDTO(name: 'broken'),
         ]);
 
@@ -172,7 +167,6 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame('my_server_read', $array['servers']['my server!']['tools'][0]['hatfieldName']);
 
         $this->assertSame('Reads fixture data', $array['servers']['my server!']['description']);
-        $this->assertSame('codemode', $array['servers']['my server!']['discovery']);
 
         // Failed server entry with diagnostic-safe error.
         $this->assertSame([
@@ -181,7 +175,6 @@ final class McpToolCatalogBuilderTest extends TestCase
             'status' => 'failed',
             'errorMessage' => 'Connection refused',
             'description' => null,
-            'discovery' => 'direct',
             'client' => false,
             'tools' => [],
         ], $array['servers']['broken']);

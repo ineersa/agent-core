@@ -104,7 +104,6 @@ final readonly class McpDiscoveryService
                 status: $entry->status,
                 tools: $tools,
                 description: $description,
-                discovery: $entry->discovery,
             );
         }
 

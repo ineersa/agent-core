@@ -125,8 +125,8 @@ in the system prompt describe the commands and exit codes, the same text in ever
 run. A `<hatfield_tools>` context message lists, one line each, the tools of the
 run's tool set that `hatfield tools` reaches: the call with its flags, then the
 first sentence of the tool's description. A subagent's list follows its own tools.
-`<mcp_servers>` lists the configured MCP servers in scope, whatever their
-`discovery` setting, and points at `hatfield mcp search` and `hatfield mcp describe`.
+`<mcp_servers>` lists the configured MCP servers in scope and points at
+`hatfield mcp search` and `hatfield mcp describe`.
 ACP sessions get none of this.
 
 ## Output and failures
@@ -233,8 +233,7 @@ this section describes it as it was.
 When code mode is on, the model is given only the direct tools: `code_mode`,
 `ask_human`, `schedule`, `bg_status`, `view_image`, `subagent`, `agent_resume`,
 `agent_steer`, `agent_retrieve`, `agent_cancel` and `notify_parent`, and also
-`bash`, which stays the function `bash()` in scripts too, and the MCP tools of
-`direct` servers. Built-in tools with a script function (`read`, `write`, `replace`, `replace_all`, `session_store`, `hatfield_docs`) stay available only from scripts. `edit` and any other tool without a script function are not available while code mode is on. MCP tools of `codemode` servers are reached through `mcp_tool()`. The same applies to a subagent whose
+`bash`, which stays the function `bash()` in scripts too. Built-in tools with a script function (`read`, `write`, `replace`, `replace_all`, `session_store`, `hatfield_docs`) stay available only from scripts. `edit` and any other tool without a script function are not available while code mode is on. MCP tools are reached through `mcp_tool()`. The same applies to a subagent whose
 tool set includes `code_mode`. With code mode off, nothing changes.
 
 Inside a script:
@@ -250,9 +249,8 @@ Inside a script:
   `replace_all()` replaces every occurrence. Both return
   `['replacements' => N, 'lines' => [...]]`, the start lines in the updated file.
   `edit` is not reachable from scripts.
-- `mcp_tool(name, arguments)` calls MCP tools only, of any `discovery`
-  setting; MCP tools have no functions. See
-  [MCP](mcp.md#discover-mcp-tools-in-code-mode). Every other tool is a function, a direct tool, or not reachable from
+- `mcp_tool(name, arguments)` calls MCP tools only; MCP tools have no functions.
+  See [MCP](mcp.md#find-mcp-tools). Every other tool is a function, a direct tool, or not reachable from
   scripts, such as an extension tool that supplies no runtime definition. `edit`
   is not executable at all with code mode on.
 - Functions take positional or named arguments as declared. A `null` argument

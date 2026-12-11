@@ -82,7 +82,6 @@ final readonly class McpServerDefinitionDTO
         public int $startupTimeoutMs = 30000,
 
         public McpServerAvailabilityEnum $availability = McpServerAvailabilityEnum::All,
-        public McpServerDiscoveryEnum $discovery = McpServerDiscoveryEnum::Direct,
 
         #[SerializedName('excludeTools')]
         #[Assert\All([
