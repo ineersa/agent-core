@@ -15,8 +15,9 @@ use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Psr\Log\LoggerInterface;
 
 /**
- * Generated context from the configuration; never connects, registers tools or reads a catalog, so it
- * lists servers without promising they are connected.
+ * The system prompt's `<mcp_servers>` block, from the configuration alone: it never connects,
+ * registers tools or reads a catalog, so it says nothing of a server's state. `hatfield mcp
+ * servers` reports that, for the same servers.
  */
 final readonly class McpContextBuilder
 {
@@ -36,13 +37,32 @@ final readonly class McpContextBuilder
      */
     public function build(?array $allowedMcpTools = null, bool $bashAllowed = true): string
     {
+        $lines = [];
+        foreach ($this->servers($allowedMcpTools, $bashAllowed) as $alias => $description) {
+            $lines[] = '' !== $description ? $alias.': '.$description : $alias;
+        }
+
+        // The line explaining the listing appears only with servers to list.
+        return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\n".implode("\n", $lines)."\n</mcp_servers>";
+    }
+
+    /**
+     * The configured servers in scope, in configuration order, with their configured description
+     * ('' without one); empty off the `cli` surface or without bash.
+     *
+     * @param list<string>|null $allowedMcpTools Final scoped MCP names; null is the parent's global scope
+     *
+     * @return array<string, string>
+     */
+    public function servers(?array $allowedMcpTools = null, bool $bashAllowed = true): array
+    {
         $parentScope = null === $allowedMcpTools;
         // Read the existing runtime filters, not catalog readiness: for the parent, the
         // tool must actually be available, not just globally enabled.
         $cli = ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && $bashAllowed
             && (!$parentScope || null !== $this->registry->toolDefinition(BashTool::NAME));
         if (!$cli) {
-            return '';
+            return [];
         }
         if ($parentScope) {
             if ('' !== $this->toolFilters->tools) {
@@ -74,7 +94,7 @@ final readonly class McpContextBuilder
                 'error' => $exception->getMessage(), 'exception' => $exception,
             ]);
 
-            return '';
+            return [];
         }
 
         $permitted = [];
@@ -94,7 +114,7 @@ final readonly class McpContextBuilder
             }
         }
 
-        $lines = [];
+        $scoped = [];
         foreach ($servers as $alias => $server) {
             if ($parentScope && !$server['forAll']) {
                 continue;
@@ -112,11 +132,9 @@ final readonly class McpContextBuilder
                     }
                 }
             }
-            $description = trim($server['description']);
-            $lines[] = $alias.': '.('' !== $description ? $description : 'run hatfield mcp describe '.$alias);
+            $scoped[$alias] = trim($server['description']);
         }
 
-        // The line explaining the listing appears only with servers to list.
-        return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\n".implode("\n", $lines)."\n</mcp_servers>";
+        return $scoped;
     }
 }

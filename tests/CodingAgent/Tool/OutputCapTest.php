@@ -371,10 +371,10 @@ final class OutputCapTest extends TestCase
         $this->assertStringContainsString('100', $result->noticeText);
         $this->assertStringContainsString('25', $result->noticeText);
         $this->assertStringContainsString('Do not rerun the original command', $result->noticeText);
-        $this->assertStringContainsString('read(path:', $result->noticeText);
-        $this->assertStringContainsString('limit: 200', $result->noticeText);
-        $this->assertStringContainsString('without offset+limit', $result->noticeText);
-        $this->assertMatchesRegularExpression('/read\\(path: "[^"]+",/', $result->noticeText);
+        $this->assertStringContainsString('read the saved file in parts of about 200 lines, or search it', $result->noticeText);
+        $this->assertStringContainsString('read the whole saved file at once', $result->noticeText);
+        $this->assertStringNotContainsString('read(', $result->noticeText);
+        $this->assertStringNotContainsString('bash(', $result->noticeText);
         $this->assertStringNotContainsString($text, $result->noticeText);
     }
 

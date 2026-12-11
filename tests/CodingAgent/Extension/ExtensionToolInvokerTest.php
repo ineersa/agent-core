@@ -22,6 +22,8 @@ use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
@@ -42,6 +44,63 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
 {
     public function testNativeBudgetRetainedOutputsAndStickyCancellationSurviveProcessingFailure(): void
+    {
+        // It invokes read, which exists on the direct surface; a cli run with bash has none.
+        $filters = self::getContainer()->get(ToolFilterRuntimeConfig::class);
+        $filters->surface = ToolSurfaceModeEnum::Direct;
+        try {
+            $this->invokeNativeTools();
+        } finally {
+            $filters->surface = ToolSurfaceModeEnum::Cli;
+        }
+    }
+
+    public function testRegisteredRecallPreservesNativeInterruptMapAndCancellationFlag(): void
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('cancel registered recall');
+        $projection = $container->get(RunOperationalProjectionRepository::class);
+        $projection->replace(new RunState($run, RunStatus::Completed));
+        $cwd = $this->isolatedCwd();
+        $exec = $this->createStub(ExecInterface::class);
+        $exec->method('exec')->willReturn(new ExecResultDTO($cwd."\n".$cwd, '', 0));
+        $http = $this->createMock(HttpClientInterface::class);
+        $http->expects($this->never())->method('request');
+        $query = new OmQueryService(
+            $exec,
+            $cwd,
+            static function (string $runId) use ($projection): bool {
+                // Cancel after the handler's initial checkpoint, before Librarian I/O.
+                $projection->replace(new RunState($runId, RunStatus::Cancelling));
+
+                return false;
+            },
+            OmSettings::fromArray(['librarian' => ['url' => 'http://librarian.test/_mcp']]),
+            librarianHttpClient: $http,
+        );
+        $api = $container->get(ExtensionApiInterface::class);
+        $api->registerTool(OmToolRegistrationFactory::recall($query));
+        $invoker = new ExtensionToolInvoker(
+            static fn () => $container->get(ToolExecutorInterface::class),
+            $container->get(StackToolExecutionContextAccessor::class), $projection, $container->get(EventStoreInterface::class),
+            $container->get(ToolExecutionResultStore::class), $container->get(ToolPayloadStoreInterface::class),
+            $container->get(DenormalizerInterface::class), $run, $container->get(ToolSetResolverInterface::class),
+        );
+        $response = $invoker->invoke(new ToolInvocationRequestDTO($run, 'recall-cancel', 'recall', ['id' => str_repeat('a', 12)]));
+
+        $this->assertSame(['cancelled' => true, 'message' => 'Librarian request cancelled.'], $response->structuredContent, $response->text);
+        $this->assertTrue($response->cancelled);
+        $this->assertFalse($response->isError);
+        $this->assertSame([], $response->content);
+        $this->assertSame('', $response->text);
+    }
+
+    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
+    {
+        file_put_contents($classCwd.'/.hatfield/settings.yaml', "extensions:\n    enabled: []\n");
+    }
+
+    private function invokeNativeTools(): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('standalone native tools');
@@ -114,50 +173,5 @@ final class ExtensionToolInvokerTest extends IsolatedKernelTestCase
         $this->assertTrue($cancelled->isError, 'Keep the processor failure rather than replacing it with success.');
         $this->assertStringContainsString('result could not be processed', $cancelled->text);
         $this->assertTrue($cancelled->cancelled, 'Owner continuation cannot clear the invocation cancellation latch.');
-    }
-
-    public function testRegisteredRecallPreservesNativeInterruptMapAndCancellationFlag(): void
-    {
-        $container = self::getContainer();
-        $run = $container->get(HatfieldSessionStore::class)->createSession('cancel registered recall');
-        $projection = $container->get(RunOperationalProjectionRepository::class);
-        $projection->replace(new RunState($run, RunStatus::Completed));
-        $cwd = $this->isolatedCwd();
-        $exec = $this->createStub(ExecInterface::class);
-        $exec->method('exec')->willReturn(new ExecResultDTO($cwd."\n".$cwd, '', 0));
-        $http = $this->createMock(HttpClientInterface::class);
-        $http->expects($this->never())->method('request');
-        $query = new OmQueryService(
-            $exec,
-            $cwd,
-            static function (string $runId) use ($projection): bool {
-                // Cancel after the handler's initial checkpoint, before Librarian I/O.
-                $projection->replace(new RunState($runId, RunStatus::Cancelling));
-
-                return false;
-            },
-            OmSettings::fromArray(['librarian' => ['url' => 'http://librarian.test/_mcp']]),
-            librarianHttpClient: $http,
-        );
-        $api = $container->get(ExtensionApiInterface::class);
-        $api->registerTool(OmToolRegistrationFactory::recall($query));
-        $invoker = new ExtensionToolInvoker(
-            static fn () => $container->get(ToolExecutorInterface::class),
-            $container->get(StackToolExecutionContextAccessor::class), $projection, $container->get(EventStoreInterface::class),
-            $container->get(ToolExecutionResultStore::class), $container->get(ToolPayloadStoreInterface::class),
-            $container->get(DenormalizerInterface::class), $run, $container->get(ToolSetResolverInterface::class),
-        );
-        $response = $invoker->invoke(new ToolInvocationRequestDTO($run, 'recall-cancel', 'recall', ['id' => str_repeat('a', 12)]));
-
-        $this->assertSame(['cancelled' => true, 'message' => 'Librarian request cancelled.'], $response->structuredContent, $response->text);
-        $this->assertTrue($response->cancelled);
-        $this->assertFalse($response->isError);
-        $this->assertSame([], $response->content);
-        $this->assertSame('', $response->text);
-    }
-
-    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
-    {
-        file_put_contents($classCwd.'/.hatfield/settings.yaml', "extensions:\n    enabled: []\n");
     }
 }

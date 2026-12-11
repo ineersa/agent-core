@@ -23,7 +23,7 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * On the `cli` surface the mcp_servers context lists the configured servers in scope, which `hatfield mcp` reaches
+ * On the `cli` surface the system prompt's mcp_servers block lists the configured servers in scope, which `hatfield mcp` reaches
  * from bash. It is built from the configuration alone, so a server an ACP client gave at session/new or
  * session/load is never listed there. The runner is replaced by one that only records what it is given, so
  * no model turn runs.
@@ -36,7 +36,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
     private const array CLIENT_SERVER = ['name' => 'client-docs', 'command' => 'not-launched', 'args' => []];
 
     /** Both configured servers, and not the client's. */
-    private const string LISTING = "<mcp_servers>\nMCP servers in your scope; find their tools with `hatfield mcp search <query>` or `hatfield mcp describe <server>` in bash, and call one with `hatfield mcp <tool> --<arg> <value> …`. Servers may still be connecting.\nconfigured: Configured service\nplain: Plain service\n</mcp_servers>";
+    private const string LISTING = "<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\nconfigured: Configured service\nplain: Plain service\n</mcp_servers>";
 
     private StartCapturingNoopAgentRunner $runner;
 
@@ -194,8 +194,8 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
     {
         $texts = [];
         foreach ($messages as $message) {
-            if ('mcp_servers' === ($message['metadata']['source'] ?? null)) {
-                $texts[] = implode('', array_column($message['content'], 'text'));
+            if ('system' === $message['role'] && 1 === preg_match('~<mcp_servers>.*?</mcp_servers>~s', implode('', array_column($message['content'], 'text')), $match)) {
+                $texts[] = $match[0];
             }
         }
 

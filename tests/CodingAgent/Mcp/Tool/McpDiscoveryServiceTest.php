@@ -128,4 +128,25 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $description = $service->describeServer($active, 'filtered', 'fixture');
         $this->assertStringNotContainsString('secret', json_encode($description, \JSON_THROW_ON_ERROR));
     }
+
+    /** Every server in scope has a state, a failed one with its own error, and one without a catalog entry is still connecting. */
+    public function testServerStatesListEveryServerInScopeWithItsState(): void
+    {
+        $container = self::getContainer();
+        $tool = new McpToolDefinitionDTO('up_read', 'up', 'read', 'Read.', []);
+        $container->get(McpToolCatalogStoreInterface::class)->write('states', new McpToolCatalogDTO(runId: 'states', servers: [
+            'up' => new McpServerCatalogEntryDTO('up', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [$tool], description: 'Up service'),
+            'down' => new McpServerCatalogEntryDTO('down', 'stdio', McpServerCatalogStatusEnum::FAILED, errorMessage: 'spawn down: No such file'),
+            'empty' => new McpServerCatalogEntryDTO('empty', 'stdio', McpServerCatalogStatusEnum::CONNECTED),
+        ]));
+        $container->get(McpToolRegistrar::class)->registerUsingCatalogFrom('states', 'states');
+        $active = new ActiveToolSet(['bash'], ['bash', 'up_read']);
+
+        $this->assertSame([
+            ['server' => 'up', 'state' => 'connected', 'tools' => 1, 'description' => 'Up service'],
+            ['server' => 'down', 'state' => 'failed', 'tools' => 0, 'description' => 'Down service', 'error' => 'spawn down: No such file'],
+            ['server' => 'empty', 'state' => 'connected', 'tools' => 0, 'description' => ''],
+            ['server' => 'slow', 'state' => 'connecting', 'tools' => 0, 'description' => 'Slow service'],
+        ], $container->get(McpDiscoveryService::class)->serverStates($active, 'states', ['up' => 'Configured up', 'down' => 'Down service', 'empty' => '', 'slow' => 'Slow service']));
+    }
 }

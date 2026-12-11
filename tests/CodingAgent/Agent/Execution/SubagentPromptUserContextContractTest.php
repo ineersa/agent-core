@@ -161,13 +161,13 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:agent_child_contract', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:agent_child_contract', 'user:'],
             $keys,
-            'Reviewed child layout: system, agents_context user-context, contract, scratch directory, task user.',
+            'Reviewed child layout: system, agents_context user-context, contract, task user.',
         );
-        // The child shares its parent's scratch directory.
+        // The child shares its parent's scratch directory, named in its system prompt.
         $parentScratch = self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($parentRunId);
-        $this->assertStringContainsString($parentScratch, PromptContractTestSupport::messageText($canonical[3]));
+        $this->assertStringContainsString('<scratch_directory>'.$parentScratch, PromptContractTestSupport::messageText($canonical[0]));
         (new Filesystem())->remove($parentScratch);
 
         $systemText = PromptContractTestSupport::messageText($canonical[0]);
@@ -178,14 +178,13 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('Allowed tools:', $contractText);
 
         $provider = PromptContractTestSupport::providerVisibleSummaries($canonical);
-        $this->assertCount(5, $provider);
+        $this->assertCount(4, $provider);
         $this->assertSame('system', $provider[0]['role']);
         $this->assertSame('user', $provider[1]['role']);
         $this->assertStringStartsWith('[user-context] ', $provider[1]['text']);
         $this->assertStringContainsString($agentsContext, $provider[1]['text']);
         $this->assertStringStartsWith('[user-context] ', $provider[2]['text']);
-        $this->assertStringStartsWith('[user-context] <scratch_directory>', $provider[3]['text']);
-        $this->assertSame('user', $provider[4]['role']);
+        $this->assertSame('user', $provider[3]['role']);
     }
 
     public function testACliChildWithEveryToolIsOfferedItsDirectToolsAndListsTheRest(): void
@@ -220,12 +219,14 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             launchContext: new ToolLaunchContextDTO(producingRunId: $parentRunId, producingTurnNo: 1, producingModel: 'test-model', agentsContext: ''),
         ), static fn () => $service->execute($parentRunId, 'cli-worker', 'Edit a file'));
 
-        // A child with every tool has bash, so its prologue lists what `hatfield tools` reaches, just before its
-        // scratch directory.
+        // A child with every tool has bash, so its system prompt's CLI section lists what `hatfield tools` reaches.
         $childRunId = $pipelineRunner->lastStartInput?->runId ?? '';
         $messages = $pipelineRunner->lastStartInput->messages ?? [];
-        $this->assertSame('hatfield_tools', $messages[\count($messages) - 3]->metadata['source'] ?? null);
-        $this->assertStringContainsString('hatfield tools bg_status --action', PromptContractTestSupport::messageText($messages[\count($messages) - 3]));
+        $system = PromptContractTestSupport::messageText($messages[0]);
+        $this->assertStringContainsString('<hatfield_cli>', $system);
+        $this->assertStringContainsString('hatfield tools bg_status --action', $system);
+        $this->assertStringNotContainsString('hatfield tools read', $system);
+        $this->assertSame([], array_filter($messages, static fn (AgentMessage $message): bool => \in_array($message->metadata['source'] ?? null, ['hatfield_tools', 'mcp_servers', 'scratch_directory'], true)));
 
         // Its requests declare only the direct tools; the CLI still reaches the others.
         $resolver = new ToolSurfaceToolSetResolver(new SubagentToolSetResolver(
@@ -238,6 +239,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertNotContains('read', $child->toolNames);
         $this->assertNotContains('bg_status', $child->toolNames);
         $this->assertContains('bg_status', $child->allowListNames);
+        $this->assertSame([], array_intersect(['read', 'write', 'edit'], $child->allowListNames));
         $this->assertStringNotContainsString('<tool name="read">', PromptContractTestSupport::messageText($messages[0]));
     }
 

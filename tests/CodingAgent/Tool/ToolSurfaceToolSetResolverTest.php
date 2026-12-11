@@ -32,16 +32,16 @@ final class ToolSurfaceToolSetResolverTest extends IsolatedKernelTestCase
 {
     private const array ALL = ['bash', 'read', 'edit', 'ask_human', 'view_image', 'bg_status', 'schedule', 'fixture_echo', 'fixture_extension', 'subagent', 'notify_parent'];
 
-    public function testTheCliSurfaceOffersOnlyItsDirectToolsAndKeepsEveryToolExecutable(): void
+    public function testTheCliSurfaceOffersOnlyItsDirectToolsAndDropsTheFileTools(): void
     {
-        $active = new ActiveToolSet(self::ALL, self::ALL, ['read' => 'parallel'], ['fixture_echo' => 5]);
+        $active = new ActiveToolSet(self::ALL, self::ALL, ['read' => 'parallel', 'bg_status' => 'parallel'], ['fixture_echo' => 5, 'edit' => 9]);
         $narrowed = $this->resolver($active, ToolSurfaceModeEnum::Cli)->resolve('toolset:run:7:turn:3', 3, '7');
 
         $this->assertSame(['bash', 'ask_human', 'view_image', 'subagent', 'notify_parent'], $narrowed->toolNames);
-        // The hatfield CLI reaches the rest from bash: MCP, extension and core tools alike.
-        $this->assertSame(self::ALL, $narrowed->allowListNames);
-        $this->assertSame($active->executionModes, $narrowed->executionModes);
-        $this->assertSame($active->timeoutSeconds, $narrowed->timeoutSeconds);
+        // The hatfield CLI reaches the rest from bash: MCP, extension and core tools alike. Bash does the file tools' work.
+        $this->assertSame(['bash', 'ask_human', 'view_image', 'bg_status', 'schedule', 'fixture_echo', 'fixture_extension', 'subagent', 'notify_parent'], $narrowed->allowListNames);
+        $this->assertSame(['bg_status' => 'parallel'], $narrowed->executionModes);
+        $this->assertSame(['fixture_echo' => 5], $narrowed->timeoutSeconds);
     }
 
     public function testTheDirectSurfaceAndACliSetWithoutBashAreUnchanged(): void
@@ -89,6 +89,7 @@ final class ToolSurfaceToolSetResolverTest extends IsolatedKernelTestCase
             $childSet = $resolver->resolve('toolset:run:'.$child.':turn:1', 1, $child);
             $this->assertSame(['bash'], $childSet->toolNames);
             $this->assertContains('private_read', $childSet->allowListNames, 'The child was granted the specific server.');
+            $this->assertNotContains('read', $childSet->allowListNames, 'Bash does the granted read\'s work.');
 
             $filters->surface = ToolSurfaceModeEnum::Direct;
             $parentSet = $resolver->resolve('toolset:run:'.$parent.':turn:1', 1, $parent);

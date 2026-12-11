@@ -405,8 +405,15 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // A client's instructions (an ACP systemPrompt) ride inside this same message,
         // after a blank line: every provider still receives one system message, and the
         // context refresh on attach replaces Hatfield's text and the client's together.
-        $launchTools = $this->toolSets->resolveForLaunch('registered', null, null);
-        $systemPromptText = $this->systemPromptBuilder->build($this->toolSurface->narrow($launchTools)->toolNames);
+        // The CLI section, the MCP servers and the scratch directory are the run's own sections of
+        // that prompt, so they are rebuilt with it: on attach, recreating a scratch directory a
+        // reboot removed, and constant between turns.
+        $launchTools = $this->toolSurface->narrow($this->toolSets->resolveForLaunch('registered', null, null));
+        $systemPromptText = $this->systemPromptBuilder->build($launchTools->toolNames, [
+            'hatfield_cli' => $this->hatfieldToolsContext->build($launchTools->allowListNames),
+            'mcp_servers' => $this->mcpContext->build(),
+            'scratch_directory' => '' !== $runId ? $this->scratch->context($runId) : '',
+        ]);
         $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
         if (null !== $clientSystemPrompt) {
             $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;
@@ -456,22 +463,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 content: [['type' => 'text', 'text' => $availableAgentsContext]],
                 metadata: ['source' => 'agents_definitions_context'],
             );
-        }
-
-        $mcpContext = $this->mcpContext->build();
-        if ('' !== $mcpContext) {
-            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
-        }
-
-        $hatfieldTools = $this->hatfieldToolsContext->build($launchTools->allowListNames);
-        if ('' !== $hatfieldTools) {
-            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $hatfieldTools]], metadata: ['source' => HatfieldToolsContextBuilder::SOURCE]);
-        }
-
-        // Generated context, so it is rebuilt on attach (recreating a directory
-        // a reboot removed) and stays constant between turns.
-        if ('' !== $runId) {
-            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($runId)]], metadata: ['source' => 'scratch_directory']);
         }
 
         return $messages;

@@ -14,7 +14,6 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -90,7 +89,6 @@ final class Gf05ChildAppendStructuralPermanentSubsetContractTest extends TestCas
             pathResolver: new SettingsPathResolver($this->tmpDir),
             templateRenderer: new StringTemplateRenderer(),
             appConfig: new AppConfig(tui: new TuiConfig(theme: 'test'), logging: new LoggingConfig(), cwd: $this->tmpDir),
-            toolFilters: new ToolFilterRuntimeConfig(),
             projectDir: \dirname(__DIR__, 4),
             promptContributorProvider: $hookRegistry,
         );

@@ -19,6 +19,8 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
+use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
@@ -26,15 +28,12 @@ use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
-use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
-use Ineersa\CodingAgent\Tool\ReadFileTool;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
-use Ineersa\CodingAgent\Tool\WriteFileTool;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Exception\InvalidToolCallArgumentsException;
@@ -52,7 +51,7 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  * still run (expiry is its exit) and, while its batch exists, the canonical
  * call must be that bash call. The reach rule follows: `hatfield mcp` reaches
  * MCP tools, `hatfield tools` every other tool of the run's allowlist except
- * the ones the model calls directly. The tool then runs through the nested
+ * the ones the model calls itself; any other name is unknown. The tool then runs through the nested
  * executor without human input: approval applied once, to the bash command.
  * A CLI call is not a canonical tool call; it is audited in the logs only.
  */
@@ -60,14 +59,6 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 final readonly class CliToolCallHandler
 {
     public const string REPLY_QUEUE_PREFIX = 'cli_reply.';
-
-    /** Called directly by the model, or never reachable from a bash call: the caller is already bash. */
-    public const array UNREACHABLE = [
-        ...ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS,
-        ReadFileTool::NAME,
-        WriteFileTool::NAME,
-        EditFileTool::NAME,
-    ];
 
     private const int EXIT_FAILED = 1;
 
@@ -86,6 +77,8 @@ final readonly class CliToolCallHandler
         private ToolRegistryInterface $registry,
         private RegistryBackedToolbox $toolbox,
         private McpDiscoveryService $discovery,
+        private McpContextBuilder $mcpScope,
+        private RunStartedMetadataReader $runMetadata,
         private NormalizerInterface $normalizer,
         private ToolFilterRuntimeConfig $toolFilters,
         private TransportFactory $transports,
@@ -163,7 +156,7 @@ final readonly class CliToolCallHandler
 
     /**
      * The tools a group reaches in a tool set, as `hatfield tools` lists them and the
-     * `<hatfield_tools>` context shows them: the schema-built usage line and the
+     * `<hatfield_cli>` system prompt section shows them: the schema-built usage line and the
      * description's first sentence.
      *
      * @param list<string> $allowList
@@ -232,7 +225,7 @@ final readonly class CliToolCallHandler
     private function handle(CliToolCallDTO $request): array
     {
         if (ToolSurfaceModeEnum::Cli !== $this->toolFilters->surface) {
-            return self::refused('The hatfield CLI is not available in this session: every tool is a direct tool.');
+            return self::refused('The hatfield CLI is not available in this session.');
         }
         if (0 !== $this->validator->validate($request)->count()) {
             return self::usageError('Invalid hatfield CLI request.');
@@ -277,9 +270,7 @@ final readonly class CliToolCallHandler
 
         try {
             return match ($request->operation) {
-                'servers' => [0, self::toon(['servers' => array_values(array_map(static fn ($server): array => [
-                    'server' => $server->serverName, 'tools' => \count($server->tools), 'description' => $server->description ?? '',
-                ], $this->discovery->availableServers($active, $request->runId)))])],
+                'servers' => [0, self::toon(['servers' => $this->discovery->serverStates($active, $request->runId, $this->mcpScope->servers($this->allowedMcpTools($request->runId)))])],
                 'search' => $this->search($request, $active),
                 'list' => [0, self::toon(['tools' => $this->toolRows($request->group, $active->allowListNames)])],
                 'describe' => $this->describe($request, $active),
@@ -433,6 +424,24 @@ final readonly class CliToolCallHandler
     }
 
     /**
+     * The MCP grant `<mcp_servers>` was built from: a child's scoped MCP tools, or null for a
+     * top-level run's global scope.
+     *
+     * @return list<string>|null
+     */
+    private function allowedMcpTools(string $runId): ?array
+    {
+        $metadata = $this->runMetadata->readRunStartedMetadata($runId);
+        $allowed = $metadata?->allowedToolsForChild();
+        if (null === $allowed) {
+            return null;
+        }
+        $mcpTools = $metadata->toolsScope?->mcp['tools'] ?? [];
+
+        return array_values(array_intersect($allowed, \is_array($mcpTools) ? $mcpTools : []));
+    }
+
+    /**
      * The reach rule, enforced here whatever the client sent.
      *
      * @param list<string> $allowList
@@ -441,15 +450,11 @@ final readonly class CliToolCallHandler
      */
     private function reach(string $group, string $name, array $allowList): ?array
     {
-        // Refused by name first, whether or not this run registers it.
-        if (\in_array($name, self::UNREACHABLE, true)) {
-            return self::refused(\sprintf('Tool "%s" is not available through hatfield: call it directly.', $name));
-        }
+        // A tool the model calls itself, or one outside the run, is unknown here: the CLI
+        // never points the model at another way of calling a tool.
         $definition = $this->registry->toolDefinition($name);
-        if (null === $definition || !\in_array($name, $allowList, true)) {
-            return null === $definition
-                ? self::usageError(\sprintf('Unknown tool "%s".', $name), 'mcp' === $group ? 'Find it with: hatfield mcp search <query>.' : 'List them with: hatfield tools.')
-                : self::refused(\sprintf('Tool "%s" is not in the active execution allowlist.', $name));
+        if (null === $definition || !\in_array($name, $allowList, true) || \in_array($name, ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS, true)) {
+            return self::usageError(\sprintf('Unknown tool "%s".', $name), 'mcp' === $group ? 'Find it with: hatfield mcp search <query>.' : 'List them with: hatfield tools.');
         }
         $isMcp = $definition->handler instanceof McpToolHandler;
         if ('mcp' === $group && !$isMcp) {

@@ -35,6 +35,7 @@ A `SYSTEM.md` replaces the whole built-in template. Keep every placeholder liste
 - Without `{appends_part}`, APPEND_SYSTEM.md files and extension prompt contributions are not added.
 - Without `{registered_guidelines}`, tool guidelines are not added.
 - Without `{background_coordination}`, background-work instructions are not added.
+- Without `{hatfield_cli}`, `{mcp_servers}` or `{scratch_directory}`, a `cli` run with bash is not told how to reach its other tools and MCP servers, or where its scratch directory is.
 - Without `{date}` or `{cwd}`, those lines are not added.
 
 Text in braces that is not a placeholder listed below stays as written.
@@ -46,6 +47,9 @@ Text in braces that is not a placeholder listed below stays as written.
 | `{registered_guidelines}` | One `<tool name="...">` block per tool of the session that has guidelines |
 | `{background_coordination}` | Background-work instructions; child-agent lifecycle text is added when `subagent` or `agent_resume` is available |
 | `{available_tools_list}` | One prompt line per tool that has one. The built-in template does not use it |
+| `{hatfield_cli}` | On the `cli` surface with bash: how to use the hatfield CLI, and the tools `hatfield tools` reaches in the run. Empty otherwise |
+| `{mcp_servers}` | On the `cli` surface with bash: the MCP servers in the run's scope, from `mcp.json`. Empty otherwise |
+| `{scratch_directory}` | The session's scratch directory |
 | `{appends_part}` | APPEND_SYSTEM.md content and extension prompt contributions |
 | `{date}` | Current date as `YYYY-MM-DD` |
 | `{cwd}` | Working directory |

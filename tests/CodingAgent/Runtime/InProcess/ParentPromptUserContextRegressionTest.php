@@ -99,7 +99,8 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $run = $container->get(HatfieldSessionStore::class)->createSession('configured MCP');
         $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Use the fixture', $run));
         $canonical = $this->pipelineRunner->lastStartInput->messages;
-        $hasContext = static fn (array $messages): bool => [] !== array_filter($messages, static fn (AgentMessage $message): bool => 'mcp_servers' === ($message->metadata['source'] ?? null));
+        // The listing is part of the system prompt, which the attach rebuilds.
+        $hasContext = static fn (array $messages): bool => str_contains(PromptContractTestSupport::messageText($messages[0]), '<mcp_servers>');
         $this->assertSame($visible, $hasContext($canonical));
         $this->assertStringNotContainsString('Private capability', json_encode($canonical, \JSON_THROW_ON_ERROR));
         $container->get(InProcessAgentSessionClient::class)->attach($run);
@@ -111,23 +112,14 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
             return;
         }
-        // MCP context, then the hatfield tools when bash reaches any, then the scratch
-        // directory and the user message.
-        $this->assertSame('scratch_directory', $canonical[\count($canonical) - 2]->metadata['source']);
-        // The hatfield tools appear when bash reaches any; an allowlist of bash and MCP tools leaves none.
-        $withTools = '' === $allowed;
-        $this->assertSame($withTools, 'hatfield_tools' === $canonical[\count($canonical) - 3]->metadata['source']);
-        $offset = $withTools ? 4 : 3;
-        $context = $canonical[\count($canonical) - $offset];
-        $this->assertSame('mcp_servers', $context->metadata['source']);
-        $this->assertSame('user-context', $context->role);
+        // No generated user-context message carries the listing, the CLI section or the scratch directory.
+        $this->assertSame([], array_filter($canonical, static fn (AgentMessage $message): bool => \in_array($message->metadata['source'] ?? null, ['mcp_servers', 'hatfield_tools', 'scratch_directory'], true)));
         $this->assertSame('user', $canonical[array_key_last($canonical)]->role);
-        $this->assertStringContainsString('fixture: Fixture capability', PromptContractTestSupport::messageText($context));
-        $this->assertStringNotContainsString('Fixture capability', PromptContractTestSupport::messageText($canonical[0]));
+        $this->assertStringContainsString("<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\nfixture: Fixture capability\n</mcp_servers>", PromptContractTestSupport::messageText($canonical[0]));
         $capture = ProviderBoundaryCaptureSupport::create($container->get(ToolboxInterface::class));
         $capture->captureForRun($run, $canonical);
         $provider = $capture->capturedProviderMessages();
-        $this->assertStringContainsString('Fixture capability', $provider[\count($provider) - $offset]['text']);
+        $this->assertStringContainsString('fixture: Fixture capability', $provider[0]['text']);
         $started = PromptContractTestSupport::findRunStartedEvent($this->pipelineRunner->eventStore, $run);
         $this->assertNotNull($started);
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
@@ -151,28 +143,32 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
             $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest($task, $run));
             $messages = $this->pipelineRunner->lastStartInput->messages;
             $system = PromptContractTestSupport::messageText($messages[0]);
-            $tools = array_values(array_filter($messages, static fn (AgentMessage $message): bool => 'hatfield_tools' === ($message->metadata['source'] ?? null)));
 
-            return [1 === preg_match('~<tool name="bash">.*?</tool>~s', $system, $match) ? $match[0] : '', [] === $tools ? '' : PromptContractTestSupport::messageText($tools[0])];
+            return [
+                1 === preg_match('~<tool name="bash">.*?</tool>~s', $system, $match) ? $match[0] : '',
+                1 === preg_match('~<hatfield_cli>.*?</hatfield_cli>~s', $system, $match) ? $match[0] : '',
+            ];
         };
 
-        [$guideline, $tools] = $start('every tool');
+        // Bash keeps its own guidelines; the CLI has its own section, with the instructions and the listing.
+        [$bash, $cli] = $start('every tool');
+        $this->assertStringNotContainsString('hatfield', $bash);
         foreach (HatfieldCliCommand::PROMPT_GUIDELINES as $line) {
-            $this->assertStringContainsString($line, $guideline);
+            $this->assertStringContainsString($line, $cli);
         }
-        $this->assertStringContainsString('hatfield tools bg_status --action', $tools);
+        $this->assertStringContainsString('hatfield tools bg_status --action', $cli);
+        $this->assertStringNotContainsString('hatfield tools read', $cli);
 
         $filters->applyFromCli('', 'bg_status', $registry);
-        [$narrowGuideline, $narrowTools] = $start('fewer tools');
-        $this->assertSame($guideline, $narrowGuideline);
-        $this->assertStringNotContainsString('bg_status', $narrowTools);
-        $this->assertStringContainsString('hatfield tools hatfield_docs', $narrowTools);
+        [, $narrowCli] = $start('fewer tools');
+        $this->assertStringNotContainsString('bg_status', $narrowCli);
+        $this->assertStringContainsString('hatfield tools hatfield_docs', $narrowCli);
 
         $filters->applyFromCli('', '', $registry);
         $filters->surface = ToolSurfaceModeEnum::Direct;
-        [$directGuideline, $directTools] = $start('acp');
-        $this->assertStringNotContainsString('hatfield', $directGuideline);
-        $this->assertSame('', $directTools);
+        [$directBash, $directCli] = $start('acp');
+        $this->assertStringNotContainsString('hatfield', $directBash);
+        $this->assertSame('', $directCli);
         $this->assertStringNotContainsString('hatfield mcp', json_encode($this->pipelineRunner->lastStartInput->messages, \JSON_THROW_ON_ERROR));
     }
 
@@ -242,11 +238,11 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user:'],
             $keys,
-            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → hatfield_tools → scratch_directory → user.',
+            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → user.',
         );
-        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[4]));
+        $this->assertStringContainsString('<scratch_directory>'.self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[0]));
 
         $skillsText = PromptContractTestSupport::messageText($canonical[1]);
         $this->assertStringContainsString('gf05-test-skill', $skillsText);
@@ -293,9 +289,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user:'],
             $keys,
-            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → hatfield_tools → scratch_directory → user.',
+            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → user.',
         );
 
         $capture = ProviderBoundaryCaptureSupport::create(self::getContainer()->get(ToolboxInterface::class));
