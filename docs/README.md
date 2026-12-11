@@ -4,6 +4,7 @@
 
 | Task | Guide |
 |---|---|
+| Find the steps for a common request | [Common tasks](common-tasks.md) |
 | Install or upgrade | [Installation](installation.md) |
 | Use the terminal, paste attachments, navigate or cancel | [Terminal usage](terminal-usage.md) |
 | Drive Hatfield from an editor or another ACP client | [ACP agent](acp.md) |
@@ -13,6 +14,7 @@
 | Connect providers and select models | [Model settings](settings-models.md), [provider catalog](ai-catalog.md) |
 | Change the system prompt or project instructions (AGENTS.md) | [System prompt and project context](system-prompt.md) |
 | Define agents, tools, skills or prompts | [Agent settings](settings-agents.md), [agents](agents.md), [skills](skills.md), [prompt templates](prompt-templates.md) |
+| Install, enable, configure or troubleshoot extensions | [Extensions](extensions.md) |
 | Review a committed change | [Code review](code-review.md) |
 | Choose tools or enable PHP orchestration | [Tools and code mode](tools.md) |
 | Run background or recurring work | [Background work and schedules](background-processes.md) |
@@ -23,7 +25,8 @@
 | Build an extension | [Public Extension API](../.hatfield/extensions/extension-api/docs/extension-api.md) |
 
 The model's `hatfield_docs` tool exposes selected operational guides and the public
-Extension API. Use `list` to discover IDs and `read` with an ID to load one. It does
+Extension API. Use `list` to discover IDs and `read` with an ID to load one; an ID is the
+file name without `.md`. It does
 not browse arbitrary files or automatically include optional-package READMEs.
 Catalog selection uses `builtin: true` frontmatter; architecture and developer
 references are intentionally not selected.

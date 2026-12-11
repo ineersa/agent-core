@@ -25,7 +25,7 @@ Flags such as `--model`, `--resume` and `--temporary` are listed in the [command
 
 Before the session opens, Hatfield checks installed extensions and installs available
 updates. Set `extensions.auto_update: false` or pass `--no-interaction` to skip this.
-See [extension updates](installation.md#extension-updates-at-interactive-startup).
+See [extension updates](extensions.md#auto-update).
 
 Type a request in the editor and press Enter to submit it. For example:
 

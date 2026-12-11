@@ -68,8 +68,8 @@ Handlers implement one of:
 `ToolInvocationContextDTO` carries `runId`, optional `cancellationToken`
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
-handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is
-what the model reads. Its optional `structuredContent` is any JSON value (a map, a
+handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is a list
+of blocks that the model reads, such as `[['type' => 'text', 'text' => 'Done.']]`. Its optional `structuredContent` is any JSON value (a map, a
 list, or a scalar) for scripts and extensions: `null` is absent; `[]` is a present
 empty value. The model receives `structuredContent` as JSON only when `content` has
 no text, so keep model-facing text in `content`, not a serialized copy. Legacy
@@ -125,8 +125,6 @@ for every tool with `'*'`, before tool-call hooks (including SafeGuard) and the 
 see them. Hooks for the exact name run first, then `'*'` hooks, each group in registration
 order; each receives the latest arguments. Return the full rewritten map, or `null` to leave it unchanged.
 Rewrite contexts set only `toolCallId`, `toolName`, `arguments` and `orderIndex`.
-
-### Argument shapes
 
 Rewrite and result hooks receive the flat provider-visible argument map (typed built-ins and raw dynamic tools alike); rewrite hooks must return the same flat shape.
 

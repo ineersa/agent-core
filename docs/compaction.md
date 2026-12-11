@@ -58,7 +58,8 @@ from compaction thresholds.
   disk. This is not a fixed byte/row memory limit.
 
 Extensions can contribute compaction notes through the public hooks documented in
-`extension-api-runtime`. Package-specific memory settings belong to that
-extension's README, not core settings.
+`extension-api-runtime`. Observational memory, a catalog extension, configures its
+Librarian endpoint under `extensions.settings.observational_memory`; see
+[extensions](extensions.md#observational-memory-catalog-not-enabled-by-default).
 
 Related: [sessions](session-storage.md), [model settings](settings-models.md).

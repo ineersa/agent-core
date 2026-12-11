@@ -110,16 +110,6 @@ reports with no candidates. A missing or failed report is incomplete, not clean;
 uncertain actionable claims prevent a clean conclusion. Same-model verification is
 allowed but does not guarantee independent errors.
 
-The prompt core preserves the Codex review rubric and the Claude finder-angle and
-three-state verification blocks from Piebald's **third-party extraction** (not
-Anthropic's published source), tag `v2.1.325`. Each copied block records its source
-path, pinned commit and adaptations. The skill description is adapted from
-Anthropic's official review command. Intentional differences: one reviewer executes
-all passes, one verifier checks the set, only introduced defects are in scope, rule
-citations and reuse checks belong to the auditor, and upstream `PLAUSIBLE` maps to
-unresolved `uncertain`, not an actionable finding.
-License texts/notices ship in the bundled skill's `references/LICENSE.txt`.
-
 ## Background work and limits
 
 The stages are separate native subagent calls, coordinated through main's context.

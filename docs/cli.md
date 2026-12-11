@@ -35,7 +35,7 @@ hatfield agent --prompt="Summarise the open TODOs in this repository"
 
 `--model` and `--reasoning` apply to that session. On `--resume`, they also save `ai.default_model` or `ai.default_reasoning` to your user settings, which changes the default for future sessions. See [model settings](settings-models.md#selection-keys).
 
-The global `--no-interaction` option skips extension update checks. See [installation](installation.md#extension-updates-at-interactive-startup).
+The global `--no-interaction` option skips extension update checks. See [extension updates](extensions.md#auto-update).
 
 ## Setup and maintenance
 

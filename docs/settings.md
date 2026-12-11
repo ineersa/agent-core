@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when changing Hatfield settings, checking which settings file or layer wins, or configuring core runtime, TUI, logging, compaction, or environment settings.
+description: Read when changing Hatfield settings, checking which settings file or layer wins, or configuring core runtime, TUI, logging, compaction, tool, code-mode, Bash and output-cap limits, extension enablement, or environment settings.
 ---
 
 # Hatfield Settings
@@ -207,26 +207,9 @@ from scripts. See [tools.md](tools.md#tool-surface).
 
 See [background-processes.md](background-processes.md).
 
-### Observational memory retrieval
+### Extensions
 
-OM requires `extensions.settings.observational_memory.librarian.url`, the full absolute
-HTTP(S) MCP endpoint without credentials, query or fragment. `timeout_seconds`
-defaults to 30 and is bounded to 1–300. Optional `token` accepts a bearer token or
-`env:NAME` reference and is shared by MCP retrieval and the content-free HTTP OM API;
-omit it for anonymous local servers. No second URL is configured.
-
-Librarian owns observation, reflection, storage and journal-backed evidence. Hatfield
-sends only terminal boundary identifiers asynchronously and reads current-session
-projections for compaction and `/om-view`. Unavailable or empty projections continue
-ordinary compaction. `memory_search` and ID-only `recall` stay project-scoped MCP tools.
-Linked Git worktrees and child runs are excluded from OM; worktrees are never
-redirected to the primary checkout. Other unknown keys in that block remain errors,
-and a valid `librarian.url` is still required.
-
-Install/configure the package with the Extensions tab in `hatfield setup` for user-wide
-settings, or under project `extensions`. Keep OM in `extensions.enabled` when
-replacing that list. See the package README at `.hatfield/extensions/observational-memory/README.md` for
-configuration. Existing SQLite files are neither opened nor deleted by the thin client.
+Extension settings are under `extensions.settings.<key>`, and enabled classes are listed in `extensions.enabled`. Installing, enabling, configuring and auto-updating extensions, and the bundled SafeGuard, Scheduling, Hatfield 360, task workflow and observational memory extensions, are described in [extensions](extensions.md).
 
 ## When a setting seems ignored
 
@@ -256,80 +239,11 @@ Provider API keys are not `HATFIELD_*` variables. Reference your own variable na
 
 ## `.hatfield/` policy
 
-`extensions.auto_update` defaults to `true`: an interactive session checks and
-installs available extension updates automatically before loading extensions.
-Turn it off in **Settings → Preferences → Extensions** in `hatfield setup`, or
-set `extensions.auto_update: false` in user or project settings. This skips the
-update check, but startup still waits for any active Hatfield automatic install.
-See [extension updates](installation.md#extension-updates-at-interactive-startup) for details.
+Extension packages live in `<project>/.hatfield/extensions/` and `~/.hatfield/extensions/`; see [extensions](extensions.md#install).
 
-Open the Extensions tab in `hatfield setup` to install and configure extensions.
-`extensions.enabled` replaces the inherited list when set. In project
-`.hatfield/settings.yaml`, use `extensions.project_extensions` to add classes to
-the resolved list without copying it. This also works when the project explicitly
-replaces `extensions.enabled`. Classes are deduplicated in first-seen order.
-User settings reject `extensions.project_extensions`. In project setup,
-**Add to project** changes only the additions list; base enablement indicates
-whether it is inherited or replaced. Removing an addition does not turn off an
-extension enabled in the base list. Named-agent selection stays separate.
-Use **F2** to switch between user and project scope. Installation alone does
-not enable an extension: use Configure and Save. Extension packages provide
-their own Symfony Config definitions.
-
-For an installed Composer extension, select **Uninstall** independently of
-**Configure**. Confirm the package name and scope: setup removes its direct Composer
-requirement, enablement entries, and extension settings block from that scope.
-It leaves the other scope and stored extension data alone. Setup refuses removal
-if the package lacks a trusted catalog identity, the scope is ambiguous, or existing settings cannot be safely read. If no `settings.yaml` exists,
-uninstall leaves it absent. Uninstall does not load extension code. Disable built-in
-extensions through Configure instead. Restart Hatfield after uninstalling.
-
-Turning **Enabled for parent** off also turns that extension's agent selection off in the form. Re-enabling the parent does not restore that selection automatically. Save to persist the choices; existing sessions need a restart to load them.
-
-New extension packages use a direct Composer requirement of `*`, allowing published
-releases without Composer's inferred patch-level restriction. Dependency and PHP
-requirements still apply. Before an interactive session loads extensions, Hatfield
-checks for updates and automatically installs the resolved versions when an
-installed extension's version or source revision changes. Dependency-only and
-constraint-only refreshes do not trigger an install. Composer scripts and plugins
-are disabled for automatic updates.
-
-When an extension update is available, Hatfield can replace any matching direct
-`^0.0.<patch>` extension requirement with `*`, including a range written by the
-user. Exact pins, development requirements and unrelated library constraints are
-preserved. Check failures warn and keep the installed versions; lock timeouts and
-installation failures stop startup. Set `extensions.auto_update: false` or launch
-with `--no-interaction` to skip automatic updates. Restart Hatfield to check again;
-`/new` inside a running host does not reload PHP extension code.
-
-- Settings and extension enablement are project/user config.
+- `extensions.auto_update` (default `true`) controls automatic extension updates; see [extensions](extensions.md#auto-update).
 - Sessions, tmp, cache, logs are runtime and should stay untracked.
-- Extensions load from the project `.hatfield/extensions` and user `~/.hatfield/extensions` Composer autoloaders when enabled; project packages win collisions. Task workflow and observational memory document setup and settings in their package-local READMEs. For task workflow, read the installed `ineersa/hatfield-ext-task-workflow` package's `README.md`.
 
-### Optional scheduling extension
+### Bundled optional extensions
 
-The optional Scheduling extension is disabled by default. Open the Extensions tab in `hatfield setup`, select **Scheduling (built in)**, enable it for the parent, save, and start a new session. No Composer installation or scheduling settings are required. Disable it through the same form. Alternatively, add `Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension` to `extensions.enabled` before starting a new session.
-
-While disabled, neither the main-only `schedule` tool nor the `/schedule` command is available; no scheduling sources or dispatch callbacks are registered. Agents must use the current tool catalog to check availability. If `schedule` is absent, explain this prerequisite rather than assuming availability or changing settings without user approval. See [recurring work](background-processes.md#recurring-work-schedule) for usage. Definitions belong to the current live controller and are not restored when Hatfield reopens.
-
-### Hatfield 360 session reporting
-
-In `hatfield setup`, open **Extensions**, select **Hatfield 360 (built in)**,
-enable it for the parent in the desired scope, and save. Alternatively, add
-`Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension` to your existing
-`extensions.enabled` list. No Composer installation is needed.
-Start Hatfield through an explicit Hatfield 360 agent launch; the launcher
-supplies the Unix socket path and scoped credentials. Do not set them in YAML
-or copy them into a shell profile. Wrappers must preserve the launch-supplied
-environment and access to the socket.
-
-The extension reports conversation selection, foreground work and correlated
-approval or question waits of the interactive session. Linux managed shells can also
-attempt registration using the running Hatfield process identity. Outside a
-managed launch it does nothing. Windows transport is not supported.
-
-Hatfield 360 can show a completion notice after Hatfield confirms that the
-response has been complete for at least five seconds with no active subagents
-or pending input. The notice includes the end of the final response. Background scripts are shown
-separately. Delivery is best effort: a disconnected app does not block editing,
-and missed events are not replayed.
+Scheduling and Hatfield 360 are built in and disabled by default. Enable them from `hatfield setup` or `extensions.enabled`; see [extensions](extensions.md#bundled-extensions).

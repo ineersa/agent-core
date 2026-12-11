@@ -58,14 +58,9 @@ through `agent_retrieve`.
 
 ### Ownership and recovery limits
 
-- Bash detaches the same process, never launches a second copy. Only explicitly accepted jobs are visible to `bg_status`.
-- Accepted Bash survives worker recycling, not controller shutdown/restart.
-  Shutdown stops owned jobs but retains native evidence for unresolved replay.
-  Missing exit status does not mean an external action did not happen.
-- Canonical background code mode runs as a session-owned PHP process. It uses
-  the session broker for nested calls rather than a socket to the launching
-  worker. `/bg` can request stop. Losing PHP still loses its stack; Hatfield
-  does not rerun the script. Session shutdown stops the job.
+- Only explicitly accepted Bash jobs are visible to `bg_status`.
+- Accepted Bash survives worker recycling, not a controller shutdown or restart. Shutdown stops owned jobs. A missing exit status does not mean an external action did not happen.
+- Background code mode runs as a session-owned PHP process. `/bg` can request stop. If the PHP process is lost, its stack is lost too; Hatfield does not rerun the script. Session shutdown stops the job.
 - Background child launch/resume releases the parent's wait; the same child keeps
   its deadline and later supplies a handoff. Retrieve its existing artifact rather
   than launching a duplicate. A child Bash completion can be forwarded to the root
@@ -87,11 +82,13 @@ events and child-agent handoffs are not deleted.
 
 ## Recurring work: `schedule`
 
-Enable the optional built-in extension with the Extensions tab in `hatfield setup`: select
-**Scheduling (built in)**, enable for the parent, save and restart Hatfield.
-No Composer package is needed. If `schedule` is absent from the current tool
-catalog, explain this prerequisite; do not assume availability or change settings
-without user approval.
+Scheduling is an optional built-in extension, disabled by default. Enable it in the
+Extensions tab of `hatfield setup` (select **Scheduling (built in)**, enable it for the
+parent and save), or list `Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension`
+in `extensions.enabled`. Then run `/reload` or restart Hatfield. No Composer package is
+needed; see [extensions](extensions.md#scheduling). If `schedule` is absent from the
+current tool catalog, explain this prerequisite; do not assume availability or change
+settings without user approval.
 
 Example tool arguments:
 
@@ -101,7 +98,7 @@ Example tool arguments:
 
 Use `action: list` to inspect definitions and `action: cancel` with the returned
 `id` to cancel one. `/schedule` provides the terminal list/cancellation picker.
-Intervals accept forms such as `30 seconds`, `5 minutes` or `PT1H`.
+`every` takes a human-readable duration such as `5 minutes`, or an ISO 8601 duration such as `PT1H`.
 `code_mode` is also a target when enabled; pass its ordinary `script` arguments.
 
 - First execution is immediately eligible. `next` describes the next recurring

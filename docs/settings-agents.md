@@ -63,22 +63,9 @@ Skills have no `skills:` settings key. Control them with the `--no-skills`, `--s
 | `extensions.project_extensions` | Project settings only: classes appended to the resolved `extensions.enabled` list (see [settings.md](settings.md)) |
 | `extensions.settings.<key>` | Opaque settings bag returned by `ExtensionApiInterface::getSettings()` |
 
-Extensions load from project `.hatfield/extensions/vendor/autoload.php`, then user
-`~/.hatfield/extensions/vendor/autoload.php`, when present; project packages win collisions.
-Registrations are process-local and load on console command startup, including
-workers. Restart Hatfield after changing extension code or enablement; `/new`
-inside an already running host does not reload PHP classes.
-
-Keep `.hatfield/extensions/composer.json` with `config.prepend-autoloader: false`.
-Otherwise the extensions autoloader can shadow host packages such as `symfony/tui`.
-
-Built-in SafeGuard and Scheduling need no Composer package; use
-the Extensions tab in `hatfield setup` to select enablement. SafeGuard is in child always-on
-defaults; Scheduling is optional and disabled by default.
-Project packages (task-workflow, observational-memory) document setup and settings
-in **package-local README files** shipped with each extension repository/package.
-For task workflow, read the installed `ineersa/hatfield-ext-task-workflow` package's
-`README.md`. Extension-specific settings are **not** core `hatfield_docs` catalog entries.
+Installing, enabling, configuring and auto-updating extensions, and the bundled
+extensions, are described in [extensions](extensions.md). SafeGuard is in the child
+always-on defaults. Scheduling and Hatfield 360 are optional and disabled by default.
 
 ## MCP
 

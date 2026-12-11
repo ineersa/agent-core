@@ -81,7 +81,7 @@ keep tokens out of `mcp.json`; prefer least-privilege env vars and do not commit
 
 ## Availability and child inheritance
 
-`AgentMcpToolsResolver` maps agent frontmatter `tools` entries into MCP runtime names:
+Agent frontmatter `tools` entries select MCP tools by runtime name:
 
 | `availability` | Meaning |
 |---|---|
@@ -114,26 +114,15 @@ Child denylist `agents.subagent_excluded_tools` still removes named tools after 
 
 - MCP tools are registered into the Hatfield tool registry for the session after servers connect and advertise tools.
 - Hatfield tool names are `<server>_<tool>`. Server and tool names are sanitized: characters other than ASCII letters, digits, `_` and `-` become `_`, runs of `_` collapse to one, leading and trailing `_` are trimmed, and an empty result becomes `unknown`. If two servers' tools map to the same name, the later one is skipped with a warning.
-- Invocations use the MCP client session for the active run; transient disconnects may reconnect according to client manager policy.
-- MCP-backed `ExecuteToolCall` messages route to the dedicated `mcp` transport (one consumer per session).
-- MCP calls use the run's cancellation token. The call deadline is the shorter of
-  the server's `timeoutMs` and the tool execution budget. When the SDK observes
-  cancellation or deadline expiry, Hatfield stops waiting and keeps a still-connected
-  MCP client for the next call. If interruption leaves the SDK disconnected, Hatfield
-  evicts that client so the next call reconnects. STDIO sends `notifications/cancelled`
-  for the pending request;
-  HTTP closes its active response body. For protocol versions through
-  `2025-11-25`, HTTP also sends a best-effort `notifications/cancelled` POST,
-  which can itself block. From `2026-07-28`, HTTP uses stream closure alone.
-  HTTP cancellation is cooperative and
-  cannot interrupt blocking requests or body reads. The deadline is not a hard
-  HTTP wall-clock limit. Servers can still continue work after the
-  client stops waiting, so cancellation does not guarantee that a remote tool
-  stopped or rolled back its changes.
+- Invocations use the MCP connection for the active run; transient disconnects may reconnect automatically.
+- The call deadline is the shorter of the server's `timeoutMs` and the tool execution budget. When the deadline passes or the run is cancelled, Hatfield stops waiting. A connection that is still healthy is kept for the next call; a disconnected one is replaced.
+- Cancellation does not guarantee that the remote tool stopped or rolled back its changes. Servers can keep working after Hatfield stops waiting. HTTP cancellation cannot interrupt a request that is already blocked.
 
 ## Shutdown
 
-Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerShutdownSubscriber` / connection manager disconnect). STDIO child processes are signaled on shutdown; some grandchildren may still escape if servers spawn unmanaged trees — treat MCP servers as untrusted process boundaries.
+Workers disconnect MCP servers on a best-effort basis when they stop. STDIO child
+processes are signaled, but a server that spawns its own process tree can leave some
+processes running. Treat MCP servers as untrusted process boundaries.
 
 ## Slash commands
 
@@ -144,11 +133,9 @@ Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerSh
 
 - Keep server lists small; each server adds process/network surface.
 - Prefer project config for repo-specific servers and user config for personal defaults.
-- After changing MCP JSON, run `/mcp reconnect` (or start a new session / `/reload`) so connections and tool catalogs refresh cleanly.
-
-## Argument validation
-
-Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards their arguments without the built-in DTO validation path.
+- After changing MCP JSON, run `/reload` (or restart Hatfield) so the new configuration is read. Use `/mcp reconnect` to reconnect servers without restarting.
+- You cannot run slash commands yourself. Ask the user to run `/mcp reconnect`, `/mcp auth <server>` or `/mcp logout <server>` when one is needed.
+- You cannot complete a browser sign-in. For OAuth, ask the user to run `hatfield mcp:auth <server>` in their terminal.
 
 ## Discover MCP tools in code mode
 
@@ -169,9 +156,7 @@ new session's first request may lack them until discovery has written it.
 
 The `<mcp_servers>` generated context lists only `codemode` servers. It comes from
 configuration, without waiting for servers to connect. Each permitted server appears as its alias and
-configured `description`; omitted, null or blank descriptions produce the alias
-plus `use describeServer()`. There is no protocol-description or tool-name fallback
-in this initial listing, and no new description length cap.
+configured `description`, or as the alias plus `use describeServer()` when the description is omitted or blank.
 
 Parent tool filters also apply to the listing. Excluding `code_mode` removes the
 discovery channel; an explicit `--tools` list must permit an MCP-owned tool for a
@@ -217,6 +202,8 @@ session switch also stop it. After a forced parent kill there is no owner deadli
 wait starts, the child has its own interactive timeout. Before that wait, or
 during logout, a child blocked on the credential lock can remain until the lock
 is released.
+
+`hatfield mcp:auth` refuses unknown or disabled servers, stdio servers, and HTTP servers with a configured `Authorization` header.
 
 `hatfield mcp:auth --machine-output <server>` writes JSON Lines to stdout:
 an `{"type":"authorization_url","url":"…"}` event when a browser login is needed,

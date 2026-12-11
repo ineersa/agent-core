@@ -47,6 +47,10 @@ only, so a temporary session left open and idle for a day is removed as well.
 | `/reload` | Reload the current session |
 | `/repair` | Apply explicit repair to the current session; no arguments |
 
+From a shell, `hatfield --resume=<id>` opens a stored session. `hatfield --cwd <dir> --resume=<id>`
+opens one for another project. `hatfield session:list --json` lists the IDs.
+`--resume` and `--temporary` cannot be combined.
+
 Resume refreshes the system prompt, project instructions, skills and agent catalog.
 Conversation messages and compaction summaries remain. This does not start a model
 turn or refresh existing children. Changed instructions/tool schemas can reduce
@@ -132,14 +136,8 @@ recover basic session entries from events. It cannot recover DB-only renames,
 pending questions, child supervision, queues or background records. SQLite WAL
 with `synchronous=NORMAL` can lose recent transactions on machine/power failure.
 
-On healthy shutdown, the session queue broker checkpoints and truncates its WAL
-and compacts the queue database when enough unused space can be reclaimed.
-Maintenance runs when the remaining shutdown budget allows; a forced stop can
-interrupt it, and the next healthy shutdown tries again. An interrupted,
-uncommitted VACUUM preserves the prior logical database through SQLite transaction
-recovery, not necessarily identical file sizes; if already committed, compaction
-may already be complete. This does not compact `.hatfield/state.sqlite` or remove
-conversation history.
+Hatfield compacts its session queue database on healthy shutdown when there is enough
+unused space. That does not change `state.sqlite` or conversation history.
 
 Large tool outputs are temporary inspection files, not permanent attachments.
 Their notices can remain in history after files expire or are cleared on

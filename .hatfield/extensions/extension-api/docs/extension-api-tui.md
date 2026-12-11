@@ -10,6 +10,22 @@ TUI-capable extensions implement `TuiExtensionInterface` in addition to
 `registerTui(TuiExtensionContextInterface $context): void`; keep the context for later
 overlay, status and render calls.
 
+```php
+use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
+use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
+use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
+
+final class HelloExtension implements HatfieldExtensionInterface, TuiExtensionInterface
+{
+    // register(ExtensionApiInterface $api): void, as in extension-api.md
+
+    public function registerTui(TuiExtensionContextInterface $context): void
+    {
+        $context->setStatus('hello', 'hello extension ready');
+    }
+}
+```
+
 ## Approved dependency
 
 Generic TUI contracts intentionally depend on **Symfony TUI** public widgets/events/input.
