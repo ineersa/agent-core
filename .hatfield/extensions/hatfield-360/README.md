@@ -2,6 +2,7 @@
 
 This PHP extension sends Hatfield activity to the desktop app’s v1 Unix
 socket. The [Claude Code adapter](../../../.claude-plugin/hatfield-360/README.md)
+and [Antigravity (AGY) plugin](../../../.agy-plugin/hatfield-360/README.md)
 is a separate Node.js plugin using the same wire contract.
 
 ## Enable the extension
@@ -148,7 +149,7 @@ or belonging to any lead's open or closed workers are excluded. A worker, or
 a lead with workers turned off, gets an empty `recent` list and no `folders`.
 This requires an app build containing [PR #147](https://github.com/ineersa/hatfield-360/pull/147).
 
-Hatfield 360 leads can `start_worker` with `provider` (`claude` or `hatfield`),
+Hatfield 360 leads can `start_worker` with `provider` (`claude`, `hatfield` or `agy`),
 `folder`, `prompt`, and optional `model`, `reasoning`, and `session`. With
 `session`, the worker opens that saved conversation with its history and takes
 `prompt` as its next turn; without it, a new conversation starts as before.

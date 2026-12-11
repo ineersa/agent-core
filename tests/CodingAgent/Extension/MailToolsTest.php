@@ -103,6 +103,7 @@ final class MailToolsTest extends TestCase
         $deadline = new TimeoutCancellation(5);
         $cases = [
             ['start_worker', ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Implement', 'model' => 'demo', 'reasoning' => 'high'], 'start'],
+            ['start_worker', ['provider' => 'agy', 'folder' => 'work', 'prompt' => 'Inspect AGY', 'model' => 'flash', 'reasoning' => 'medium'], 'start'],
             ['start_worker', ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Continue', 'session' => 'saved-123'], 'start'],
             ['start_worker', ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Continue', 'session' => str_repeat('s', 256)], 'start'],
             ['resume_worker', ['name' => 'heron', 'prompt' => 'Continue', 'model' => 'demo', 'reasoning' => 'low'], 'resume'],
@@ -133,6 +134,7 @@ final class MailToolsTest extends TestCase
         $this->assertSame(['list_peers', 'message_peer', 'start_worker', 'resume_worker', 'stop_worker', 'close_worker', 'read_worker'], array_column($registrations, 'name'));
         $this->assertContains('recent', $registrations[0]->parametersJsonSchema['properties']['show']['enum']);
         $this->assertStringContainsString('saved conversations of the last 14 days', $registrations[0]->description);
+        $this->assertSame(['claude', 'hatfield', 'agy'], $registrations[2]->parametersJsonSchema['properties']['provider']['enum']);
         $this->assertSame(256, $registrations[2]->parametersJsonSchema['properties']['session']['maxLength']);
         $this->assertSame(['provider', 'folder', 'prompt'], $registrations[2]->parametersJsonSchema['required']);
         $this->assertStringContainsString('With session, the worker opens that saved conversation instead', $registrations[2]->description);

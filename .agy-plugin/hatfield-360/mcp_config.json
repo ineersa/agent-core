@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "h360": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/src/mcp-server.mjs"
+      ]
+    }
+  }
+}
