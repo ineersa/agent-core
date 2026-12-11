@@ -87,8 +87,9 @@ flowchart TD
 
 `hatfield` CLI requests are not tool calls and skip this routing. A bash call of a
 model turn on the `cli` surface gets its owner (run, and the turn, step and call
-of its invocation), the broker endpoint and a per-launch `hatfield` shim on `PATH`;
-all are session-internal variables. The shim sends `hatfield mcp …` and `hatfield tools …` to
+of its invocation), the broker endpoint and a per-launch `hatfield` shim, named by
+`HATFIELD_CLI` and put first on `PATH` (a launch without `PATH` keeps the shell's
+default one); all are session-internal variables. The shim sends `hatfield mcp …` and `hatfield tools …` to
 `hatfield:cli` (`HatfieldCliCommand`) through the app's own launch command, with
 `--cwd` set to the session's project; any other `hatfield` command runs that launch
 command unchanged, so `hatfield` in a session is always its own build. The CLI

@@ -374,12 +374,20 @@ final readonly class CliToolCallHandler
         return array_values(array_filter($active->allowListNames, fn (string $name): bool => null === $this->reach($group, $name, $active)));
     }
 
-    /** @return array<string, mixed>|null */
+    /**
+     * The tool's argument schema, read as arrays for usage lines and flag typing. An MCP
+     * catalog keeps nested JSON objects (`properties` among them) as objects; the tool
+     * itself still gets its schema unchanged.
+     *
+     * @return array<string, mixed>|null
+     */
     private function parameters(string $name): ?array
     {
         foreach ($this->toolbox->getTools() as $tool) {
             if ($tool->getName() === $name) {
-                return $tool->getParameters();
+                $parameters = $tool->getParameters();
+
+                return null === $parameters ? null : json_decode(json_encode($parameters, \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR);
             }
         }
 

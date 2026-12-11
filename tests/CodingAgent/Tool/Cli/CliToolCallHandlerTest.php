@@ -164,11 +164,12 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 }
             },
             promptLine: 'probe',
-            parametersJsonSchema: ['type' => 'object', 'properties' => [
-                'mode' => ['type' => 'string', 'enum' => ['context', 'wait']],
-                'count' => ['type' => 'integer', 'description' => 'How many.'],
-                'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
-            ], 'required' => ['mode']],
+            // The shape an MCP catalog hydrates: only the root is an array, nested objects stay objects.
+            parametersJsonSchema: (array) json_decode('{"type": "object", "properties": {
+                "mode": {"type": "string", "enum": ["context", "wait"]},
+                "count": {"type": "integer", "description": "How many."},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            }, "required": ["mode"]}', flags: \JSON_THROW_ON_ERROR),
             // A tool code mode also reaches: with code mode on, as in this project, the others leave the allowlist.
             runtimeDefinition: 'function cli_probe(string $mode, ?int $count = null, ?array $tags = null)',
         );

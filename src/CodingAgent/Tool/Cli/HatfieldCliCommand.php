@@ -153,15 +153,21 @@ final readonly class HatfieldCliCommand
 
             return [];
         }
-        $path = getenv('PATH');
-
-        return [
+        $environment = [
             self::ENV_RUN => $runId,
             self::ENV_OWNER => $invocationKey,
             self::ENV_SHIM => $shim,
             'HATFIELD_SQLITE_QUEUE_ENDPOINT' => $this->endpoint,
-            'PATH' => false === $path || '' === $path ? $bin : $bin.':'.$path,
         ];
+        $path = getenv('PATH');
+        // Without a PATH the shell searches its default one; a PATH of only the shim's
+        // directory would hide every other command, the bash wrapper's own included.
+        // `$HATFIELD_CLI` still names the shim.
+        if (false !== $path && '' !== $path) {
+            $environment['PATH'] = $bin.':'.$path;
+        }
+
+        return $environment;
     }
 
     /**
