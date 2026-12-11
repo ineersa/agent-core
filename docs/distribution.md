@@ -106,8 +106,8 @@ Every release adds a section for its version to the root `CHANGELOG.md` before i
 tag is pushed: breaking changes first, with what users and extension authors must do,
 then upgrade notes, additions and fixes. Extension API changes are listed there too;
 the package README points to it. A release that breaks settings, configuration or
-the Extension API raises the minor version while the major version is 0; the next
-release is `0.2.0`, tagged `v0.2.0`.
+the Extension API raises the minor version while the major version is 0, as
+`0.2.0` (tag `v0.2.0`) did.
 
 ## Installer
 
