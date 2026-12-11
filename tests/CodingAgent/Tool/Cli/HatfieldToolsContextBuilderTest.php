@@ -6,7 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Tool\Cli;
 
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -28,7 +28,7 @@ final class HatfieldToolsContextBuilderTest extends IsolatedKernelTestCase
      */
     public function testItListsWhatHatfieldToolsReachesInTheToolSet(): void
     {
-        $header = "<hatfield_cli>\n".implode("\n", HatfieldCliCommand::PROMPT_GUIDELINES)."\n";
+        $header = "<hatfield_cli>\n".implode("\n", HatfieldCliClient::PROMPT_GUIDELINES)."\n";
         $listing = $header."Tools you run with `hatfield tools`:\n";
         $container = self::getContainer();
         $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: $container->get(McpToolHandlerFactory::class)->create('fixture', 'read'));

@@ -112,8 +112,16 @@ the others. A name `hatfield tools` does not list, such as bash, the file tools,
 `hatfield mcp servers` lists every MCP server in the run's scope with its state:
 `connected`, `connecting` while it starts, `needs_auth`, or `failed` with the
 server's own error, and the number of its tools the run may call. A server with no
-tools is listed too. `hatfield` alone, `hatfield --help`, `-h`, `help` and `list`
-print the CLI's short help.
+tools is listed too.
+
+`mcp` and `tools` are ordinary Hatfield commands, listed by `hatfield list`.
+`hatfield mcp --help` and `hatfield tools --help` print their short help as plain
+lines. Every other `hatfield` command, `hatfield --help` and `hatfield list`
+included, behaves in a session's bash as anywhere else. In a session's bash,
+`hatfield` passes a tool's flags through unchanged. Run by hand, outside a
+session, put `--` before the tool and its flags (`bin/console tools -- bg_status
+--action list`); without it the console reads them as its own options. Outside a
+session's bash call the commands answer that no bash call owns them (exit `3`).
 
 On success a call prints the tool's result on stdout: its data as JSON, for `jq`
 (`hatfield mcp list_issues --state open | jq '.[].title'`), or its text unchanged

@@ -17,7 +17,7 @@ use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\LogTailResult;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
@@ -43,7 +43,7 @@ final class BashTool implements HatfieldToolProviderInterface
         private readonly ToolPayloadStoreInterface $payloads,
         private readonly OutputCap $outputCap,
         private readonly SessionScratchDirectory $scratch,
-        private readonly HatfieldCliCommand $cli,
+        private readonly HatfieldCliClient $cli,
         private readonly BashToolConfig $config = new BashToolConfig(),
     ) {
     }

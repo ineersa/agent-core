@@ -7,14 +7,14 @@ namespace Ineersa\CodingAgent\Tests\Tool\Cli;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 
-final class HatfieldCliCommandTest extends TestCase
+final class HatfieldCliClientTest extends TestCase
 {
     private string $tmpDir;
 
@@ -40,21 +40,37 @@ final class HatfieldCliCommandTest extends TestCase
         putenv('PATH=/usr/bin:/bin');
         $environment = $command->ownerEnvironment('run-1', '[1,"step","call"]');
         $this->assertSame($this->tmpDir.'/bin:/usr/bin:/bin', $environment['PATH']);
-        $this->assertSame($this->tmpDir.'/bin/hatfield', $environment[HatfieldCliCommand::ENV_SHIM]);
-        $this->assertFileExists($environment[HatfieldCliCommand::ENV_SHIM]);
+        $this->assertSame($this->tmpDir.'/bin/hatfield', $environment[HatfieldCliClient::ENV_SHIM]);
+        $this->assertFileExists($environment[HatfieldCliClient::ENV_SHIM]);
 
         putenv('PATH');
         $environment = $command->ownerEnvironment('run-1', '[1,"step","call"]');
         $this->assertArrayNotHasKey('PATH', $environment);
-        $this->assertSame($this->tmpDir.'/bin/hatfield', $environment[HatfieldCliCommand::ENV_SHIM]);
+        $this->assertSame($this->tmpDir.'/bin/hatfield', $environment[HatfieldCliClient::ENV_SHIM]);
     }
 
-    private function command(): HatfieldCliCommand
+    /**
+     * The shim sends `mcp` and `tools` to the session's build in its project, without ANSI codes and with
+     * "--" before the model's tokens, so Symfony Console takes none of them; anything else passes through.
+     */
+    public function testTheShimPutsDoubleDashOnlyBeforeTheToolCommandsTokens(): void
+    {
+        putenv('PATH=/usr/bin:/bin');
+        $script = (string) file_get_contents($this->command()->ownerEnvironment('run-1', '[1,"step","call"]')[HatfieldCliClient::ENV_SHIM]);
+        $launch = escapeshellarg(\PHP_BINARY).' '.escapeshellarg('bin/console');
+
+        $this->assertSame(
+            "#!/bin/sh\ncase \"\$1\" in\n  mcp|tools) group=\$1; shift; exec {$launch} --no-ansi ".escapeshellarg('--cwd='.$this->tmpDir)." \"\$group\" -- \"\$@\" ;;\nesac\nexec {$launch} \"\$@\"\n",
+            $script,
+        );
+    }
+
+    private function command(): HatfieldCliClient
     {
         $locator = $this->createStub(AppExecutableLocator::class);
         $locator->method('command')->willReturn([\PHP_BINARY, 'bin/console']);
 
-        return new HatfieldCliCommand(
+        return new HatfieldCliClient(
             new TransportFactory(),
             new PhpSerializer(),
             new ToolFilterRuntimeConfig(),

@@ -32,7 +32,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -305,7 +305,7 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
                     return 'cancel' === $mode;
                 });
                 $accessor = new StackToolExecutionContextAccessor();
-                $tool = new BashTool($other, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), self::getContainer()->get(SessionScratchDirectory::class), self::getContainer()->get(HatfieldCliCommand::class), new BashToolConfig());
+                $tool = new BashTool($other, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), self::getContainer()->get(SessionScratchDirectory::class), self::getContainer()->get(HatfieldCliClient::class), new BashToolConfig());
                 $ack = $accessor->with(new ToolContext($this->runId, 1, 'call', 'bash', $token, 30, stepId: 'step'), static fn () => $tool(new BashArgumentsDTO(command: $command)));
                 $this->assertSame(['state' => 'backgrounded', 'pid' => $first->pid], $ack->structuredContent);
             } else {
@@ -551,7 +551,7 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     private function invoke(BackgroundProcessManager $manager, string $command, bool $backgrounded = false): ToolResult
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $tool = new BashTool($manager, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), self::getContainer()->get(SessionScratchDirectory::class), self::getContainer()->get(HatfieldCliCommand::class), new BashToolConfig(pollIntervalMicros: 1_000));
+        $tool = new BashTool($manager, $accessor, new ToolRuntime($accessor), new NullLogger(), self::getContainer()->get(ToolPayloadStoreInterface::class), self::getContainer()->get(OutputCap::class), self::getContainer()->get(SessionScratchDirectory::class), self::getContainer()->get(HatfieldCliClient::class), new BashToolConfig(pollIntervalMicros: 1_000));
 
         return $accessor->with(
             new ToolContext($this->runId, 1, 'call', 'bash', new NullCancellationToken(), 30, stepId: 'step'),

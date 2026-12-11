@@ -76,8 +76,11 @@ configuration and extensions.
   - `hatfield mcp <tool> --<arg> <value> …` to call one;
   - `hatfield tools` to list the run's other tools, `hatfield tools <tool> --help`
     for one tool's arguments, and `hatfield tools <tool> --<arg> <value> …` to call it;
-  - `hatfield` alone, `--help`, `-h`, `help` or `list` for the CLI's short help.
-  A name `hatfield tools` does not list is an unknown tool (exit `2`).
+  - `hatfield mcp --help` or `hatfield tools --help` for the short help.
+  `mcp` and `tools` are ordinary commands, shown by `hatfield list`; `mcp:auth` and
+  `mcp:logout` are listed as `mcp`'s sub-commands (`hatfield mcp auth <server>`
+  still runs `mcp:auth`). A name `hatfield tools` does not list is an unknown tool
+  (exit `2`).
 - **Typed flags.** Each top-level argument is a `--flag` typed from the tool's
   schema. A list or object flag takes JSON, and the usage line shows its shape.
 - **Output for scripts.** A successful call prints the tool's data as JSON for `jq`,
