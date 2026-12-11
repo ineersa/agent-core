@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { deliverViaAgentApi, detectResumedConversationId } from './agy-api.mjs';
+import { enqueueInbox, isWakeDaemonAlive } from './inbox.mjs';
 import { MailClient } from './mail-client.mjs';
 import { diagnostic, object, token, uuid } from './protocol.mjs';
 import { tryReadSessionId } from './state.mjs';
@@ -14,6 +15,7 @@ const MAIL_MAX_TEXT_LENGTH = 16_000;
 const MAIL_PROVIDERS = ['claude', 'hatfield', 'agy'];
 
 const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const wakeDaemonPath = join(dirname(fileURLToPath(import.meta.url)), 'wake-daemon.mjs');
 const manifestVersion = (() => {
     try { return JSON.parse(readFileSync(join(pluginRoot, 'plugin.json'), 'utf8')).version ?? 'dev'; }
     catch { return 'dev'; }
@@ -257,6 +259,7 @@ const launchId = process.env.H360_STATUS_LAUNCH_ID;
 const statusToken = process.env.H360_STATUS_TOKEN;
 const hasMailCreds = Boolean(mailEndpoint && uuid(launchId) && token(statusToken));
 const hasStatus = Boolean(statusEndpoint);
+const hasDirectAgentApi = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
 
 const pendingInbound = [];
 let flushingInbound = false;
@@ -277,11 +280,29 @@ async function flushInbound() {
     flushingInbound = true;
     try {
         while (pendingInbound.length > 0) {
-            const targetConversation = resolveTargetConversationId();
-            if (!targetConversation) {
-                const age = Date.now() - pendingInbound[0].receivedAt;
+            const item = pendingInbound[0];
+            const formatted = formatInboundMail(item.message, item.receiverName);
+
+            // When AGY did not inject ANTIGRAVITY_LS_ADDRESS/ANTIGRAVITY_CSRF_TOKEN into
+            // the MCP server (the default in AGY CLI), queue inbound mail into the
+            // launch-scoped private inbox so PreInvocation/Stop hooks and wake-daemon.mjs
+            // deliver it reliably without failing on missing LS credentials.
+            if (!hasDirectAgentApi) {
+                if (statusEndpoint && uuid(launchId)) {
+                    const queued = await enqueueInbox(dirname(statusEndpoint), launchId, {
+                        id: item.message.id,
+                        title: formatted.title,
+                        body: formatted.body,
+                        receivedAt: item.receivedAt,
+                    });
+                    if (queued) {
+                        pendingInbound.shift();
+                        continue;
+                    }
+                }
+                const age = Date.now() - item.receivedAt;
                 if (age > 60_000) {
-                    diagnostic('inbound_mail_dropped_no_session', new Error(`Dropped message ${pendingInbound[0].message.id} after 60s waiting for session`));
+                    diagnostic('inbound_mail_dropped_inbox_unavailable', new Error(`Dropped message ${item.message.id} after 60s unable to write inbox`));
                     pendingInbound.shift();
                     continue;
                 }
@@ -294,9 +315,34 @@ async function flushInbound() {
                 }
                 return;
             }
-            const item = pendingInbound.shift();
-            const formatted = formatInboundMail(item.message, item.receiverName);
-            await deliverViaAgentApi(targetConversation, formatted.title, formatted.body);
+
+            const targetConversation = resolveTargetConversationId();
+            if (!targetConversation) {
+                const age = Date.now() - item.receivedAt;
+                if (age > 60_000) {
+                    diagnostic('inbound_mail_dropped_no_session', new Error(`Dropped message ${item.message.id} after 60s waiting for session`));
+                    pendingInbound.shift();
+                    continue;
+                }
+                if (!retryTimer) {
+                    retryTimer = setTimeout(() => {
+                        retryTimer = null;
+                        void flushInbound();
+                    }, 250);
+                    retryTimer.unref();
+                }
+                return;
+            }
+            pendingInbound.shift();
+            const delivered = await deliverViaAgentApi(targetConversation, formatted.title, formatted.body);
+            if (!delivered && statusEndpoint && uuid(launchId)) {
+                await enqueueInbox(dirname(statusEndpoint), launchId, {
+                    id: item.message.id,
+                    title: formatted.title,
+                    body: formatted.body,
+                    receivedAt: item.receivedAt,
+                });
+            }
         }
     } finally {
         flushingInbound = false;
@@ -324,6 +370,12 @@ async function listTools() {
     return { tools };
 }
 
+function wakeDaemonHint() {
+    if (hasDirectAgentApi || !statusEndpoint || !uuid(launchId)) return '';
+    if (isWakeDaemonAlive(dirname(statusEndpoint), launchId)) return '';
+    return `\n\nIdle wake-ups: start the Hatfield 360 wake daemon once for this session via run_command (IsDaemon: true, WaitMsBeforeAsync: 500): node ${wakeDaemonPath}`;
+}
+
 async function workerTool(body) {
     if (!mailClient) return UNAVAILABLE;
     const result = await mailClient.request(body);
@@ -331,9 +383,9 @@ async function workerTool(body) {
     if (!result.ok || typeof result.worker !== 'string') return refusal(result);
     switch (body.type) {
         case 'start':
-            return mcpText(`${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}. You get a notice when its turn finishes; message it by that name.`);
+            return mcpText(`${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}. You get a notice when its turn finishes; message it by that name.${wakeDaemonHint()}`);
         case 'resume':
-            return mcpText(`Resumed worker ${result.worker}.`);
+            return mcpText(`Resumed worker ${result.worker}.${wakeDaemonHint()}`);
         case 'stop':
             return mcpText(`Stopped ${result.worker}'s turn. It is open and idle.`);
         default:

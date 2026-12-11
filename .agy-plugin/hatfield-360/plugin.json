@@ -1,7 +1,7 @@
 {
   "name": "hatfield-360",
   "displayName": "Hatfield 360",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Report AGY session status, worker observability events, and peer/lead agent messaging to the Hatfield 360 desktop app.",
   "author": {
     "name": "ineersa"

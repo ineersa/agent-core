@@ -69,10 +69,72 @@ function normalizeTitle(value) {
     return chars.length <= maxTitle ? trimmed : chars.slice(0, maxTitle).join('');
 }
 
-export async function fetchConversationTitle(conversationId, deadline) {
+export function resolveAppDataDir(transcriptPath) {
+    if (typeof transcriptPath === 'string' && transcriptPath.startsWith('/') && !transcriptPath.includes('\0')) {
+        const match = transcriptPath.match(/^(.+)\/brain\/[^/]+\//);
+        if (match) return match[1];
+    }
+    const envDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+    return typeof envDir === 'string' && envDir.startsWith('/') && !envDir.includes('\0') ? envDir : null;
+}
+
+async function readTitleFromSummaryDb(appDataDir, conversationId) {
+    const dbPath = join(appDataDir, 'conversation_summaries.db');
+    if (!existsSync(dbPath)) return null;
+    let sqlite;
+    try {
+        sqlite = await import('node:sqlite');
+    } catch {
+        return null;
+    }
+    let db;
+    try {
+        db = new sqlite.DatabaseSync(dbPath, { readOnly: true, timeout: 100 });
+        const row = db.prepare('SELECT title, preview FROM conversation_summaries WHERE conversation_id = ?').get(conversationId);
+        if (!row) return null;
+        return normalizeTitle(row.title) ?? normalizeTitle(row.preview);
+    } catch (error) {
+        diagnostic('summary_db_title_failed', error);
+        return null;
+    } finally {
+        if (db) {
+            try { db.close(); } catch { /* ignore close failure */ }
+        }
+    }
+}
+
+function readTitleFromMetadataCache(appDataDir, conversationId) {
+    const cachePath = join(appDataDir, 'cache', 'conversation_metadata.json');
+    if (!existsSync(cachePath)) return null;
+    try {
+        const parsed = JSON.parse(readFileSync(cachePath, 'utf8'));
+        const summary = parsed?.conversations?.[conversationId]?.summary;
+        if (!summary || typeof summary !== 'object') return null;
+        return normalizeTitle(summary.Title) ?? normalizeTitle(summary.Preview);
+    } catch (error) {
+        diagnostic('metadata_cache_title_failed', error);
+        return null;
+    }
+}
+
+/**
+ * Reads a conversation's title locally from AGY's app data directory when
+ * `ANTIGRAVITY_LS_ADDRESS` is not injected into hook processes.
+ */
+export async function readLocalConversationTitle(conversationId, transcriptPath) {
+    if (!uuid(conversationId)) return null;
+    const appDataDir = resolveAppDataDir(transcriptPath);
+    if (!appDataDir) return null;
+    return (await readTitleFromSummaryDb(appDataDir, conversationId)) ?? readTitleFromMetadataCache(appDataDir, conversationId);
+}
+
+export async function fetchConversationTitle(conversationId, deadline, transcriptPath = null) {
     const data = await callConversationService('GetConversation', { conversationId }, deadline);
-    if (!data || typeof data !== 'object') return null;
-    return normalizeTitle(data.annotations?.title) ?? normalizeTitle(data.state?.summary);
+    if (data && typeof data === 'object') {
+        const fromLs = normalizeTitle(data.annotations?.title) ?? normalizeTitle(data.state?.summary);
+        if (fromLs) return fromLs;
+    }
+    return readLocalConversationTitle(conversationId, transcriptPath);
 }
 
 export async function countActiveSubagents(conversationId, deadline) {
@@ -81,7 +143,10 @@ export async function countActiveSubagents(conversationId, deadline) {
         pageSize: 100,
         includeArchived: false,
     }, deadline);
-    if (!data || !Array.isArray(data.conversations)) return null;
+    if (!data || typeof data !== 'object') return null;
+    // Proto3 JSON omits empty repeated fields, so HTTP 200 `{}` means 0 child conversations.
+    if (data.conversations === undefined) return 0;
+    if (!Array.isArray(data.conversations)) return null;
     let running = 0;
     for (const conv of data.conversations) {
         if (conv?.state?.runState === 'RUN_STATE_RUNNING') ++running;
