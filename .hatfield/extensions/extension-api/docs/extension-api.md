@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Public Extension API installation, lifecycle, settings, skills, and minimal extension skeleton.
+description: Read when installing or enabling an extension package, following its lifecycle, configuring its settings or skills, or starting a minimal extension skeleton.
 ---
 
 # Hatfield Extension API Authoring Overview
@@ -19,8 +19,8 @@ keeps the separately published API stable and is not an internal boundary workar
 
 ## Enablement
 
-1. Install the extension package under the project `.hatfield/extensions` Composer root (or ship with the monorepo).
-2. List the extension class in `.hatfield/settings.yaml` → `extensions.enabled`.
+1. Install the extension package into a Composer root: `<project>/.hatfield/extensions` (project scope) or `~/.hatfield/extensions` (user scope). Use `hatfield setup` (Extensions tab) for packages in Hatfield's catalog, or run `composer require <vendor/package>` inside that root. Hatfield loads `<root>/vendor/autoload.php` for both roots, project first. The package `composer.json` needs a PSR-4 `autoload` entry for its classes; bundled packages also set `"type": "hatfield-extension"` and `"extra": {"hatfield": {"extension": "<FQCN of the HatfieldExtensionInterface class>"}}`, which setup uses to identify the entry class.
+2. Enable the class by adding its FQCN under `extensions.enabled` in `<project>/.hatfield/settings.yaml` or `~/.hatfield/settings.yaml`. Project settings may also list classes under `extensions.project_extensions`, which are appended to the resolved list; user settings reject that key (see docs/settings.md).
 3. Restart Hatfield. `HatfieldExtensionInterface::register(ExtensionApiInterface $api)`
    runs on console command startup in each process, including consumers. `/new`
    inside a running host does not reload classes. Session-start hooks are a
@@ -106,7 +106,7 @@ The Extensions tab in `hatfield setup` lists built-ins and matching packages fro
 own Composer `suggest` catalog, not every installed extension. For catalog packages,
 Composer `extra.hatfield.extension` identifies the entry class; it does not add an
 arbitrary package to setup. Configure other custom extensions manually through
-`extensions.enabled` and `extensions.settings.<tree-root>` in settings YAML.
+`extensions.enabled` (or the project-only `extensions.project_extensions`) and `extensions.settings.<tree-root>` in settings YAML.
 
 ## Skills
 

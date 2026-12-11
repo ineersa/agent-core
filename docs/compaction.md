@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Compact parent-session context manually or automatically, configure thresholds, and handle failures.
+description: Read when compacting conversation context, tuning compaction thresholds or models, or diagnosing a failed compaction.
 ---
 
 # Context compaction

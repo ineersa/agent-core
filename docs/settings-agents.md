@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Agent discovery, prompt paths, skills, and extension loading settings.
+description: Read when configuring agent definition discovery and paths, prompt template paths, skill search paths, or extension loading for agents.
 ---
 
 # Agent and Prompt Settings

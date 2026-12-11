@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: AI providers, model selection, reasoning levels, HTTP and retry settings.
+description: Read when configuring AI providers, API keys, default and favorite models, reasoning levels, provider compatibility flags, or HTTP retry behavior.
 ---
 
 # Model and Provider Settings
@@ -10,7 +10,7 @@ Secrets (API keys) belong in `~/.hatfield/settings.yaml` using `env:VAR` syntax,
 An `env:NAME` reference reads the environment variable verbatim; an unset or empty
 variable means no key. Bare `env:` is a configuration error. Generic providers can
 run without a key; Mistral requires one and rejects missing keys before a request.
-Setup stores the reference, not the resolved secret.
+Setup stores `env:NAME` when you enter an `env:` reference or an uppercase variable name. A literal key is stored as typed.
 
 Known providers (`mistral`, `zai`, `deepseek`, `opencode-go`, `openai-codex`, `grok-cli`) ship as the bundled
 `config/ai-catalog.yaml` (definitions present, `enabled: false`) and are copied to
@@ -30,6 +30,8 @@ Core settings overview: [settings.md](settings.md).
 | `ai.favorite_models` | Ordered `provider/model` list cycled by Ctrl+P and managed with `/model-favourites` (saved to user settings) |
 
 Every selectable model must be listed under its provider. Unknown model names are rejected even if a backend could load arbitrary models.
+
+If `ai.default_model` names a model that is not available at startup, Hatfield uses the first available model and shows a warning. A value without a `/` is rejected. In the `/model` picker, Ctrl+F toggles a favorite.
 
 ## Provider entries (`ai.providers`)
 
@@ -122,11 +124,7 @@ ai:
       api_key: env:ZAI_API_KEY
 ```
 
-**GLM 5.4** (released 2026-11-23, multimodal: text/image/video/pdf → text, 1M
-context, 128K output, thinking levels `low`/`high`/`max`) is available through the
-GLM Coding Plan only; its Model API access is still pending security assessment and
-no pay-as-you-go rates are published, so the catalog entry intentionally omits
-`cost` (unknown, not free). The bundled `thinking_level_map` and `zai_tool_stream`/`supports_reasoning_effort`
+**GLM 5.4** (multimodal input, 1M context, 128K output, thinking levels `low`/`high`/`max`) is in the GLM Coding Plan catalog entry. No pay-as-you-go rates are published, so the catalog omits `cost`: the cost is unknown, not free. The bundled `thinking_level_map` and `zai_tool_stream`/`supports_reasoning_effort`
 compatibility mirror GLM 5.3/Flash.
 
 GLM 5.3, 5.3 Flash and 5.4 always think: they accept only the `low`, `high` and
@@ -139,12 +137,12 @@ Common fields:
 
 | Field | Meaning |
 |---|---|
-| `type` | Provider bridge type: `generic` (default, OpenAI-compatible chat completions), `mistral`, `opencode-go`, `chatgpt`, or `grok` |
+| `type` | Provider bridge type: `generic` (default, OpenAI-compatible chat completions), `mistral`, `opencode-go`, `chatgpt`, or `grok`. Unknown types fail when the provider is built. |
 | `enabled` | Whether the provider is active |
 | `base_url` | API base URL |
 | `api` | Descriptive wire API label in catalog entries (for example `openai-completions`); the bridge is selected by `type`, not this field |
 | `api_key` | Secret or `env:NAME` |
-| `completions_path` | Completions path when non-default |
+| `completions_path` | Completions path (default `/v1/chat/completions` for `generic`) |
 | `embeddings_path` | Embeddings path when non-default (default `/v1/embeddings`) |
 | `supports_completions` / `supports_embeddings` | Capability flags (defaults `true` / `false`) |
 | `supports_thinking_levels` | Set `false` to disable reasoning-level cycling for the provider's models (default `true`) |
@@ -153,8 +151,8 @@ Common fields:
 
 OAuth providers:
 
-- `type: chatgpt` uses verified direct-token OAuth in `~/.hatfield/chatgpt-auth.json` via `bin/console auth:chatgpt login`. The bundled identifier remains `openai-codex` to preserve existing model references. Old Codex grants are not reused.
-- `type: grok` (Grok CLI / cli-chat-proxy) stores tokens under key `grok-cli` via `bin/console auth:grok`. Do not set `api_key`.
+- `type: chatgpt` uses verified direct-token OAuth in `~/.hatfield/chatgpt-auth.json` via `hatfield auth:chatgpt login`. The bundled identifier remains `openai-codex` to preserve existing model references. Old Codex grants are not reused.
+- `type: grok` (Grok CLI / cli-chat-proxy) stores tokens under key `grok-cli` via `hatfield auth:grok`. Do not set `api_key`.
 
 ChatGPT uses HTTP/SSE only at `https://api.openai.com/v1/responses` and sends full history on every request. There are no `transport` or WebSocket-cache settings. Remove old `type: codex` overrides; they are unsupported. The configured YAML model list is not proof of account entitlement. `/usage` shows the plan-management URL, not a numeric ChatGPT quota.
 
@@ -182,13 +180,14 @@ cover is clamped to the nearest supported level, the next one up first (for exam
 `medium` → `high` and `xhigh` → `max` on a `low`/`high`/`max` model). A level the
 map covers but maps to `null` sends no reasoning option, so the provider default
 applies. `off` is the exception for z.ai and DeepSeek thinking formats, which
-explicitly disable thinking. Models flagged `forced_thinking` never disable
+explicitly disable thinking. For `mistral` models, `off` sends the mapped value as
+`reasoning_effort` (for example `none`) when the map has one; a `null` mapping sends nothing. Models flagged `forced_thinking` never disable
 thinking: the level picker offers only the levels that request an effort, and a
 configured `off` runs at the lowest one.
 
 `ai.default_reasoning` supplies the session default; TUI `/model` flows may persist sparse overrides.
 
-ChatGPT sends the selected reasoning level as request-level `reasoning.effort` on every request, including resumed sessions and subagents. Changing the effort can reduce prompt-cache reuse. Native inline configuration updates are unsupported.
+ChatGPT sends the selected reasoning level as request-level `reasoning.effort` on every request, including resumed sessions and subagents. Changing the effort can reduce prompt-cache reuse.
 
 `gpt-6.1-sol` supports `low`, `medium`, `high`, `xhigh`, and `max` reasoning
 efforts. Selecting `off` or `minimal` sends no effort value; neither disables
@@ -201,6 +200,8 @@ not settings. ChatGPT generation uses 300 seconds idle and no total deadline;
 other providers use the shared policy below. OAuth operations and explicit
 operation-specific budgets remain separate. Known permanent ChatGPT
 subscription-limit errors are terminal and are not retried.
+
+These values are not configurable in settings.
 
 | Policy | Value | Meaning |
 |---|---|---|
@@ -231,19 +232,20 @@ Illustrative only — provider/model names and context sizes below are **example
 
 ```yaml
 ai:
-  default_model: deepseek/deepseek-v4-pro
+  default_model: llama-local/qwen3-coder
   default_reasoning: medium
   providers:
-    deepseek:
+    # Custom ids are full definitions. A bundled id such as `deepseek` would
+    # replace that provider's catalog models instead.
+    llama-local:
       type: generic
       enabled: true
-      base_url: https://api.deepseek.com
-      api_key: env:DEEPSEEK_API_KEY
+      base_url: http://127.0.0.1:8080
       supports_completions: true
       models:
-        deepseek-v4-pro:
-          name: DeepSeek V4 Pro
-          context_window: 1000000
+        qwen3-coder:
+          name: Qwen3 Coder
+          context_window: 262144
           input: [text]
           tool_calling: true
           reasoning: true

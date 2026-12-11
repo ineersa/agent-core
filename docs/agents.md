@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Agent definitions, discovery, subagent execution, retrieval, and live view.
+description: Read when defining, configuring or debugging child-agent roles, including frontmatter, discovery order, subagent tools and the live view.
 ---
 
 # Agent Definitions
@@ -53,13 +53,13 @@ System prompt body for the child agent…
 |---|---|---|
 | `name` | Launch key (`^[a-z][a-z0-9-]{0,47}$`) | required |
 | `description` | Catalog description | required |
-| `tools` | Built-in/MCP allowlist; omit to inherit parent-available tools | omit = inherit |
+| `tools` | Built-in/MCP allowlist; omit to inherit parent-available tools. An explicit list must not be empty. | omit = inherit |
 | `model` | Optional child model override | parent/default |
 | `thinking` | `off\|minimal\|low\|medium\|high\|xhigh\|max` | parent/default |
 | `skills` | Skill name list (loads full bodies; names match case-insensitively; works for on-demand-only skills too — see [skills.md](skills.md)) | `[]` |
 | `extensions` | Optional child extension classes (**not** global `extensions.enabled`) | omit = none optional |
 | `inheritProjectContext` | Include project context for the child | `true` |
-| `systemPromptMode` | `replace` or `append` body vs parent system prompt | `replace` |
+| `systemPromptMode` | `replace`: child system prompt is the definition body plus the child-safe harness only. `append`: also adds the rendered `APPEND_SYSTEM.md` and extension prompt contributors. Neither mode includes the parent `SYSTEM.md`. | `replace` |
 
 MCP entries inside `tools` use `mcp:` selectors — see [mcp.md](mcp.md).
 
@@ -115,7 +115,7 @@ main-orchestrated workflow and safe starter-update instructions.
 
 ## Launch versus continue
 
-Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition explicitly configures its model and thinking level and uses normal child tool permissions. Removing these frontmatter values restores parent/default inheritance. Include relevant decisions and constraints from the conversation in the assignment.
+Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition pins no model or thinking level and has no `tools` list, so it inherits the parent-available tools and the parent/default model and level. Include relevant decisions and constraints from the conversation in the assignment.
 
 Use `agent_resume` when an existing child run in the same parent session already contains useful progress or an incomplete handoff. Resume the existing run instead of launching a duplicate child. Identify the run with the artifact/run identifier returned by the earlier launch; across parent sessions, launch a new child with the prior handoff as context.
 
@@ -181,6 +181,7 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 | `artifact_id` | Child artifact id (preferred) |
 | `agent_run_id` | Child run UUID (optional alternative / cross-check) |
 | `task` | Required continuation instruction |
+| `backgrounded` | Optional boolean, default `false`. `true` returns on acceptance and the result arrives on completion. |
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
 - Rejects in-flight artifacts (`running`, `needs_clarification`). Foreign-session, previous-lifetime, and otherwise ineligible targets fail with actionable errors.
@@ -221,14 +222,14 @@ of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 `agent_steer` and `notify_parent` tell the model the submission was persisted
 at source, and return a structured `submission_id` and `status: source_accepted`
 receipt, not confirmation of delivery or attention.
-These four deferred tools remain unavailable inside `code_mode`.
+`agent_steer`, `notify_parent`, `agent_retrieve` and `agent_cancel` remain unavailable inside `code_mode`.
 
 ## Subagent live view (parent TUI)
 
 - `/agents-live` — picker of known child runs; Enter opens interactive live view for steering / child HITL.
 - `/agents-main` (and `Ctrl+\` toggle) — return to the main agent.
 - Transcript cards surface live child progress and remind about `/agents-live`.
-- Live view is a dedicated navigation mode: most other slash commands require returning to main first.
+- Live view is a dedicated navigation mode: only `/agents-main`, `/main` and `/agents-live` run there. Other slash commands and `!` shell commands require returning to main first.
 
 ## Related
 

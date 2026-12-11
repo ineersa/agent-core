@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: TUI extension interfaces for overlays, status-panel rows, focus, ticks, and retained prompt lookup.
+description: Read when building a TUI extension with overlays, status-panel rows, focus, ticks or retained prompt lookup.
 ---
 
 # TUI Extension API
@@ -28,7 +28,7 @@ implement `TuiExtensionInterface` directly.
 - `insertOverlayAfterEditor` / `removeOverlay` — overlay widgets below the editor
 - `setFocus` — focus an overlay widget
 - `onTick` — idle-safe tick callbacks (host discards return values; self-throttle)
-- `requestRender`
+- `requestRender(bool $force = false)`
 - `formatMuted` / `formatRolePrefix` — themed text helpers for pickers
 - `turnRowsInDisplayOrder($sessionId)` — **read-only** retained user-prompt rows
   (`turnNo`, `title`, `displayRole`) for session-history pickers

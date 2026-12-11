@@ -1,17 +1,17 @@
 ---
 builtin: true
-description: Settings precedence, file locations, core runtime keys, and environment overrides.
+description: Read when changing Hatfield settings, checking which settings file or layer wins, or configuring core runtime, TUI, logging, compaction, or environment settings.
 ---
 
 # Hatfield Settings
 
 Hatfield configuration is sparse YAML: built-in defaults apply until you override keys
-in home or project settings. Hatfield does **not** copy defaults into your home directory.
+in home or project settings. Hatfield does not copy `config/hatfield.defaults.yaml` into your home directory. Two bundled sets are copied on use: the AI catalog to `~/.hatfield/ai-catalog.yaml` on first run, and built-in skills into `~/.hatfield/skills/`.
 
 ## Interactive setup
 
 Run `hatfield setup` for Settings, Providers, Extensions, Skills, and Agents. It defaults to user
-settings; `hatfield setup --project` opens in project scope. Press **F2** to switch
+settings; `hatfield setup --project` opens in project scope. `hatfield setup` needs an interactive terminal; without one, edit the YAML files directly. Press **F2** to switch
 scope, **Tab** or **Shift+Tab** to switch tabs, and **Esc** to go back or exit.
 In Settings, confirming a valid edit saves it to the selected scope immediately.
 **● Set here** means the selected scope has an override; **○ Not set here**
@@ -83,8 +83,6 @@ Related focused references:
 | `~/.hatfield/prompts/`, `<cwd>/.hatfield/prompts/` | Prompt templates |
 | `~/.hatfield/mcp.json`, `<cwd>/.hatfield/mcp.json` | MCP servers |
 
-Tracked monorepo `.hatfield/` may include example settings and extensions; runtime dirs stay local.
-
 ## Path resolution
 
 Relative paths in settings resolve against the **active project CWD** (not the install/PHAR path).
@@ -100,7 +98,7 @@ Relative paths in settings resolve against the **active project CWD** (not the i
 | `tui.theme_paths` | Theme YAML search paths (list replace) | `%kernel.project_dir%/config/themes`, `.hatfield/themes`, `~/.hatfield/themes` |
 | `tui.transcript.compact_groups` | Start with consecutive tool calls and thinking grouped in the TUI; `false` starts in the ordinary transcript | `true` |
 | `tui.transcript.thinking.visible` | Show thinking blocks | `true` |
-| `tui.transcript.thinking.style` | Thinking presentation | `dim_italic` |
+| `tui.transcript.thinking.style` | Thinking presentation: `dim_italic`, `dim` or `italic`; other values leave the base style unchanged | `dim_italic` |
 | `tui.transcript.previews.expanded_by_default` | Expand previews | `false` |
 | `tui.transcript.previews.tool_result_lines` | Tool result preview lines | `8` |
 | `tui.transcript.previews.diff_lines` | Diff preview lines | `20` |
@@ -120,7 +118,7 @@ Theme colour tokens that are missing or empty render with the default terminal f
 
 ### ChatGPT reasoning effort
 
-ChatGPT sends the selected reasoning level through request-level `reasoning.effort`. Effort changes can reduce prompt-cache reuse. Native inline configuration updates are unsupported.
+ChatGPT sends the selected reasoning level through request-level `reasoning.effort`. Effort changes can reduce prompt-cache reuse.
 
 ### Compaction (summary)
 
@@ -130,7 +128,7 @@ ChatGPT sends the selected reasoning level through request-level `reasoning.effo
 | `compaction.compact_after_tokens` | Absolute token threshold | `250000` |
 | `compaction.keep_recent_tokens` | Retained tail | `20000` |
 | `compaction.model` / `thinking_level` | Compaction model selection; `null` uses the session's | `null` |
-| `compaction.provider_overrides` / `model_overrides` | Sparse overrides | empty |
+| `compaction.provider_overrides` / `model_overrides` | Maps keyed by provider id (`provider_overrides`) or `provider/model` (`model_overrides`). Each entry accepts `compact_after_tokens`, `model` and `thinking_level`; model entries win over provider entries. | empty |
 
 Full compaction behavior: [compaction.md](compaction.md).
 
@@ -145,29 +143,6 @@ Full compaction behavior: [compaction.md](compaction.md).
 
 Parent reminders are off by default. Subagent reminders remain on by default. Each flag affects only its run kind. Reminder flags and thresholds do not control automatic compaction or context-limit enforcement.
 
-### Runtime policy
-
-The LLM consumer has an internal ten-slot admission limit. Eligible parallel tool
-calls have no numeric batch limit; registered sequential and interrupt barriers
-still apply. These are runtime policy, not user settings. The Amp HTTP host
-connection pool is independent of LLM admission.
-
-The shared tool consumer reads both `tool` and `agent` queues, including retained
-agent messages after a controller restart. It has no worker-level concurrency cap.
-Child launch returns once deferred completion is registered rather than waiting
-for the child's lifetime. Synchronous filesystem, database and CPU work can
-still block sibling Fibers; concurrency does not make every tool non-blocking.
-
-The shared tool process sends Bash, code-mode and child lifecycle metadata writes
-to `run_control` and reads scalar snapshots. It does not retain managed entities
-across tool waits or recycle after a fixed number of messages. Services are not
-reset beneath active Fibers. The normal worker memory limit remains in effect.
-Metadata redelivery does not repeat an external launch or resume action; it does
-not guarantee exactly-once external tool effects.
-The code-mode handler registers deferred correlation when execution begins and
-marks readiness locally after accepting the script socket. Permission refusals
-do not allocate execution metadata.
-
 ### Tool execution
 
 There is **no** global tool timeout. Blocking tools own their deadlines
@@ -179,7 +154,7 @@ a successful late result into a timeout failure.
 | Key | Meaning | Default |
 |---|---|---|
 | `tools.output_cap.default_cap` | Non-doc char cap | `20000` |
-| `tools.output_cap.doc_cap` | Doc-like char cap | `50000` |
+| `tools.output_cap.doc_cap` | Char cap for doc-like paths (`.md`, `.txt`, `.toon`) | `50000` |
 
 Artifacts use `.hatfield/tmp/output-cap` under the active project CWD. Orphan
 cleanup uses an internal 24-hour retention; lifecycle cleanup runs earlier.
@@ -234,9 +209,7 @@ thinking style remain configurable.
 `code_mode` runs arbitrary PHP in an owned subprocess. Keep it disabled until you
 want that capability. Direct PHP filesystem and process calls inside the script
 bypass toolbox hooks and approvals. Any launcher sandbox, such as `hatfield-safe`
-with bubblewrap, is inherited rather than created by the tool. Scripts use a
-1800-second wall budget by default (`timeout_seconds`, no tool-specific maximum)
-and a 256 MiB PHP memory limit (`memory_limit_mb`, max 1024). Nested handlers remain cooperative
+with bubblewrap, is inherited rather than created by the tool. Each call accepts optional `timeout_seconds` (default 1800, no tool-specific maximum) and `memory_limit_mb` (default 256 MiB, maximum 1024). These are per-call tool arguments, not settings. Nested handlers remain cooperative
 while blocked. Checkout and PHAR reuse the launching PHP CLI. Fused/static binaries
 still need `php` on `PATH`; without one, code mode stays off and the startup summary
 says so. When enabled, the model sees only the direct tools and reaches the others
@@ -260,23 +233,12 @@ There is no local retrieval fallback, local OM database writer, `/om-status`, or
 activity poller. Linked Git worktrees and child runs are excluded from OM;
 worktrees are never redirected to the primary checkout.
 
-**Upgrading existing settings:** the five obsolete top-level keys under
-`extensions.settings.observational_memory` — `storage`, `model`, `observer`,
-`reflector`, and `pools` — are accepted and discarded without validating or
-migrating their values. They do not prevent registration when `librarian` is
-valid. You may remove those blocks as optional cleanup; no settings files are
-rewritten automatically. Registration emits one aggregate warning listing only
-the ignored key names and explaining that Librarian owns storage and processing.
-Repeated settings reads and jobs do not emit migration warnings. Other unknown
-keys remain errors, and a valid `librarian.url` is still required. Ignoring old
-settings does not restore local storage or processing.
+The obsolete keys `storage`, `model`, `observer`, `reflector`, and `pools` under `extensions.settings.observational_memory` are ignored and may be deleted. Ignoring them does not restore local storage or processing. Other unknown keys remain errors, and a valid `librarian.url` is still required.
 
 Install/configure the package with the Extensions tab in `hatfield setup` for user-wide
 settings, or under project `extensions`. Keep OM in `extensions.enabled` when
-replacing that list. See the package README for configuration and cutover gates: do
-not switch live memory ownership before Librarian deployment, SQLite-free discovery,
-safe import ownership and a passing backup restore drill are verified. Existing
-SQLite files are neither opened nor deleted by the thin client.
+replacing that list. See the package README at `.hatfield/extensions/observational-memory/README.md` for
+configuration. Existing SQLite files are neither opened nor deleted by the thin client.
 
 ## Environment variables
 
@@ -287,7 +249,7 @@ SQLite files are neither opened nor deleted by the thin client.
 | `HATFIELD_CACHE_DIR` | Override cache directory |
 | `HATFIELD_LOG_DIR` | Override log directory |
 | `HATFIELD_BINARY_PATH` | Subprocess/runtime executable override (tests, custom installs) |
-| `HATFIELD_LLM_RAW_STREAM_CAPTURE` | Enable raw stream capture |
+| `HATFIELD_LLM_RAW_STREAM_CAPTURE` | Any value except empty, `0` or `false` enables raw provider stream capture to `var/tmp/llm-raw-stream-capture-<timestamp>-<id>.jsonl` under the working directory. Captures contain raw model stream data; keep them private. |
 | `HATFIELD_WRITE_PROMPT_CACHE_DIAGNOSTICS` | `0` (default) skips append-only structural prompt-cache diagnostics; launch future runs with `HATFIELD_WRITE_PROMPT_CACHE_DIAGNOSTICS=1` to enable privacy-safe `diagnostics/prompt-cache.jsonl` records for `session:cache:inspect` |
 | `HATFIELD_LLM_RAW_STREAM_CAPTURE_PATH` | Capture path |
 | `HATFIELD_APPROVAL_CHANNEL` | Non-empty capability signal that an approval channel exists (see [approvals.md](approvals.md)) |
@@ -343,15 +305,6 @@ with `--no-interaction` to skip automatic updates. Restart Hatfield to check aga
 - Settings and extension enablement are project/user config.
 - Sessions, tmp, cache, logs are runtime and should stay untracked.
 - Extensions load from the project `.hatfield/extensions` and user `~/.hatfield/extensions` Composer autoloaders when enabled; project packages win collisions. Task workflow and observational memory document setup and settings in their package-local READMEs. For task workflow, read the installed `ineersa/hatfield-ext-task-workflow` package's `README.md`.
-- Built-in docs for the model are selected with `builtin: true` under approved roots; repository-only docs stay unmarked.
-
-## Validation tip
-
-After editing docs or packaging selection:
-
-```bash
-castor docs:validate
-```
 
 ### Optional scheduling extension
 

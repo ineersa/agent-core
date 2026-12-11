@@ -78,6 +78,8 @@ published runtime or unexpected release state needs operator inspection. Increme
 resolved downloads.
 `castor distribution:clean` removes the local runtime cache.
 
+Pass `--require-cached-runtime` to `castor distribution:build-static` to require the restored compiled runtime to pass verification instead of rebuilding it.
+
 Each runtime and app release includes an SPC download inventory: source and
 binary archive filenames, versions, SHA-1s, or Git commit IDs when available.
 This is not a linkage SBOM. From the original SPC build working directory,
@@ -93,7 +95,7 @@ retrying. This check does not change the native runtime inputs.
 
 ## Runtime
 
-Fused binaries may present empty `PHP_BINARY` or `PHP_BINARY` equal to the artifact path. `AppExecutableLocator` treats that as native and does not prefix `php`.
+Fused binaries may present empty `PHP_BINARY` or `PHP_BINARY` equal to the artifact path. `ConfigExecutableLocator`, behind the `AppExecutableLocator` interface, treats that as native and does not prefix `php`.
 
 The session-owned sqlite-queue broker launches Amp SQLite workers through another
 invocation of the same fused binary with `--internal-sqlite-worker`. Releases ship

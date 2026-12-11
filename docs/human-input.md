@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Ask for text, confirmation or a choice; handle cancellation and child-agent questions safely.
+description: Read when calling ask_human, choosing a text, confirmation or choice question, or handling cancellation and child-agent questions.
 ---
 
 # Human input
@@ -31,6 +31,9 @@ Schema, `question_id`, `prompt`, defaults or internal UI fields.
 A confirmation returns a boolean; choices/free text return a string.
 Cancellation returns **`Cancelled by user`**. Treat it as an abort signal, not
 approval, and do not immediately retry the same question or invent an answer.
+
+`ask_human` is a direct tool. A `code_mode` script cannot call it; call it from the
+model directly. Scheduled runs are noninteractive: their questions are denied.
 
 ## Answering in the terminal
 

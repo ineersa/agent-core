@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: MCP server configuration, merge rules, tool exposure, and worker shutdown.
+description: Read when configuring, connecting, authorizing or debugging MCP servers, or calling MCP tools from code mode.
 ---
 
 # MCP Client Configuration
@@ -113,9 +113,9 @@ Child denylist `agents.subagent_excluded_tools` still removes named tools after 
 ## Runtime behavior
 
 - MCP tools are registered into the Hatfield tool registry for the session after servers connect and advertise tools.
-- Hatfield tool names are `<server>_<tool>`, with characters other than letters, digits, `_` and `-` replaced by `_`. If two servers' tools map to the same name, the later one is skipped with a warning.
+- Hatfield tool names are `<server>_<tool>`. Server and tool names are sanitized: characters other than ASCII letters, digits, `_` and `-` become `_`, runs of `_` collapse to one, leading and trailing `_` are trimmed, and an empty result becomes `unknown`. If two servers' tools map to the same name, the later one is skipped with a warning.
 - Invocations use the MCP client session for the active run; transient disconnects may reconnect according to client manager policy.
-- MCP-backed `ExecuteToolCall` messages route to the dedicated `mcp` transport (one consumer per session). Repository maintainers: see `architecture/processes-and-queues.md`.
+- MCP-backed `ExecuteToolCall` messages route to the dedicated `mcp` transport (one consumer per session).
 - MCP calls use the run's cancellation token. The call deadline is the shorter of
   the server's `timeoutMs` and the tool execution budget. When the SDK observes
   cancellation or deadline expiry, Hatfield stops waiting and keeps a still-connected
@@ -146,17 +146,11 @@ Workers perform **best-effort graceful disconnect** on worker stop (`McpWorkerSh
 - Prefer project config for repo-specific servers and user config for personal defaults.
 - After changing MCP JSON, run `/mcp reconnect` (or start a new session / `/reload`) so connections and tool catalogs refresh cleanly.
 
-## Related
-
-- Agents / child tools: [agents.md](agents.md)
-- Settings overview: [settings.md](settings.md)
-
 ## Argument validation
 
 Dynamic MCP tools use their runtime-provided schemas, and Hatfield forwards their arguments without the built-in DTO validation path.
 
-
-### Discover MCP tools in code mode
+## Discover MCP tools in code mode
 
 When the invoking agent can use `code_mode`, `discovery` decides how the model
 reaches a server's tools:
@@ -196,7 +190,7 @@ helpers inspect the current permitted catalog. `describeServer()` still returns
 scoped metadata and bounded tool summaries; broad configured descriptions are
 suppressed there when catalog filtering or tool-level scope excludes capabilities.
 
-Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#code-mode).
+Inside code mode, use `searchTools()` and `describeTool()` on permitted MCP tools, then pass the exact runtime name and arguments to `mcp_tool()`. See [Code mode](tools.md#tool-surface).
 
 ## OAuth for HTTP servers
 
@@ -207,8 +201,7 @@ it without opening a browser. The callback listens on
 `http://127.0.0.1:8765/callback` by default. Reconnect the server in `/mcp`
 after signing in; you do not need to restart the session.
 
-In the terminal UI, use **Authenticate** in the `/mcp` server details or enter
-`/mcp auth <server>`. **Re-authenticate** and **Clear credentials** are available
+In the terminal UI, use **Authenticate** in the `/mcp` server details (shown when the server reports **Needs authentication**; **Re-authenticate** when credentials exist) or enter `/mcp auth <server>`. **Re-authenticate** and **Clear credentials** are available
 when a local credential file exists, even if it only contains a client registration.
 `/mcp logout <server>` also clears that file. Clearing runs in the same cancellable
 overlay as authentication, including while it waits for the credential lock. Authenticate and clear cannot start
@@ -259,8 +252,13 @@ images and images that exceed the `tools.image` size or dimension limits remain
 available as files without being attached to the model request. Invalid base64
 produces a diagnostic for that block instead of a file.
 
-In [code mode](tools.md#code-mode), `mcp_tool()` returns the full MCP result without
+In [code mode](tools.md#tool-surface), `mcp_tool()` returns the full MCP result without
 `_meta`, including content blocks, `isError`, and optional `structuredContent`.
 Binary blocks reference the saved original file by `path` and decoded size
 (`bytes`) instead of carrying inline payloads. Normal output caps still apply
 to model-facing results.
+
+## Related
+
+- Agents / child tools: [agents.md](agents.md)
+- Settings overview: [settings.md](settings.md)

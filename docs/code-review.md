@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Review committed changes using main-orchestrated reviewer, auditor and verifier agents.
+description: Read when running, setting up or debugging /code-review and its bundled reviewer, auditor and verifier agents.
 ---
 
 # Code review
@@ -51,14 +51,14 @@ approval controls still apply.
 
 ```text
 /code-review
-/code-review validate PR 657
+/code-review validate PR <number>
 /code-review validate the work done on our current task
 /code-review review this branch against origin/main, focus on cancellation
 ```
 
 Main resolves and pins the actual checkout and full committed comparison, not only
 the tip commit. A bare request uses the current change when unambiguous; otherwise
-main asks. The first version requires a clean matching checkout and supports full
+main asks. The workflow requires a clean matching checkout and supports full
 PR/branch reviews or an explicit standalone non-merge commit. Dirty/uncommitted
 reviews and incremental changes-since-review are outside this workflow; after fixes,
 do not repeat review without explicit user approval. If another cycle is approved,

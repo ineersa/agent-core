@@ -2,7 +2,7 @@
 
 Optional local log and process observability for maintainers. Not model-visible.
 
-Hatfield does not use the ddtrace PHP extension. It was retired on 2026-09-05 after
+Hatfield does not use the ddtrace PHP extension. Its
 `datadog-ipc-helper` processes exhausted host memory and CPU
 ([dd-trace-php#4042](https://github.com/DataDog/dd-trace-php/issues/4042)). Keep the
 extension disabled. The application emits no APM spans, no `trace.*` metrics, no
@@ -175,7 +175,7 @@ Short-lived processes can disappear before collection. Datadog documents
 
 ## Application metrics from logs
 
-The dashboard (`xza-j7r-e4s`) rebuilt its former APM widgets as direct log queries.
+The dashboard (`xza-j7r-e4s`) uses direct log queries.
 Counts, group-bys, ratios, and duration percentiles come from the JSONL logs the
 Agent already collects, so the dashboard needs no log-based metric, no application
 change, and no new transport. The metric definitions below cover the cases log
@@ -202,10 +202,8 @@ across services. Publish them only when you need one of those.
   `llm.request.failed` also appear once per turn, after retries resolve;
   `llm.request.retrying` is the record that counts retry attempts. As a
   cross-check, `requests.completed + requests.failed` should approximately equal
-  `hatfield.llm.turns`. Verified on 2026-09-10: 1,429 `llm.call` finishes, 1,429
-  distinct `run_id` plus `turn_no` pairs, and 1,431
-  `command.application.turn_start_boundary` finishes, so the boundary span is not
-  the turn counter.
+  `hatfield.llm.turns`. The `command.application.turn_start_boundary` span is not the
+  turn counter.
 - Canonical metric spans (`tool.call`, `llm.call`) and request events
   (`llm.request.completed`, `llm.request.failed`, `llm.request.retrying`) stay at
   INFO, so they need `logging.level: info`. Routine worker, orchestrator, commit,
@@ -214,8 +212,7 @@ across services. Publish them only when you need one of those.
   `FrameworkChannelLevelProcessor`; their warnings and errors stay unchanged.
   The project `.hatfield/settings.yaml` sets `logging.level: info`; the shipped
   default is `warning`. Failure metrics keep working at `warning` level.
-- Durations are numeric: `@context.duration_ms` works as a measure (verified against
-  indexed logs on 2026-09-11).
+- Durations are numeric: `@context.duration_ms` works as a measure.
 
 ### Proposed log-based metrics
 
@@ -258,8 +255,7 @@ part of the metric tag in practice for the checked queries.
 ### Publication
 
 These metrics are optional; the dashboard does not depend on them.
-The connected MCP catalog publishes read-only log and metric tools, plus dashboard
-writes. It does not publish log-based metric or facet management tools. Create each
+Create each
 metric in Datadog under Logs > Configuration > Log-Based Metrics, or with the Logs
 Metrics API. Then verify against a narrow window and compare the counts with the
 local log file for the same day. Expect small differences from ingestion lag and from
@@ -356,9 +352,7 @@ Intentionally lost with the extension:
 - `dd.trace_id` / `dd.span_id` log correlation. Log ingestion continues; the
   trace-linked views and trace-based filters do not.
 - Profiling and database statement spans (`PDOStatement.execute`).
-- The span-based dashboard widgets. Six were rebuilt as log queries, and the
-  Database operations and Messenger consume widgets were removed because their data
-  existed only in APM spans. See the [dashboard definition](../ops/datadog/dashboard.yaml)
+- Span-based dashboard widgets are not present. See the [dashboard definition](../ops/datadog/dashboard.yaml)
   and the Datadog skill's `.hatfield/skills/datadog/references/hatfield-dashboard.md`
   for the current widget set.
 

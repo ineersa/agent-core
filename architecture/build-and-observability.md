@@ -41,6 +41,14 @@ as-is. `distribution:verify` additionally proves the PHAR contains bundled defau
 themes, migrations and byte-identical selected docs, and rejects unmarked Markdown
 under either docs root.
 
+Canonical PHAR handoff, in order:
+
+1. Build/smoke `var/tmp/dist/hatfield.phar`.
+2. Static jobs reuse that exact PHAR (no rebuild/overwrite of a handoff PHAR).
+3. Local standalone static builds may `phar_ensure` + copy only when dist PHAR is absent.
+4. Bundled resources include defaults, themes, migrations, Extension API package source,
+   and selected `builtin: true` docs at canonical paths (no `internal-docs/`, no unmarked docs).
+
 ### Packaged process-topology smoke
 
 ```mermaid
@@ -110,3 +118,74 @@ Sources: [castor check](../.castor/tasks.php), [PHAR compile](../.castor/helpers
 [installer](../installer/bash-installer), [release workflow](../.github/workflows/release.yml),
 [distribution](../docs/distribution.md), [PHAR packaging](../docs/phar-packaging.md),
 [Datadog development setup](../docs/datadog.md), [testing procedure](../.agents/skills/testing/SKILL.md).
+
+## Installed-version coexistence and cleanup
+
+The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
+`.hatfield-versions/publication.json` records `{from, previous, to}`. The actual
+stable link determines whether publication reached its final switch: before it,
+`previous` stays protected; afterwards, `from` stays protected. Same-version
+reinstall preserves the record. PHAR resolution and ordinary subprocess launches
+use the physical immutable path, not the stable command (an explicit
+`HATFIELD_BINARY_PATH` override still selects the caller's executable). This prevents late class
+loads from reading a different archive after an upgrade. Atomic replacement of
+the archive itself is **not** sufficient: PHAR reads members lazily by pathname.
+
+Each upgraded process holds Symfony shared locks for its installed cache identity
+and for its immutable artifact, even when the install is mounted read-only. Cache identities remain
+`<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
+Artifact lifetime locks live in `~/.hatfield/installed-version-locks` under the
+home selected by the settings resolver (`HOME` when set, otherwise the account
+home). Cache overrides and the working directory do not affect this location.
+Cache locks include the environment and live outside removable identities.
+Sandboxed/read-only installs are supported when `~/.hatfield` and the selected
+cache root remain writable; publishing and collection still need a writable
+install directory. New lifetime-lock directories are owner-private (`0700`);
+existing directories are never chmod'ed automatically.
+The publication mutex remains in `.hatfield-versions/.locks` under the install
+directory alongside the existing publication record in `.hatfield-versions`. All
+locks use Symfony's `removeOnRelease` mode: shared holders retain their lock file;
+exclusive release removes it. Waiters validate device/inode identity before
+accepting a lock, so unlinking cannot split ownership between old and new files.
+Reclaimed backlog identities therefore leave no lock file behind.
+
+Cleanup removes every cache identity for which it can immediately acquire an
+exclusive lock, including the existing backlog. There is no age/count retention
+or timer. A version used again recreates its cache after acquiring its shared
+lock. Older version files are also removed when unheld, except the current and
+immediately previous targets. Unknown install files and symlinked deletion paths
+are never removed. Cleanup only operates within the resolved cache root and the
+install directory's `.hatfield-versions` directory. A directory containing a
+symlink is retained whole and reported; the symlink target is never touched.
+Exact allowlists exclude identity-shaped regular files, unknown names and nested
+surprises. A root's final component cannot be a symlink; ordinary ancestor aliases
+(such as a symlinked home mount) are resolved once and subsequent operations use
+the physical path. Deletion roots cannot be `/`, HOME, the working project
+directory or shallow top-level directories. Publication alone allows the install
+directory to be the current working directory. Every removal and skip emits
+a structured identity/reason event and is printed by the command.
+
+Known interrupted staging files match `part-<40 lowercase hex>.tmp`
+and can be reclaimed only under the publication lock. The bounded publication
+record and `next` pointer remain metadata. A missing, unreadable, invalid or
+mismatched record disables **all** version/staging reclamation for that run while
+cache cleanup continues. An absent or unrecognized stable target also disables
+artifact reclamation. If the home lock store is unavailable (including a
+symlinked lock directory or a home resolving to the same directory as `/tmp`),
+the collector command fails after independent cache cleanup, without removing
+versions or staging files. Runtime startup continues and logs the lock error under `logging.path`; it prints a
+single stderr diagnostic only if logging also fails. The publisher never
+replaces partial artifact bytes and
+executes `--version` from the destination filesystem before switching the stable
+link, so a destination execution failure does not replace the working command.
+Unlike collection, publication can recover missing, unreadable or corrupt
+predecessor metadata: it logs the original error, keeps the actual stable target
+as `from`, treats the unknown previous target as null, and writes a fresh record.
+Unsafe metadata file types still require intervention rather than overwriting
+unknown entries.
+
+**Limits:** current/previous retention covers a process starting before it can
+acquire its lock across one install, not a start spanning two installs. Launching
+an older artifact directly by its own path is unsupported; use `hatfield`. A
+session launched with a different `HOME` from the collector locks elsewhere and
+is protected only by current/previous retention.

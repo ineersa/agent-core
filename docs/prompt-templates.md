@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Create reusable Markdown prompts, invoke slash templates, and control discovery and argument expansion.
+description: Read when creating or debugging reusable Markdown prompt templates, including /name commands, discovery order, frontmatter and argument placeholders.
 ---
 
 # Prompt templates
@@ -22,6 +22,7 @@ Review `git diff --cached`. Focus on $1. Additional instructions: ${@:2}
 Invoke `/review "error handling" "check authorization"`. Quotes group argument
 whitespace and are removed. Empty quoted arguments are skipped; unclosed quotes
 consume the remaining input. Backslash is not an escape character.
+Type the template name in lowercase. Only the exact lowercase name is expanded; `/Review` is sent unchanged.
 
 ## Discovery and precedence
 
@@ -67,6 +68,7 @@ Substitution order is positional, slices, `$ARGUMENTS`, then `$@`. Avoid passing
 placeholder-like text as argument values: a later pass can reinterpret it.
 `$ARGUMENTS_EXTRA` replaces the recognized prefix and retains `_EXTRA`.
 An expanded `/other` is not recursively invoked as another template.
+Templates also expand in messages typed while a run is active (steer and follow-up), but not in automatic messages or human answers.
 
 ## Frontmatter and limits
 

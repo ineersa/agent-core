@@ -14,14 +14,13 @@ Do not default every change to tmux. Service-only DTO tests or manual notes are 
 
 | Command | Behavioral TUI path | Packaged artifact |
 |---|---|---|
-| `castor test:tui` | Source `bin/console` for journey cases | Always runs `phar:ensure` and sets `HATFIELD_BINARY_PATH` + `HATFIELD_REQUIRE_ARTIFACT=1` so `TuiArtifactBootE2eTest` cannot soft-pass |
+| `castor test:tui` | Source `bin/console` for journey cases | Always runs `phar:ensure` and sets `HATFIELD_BINARY_PATH`; `TuiArtifactBootE2eTest` boots that artifact and fails when none resolves |
 | `castor check` (TUI lane) | Same builder as `test:tui` | Same PHAR ensure as above |
 | `castor test:tui-update` | Reruns `tui-e2e-replay` sequentially with `HATFIELD_UPDATE_SNAPSHOTS=1` | Does **not** call `phar:ensure`. `TuiArtifactBootE2eTest` fails without a PHAR or dist artifact and uses an existing one as-is, so ensure a fresh PHAR first |
 
 Artifact boot is a packaging/boot contract, not proof of interactive behavior. Interactive journeys use source and isolated session evidence.
 
-There are no checked-in TUI snapshot baselines, and no test currently reads
-`HATFIELD_UPDATE_SNAPSHOTS`. ANSI snapshots saved by `TmuxHarness::saveAnsiSnapshot()`
+The only checked-in file under `tests/Tui/Snapshots/` is `startup-120x40.txt`, a 120x40 startup-logo capture that no test reads. No test reads `HATFIELD_UPDATE_SNAPSHOTS`, so `castor test:tui-update` does not refresh any baseline. ANSI snapshots saved by `TmuxHarness::saveAnsiSnapshot()`
 are diagnostics under `var/reports/<run-id>/diagnostics/`; see
 [temporary artifacts](test-artifacts.md).
 

@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Skill discovery, model catalog, /skill commands, and on-demand-only skills.
+description: Read when creating, configuring or debugging skills, including SKILL.md frontmatter, discovery order, /skill commands and on-demand-only skills.
 ---
 
 # Skills
@@ -101,6 +101,8 @@ no skill block is added.
 The bundled [code-review](code-review.md) skill also has a `/code-review [request]`
 adapter that forwards a free-form request to main with the skill body loaded.
 
+Hatfield also bundles a `subagents` skill (`/skill:subagents`) with the rules for the `subagent`, `agent_resume` and `agent_retrieve` tools and for agent-definition frontmatter.
+
 Every discovered skill (including on-demand-only) registers as `/skill:<name>`:
 
 ```text
@@ -142,8 +144,9 @@ enabled).
 
 Built-in skills under `src/CodingAgent/Resources/skills` are mirrored into
 `~/.hatfield/skills/` even when `--no-skills` suppresses the current-run scan.
-Each built-in's directory there is replaced wholesale; other skill directories in
-`~/.hatfield/skills/` are left untouched.
+A built-in's directory there is replaced only while it is known pristine (see the tracking
+rules above). Modified, unrecognized, or deleted-and-tracked copies are left alone. Other
+skill directories in `~/.hatfield/skills/` are untouched.
 
 Each location is scanned recursively for `SKILL.md`. A directory containing
 `SKILL.md` is a skill root, and its subdirectories are not scanned for more skills.

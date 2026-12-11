@@ -149,10 +149,8 @@ Chunks without acquired locks skip the catalog read.
   busy locks, unknown files and ambiguous evidence remain. Database contention
   aborts the page rather than multiplying busy waits across all candidates.
 - Native sidecar locks keep their canonical keys and dedicated project FlockStore,
-  with exclusive removal on release enabled. Restart every session when upgrading
-  from v0.0.99 or older; mixed versions are unsupported because an older waiter
-  can acquire an unlinked inode alongside a new holder. The new Symfony mode
-  validates the inode after acquisition. `NativeSidecarLockPruneTask` scans at
+  with exclusive removal on release. The Symfony lock mode validates the inode after
+  acquisition, so a waiter cannot keep a holder's unlinked inode. `NativeSidecarLockPruneTask` scans at
   most 500 direct entries of `.hatfield/locks/bash-sidecars` every 300 seconds.
   It acquires at most one lock at a time and unlinks while holding it after
   rechecking inode, type, size and age (at least one day). Symfony's truncated,

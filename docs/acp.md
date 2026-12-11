@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Run Hatfield as an ACP agent so an editor or another ACP client can drive its sessions.
+description: Read when connecting an editor or another ACP client to Hatfield, including starting `hatfield acp`, client configuration, sessions, model options, MCP servers, approvals and limits.
 ---
 
 # ACP agent
@@ -60,6 +60,7 @@ does not resolve it.
 
 ## Sessions and turns
 
+- The agent does not offer `session/list`, `session/resume`, `session/delete` or `session/set_mode`; the protocol answers them as unsupported. Sessions are resumed with `session/load` only.
 - `session/new` creates a stored session of the project.
 - `session/load` resumes a stored session and replays its conversation before it answers: user and
   assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
@@ -181,8 +182,8 @@ each declared as an `http` or a `stdio` server.
 
 A stdio server from a client is a command Hatfield starts on the client's word. Its
 `env` variables are set over a default environment (`HOME`, `LOGNAME`, `PATH`,
-`SHELL`, `TERM` and `USER`); the `env` of a configured server replaces the
-environment instead.
+`SHELL`, `TERM` and `USER`). The variables the client sets are added over that default
+environment and win by name.
 
 - The servers belong to that session alone, beside the ones configured for the
   project in the [MCP settings](mcp.md). Another session of the same agent has

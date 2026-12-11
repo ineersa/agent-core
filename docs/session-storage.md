@@ -1,12 +1,13 @@
 ---
 builtin: true
-description: Resume and name sessions, navigate history, repair interrupted work, and understand backup limits.
+description: Read when resuming, renaming or listing sessions, repairing an interrupted session, or planning backups and storage cleanup.
 ---
 
 # Sessions and history
 
 Each session has one identity: `session_id === run_id`. Child agents have their
-own sessions. A new interactive draft immediately has a session row and stores its
+own run identity; their events and handoffs are stored under the parent session's
+`artifacts/agents/` directory. A new interactive draft immediately has a session row and stores its
 selected model and reasoning there, without starting a model run. Its first
 submission promotes that same session and sets its name from the input.
 
@@ -31,8 +32,8 @@ cannot be resumed: `--temporary` is refused together with `--resume`, and
 carry the status. Use `/new` first to reload into a normal session.
 
 A temporary session left behind by a crash or SIGKILL is removed by a scheduled
-cleanup after a day without accepted input. The rule is age only, so a
-temporary session left open and idle for a day is removed as well.
+cleanup once a day has passed with no accepted input or metadata write. The rule is age
+only, so a temporary session left open and idle for a day is removed as well.
 
 ## Daily commands
 
@@ -116,7 +117,9 @@ Default storage is project-local:
 ```text
 .hatfield/state.sqlite                # application metadata and coordination
 .hatfield/sessions/<id>/events.jsonl   # canonical conversation history
-.hatfield/sessions/<id>/artifacts/     # child handoffs, when present
+.hatfield/sessions/<id>/messenger-queue.sqlite  # session message queue (pending work)
+.hatfield/sessions/<id>/history-index.sqlite     # derived history index
+.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events, metadata and handoffs
 ```
 
 `sessions.path` can override the session root. Keep runtime files out of Git.

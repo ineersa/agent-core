@@ -39,7 +39,7 @@ Repository validation uses Castor. `castor docs:validate` checks the selected
 catalog, package-safe links and maintained-document size limits; it is not a
 Mermaid renderer or a factual-accuracy check.
 
-Debug kernels do not generate Symfony's `config/reference.php` or
+Hatfield kernels do not generate Symfony's `config/reference.php` or
 `config/schema.json` editor aids. Existing git-ignored copies are stale leftovers
 and may be deleted manually; Hatfield does not remove them. No Castor task or CI
 step reads them. An explicit `lint:yaml` command can still consult a leftover

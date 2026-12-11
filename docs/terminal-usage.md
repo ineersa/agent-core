@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Terminal editor, session commands, model selection, tool results, cancellation, and exit behavior.
+description: Read when learning the interactive terminal, including keys, slash commands, model selection, cancellation and exit.
 ---
 
 # Terminal usage
@@ -61,6 +61,8 @@ them to read their full text and source details. Human messages always appear in
 full. Automatic messages do not appear in the pending steering queue. This does
 not change your saved settings.
 
+Press Ctrl+G to switch this session between the ordinary transcript and a compact transcript that groups tool activity and thinking. The choice applies to this session only.
+
 When the startup loaded-resources block is shown, Ctrl+R expands or collapses its
 source paths.
 
@@ -69,6 +71,7 @@ Inspect changes before committing them. Approval policy can block a call or ask 
 to authorize it, but tool access is not a sandbox. See [approvals](approvals.md).
 
 Press Ctrl+B during a `bash`, `code_mode`, `subagent` or `agent_resume` call to background it.
+If more than one call can be backgrounded, a picker lists them; Enter or Ctrl+B confirms and Esc cancels.
 Open `/bg` to inspect or cancel background work without a model call, or ask the agent
 to use `bg_status` for background Bash jobs. See
 [background processes](background-processes.md) for ownership and cleanup.
@@ -99,7 +102,7 @@ to use `bg_status` for background Bash jobs. See
 | `/mcp auth <server>` / `/mcp logout <server>` | | Open OAuth authentication or clear local credentials for an eligible HTTP server. Neither operation starts while a run is active. |
 | `/agents-live` | | Select a child agent's live view. |
 | `/agents-main` | `/main` | Return from a child view to the parent. |
-| `/repair` | | Repair a stale cancellation for the active session. See [sessions](session-storage.md). |
+| `/repair` | | Repair the active session: stale cancellations, an incomplete `events.jsonl` tail, and missing tool results. See [sessions](session-storage.md). |
 | `/code-review [request]` | | Run skill-orchestrated [code review](code-review.md) when its skill is discovered. |
 | `/exit` | `/quit`, `/q` | Exit the TUI. |
 

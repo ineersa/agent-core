@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Configure SafeGuard, understand allow/block/approval decisions, and avoid unattended approval waits.
+description: Read when configuring SafeGuard, deciding whether a tool call is allowed, blocked or sent for approval, or avoiding unattended approval waits.
 ---
 
 # Tool approvals
@@ -12,7 +12,9 @@ not require another model decision turn. Model questions use [ask_human](human-i
 ## SafeGuard
 
 Built-in `Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension`
-checks Bash, writes/edits and protected reads. Its fixed policy returns allow,
+checks Bash, writes/edits and protected reads. Code mode's script-only `replace()` and
+`replace_all()` are classified as writes; their names are not configurable under `tool_names`.
+Its fixed policy returns allow,
 require approval or block; there is no SafeGuard "mode" setting. Hard blocks such
 as `sudo` are not negotiable through the approval dialog.
 

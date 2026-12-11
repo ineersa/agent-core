@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Install the PHAR or native binary, configure a provider, upgrade, and troubleshoot installation.
+description: Read when installing, upgrading or pinning Hatfield, configuring its first provider, or troubleshooting an installation.
 ---
 
 # Installation and upgrades
