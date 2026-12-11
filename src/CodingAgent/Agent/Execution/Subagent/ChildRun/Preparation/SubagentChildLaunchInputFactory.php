@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation;
 
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
@@ -98,23 +97,22 @@ final class SubagentChildLaunchInputFactory
         $mcpTools = $mcp['tools'] ?? [];
         // The child's tool set as resolve() will give it once its run_started exists;
         // its prompt lists the tools its requests will declare.
-        $childTools = $this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions);
+        $childTools = $this->toolSurface->narrow($this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions));
         $messages = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
-            allowedTools: $this->toolSurface->narrow($childTools)->toolNames,
+            allowedTools: $childTools->toolNames,
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
-            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(BashTool::NAME, $allowedTools, true)),
+            sections: [
+                'hatfield_cli' => $this->hatfieldToolsContext->build($childTools->allowListNames),
+                'mcp_servers' => $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(BashTool::NAME, $allowedTools, true)),
+                // Children share their parent's scratch directory.
+                'scratch_directory' => $this->scratch->context($identity->parentRunId),
+            ],
         );
-        $hatfieldTools = $this->hatfieldToolsContext->build($childTools->allowListNames);
-        if ('' !== $hatfieldTools) {
-            array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $hatfieldTools]], metadata: ['source' => HatfieldToolsContextBuilder::SOURCE])]);
-        }
-        // Children share their parent's scratch directory; say so before the task message.
-        array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($identity->parentRunId)]], metadata: ['source' => 'scratch_directory'])]);
 
         // The run starts on exactly the reserved launch identity. Without one,
         // pin the definition model, else the exact parent execution model that

@@ -430,7 +430,7 @@ final class BashTool implements HatfieldToolProviderInterface
             }
             $logHint = null !== $savedPath
                 ? \sprintf(
-                    "\n\nThe supervisor exited without recording the command's final status. Workload outcome is unknown; do not blindly rerun it.\nPID: %d\nRetained log: %s\nInspect the retained log with read. Foreground records are not exposed by bg_status.",
+                    "\n\nThe supervisor exited without recording the command's final status. Workload outcome is unknown; do not blindly rerun it.\nPID: %d\nRetained log: %s\nInspect the retained log at that path. Foreground records are not exposed by bg_status.",
                     $pid,
                     $savedPath,
                 )
@@ -456,7 +456,7 @@ final class BashTool implements HatfieldToolProviderInterface
     {
         if ($tail->totalBytes >= BashLogWriter::PREFIX) {
             return \sprintf(
-                "[Bash retained log: %d bytes; inspect the retained log with read.]\n%s\n\n%s",
+                "[Bash retained log: %d bytes; inspect the retained log at its path.]\n%s\n\n%s",
                 $tail->totalBytes,
                 $path,
                 mb_strcut($tail->content, -768, null, 'UTF-8'),
@@ -471,12 +471,10 @@ final class BashTool implements HatfieldToolProviderInterface
             "[Bash output truncated: %d bytes > %d-byte read bound]\n".
             "Full output saved for inspection:\n%s\n".
             "\n".
-            "Next: inspect a bounded byte window as hexadecimal, e.g.\n".
-            "  read path=%s offset=0 limit=64\n".
-            'or use an explicit character window with a text encoding if you need readable text.',
+            "Next: inspect a bounded byte window of it as hexadecimal, such as its first 64 bytes,\n".
+            'or an explicit character window with a text encoding if you need readable text.',
             $tail->totalBytes,
             $readBound,
-            $path,
             $path,
         );
     }

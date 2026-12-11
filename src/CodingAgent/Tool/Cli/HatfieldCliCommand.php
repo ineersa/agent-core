@@ -43,20 +43,20 @@ final readonly class HatfieldCliCommand
     public const string ENV_SHIM = 'HATFIELD_CLI';
 
     /**
-     * Bash's system-prompt guidelines on the `cli` surface: the same text for every run there.
+     * The instructions of the system prompt's CLI section on the `cli` surface: the same text for every run there.
      *
      * @var list<string>
      */
     public const array PROMPT_GUIDELINES = [
-        '`hatfield` in bash runs the tools in <hatfield_tools> and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
-        'MCP tools: `hatfield mcp servers`, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find them; `hatfield mcp <tool> --<arg> <value> …` calls one.',
+        '`hatfield` in bash runs the tools listed below and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
+        'MCP tools: `hatfield mcp servers` lists the servers with their state, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find tools; `hatfield mcp <tool> --<arg> <value> …` calls one.',
         'A list or object argument is JSON on its own flag: `--labels \'["ui"]\' --fields \'{"priority": "high"}\'`; the usage line shows its shape.',
         'A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq \'.[].title\'`; errors go to stderr with a nonzero exit.',
-        'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused: not available through hatfield, or a hook stopped the call.',
+        'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused, such as a hook stopping the call.',
     ];
 
     private const string HELP = <<<'TEXT'
-        hatfield mcp servers                     MCP servers in scope
+        hatfield mcp servers                     MCP servers in scope, with their state
         hatfield mcp search <query> [--server <name>] [--limit <n>]
         hatfield mcp describe <server>[/<tool>]  a server's tools, or one tool's arguments
         hatfield mcp <tool> --<arg> <value> …    call an MCP tool
@@ -87,8 +87,12 @@ final readonly class HatfieldCliCommand
         string $cwd = '',
     ): int {
         $group = array_shift($tokens);
+        // The shim sends bare `hatfield` and its help and list commands here too.
+        if (null === $group || \in_array($group, ['--help', '-h', 'help', 'list'], true)) {
+            return $this->print($output, 0, self::toon(['usage' => self::HELP]));
+        }
         if ('mcp' !== $group && 'tools' !== $group) {
-            return $this->print($output, 2, self::toon(['error' => null === $group || '--help' === $group ? 'Usage.' : \sprintf('Unknown command "%s".', $group), 'usage' => self::HELP]));
+            return $this->print($output, 2, self::toon(['error' => \sprintf('Unknown command "%s".', $group), 'usage' => self::HELP]));
         }
         $first = $tokens[0] ?? null;
         if (null === $first || 'servers' === $first && 'mcp' === $group || '--help' === $first || 'help' === $first) {
@@ -147,12 +151,13 @@ final readonly class HatfieldCliCommand
                 if (!is_dir($bin) && !@mkdir($bin, 0700) && !is_dir($bin)) {
                     throw new \RuntimeException(\sprintf('Cannot create "%s".', $bin));
                 }
-                // `hatfield` in a session is always the session's own build: `mcp` and `tools` run
-                // the CLI in the session's project ("--" keeps the model's --help and other flags
-                // away from Symfony Console); anything else runs the app unchanged, where bash is.
+                // `hatfield` in a session is always the session's own build: `mcp` and `tools`, and
+                // bare `hatfield` and its help and list commands, run the CLI in the session's
+                // project ("--" keeps the model's --help and other flags away from Symfony Console),
+                // so the model sees the CLI's short help; anything else runs the app unchanged.
                 // Neither sets APP_ENV/APP_DEBUG: a PHAR launch boots its own kernel only.
                 $launch = implode(' ', array_map(escapeshellarg(...), $this->runtime->executableCommand()));
-                $script = "#!/bin/sh\ncase \"\$1\" in\n  mcp|tools) exec ".$launch.' '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." hatfield:cli -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
+                $script = "#!/bin/sh\ncase \"\$1\" in\n  ''|-h|--help|help|list|mcp|tools) exec ".$launch.' '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." hatfield:cli -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
                 $temporary = $shim.'.'.bin2hex(random_bytes(4));
                 if (false === @file_put_contents($temporary, $script) || !@chmod($temporary, 0700) || !@rename($temporary, $shim)) {
                     @unlink($temporary);

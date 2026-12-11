@@ -19,7 +19,13 @@ The system message comes from `SystemPromptBuilder::build()`:
   `~/.hatfield/SYSTEM.md` and the built-in `config/SYSTEM.md`. An override replaces the
   template; the files are not merged.
 - The template fills `{registered_guidelines}`, `{background_coordination}`,
-  `{appends_part}`, `{date}` and `{cwd}`.
+  `{appends_part}`, `{date}` and `{cwd}`, and the run's own sections
+  (`SystemPromptBuilder::SECTIONS`), which the caller builds for the run:
+  `{hatfield_cli}` (`HatfieldToolsContextBuilder`, the CLI's instructions and the tools
+  `hatfield tools` reaches), `{mcp_servers}` (`McpContextBuilder`, the configured
+  MCP servers in scope, from configuration without connecting) and
+  `{scratch_directory}` (`SessionScratchDirectory`). The first two are empty unless
+  the run is on the `cli` surface with bash.
 - `{appends_part}` holds, in order, `~/.hatfield/APPEND_SYSTEM.md`,
   `{cwd}/.hatfield/APPEND_SYSTEM.md` and the output of each prompt contributor
   registered with `registerPromptContributor()`, in registration order.
@@ -35,24 +41,21 @@ The `user-context` messages follow the system message, each with its `metadata.s
   preloaded bodies.
 - `agents_definitions_context`: the agent definitions the subagent tool can launch
   (`AgentsContextBuilder`).
-- `mcp_servers`: the configured MCP servers (`McpContextBuilder`), generated from
-  configuration without connecting.
-- `hatfield_tools`: the tools a run reaches through `hatfield tools` from bash
-  (`HatfieldToolsContextBuilder`).
-- `scratch_directory`: the session scratch directory (`SessionScratchDirectory`).
 
-The first four and `hatfield_tools` are omitted when empty. Sessions recorded before
-code mode was removed can still hold `code_mode_runtime`; a context refresh or
-compaction drops it.
+Each is omitted when empty. Older sessions can still hold `code_mode_runtime`,
+`mcp_servers`, `hatfield_tools` or `scratch_directory` messages, from before code
+mode was removed and before the last three became system prompt sections; a context
+refresh or compaction drops them.
 
 Child runs do not use the parent template. `AgentPromptBuilder` builds their system
 message from the definition body, followed by the child-safe harness in
 `config/SUBAGENT_SYSTEM.md`. With `systemPromptMode: append`, it adds the rendered
 `APPEND_SYSTEM.md` files and the prompt contributors of the child's allowed extensions;
 `replace` omits them. The parent `SYSTEM.md` is never included
-([agent settings](../docs/agents.md)). Child runs also receive the `agents_context`,
-`skills_context`, `mcp_servers` and `scratch_directory` messages, and an
-`agent_child_contract` message.
+([agent settings](../docs/agents.md)). The child's harness gets its own sections:
+its CLI listing and MCP servers follow its own tool set, and its scratch directory is
+its parent's. Child runs also receive the `agents_context` and `skills_context`
+messages, and an `agent_child_contract` message.
 
 ## Provider request
 

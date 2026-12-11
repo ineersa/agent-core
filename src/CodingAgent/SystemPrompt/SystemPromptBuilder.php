@@ -9,11 +9,7 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
-use Ineersa\CodingAgent\Tool\BashTool;
-use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
-use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
-use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 
@@ -42,6 +38,9 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  *     emit no group)
  *   {background_coordination} — main-agent background lifecycle, plus child lifecycle
  *     when the run can launch or resume children
+ *   {hatfield_cli} — the `hatfield` CLI section (`cli` surface with bash only)
+ *   {mcp_servers} — the configured MCP servers in scope (`cli` surface with bash only)
+ *   {scratch_directory} — the session's scratch directory
  *   {appends_part} — rendered append template content
  *   {date} — current date (Y-m-d)
  *   {cwd} — current working directory
@@ -54,6 +53,11 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  */
 final readonly class SystemPromptBuilder
 {
+    /**
+     * Placeholders for text the caller builds for the run: the `hatfield` CLI section, the MCP
+     * servers in scope and the scratch directory. A caller passes them by these names.
+     */
+    public const array SECTIONS = ['hatfield_cli', 'mcp_servers', 'scratch_directory'];
     private const string BACKGROUND_COORDINATION = 'Background work survives turn end; completion resumes the conversation.';
 
     private const string CHILD_COORDINATION = 'Subagents share files and cannot launch or resume children. Separate launch/resume calls can run concurrently. Their results contain the latest handoff, or artifact references above 50,000 characters.';
@@ -65,7 +69,6 @@ final readonly class SystemPromptBuilder
         private SettingsPathResolver $pathResolver,
         private StringTemplateRenderer $templateRenderer,
         private AppConfig $appConfig,
-        private ToolFilterRuntimeConfig $toolFilters,
         string $projectDir,
         private ?ExtensionHookRegistry $promptContributorProvider = null,
     ) {
@@ -78,14 +81,15 @@ final readonly class SystemPromptBuilder
      * CWD is sourced from AppConfig (bootstrap-resolved working directory).
      * Falls back to projectDir when AppConfig.cwd is empty.
      *
-     * @param list<string> $toolNames the run's provider tool names (its resolved ActiveToolSet::toolNames);
-     *                                MCP tools are dynamic and get no prompt line
+     * @param list<string>          $toolNames the run's provider tool names (its resolved ActiveToolSet::toolNames);
+     *                                         MCP tools are dynamic and get no prompt line
+     * @param array<string, string> $sections  the run's own sections, by self::SECTIONS name
      *
      * @return string Fully rendered system prompt
      *
      * @throws \RuntimeException When the built-in template is missing or CWD is not configured
      */
-    public function build(array $toolNames): string
+    public function build(array $toolNames, array $sections = []): string
     {
         if ('' === $this->appConfig->cwd) {
             throw new \RuntimeException('CWD is not configured. Ensure AppConfig::$cwd is set.');
@@ -97,10 +101,10 @@ final readonly class SystemPromptBuilder
         $baseContent = $this->loadBaseTemplate($cwd);
 
         // Resolve and render append templates (with empty appends_part to avoid recursion).
-        $appendsContent = $this->buildAppendsContent($cwd, $toolNames);
+        $appendsContent = $this->buildAppendsContent($cwd, $toolNames, $sections);
 
         // Build the variable map shared by both base and append rendering.
-        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent);
+        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent, $sections);
 
         return $this->render($baseContent, $variables);
     }
@@ -111,9 +115,10 @@ final readonly class SystemPromptBuilder
      * Uses config/SUBAGENT_SYSTEM.md (no available_agents / subagent guidance).
      * Tool lines and guidelines are limited to {@see $allowedToolNames}.
      *
-     * @param list<string> $allowedToolNames the child's provider tool names (from its resolved tool set)
+     * @param list<string>          $allowedToolNames the child's provider tool names (from its resolved tool set)
+     * @param array<string, string> $sections         the child's own sections, by self::SECTIONS name
      */
-    public function buildChildHarnessFragment(array $allowedToolNames): string
+    public function buildChildHarnessFragment(array $allowedToolNames, array $sections = []): string
     {
         if ('' === $this->appConfig->cwd) {
             throw new \RuntimeException('CWD is not configured. Ensure AppConfig::$cwd is set.');
@@ -130,7 +135,7 @@ final readonly class SystemPromptBuilder
             throw new \RuntimeException(\sprintf('Failed to read SUBAGENT_SYSTEM.md: %s', $templatePath));
         }
 
-        $variables = $this->buildChildVariables($cwd, $allowedToolNames, '');
+        $variables = $this->buildChildVariables($cwd, $allowedToolNames, '', $sections);
 
         return $this->render($content, $variables);
     }
@@ -141,10 +146,11 @@ final readonly class SystemPromptBuilder
      * Uses child-safe placeholders ({available_tools_list}, {registered_guidelines},
      * date, cwd) and empty {appends_part} to avoid recursion.
      *
-     * @param list<string>      $allowedToolNames  runtime tool names for the child
-     * @param list<string>|null $allowedExtensions null keeps all contributors (parent)
+     * @param list<string>          $allowedToolNames  runtime tool names for the child
+     * @param list<string>|null     $allowedExtensions null keeps all contributors (parent)
+     * @param array<string, string> $sections          the child's own sections, by self::SECTIONS name
      */
-    public function buildChildAppendsFragment(array $allowedToolNames, ?array $allowedExtensions = null): string
+    public function buildChildAppendsFragment(array $allowedToolNames, ?array $allowedExtensions = null, array $sections = []): string
     {
         if ('' === $this->appConfig->cwd) {
             throw new \RuntimeException('CWD is not configured. Ensure AppConfig::$cwd is set.');
@@ -152,7 +158,7 @@ final readonly class SystemPromptBuilder
 
         $cwd = rtrim($this->appConfig->cwd, '/');
 
-        return $this->buildChildAppendsContent($cwd, $allowedToolNames, $allowedExtensions);
+        return $this->buildChildAppendsContent($cwd, $allowedToolNames, $allowedExtensions, $sections);
     }
 
     /**
@@ -208,8 +214,11 @@ final readonly class SystemPromptBuilder
      * concatenates with blank-line separator, and renders with the same variable
      * set except {appends_part} is empty.
      */
-    /** @param list<string> $toolNames */
-    private function buildAppendsContent(string $cwd, array $toolNames): string
+    /**
+     * @param list<string>          $toolNames
+     * @param array<string, string> $sections
+     */
+    private function buildAppendsContent(string $cwd, array $toolNames, array $sections): string
     {
         $parts = [];
 
@@ -248,7 +257,7 @@ final readonly class SystemPromptBuilder
         $concatenated = implode("\n\n", $parts);
 
         // Render append content with empty {appends_part} to avoid recursion.
-        $appendVariables = $this->buildVariables($cwd, $toolNames, '');
+        $appendVariables = $this->buildVariables($cwd, $toolNames, '', $sections);
 
         return $this->render($concatenated, $appendVariables);
     }
@@ -256,15 +265,17 @@ final readonly class SystemPromptBuilder
     /**
      * Build the template variable map.
      *
-     * @param string       $cwd            Current working directory
-     * @param list<string> $toolNames      The run's provider tool names
-     * @param string       $appendsContent Already-rendered append content (or empty string)
+     * @param string                $cwd            Current working directory
+     * @param list<string>          $toolNames      The run's provider tool names
+     * @param string                $appendsContent Already-rendered append content (or empty string)
+     * @param array<string, string> $sections       The run's own sections
      *
      * @return array<string, string>
      */
-    private function buildVariables(string $cwd, array $toolNames, string $appendsContent): array
+    private function buildVariables(string $cwd, array $toolNames, string $appendsContent, array $sections): array
     {
         return [
+            ...self::sectionVariables($sections),
             'available_tools_list' => $this->buildToolsListForNames($toolNames),
             'registered_guidelines' => $this->buildGuidelinesForNames($toolNames),
             'background_coordination' => self::BACKGROUND_COORDINATION
@@ -300,13 +311,15 @@ final readonly class SystemPromptBuilder
     }
 
     /**
-     * @param list<string> $allowedToolNames
+     * @param list<string>          $allowedToolNames
+     * @param array<string, string> $sections
      *
      * @return array<string, string>
      */
-    private function buildChildVariables(string $cwd, array $allowedToolNames, string $appendsContent): array
+    private function buildChildVariables(string $cwd, array $allowedToolNames, string $appendsContent, array $sections): array
     {
         return [
+            ...self::sectionVariables($sections),
             'available_tools_list' => $this->buildToolsListForNames($allowedToolNames),
             'registered_guidelines' => $this->buildGuidelinesForNames($allowedToolNames),
             'appends_part' => $appendsContent,
@@ -316,10 +329,11 @@ final readonly class SystemPromptBuilder
     }
 
     /**
-     * @param list<string>      $allowedToolNames
-     * @param list<string>|null $allowedExtensions
+     * @param list<string>          $allowedToolNames
+     * @param list<string>|null     $allowedExtensions
+     * @param array<string, string> $sections
      */
-    private function buildChildAppendsContent(string $cwd, array $allowedToolNames, ?array $allowedExtensions = null): string
+    private function buildChildAppendsContent(string $cwd, array $allowedToolNames, ?array $allowedExtensions, array $sections): string
     {
         $parts = [];
 
@@ -351,7 +365,7 @@ final readonly class SystemPromptBuilder
         }
 
         $concatenated = implode("\n\n", $parts);
-        $appendVariables = $this->buildChildVariables($cwd, $allowedToolNames, '');
+        $appendVariables = $this->buildChildVariables($cwd, $allowedToolNames, '', $sections);
 
         // Only {available_tools_list} and {registered_guidelines} inside APPEND_SYSTEM
         // are structurally filtered to the child permanent subset (TOOLS-R00). No post-render
@@ -372,13 +386,19 @@ final readonly class SystemPromptBuilder
      */
     private function buildGuidelinesForNames(array $allowedToolNames): string
     {
-        $grouped = $this->toolRegistry->permanentGuidelinesByTool($allowedToolNames);
-        // The hatfield CLI runs from bash on the `cli` surface only; `direct` (ACP) has none.
-        if (ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && \in_array(BashTool::NAME, $allowedToolNames, true)) {
-            $grouped[BashTool::NAME] = [...$grouped[BashTool::NAME] ?? [], ...HatfieldCliCommand::PROMPT_GUIDELINES];
-        }
+        return $this->renderGroupedGuidelines($this->toolRegistry->permanentGuidelinesByTool($allowedToolNames));
+    }
 
-        return $this->renderGroupedGuidelines($grouped);
+    /**
+     * The run's own sections, each '' when it has none.
+     *
+     * @param array<string, string> $sections
+     *
+     * @return array<string, string>
+     */
+    private static function sectionVariables(array $sections): array
+    {
+        return [...array_fill_keys(self::SECTIONS, ''), ...array_intersect_key($sections, array_flip(self::SECTIONS))];
     }
 
     /**

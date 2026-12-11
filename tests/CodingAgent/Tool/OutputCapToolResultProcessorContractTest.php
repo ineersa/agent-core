@@ -189,12 +189,11 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $processor->process($result, new ToolCall('call-missing', 'bash', [], 0));
     }
 
-    public function testGenericCappedResultSuggestsReadOnSavedArtifactWithOffsetLimit(): void
+    public function testGenericCappedResultSuggestsReadingTheSavedArtifactInParts(): void
     {
         // Test thesis: generic (non-read) tool output caps use the generic
-        // notice from OutputCap::buildCappedNotice(), which now suggests
-        // read(savedPath, offset: 1, limit: 200) for chunked inspection
-        // and grep for targeted search.  This is safe because the saved
+        // notice from OutputCap::buildCappedNotice(), which suggests reading
+        // the saved artefact in parts or searching it.  This is safe because the saved
         // cap artefact is rendered tool output text (plain content; read the original path for follow-up inspection).
         $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50, docCap: 50);
         $outputCap = $this->outputCap($cfg);
@@ -230,14 +229,12 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $notif = $notifications[0];
         $noticeText = $notif['text'];
 
-        // Generic notice uses read + grep on saved artefact, not shell head.
-        $this->assertStringContainsString('read(path:', $noticeText,
-            'Generic cap notice must suggest read on saved artefact with offset+limit');
-        $this->assertStringContainsString('limit: 200', $noticeText);
-        $this->assertStringContainsString('without offset+limit', $noticeText);
-        $this->assertStringContainsString('Do not rerun the original command', $noticeText);
-        $this->assertStringNotContainsString('head -200', $noticeText,
-            'Generic cap notice must NOT suggest shell head (use read instead)');
+        // The generic notice says to read the saved file in parts or search it, naming no tool:
+        // the same text serves runs with the read tool and runs that read files with bash.
+        $this->assertStringContainsString('read the saved file in parts of about 200 lines, or search it', $noticeText);
+        $this->assertStringContainsString('Do not rerun the original command or read the whole saved file at once.', $noticeText);
+        $this->assertStringNotContainsString('read(', $noticeText);
+        $this->assertStringNotContainsString('bash(', $noticeText);
     }
 
     public function testResultUnderCapPassesThroughUnchanged(): void

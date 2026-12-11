@@ -33,7 +33,10 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\Arguments\ReadFileArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Mcp\Client\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -452,6 +455,37 @@ final class ToolExecutorTest extends TestCase
             $call('Bash')->content[0]['text'],
         );
         $this->assertSame('Tool "grep" is not in the active execution allowlist. Offered tools: bash, ask_human', $call('grep')->content[0]['text']);
+    }
+
+    /** On the cli surface with bash, the file tools leave the run: an undeclared read is refused, not run. */
+    public function testTheCliSurfaceWithBashRefusesAnUndeclaredRead(): void
+    {
+        $registered = new class implements ToolSetResolverInterface {
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(toolNames: ['bash', 'read', 'bg_status'], allowListNames: ['bash', 'read', 'bg_status']);
+            }
+        };
+        $toolbox = new CountingToolbox();
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: $toolbox,
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: new ToolSurfaceToolSetResolver($registered, new ToolFilterRuntimeConfig(surface: ToolSurfaceModeEnum::Cli)),
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+        );
+
+        $result = $executor->execute(ToolCallBuilder::create('call-read')
+            ->withToolName('read')
+            ->withArguments(['path' => 'composer.json'])
+            ->withContext(['tools_ref' => 'toolset:run:r1:turn:1'])
+            ->build());
+
+        $this->assertTrue($result->isError);
+        $this->assertSame(0, $toolbox->executions);
+        $this->assertSame('not_in_active_allowlist', $result->details['reason']);
+        $this->assertSame('Tool "read" is not in the active execution allowlist. Offered tools: bash', $result->content[0]['text']);
     }
 
     public function testMissingToolNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void

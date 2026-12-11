@@ -66,7 +66,7 @@ Each server entry is either **STDIO** (`command`) or **HTTP** (`url`). Transport
 | `timeoutMs` | Per-request timeout (ms) | `30000` |
 | `startupTimeoutMs` | Startup/connect timeout (ms) | `30000` |
 | `availability` | `all` (global inherit) or `specific` (selector-only) | `all` |
-| `description` | Optional configured server introduction (string or null) | Alias plus `run hatfield mcp describe <alias>` in generated context |
+| `description` | Optional configured server introduction (string or null) | The bare alias in the system prompt's `<mcp_servers>` |
 | `excludeTools` | Server-side MCP tool names (not Hatfield names) to hide from the registry | `[]` |
 
 Unknown fields are rejected by the config loader. Fields that do not apply to the
@@ -141,7 +141,7 @@ How the model reaches a server's tools depends on the [tool surface](tools.md#to
 
 | Surface | What the model gets |
 |---|---|
-| `cli` (the default), with bash | No declared MCP tools: the servers in `<mcp_servers>`, found with `hatfield mcp search <query>` and `hatfield mcp describe <server>` in bash, and called with `hatfield mcp <tool> --<arg> <value> …` |
+| `cli` (the default), with bash | No declared MCP tools: the servers in the system prompt's `<mcp_servers>`, found with `hatfield mcp search <query>` and `hatfield mcp describe <server>` in bash, and called with `hatfield mcp <tool> --<arg> <value> …` |
 | `direct` (always in ACP), or a run without bash | Every permitted tool declared directly, with its schema; no `<mcp_servers>` listing |
 
 Servers a client gives through ACP are reached the same way. None of this grants or
@@ -149,10 +149,11 @@ revokes tool permissions; server availability and child grants decide which tool
 run has. Declared tools follow the catalog: a new session's first request may lack
 them until discovery has written it.
 
-The `<mcp_servers>` generated context comes from configuration, without waiting for
-servers to connect. Each permitted server appears as its alias and configured
-`description`, or as the alias plus `run hatfield mcp describe <alias>` when the
-description is omitted or blank.
+The `<mcp_servers>` section of the system prompt comes from `mcp.json` alone, without
+waiting for servers to connect. Each permitted server appears as its alias and
+configured `description`, or as its bare alias when the description is omitted or
+blank. `hatfield mcp servers` shows each server's state: `connected`, `connecting`,
+`needs_auth`, or `failed` with the server's own error.
 
 Parent tool filters also apply to the listing. An explicit `--tools` list must permit
 an MCP-owned tool for a server to appear. With only `--tools-excluded`, affected MCP
@@ -160,9 +161,9 @@ namespaces are omitted conservatively because configuration alone cannot prove
 another tool is available. These rules do not change execution permissions or wait
 for a catalog.
 
-The channel sits alongside skills and agents before the conversation. Resume and
-`/reload` replace it through the normal generated-context refresh, including removed
-servers. Compaction preserves it with the other prologue messages. `/mcp reconnect`
+The section is part of the system prompt. Resume and `/reload` rebuild it through
+the normal generated-context refresh, including removed servers. Compaction keeps
+it with the system prompt. `/mcp reconnect`
 refreshes live tools; use `/reload` to refresh configuration-derived guidance.
 Ordinary context-refresh cache behavior applies; no cache-hit guarantee is made.
 

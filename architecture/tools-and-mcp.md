@@ -216,9 +216,11 @@ and server-description methods over one permission-scoped catalog view;
 `CliToolCallHandler` normalizes their data-only DTOs for `hatfield mcp`.
 
 `McpContextBuilder` reads configuration, not a live catalog. On the `cli` surface,
-with bash in the run's tool set, it renders eligible server aliases with their
-configured descriptions, or `run hatfield mcp describe <alias>` when no description
-is configured; otherwise it renders nothing, as every MCP tool is declared. The
+with bash in the run's tool set, it renders the system prompt's `<mcp_servers>`
+section: eligible server aliases with their configured descriptions, or the bare
+alias when no description is configured; otherwise it renders nothing, as every MCP
+tool is declared. `hatfield mcp servers` lists the same scope with each server's
+catalog state, a server without a catalog entry as `connecting`. The
 parent uses global server availability and the existing runtime tool filters: an
 explicit allowlist must contain an active MCP-owned tool for the server. Without
 an allowlist, a denylist touching a server namespace conservatively suppresses its

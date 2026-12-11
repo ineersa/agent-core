@@ -197,7 +197,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertStringStartsWith($text, $result->content[0]['text']);
             $this->assertStringContainsString("\nRetained log: ", $result->content[0]['text']);
             $this->assertStringContainsString("\nPID: ", $result->content[0]['text']);
-            $this->assertStringContainsString('Inspect the retained log with read.', $result->content[0]['text']);
+            $this->assertStringContainsString('Inspect the retained log at that path.', $result->content[0]['text']);
         } else {
             // The model text is the plain pre-structured rendering; the TUI renders the outcome map.
             $this->assertCount(1, $result->content);
@@ -678,7 +678,7 @@ final class BashToolTest extends IsolatedKernelTestCase
 
         $map = $result->structuredContent;
         $this->assertTrue($map['output_truncated']);
-        $this->assertMatchesRegularExpression('/^\[Bash retained log: \d+ bytes; inspect the retained log with read\.\]\n'.preg_quote($map['output_path'], '/').'\n\n/', $result->content[0]['text']);
+        $this->assertMatchesRegularExpression('/^\[Bash retained log: \d+ bytes; inspect the retained log at its path\.\]\n'.preg_quote($map['output_path'], '/').'\n\n/', $result->content[0]['text']);
         $this->assertStringContainsString('end-of-output', $result->content[0]['text']);
         $this->assertArrayNotHasKey('expanded_tail', $result->details['retained_log']);
         $this->assertStringContainsString('discarded 1141 bytes', $map['output']);
@@ -750,6 +750,9 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertSame(['retained_log' => ['path' => $path, 'tail' => '00000', 'exit_code' => 0, 'expanded_tail' => '00000']], $result->details);
             $this->assertSame(str_repeat('0', 60), file_get_contents($path));
             $this->assertStringStartsWith("[Output capped: 60 chars (~15 tokens) > 5-char cap]\nSaved full output: {$path}\n", $result->content[0]['text']);
+            // One wording for both surfaces, naming no tool.
+            $this->assertStringContainsString("Next: read the saved file in parts of about 200 lines, or search it for what you need.\n", $result->content[0]['text']);
+            $this->assertStringNotContainsString('read(', $result->content[0]['text']);
         } else {
             $this->assertNull($path);
             $this->assertSame('(no output)', $result->content[0]['text']);
@@ -789,6 +792,7 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertStringStartsWith($readBound < $totalBytes
             ? "[Bash output truncated: {$totalBytes} bytes > {$readBound}-byte read bound]\nFull output saved for inspection:\n{$map['output_path']}\n"
             : "[Output capped: {$totalBytes} chars (~5250 tokens) > 20000-char cap]\nSaved full output: {$map['output_path']}\n", $result->content[0]['text']);
+        $this->assertStringNotContainsString('read path=', $result->content[0]['text']);
 
         $call = ToolCallBuilder::create($result->toolCallId)->withToolName('bash')->withRunId($this->sessionId)->build();
         $this->assertSame($result, self::getContainer()->get(OutputCapToolResultProcessor::class)->process($result, $call));

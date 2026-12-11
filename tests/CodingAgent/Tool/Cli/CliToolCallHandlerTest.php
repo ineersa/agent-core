@@ -22,7 +22,9 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
+use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
@@ -213,11 +215,13 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             self::cli('tools '.self::PROBE.' --mode context --count 3 --tags \'["a"]\''),
             self::cli('tools'),
             self::cli('tools '.self::PROBE.' --help'),
-            // Refused: the direct tools, by name, whether or not this run registers them; the wrong group.
+            // Unknown: a tool the model calls itself, and the file tools a cli run does not have.
             self::cli('tools bash --command true'),
             self::cli('tools read --path x'),
             self::cli('tools ask_human --question x'),
             self::cli('tools subagent'),
+            self::cli('tools read --help'),
+            // Refused: the wrong group.
             self::cli('mcp bg_status --action list'),
             // Usage: a tool's own validation, a flag the schema lacks, a list passed as a flag, an unknown tool.
             self::cli('tools bg_status --action bogus'),
@@ -232,6 +236,12 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             'mkdir -p '.escapeshellarg($this->tmpDir.'/elsewhere').' && cd '.escapeshellarg($this->tmpDir.'/elsewhere'),
             'echo "<<<"; hatfield tools bg_status --action list; echo ">>> $?"',
             'echo "<<<"; hatfield --version; echo ">>> $?"',
+            // Bare `hatfield`, its help and its list print the CLI's own short help.
+            'echo "<<<"; hatfield --help; echo ">>> $?"',
+            'echo "<<<"; hatfield list; echo ">>> $?"',
+            'echo "<<<"; hatfield; echo ">>> $?"',
+            'echo "<<<"; hatfield -h; echo ">>> $?"',
+            'echo "<<<"; hatfield help; echo ">>> $?"',
         ]));
 
         $sections = self::sections($output);
@@ -246,27 +256,34 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertDoesNotMatchRegularExpression('/^\s+(bash|read|edit|ask_human),/m', $sections[2]['text']);
         $this->assertSame(0, $sections[3]['exit']);
         $this->assertStringContainsString('How many.', $sections[3]['text']);
-        foreach ([4, 5, 6, 7, 8] as $refused) {
-            $this->assertSame(3, $sections[$refused]['exit'], $sections[$refused]['text']);
+        foreach (['bash', 'read', 'ask_human', 'subagent', 'read'] as $index => $name) {
+            $this->assertSame(2, $sections[4 + $index]['exit'], $sections[4 + $index]['text']);
+            $this->assertStringContainsString('Unknown tool \\"'.$name.'\\".', $sections[4 + $index]['text']);
+            $this->assertStringContainsString('List them with: hatfield tools.', $sections[4 + $index]['text']);
         }
-        $this->assertStringContainsString('Tool \\"bash\\" is not available through hatfield: call it directly.', $sections[4]['text']);
-        $this->assertStringContainsString('Run it with: hatfield tools bg_status.', $sections[8]['text']);
-        foreach ([9, 10, 11, 12, 13] as $usage) {
+        $this->assertSame(3, $sections[9]['exit'], $sections[9]['text']);
+        $this->assertStringContainsString('Run it with: hatfield tools bg_status.', $sections[9]['text']);
+        foreach ([10, 11, 12, 13, 14] as $usage) {
             $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
         }
-        $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[9]['text']);
-        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[9]['text']);
-        $this->assertStringContainsString('Unknown flag --nope.', $sections[10]['text']);
-        $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[11]['text']);
-        $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[12]['text']);
-        $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[13]['text']);
-        $this->assertSame(1, $sections[14]['exit'], $sections[14]['text']);
-        $this->assertStringContainsString('error:', $sections[14]['text']);
-        $this->assertSame(0, $sections[15]['exit'], $sections[15]['text']);
-        $this->assertStringContainsString('No background processes tracked', $sections[15]['text']);
-        $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
+        $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[10]['text']);
+        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[10]['text']);
+        $this->assertStringContainsString('Unknown flag --nope.', $sections[11]['text']);
+        $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[12]['text']);
+        $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[13]['text']);
+        $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[14]['text']);
+        $this->assertSame(1, $sections[15]['exit'], $sections[15]['text']);
+        $this->assertStringContainsString('error:', $sections[15]['text']);
         $this->assertSame(0, $sections[16]['exit'], $sections[16]['text']);
-        $this->assertStringStartsWith('Hatfield ', trim($sections[16]['text']));
+        $this->assertStringContainsString('No background processes tracked', $sections[16]['text']);
+        $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
+        $this->assertSame(0, $sections[17]['exit'], $sections[17]['text']);
+        $this->assertStringStartsWith('Hatfield ', trim($sections[17]['text']));
+        foreach ([18, 19, 20, 21, 22] as $help) {
+            $this->assertSame(0, $sections[$help]['exit'], $sections[$help]['text']);
+            $this->assertStringContainsString('hatfield tools <tool> --help', $sections[$help]['text']);
+            $this->assertStringNotContainsString('Available commands', $sections[$help]['text']);
+        }
     }
 
     /**
@@ -283,7 +300,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>/dev/null; echo ">>> $?"',
             'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action log --pid 999999 2>/dev/null; echo ">>> $?"',
             'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action bogus 2>/dev/null; echo ">>> $?"',
-            'echo "<<<"; "$HATFIELD_CLI" tools bash --command true 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" mcp bg_status --action list 2>/dev/null; echo ">>> $?"',
             // The same failure with stdout dropped: it is all on stderr.
             'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>&1 >/dev/null; echo ">>> $?"',
         ])));
@@ -493,8 +510,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
         $sections = self::sections($output);
         $this->assertSame(0, $sections[0]['exit'], $output);
-        $this->assertSame(3, $sections[1]['exit'], $output);
-        $this->assertStringContainsString('Tool \\"bg_status\\" is not in the active execution allowlist.', $sections[1]['text']);
+        // A tool outside the call's set is unknown to it.
+        $this->assertSame(2, $sections[1]['exit'], $output);
+        $this->assertStringContainsString("error: \"Unknown tool \\\"bg_status\\\".\"\nhint: \"List them with: hatfield tools.\"", $sections[1]['text']);
         // The owning call's own run and turn, with its batch's tool set reference.
         $this->assertSame([['toolset:run:'.$this->runId.':turn:1', 1, $this->runId]], array_unique($resolved, \SORT_REGULAR));
     }
@@ -657,6 +675,8 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $container->get(ToolRegistryInterface::class),
             $container->get(RegistryBackedToolbox::class),
             $container->get(McpDiscoveryService::class),
+            $container->get(McpContextBuilder::class),
+            $container->get(RunStartedMetadataReader::class),
             $container->get(NormalizerInterface::class),
             $container->get(ToolFilterRuntimeConfig::class),
             new TransportFactory(),

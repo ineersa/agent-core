@@ -56,6 +56,9 @@ configuration and extensions.
   stops that session's code mode scripts and removes their records and files, which
   ends that work for older Hatfield versions too. Other sessions are not touched.
   See [Repair safely](docs/session-storage.md#repair-safely).
+- A `SYSTEM.md` override needs the new `{hatfield_cli}`, `{mcp_servers}` and
+  `{scratch_directory}` placeholders; without them those sections are left out. See
+  [the system prompt](docs/system-prompt.md#placeholders).
 - This release has no database schema change. Older Hatfield versions can still use
   the same project's database.
 
@@ -66,19 +69,27 @@ configuration and extensions.
   `hatfield providers:update` after upgrading to refresh an existing catalog.
 
 - **The `hatfield` CLI in bash.** On the `cli` surface, a bash call can run:
-  - `hatfield mcp servers`, `hatfield mcp search <query> [--server <name>] [--limit <n>]`
-    and `hatfield mcp describe <server>[/<tool>]` to find MCP tools;
+  - `hatfield mcp servers` to list the MCP servers in scope with their state
+    (`connected`, `connecting`, `needs_auth`, or `failed` with the server's error);
+  - `hatfield mcp search <query> [--server <name>] [--limit <n>]` and
+    `hatfield mcp describe <server>[/<tool>]` to find MCP tools;
   - `hatfield mcp <tool> --<arg> <value> …` to call one;
   - `hatfield tools` to list the run's other tools, `hatfield tools <tool> --help`
-    for one tool's arguments, and `hatfield tools <tool> --<arg> <value> …` to call it.
+    for one tool's arguments, and `hatfield tools <tool> --<arg> <value> …` to call it;
+  - `hatfield` alone, `--help`, `-h`, `help` or `list` for the CLI's short help.
+  A name `hatfield tools` does not list is an unknown tool (exit `2`).
 - **Typed flags.** Each top-level argument is a `--flag` typed from the tool's
   schema. A list or object flag takes JSON, and the usage line shows its shape.
 - **Output for scripts.** A successful call prints the tool's data as JSON for `jq`,
   or its text unchanged. Errors, refusals and usage errors go to stderr. The exit
   code tells them apart: `0` success, `1` the call failed, `2` usage, `3` refused.
-- **Prompting for the CLI.** On `cli`, bash's guidelines describe the commands, a
-  `<hatfield_tools>` context lists the tools `hatfield tools` reaches, and
-  `<mcp_servers>` lists the configured MCP servers.
+- **Prompting for the CLI.** On `cli` with bash, the system prompt's `<hatfield_cli>`
+  section describes the commands and lists the tools `hatfield tools` reaches, and
+  `<mcp_servers>` lists the configured MCP servers in scope.
+- **Skills, capped-output notices and bash's retained-log notices name no file
+  tool.** They say to read the file, in parts or by searching it, in the same words
+  on both surfaces.
+- **The scratch directory is named in the system prompt.**
 - A `hatfield` call belongs to the bash call that runs it: bash's timeout and the
   run's cancellation stop it, and a scheduled bash job cannot use it.
 

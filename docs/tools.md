@@ -11,23 +11,39 @@ bypass approvals or sandbox it.
 
 ## Choose the right tool
 
+How the model reaches a tool depends on the [tool surface](#tool-surfaces).
+
+Every run with the tool calls these itself:
+
 | Tool | Use |
 |---|---|
-| `read` | Text files; use `offset` + `limit` for a range. Not images/PDFs. |
-| `write` | New files or intentional full replacement; creates parent directories. |
-| `edit` | Context-matched changes to existing files; read current context first. |
+| `bash` | Shell commands with local permissions, timeout and cancellation limits. On the `cli` surface, also reading, writing and editing files. |
 | `view_image` | Inspect JPEG/PNG/GIF/WebP content; size/dimension limits apply. |
-| `bash` | Shell commands with local permissions, timeout and cancellation limits. |
-| `bg_status` | List/log/stop accepted session-owned background Bash. |
 | `ask_human` | Ask for text, confirmation or a choice; cancellation is not approval. |
-| `session_store` | Keep small JSON working values for this conversation and its subagents. |
-| `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `subagent` | Launch one discovered named role; optional `model`/`reasoning` only when the user asked for them. |
 | `agent_resume` | Continue an existing parent-owned child. |
 | `agent_retrieve` | Read existing handoff/metadata/history, not launch work. |
 | `agent_steer` / `notify_parent` | Native active-child guidance/notices; not human input. |
 | `agent_cancel` | Stop a running subagent. |
+
+On the `cli` surface a run with bash runs these with `hatfield tools <tool>` in bash;
+on the `direct` surface, or in a run without bash, the model calls them itself:
+
+| Tool | Use |
+|---|---|
+| `bg_status` | List/log/stop accepted session-owned background Bash. |
+| `session_store` | Keep small JSON working values for this conversation and its subagents. |
+| `hatfield_docs` | `list` available product guides, then `read` by logical ID. |
 | `schedule` | Optional recurring Bash work; enable Scheduling first. |
+
+Only on the `direct` surface, or in a run without bash, does the model have the
+file tools. On the `cli` surface with bash it works on files with shell commands.
+
+| Tool | Use |
+|---|---|
+| `read` | Text files; use `offset` + `limit` for a range. Not images/PDFs. |
+| `write` | New files or intentional full replacement; creates parent directories. |
+| `edit` | Context-matched changes to existing files; read current context first. |
 
 Task-board, observational-memory and Hatfield 360 tools come from extensions and
 appear only when their extension is enabled and configured; see [extensions](extensions.md).
@@ -56,8 +72,9 @@ the tools of a run:
   `agent_retrieve`, `agent_cancel`, `notify_parent`). Every other tool, MCP and
   extension tools included, is reached from bash with the
   [hatfield CLI](#the-hatfield-cli-in-bash). `read`, `write` and `edit` are not
-  offered; bash does their work. A run or subagent whose tools leave out bash has no
-  CLI, so it is offered all of its tools directly.
+  part of the run at all: bash does their work, and the CLI does not reach them. A
+  run or subagent whose tools leave out bash has no CLI, so it is offered all of its
+  tools directly, the file tools included.
 - `direct`: every tool, `read`, `write`, `edit` and every MCP tool included, is offered
   directly with its schema, and bash has no CLI. ACP sessions always run `direct`,
   whatever the setting says (see [ACP](acp.md)).
@@ -88,8 +105,15 @@ object is JSON on its own flag, and the usage line shows its shape (`--labels
 `--value abc` is the string `abc`, `--value 123` the number, `--value '"123"'` the
 string `"123"`. A flag is given once. There are
 no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
-the others; bash, the file tools, `ask_human`, `view_image` and the
-agent tools are refused, since the model calls them directly.
+the others. A name `hatfield tools` does not list, such as bash, the file tools,
+`ask_human`, `view_image` or the agent tools, is an unknown tool:
+`Unknown tool "<name>". List them with: hatfield tools.`, exit `2`.
+
+`hatfield mcp servers` lists every MCP server in the run's scope with its state:
+`connected`, `connecting` while it starts, `needs_auth`, or `failed` with the
+server's own error, and the number of its tools the run may call. A server with no
+tools is listed too. `hatfield` alone, `hatfield --help`, `-h`, `help` and `list`
+print the CLI's short help.
 
 On success a call prints the tool's result on stdout: its data as JSON, for `jq`
 (`hatfield mcp list_issues --state open | jq '.[].title'`), or its text unchanged
@@ -101,9 +125,8 @@ Errors, refusals and usage errors are TOON on stderr, so stdout carries only a
 success; the model still sees them, since bash merges both. The exit code tells
 the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
 `retryable`, with the tool's own error text), `2` usage (unknown tool or flag, bad
-JSON, invalid arguments), `3` refused (no running bash call owns it, a direct tool,
-a tool outside the run's allowlist, or a hook stopped the call, with the hook's own
-message). A bash call backgrounded while a `hatfield` call runs keeps that call
+JSON, invalid arguments), `3` refused (no running bash call owns it, a tool of the
+other group, or a hook stopped the call, with the hook's own message). A bash call backgrounded while a `hatfield` call runs keeps that call
 running when the turn is cancelled.
 
 A `hatfield` call belongs to the bash call that runs it and ends with it: bash's
@@ -118,14 +141,14 @@ and output are. Other `hatfield` commands run in bash as usual, with the same
 Hatfield build as the session. ACP sessions offer every tool directly and have no CLI (see
 [ACP](acp.md)).
 
-When the run has bash, the model learns the CLI from its prompt. Bash's guidelines
-in the system prompt describe the commands and exit codes, the same text in every
-run. A `<hatfield_tools>` context message lists, one line each, the tools of the
-run's tool set that `hatfield tools` reaches: the call with its flags, then the
-first sentence of the tool's description. A subagent's list follows its own tools.
-`<mcp_servers>` lists the configured MCP servers in scope and points at
-`hatfield mcp search` and `hatfield mcp describe`.
-ACP sessions get none of this.
+When the run has bash, the model learns the CLI from its system prompt. Its
+`<hatfield_cli>` section describes the commands and exit codes, the same text in
+every run, then lists, one line each, the tools of the run's tool set that
+`hatfield tools` reaches: the call with its flags, then the first sentence of the
+tool's description. A subagent's list follows its own tools. The `<mcp_servers>`
+section lists the MCP servers in the run's scope from `mcp.json` alone: each by its
+name and configured description, or by name alone when it has none. Use
+`hatfield mcp servers` for their state. ACP sessions get none of this.
 
 ## Output and failures
 
@@ -150,8 +173,8 @@ automatically. Investigate the competing writer before retrying.
 The model receives Bash results as plain text. A successful command returns its
 combined stdout and stderr. A nonzero exit returns `Command failed with exit code
 N.` followed by the output and is marked unsuccessful. Capped output returns a
-notice naming the retained command log and a bounded tail; inspect the log with
-a bounded `read`. Uncapped command output is returned verbatim for both zero and
+notice naming the retained command log and a bounded tail; read the log in
+parts or search it, not whole. Uncapped command output is returned verbatim for both zero and
 nonzero exits. Only tool execution exceptions, not command output, pass through
 diagnostic sanitization. Avoid printing secrets.
 
@@ -198,7 +221,7 @@ not keep that file alive.
 
 Each session has one scratch directory for working files: large intermediate
 results, generated helper scripts and data handed between steps. The model is
-told its path at the start of the session, and `bash` commands receive it as
+told its path in its system prompt, and `bash` commands receive it as
 `$HATFIELD_SCRATCH_DIR`. Subagents use their session's
 directory, so a child can hand a large result to its parent as a file.
 

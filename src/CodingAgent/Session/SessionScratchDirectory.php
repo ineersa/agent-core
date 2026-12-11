@@ -49,7 +49,7 @@ final readonly class SessionScratchDirectory
         }
     }
 
-    /** One generated-context message telling the model where the directory of $rootRunId is, or why there is none. */
+    /** The system prompt's section telling the model where the directory of $rootRunId is, or why there is none. */
     public function context(string $rootRunId): string
     {
         try {

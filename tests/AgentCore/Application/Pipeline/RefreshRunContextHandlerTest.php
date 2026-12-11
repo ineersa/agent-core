@@ -39,20 +39,22 @@ final class RefreshRunContextHandlerTest extends IsolatedKernelTestCase
         $this->assertSame([...$withoutMcp, ...$tail], $removed->nextState->messages);
     }
 
-    public function testRepeatedResumeKeepsOneScratchDirectoryMessage(): void
+    /** A session from before the run's sections moved into the system prompt loses their old messages on refresh. */
+    public function testRefreshDropsTheOldSectionMessages(): void
     {
-        $scratch = static fn (string $path): AgentMessage => new AgentMessage('user-context', [['type' => 'text', 'text' => '<scratch_directory>'.$path.'</scratch_directory>']], metadata: ['source' => 'scratch_directory']);
-        $system = new AgentMessage('system', [['type' => 'text', 'text' => 'system']]);
+        $section = static fn (string $source): AgentMessage => new AgentMessage('user-context', [['type' => 'text', 'text' => '<'.$source.'>old</'.$source.'>']], metadata: ['source' => $source]);
         $question = new AgentMessage('user', [['type' => 'text', 'text' => 'question']]);
-        $state = new RunState('scratch-refresh', RunStatus::Completed, messages: [$system, $scratch('/tmp/start'), $question]);
-        $handler = new RefreshRunContextHandler();
+        $state = new RunState('section-refresh', RunStatus::Completed, messages: [
+            new AgentMessage('system', [['type' => 'text', 'text' => 'old system']]),
+            $section('mcp_servers'), $section('hatfield_tools'), $section('scratch_directory'), $question,
+        ]);
+        $system = new AgentMessage('system', [['type' => 'text', 'text' => "system\n<scratch_directory>/tmp/s</scratch_directory>"]]);
 
-        $first = $handler->handle(new RefreshRunContext($state->runId, [$system, $scratch('/tmp/first')]), $state);
-        $second = $handler->handle(new RefreshRunContext($state->runId, [$system, $scratch('/tmp/second')]), $first->nextState);
+        $refreshed = (new RefreshRunContextHandler())->handle(new RefreshRunContext($state->runId, [$system]), $state);
 
-        $this->assertEquals([$system, $scratch('/tmp/second'), $question], $second->nextState?->messages);
+        $this->assertSame([$system, $question], $refreshed->nextState?->messages);
         $start = RunEvent::forAppend($state->runId, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => array_map(static fn (AgentMessage $m): array => $m->toArray(), $state->messages)]]);
-        $replayed = self::getContainer()->get(RunStateReducer::class)->replay($state, [$start, $first->events[0], $second->events[0]]);
-        $this->assertCount(1, array_filter($replayed->messages, static fn (AgentMessage $m): bool => 'scratch_directory' === ($m->metadata['source'] ?? null)));
+        $replayed = self::getContainer()->get(RunStateReducer::class)->replay($state, [$start, $refreshed->events[0]]);
+        $this->assertEquals([$system, $question], $replayed->messages);
     }
 }

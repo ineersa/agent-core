@@ -24,6 +24,8 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 
@@ -32,55 +34,14 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
     public function testThreeReadyToolResultsUseOwnerPipeline(): void
     {
         $container = self::getContainer();
-        $sessions = $container->get(HatfieldSessionStore::class);
-        $artifacts = $container->get(AgentArtifactRegistry::class);
-        for ($i = 0; $i < 3; ++$i) {
-            $parent = $sessions->createSession('synthetic catalog');
-            for ($j = 0; $j < 3; ++$j) {
-                $artifacts->create($parent, 'agent_'.$j, 'child-'.$i.'-'.$j, 'scout');
-            }
+        // Three parallel read calls: read exists on the direct surface; a cli run with bash has none.
+        $filters = $container->get(ToolFilterRuntimeConfig::class);
+        $filters->surface = ToolSurfaceModeEnum::Direct;
+        try {
+            $this->runThreeReadyReads();
+        } finally {
+            $filters->surface = ToolSurfaceModeEnum::Cli;
         }
-        $run = $sessions->createSession('synthetic owner');
-        $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        PreparedEventStoreSeeder::appendMany($store, [
-            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [
-                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'synthetic request']]],
-            ]]]),
-            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'tools', 'operation_attempt' => 1, 'operation_idempotency_key' => 'llm-key']),
-        ]);
-        $bus = $container->get('agent.command.bus');
-        $calls = [];
-        for ($i = 0; $i < 3; ++$i) {
-            $calls[] = ['id' => 'read-'.$i, 'name' => 'read', 'arguments' => ['path' => './synthetic.txt']];
-        }
-        $queued = $bus->dispatch(new LlmStepResult($run, 1, 'tools', 1, 'llm-key',
-            assistantMessage: SymfonyAiTestMessages::assistantWithToolCalls($calls), toolsRef: 'default', model: 'llama_cpp_test/test', stopReason: 'tool_call'));
-        $bus->dispatch($queued->with(new ReceivedStamp('run_control')));
-        $container->get('messenger.transport.run_control')->ack($queued);
-        $executions = $container->get('messenger.transport.tool')->getSent();
-        $this->assertCount(3, $executions);
-        $results = [];
-        $payloads = $container->get(ToolPayloadStoreInterface::class)->forRun($run);
-        foreach ($executions as $execution) {
-            $message = $execution->getMessage();
-            $this->assertInstanceOf(ToolPayloadMessage::class, $message);
-            $call = $payloads->read($message->reference);
-            $this->assertInstanceOf(ExecuteToolCall::class, $call);
-            $results[] = $bus->dispatch(new ToolCallResult(
-                $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->orderIndex,
-                result: ['content' => [['type' => 'text', 'text' => 'synthetic result']]],
-            ));
-        }
-        // All results are ready before consumption; no execution workers are involved.
-        foreach ($results as $result) {
-            $bus->dispatch($result->with(new ReceivedStamp('run_control')));
-            $container->get('messenger.transport.run_control')->ack($result);
-        }
-        $active = $container->get(ActiveRunContextInterface::class);
-        $state = $active->requireLoaded($run);
-        $active->release($run);
-        $this->assertSame([], $state->pendingToolCalls);
-        $this->assertCount(3, array_filter($state->messages, static fn ($message): bool => 'tool' === $message->role));
     }
 
     public function testKnownParentOperationsNeverScanChildRegistriesWithoutAProjection(): void
@@ -141,6 +102,60 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         yield 'opaque child' => ['late-child'];
         yield 'numeric unknown is not a known parent' => ['99999999'];
         yield 'leading-zero alias is not a canonical parent' => ['', true];
+    }
+
+    private function runThreeReadyReads(): void
+    {
+        $container = self::getContainer();
+        $sessions = $container->get(HatfieldSessionStore::class);
+        $artifacts = $container->get(AgentArtifactRegistry::class);
+        for ($i = 0; $i < 3; ++$i) {
+            $parent = $sessions->createSession('synthetic catalog');
+            for ($j = 0; $j < 3; ++$j) {
+                $artifacts->create($parent, 'agent_'.$j, 'child-'.$i.'-'.$j, 'scout');
+            }
+        }
+        $run = $sessions->createSession('synthetic owner');
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        PreparedEventStoreSeeder::appendMany($store, [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'synthetic request']]],
+            ]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'tools', 'operation_attempt' => 1, 'operation_idempotency_key' => 'llm-key']),
+        ]);
+        $bus = $container->get('agent.command.bus');
+        $calls = [];
+        for ($i = 0; $i < 3; ++$i) {
+            $calls[] = ['id' => 'read-'.$i, 'name' => 'read', 'arguments' => ['path' => './synthetic.txt']];
+        }
+        $queued = $bus->dispatch(new LlmStepResult($run, 1, 'tools', 1, 'llm-key',
+            assistantMessage: SymfonyAiTestMessages::assistantWithToolCalls($calls), toolsRef: 'default', model: 'llama_cpp_test/test', stopReason: 'tool_call'));
+        $bus->dispatch($queued->with(new ReceivedStamp('run_control')));
+        $container->get('messenger.transport.run_control')->ack($queued);
+        $executions = $container->get('messenger.transport.tool')->getSent();
+        $this->assertCount(3, $executions);
+        $results = [];
+        $payloads = $container->get(ToolPayloadStoreInterface::class)->forRun($run);
+        foreach ($executions as $execution) {
+            $message = $execution->getMessage();
+            $this->assertInstanceOf(ToolPayloadMessage::class, $message);
+            $call = $payloads->read($message->reference);
+            $this->assertInstanceOf(ExecuteToolCall::class, $call);
+            $results[] = $bus->dispatch(new ToolCallResult(
+                $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->orderIndex,
+                result: ['content' => [['type' => 'text', 'text' => 'synthetic result']]],
+            ));
+        }
+        // All results are ready before consumption; no execution workers are involved.
+        foreach ($results as $result) {
+            $bus->dispatch($result->with(new ReceivedStamp('run_control')));
+            $container->get('messenger.transport.run_control')->ack($result);
+        }
+        $active = $container->get(ActiveRunContextInterface::class);
+        $state = $active->requireLoaded($run);
+        $active->release($run);
+        $this->assertSame([], $state->pendingToolCalls);
+        $this->assertCount(3, array_filter($state->messages, static fn ($message): bool => 'tool' === $message->role));
     }
 
     private function router(): ChildAwareEventStore
