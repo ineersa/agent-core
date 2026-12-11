@@ -105,9 +105,9 @@ job is cancelled; if it belonged to a tag run, that release is not published.
 Every release adds a section for its version to the root `CHANGELOG.md` before its
 tag is pushed: breaking changes first, with what users and extension authors must do,
 then upgrade notes, additions and fixes. Extension API changes are listed there too;
-the package README points to it. The release that removes code mode and adds the
-`hatfield` CLI is `0.2.0`, tagged `v0.2.0`, because it breaks settings, MCP
-configuration and the Extension API.
+the package README points to it. A release that breaks settings, configuration or
+the Extension API raises the minor version while the major version is 0; the next
+release is `0.2.0`, tagged `v0.2.0`.
 
 ## Installer
 

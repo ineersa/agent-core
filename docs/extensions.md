@@ -138,8 +138,8 @@ Built-in extensions cannot be uninstalled. Turn them off in **Configure** instea
 - Failures are also logged. Logs are in `.hatfield/logs/` under the project directory (`logging.path`), one file per day. The default level is `warning`, so load failures are recorded.
 - Extension tools and commands appear in the tool catalog and the slash-command list after a successful load.
   On the default `cli` [tool surface](tools.md#tool-surfaces) the model reaches extension
-  tools from bash: `hatfield tools` lists them and runs one. A tool that needs a human,
-  through an approval hook or a deferred result, runs only on `direct`.
+  tools from bash: `hatfield tools` lists them and runs one. A call that a tool hook
+  would send for approval is denied there, so such a tool runs only on `direct`.
 
 ## Troubleshoot load failures
 

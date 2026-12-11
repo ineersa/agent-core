@@ -112,7 +112,7 @@ extensions:
 
 Verify the load in the **Extensions** section of the startup summary. The `hello_greet`
 tool then appears in the tool catalog. Keep SafeGuard in the list. Installation,
-enablement and troubleshooting for users are in [extensions](../../../../docs/extensions.md).
+enablement and troubleshooting for users are in [extensions](https://github.com/ineersa/agent-core/blob/main/docs/extensions.md).
 
 ## Lifecycle
 

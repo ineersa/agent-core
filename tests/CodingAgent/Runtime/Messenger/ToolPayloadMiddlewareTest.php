@@ -26,7 +26,6 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
-use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Messenger\ToolPayloadMiddleware;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
@@ -283,7 +282,7 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
         $this->assertSame($completion, $producer->dispatch($completion)->getMessage());
     }
 
-    public function testProducerSealsAToolCallWithoutPreparingExecutionAndReusesIdentity(): void
+    public function testProducerSealsAToolCallOnceAndReusesItsReference(): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('owner prepared read');
@@ -300,41 +299,28 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
         );
         $this->assertCount(2, $admitted);
 
-        $deferred = $container->get(DeferredToolCompletionRepository::class);
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'read-call'));
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'echo-call'));
-
         $published = [];
         $bus = new MessageBus([
             $container->get(ToolPayloadMiddleware::class),
             new HandleMessageMiddleware(new HandlersLocator([
-                ToolPayloadMessage::class => [function (ToolPayloadMessage $message) use (&$published, $deferred, $run): ToolPayloadMessage {
+                ToolPayloadMessage::class => [static function (ToolPayloadMessage $message) use (&$published): ToolPayloadMessage {
                     $published[] = $message;
-                    if ('read-call' === $message->reference->toolCallId) {
-                        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'read-call');
-                        $this->assertNull($metadata, 'Publishing intent must not allocate deferred execution.');
-                    }
 
                     return $message;
                 }],
             ])),
         ]);
 
-        $sealed = $bus->dispatch($read);
-        $this->assertInstanceOf(ToolPayloadMessage::class, $sealed->getMessage());
-        $metadata = $deferred->findMetadataByRunAndToolCall($run, 'read-call');
-        $this->assertNull($metadata);
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'echo-call'));
+        $sealed = $bus->dispatch($read)->getMessage();
+        $this->assertInstanceOf(ToolPayloadMessage::class, $sealed);
+        $repeat = $bus->dispatch($read)->getMessage();
+        $this->assertInstanceOf(ToolPayloadMessage::class, $repeat);
+        $this->assertEquals($sealed->reference, $repeat->reference, 'Sealing the same call again reuses its reference.');
 
-        $repeat = $bus->dispatch($read);
-        $this->assertInstanceOf(ToolPayloadMessage::class, $repeat->getMessage());
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'read-call'));
+        $otherSealed = $bus->dispatch($other)->getMessage();
+        $this->assertInstanceOf(ToolPayloadMessage::class, $otherSealed);
+        $this->assertNotEquals($sealed->reference, $otherSealed->reference);
 
-        $otherSealed = $bus->dispatch($other);
-        $this->assertInstanceOf(ToolPayloadMessage::class, $otherSealed->getMessage());
-        $this->assertNull($deferred->findMetadataByRunAndToolCall($run, 'echo-call'));
-
-        $this->assertGreaterThanOrEqual(2, \count($published));
         $this->assertNull($published[0]->deferredId);
     }
 

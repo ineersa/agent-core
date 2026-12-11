@@ -18,17 +18,22 @@ configuration and extensions.
 - **`replace` and `replace_all` are removed.** These script-only file tools existed
   only for code mode. Use `edit`, or `sed` in bash.
 - **The per-server MCP `discovery` setting is removed.** A `discovery` key in
-  `mcp.json` or settings is ignored. How the model reaches MCP tools now follows the
+  `mcp.json` is ignored. How the model reaches MCP tools now follows the
   tool surface.
 - **New `tools.surface` setting, default `cli`.** See [tool surfaces](docs/tools.md#tool-surfaces).
   - `cli` (default, TUI and headless): the model is offered `bash`, `ask_human`,
     `view_image` and the agent tools. It reaches every other tool, MCP and extension
     tools included, from bash with `hatfield tools` and `hatfield mcp`. `read`,
-    `write` and `edit` are not offered; bash does their work.
+    `write` and `edit` are not offered, and `hatfield tools` does not reach them;
+    bash does their work. A run or subagent whose tools leave out bash is offered
+    all of its tools directly.
+  - On `cli`, a `--tools` list or an agent definition that names `read`, `write` or
+    `edit` gets no file tools, and an extension's tool call hooks for those tools do
+    not fire.
   - `direct`: every tool and every MCP tool is offered directly with its schema, as
     before.
-  - A tool that needs a human (an approval asked by a tool hook, or a deferred or
-    interactive result) cannot run through the CLI. It runs only on `direct`.
+  - A call that a tool hook would send for approval is denied through the CLI, with
+    the hook's message. Such a tool runs only on `direct`.
   - SafeGuard's path rules (writes outside the working directory, protected file
     reads) apply to the `read`, `write` and `edit` tools, which `cli` doesn't offer.
     On `cli`, file access goes through bash, which SafeGuard classifies as a command.
@@ -43,6 +48,8 @@ configuration and extensions.
 
 ### Upgrading
 
+- Code mode was off by default, so a default setup used to offer every tool
+  directly. To keep that, set `tools.surface: direct`.
 - A session from an older version that was waiting on a `code_mode` script cannot
   continue on its own. Run `/repair` in it: the pending call fails with an error
   result saying the script's result is lost, so the turn can finish. Repair also
