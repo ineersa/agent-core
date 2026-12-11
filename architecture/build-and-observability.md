@@ -24,7 +24,7 @@ flowchart TD
     NativeSmoke --> Assets
     Assets --> Checksums[SHA256SUMS]
     Checksums --> Verify["distribution:verify<br/>smokes, bundled resources, checksums"]
-    Checksums --> Installer["bash installer: download, verify,<br/>smoke candidate, atomic mv"]
+    Checksums --> Installer["bash installer: download, verify,<br/>smoke candidate, install:publish,<br/>cache:installed:cleanup"]
     RepoOnly[README assets, architecture, unmarked docs] -.->|Excluded from staging| Excluded[Repository only]
 ```
 
@@ -37,37 +37,30 @@ marker.
 
 Native builds reuse the canonical PHAR rather than rebuilding it or introducing a
 second documentation catalog: release static jobs consume the PHAR job's artifact
-as-is. `distribution:verify` additionally proves the PHAR contains bundled defaults,
+as-is. A local static build runs `phar_ensure` and copies the result into the dist
+directory only when `<dist>/hatfield.phar` is absent or empty. `distribution:verify`
+additionally proves the PHAR contains bundled defaults,
 themes, migrations and byte-identical selected docs, and rejects unmarked Markdown
 under either docs root.
-
-Canonical PHAR handoff, in order:
-
-1. Build/smoke `var/tmp/dist/hatfield.phar`.
-2. Static jobs reuse that exact PHAR (no rebuild/overwrite of a handoff PHAR).
-3. Local standalone static builds may `phar_ensure` + copy only when dist PHAR is absent.
-4. Bundled resources include defaults, themes, migrations, Extension API package source,
-   and selected `builtin: true` docs at canonical paths (no `internal-docs/`, no unmarked docs).
 
 ### Packaged process-topology smoke
 
 ```mermaid
 flowchart LR
-    Fixture["Disposable HOME, settings,<br/>empty fixture session"] --> Provider["Local TCP fixture provider<br/>smoke/smoke model"]
-    Provider --> Launch[Launch packaged controller]
-    Launch --> Topology["After runtime.ready, assert<br/>Messenger consumer descendants"]
-    Topology --> Broker["Queue broker proof:<br/>send, receive, acknowledge"]
-    Broker --> Calls{"Variant"}
-    Calls -->|Default| Code[Scripted code-mode tool calls]
-    Calls -->|"Bash without PHP on PATH"| Bash["Scripted bash calls,<br/>foreground and background"]
-    Code --> Gone[Assert captured owned PIDs exit]
-    Bash --> Gone
+    Fixture["Disposable HOME with<br/>ai.default_model null,<br/>empty session 1"] --> Launch["Launch relocated artifact<br/>agent --controller"]
+    Launch --> Ready["Wait for runtime.ready"]
+    Ready --> Topology["Assert expected Messenger<br/>consumer descendants"]
+    Topology --> Broker["Queue proof on an isolated queue:<br/>send, receive, acknowledge"]
+    Broker --> Stop["Close stdin: exit 0,<br/>captured owned PIDs gone"]
 ```
 
-`distribution_smoke_packaged_process_topology()` runs the default variant against the
-PHAR during `distribution:verify`. Static binaries run both variants; the bash variant
-restricts `PATH` so packaged Bash execution cannot fall back to a host PHP.
-`distribution:verify --skip-topology` skips only the native runs.
+`distribution_smoke_packaged_process_topology()` runs this scenario without a model
+call. The artifact is copied to a renamed path so children cannot depend on its build
+location. `distribution:verify` runs it against the PHAR, and against the host native
+binary unless `--skip-topology` is given; `distribution:build-static` runs it against
+the native binary it builds. Native runs restrict `PATH` to `bash` and `ps`, so the
+fused binary cannot fall back to a host PHP. PHAR runs keep the PHP interpreter's
+directory on `PATH`.
 
 ## QA ownership
 
@@ -81,7 +74,7 @@ flowchart TB
     Lanes --> Replay["test:controller-replay, test:tui"]
     Lanes --> Static["deptrac, phpstan, lsp:check,<br/>dead-code, cs-check"]
     Lanes --> Meta["docs:validate, catalog:version-check"]
-    Tests --> Reports["var/reports/check-step.log<br/>and per-lane reports"]
+    Tests --> Reports["var/reports/check-lane.log<br/>one log per lane"]
     Replay --> Reports
     Static --> Reports
     Meta --> Reports
@@ -112,13 +105,6 @@ Operational logs help correlate a failure; `events.jsonl` remains conversation
 history, not an observability export. Tracing is log-based; there is no APM
 exporter. See [Logging](logging.md) for levels, fields and the sampler.
 
-Sources: [castor check](../.castor/tasks.php), [PHAR compile](../.castor/helpers.php),
-[distribution tasks](../.castor/distribution.php),
-[docs catalog](../src/CodingAgent/Docs/BuiltinDocsCatalog.php),
-[installer](../installer/bash-installer), [release workflow](../.github/workflows/release.yml),
-[distribution](../docs/distribution.md), [PHAR packaging](../docs/phar-packaging.md),
-[Datadog development setup](../docs/datadog.md), [testing procedure](../.agents/skills/testing/SKILL.md).
-
 ## Installed-version coexistence and cleanup
 
 The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
@@ -136,7 +122,7 @@ and for its immutable artifact, even when the install is mounted read-only. Cach
 `<cache-root>/<environment>/<content-sha256>-<canonical-path-sha256>`.
 Artifact lifetime locks live in `~/.hatfield/installed-version-locks` under the
 home selected by the settings resolver (`HOME` when set, otherwise the account
-home). Cache overrides and the working directory do not affect this location.
+home; a home resolving to `/tmp` is refused). Cache overrides and the working directory do not affect this location.
 Cache locks include the environment and live outside removable identities.
 Sandboxed/read-only installs are supported when `~/.hatfield` and the selected
 cache root remain writable; publishing and collection still need a writable
@@ -189,3 +175,10 @@ acquire its lock across one install, not a start spanning two installs. Launchin
 an older artifact directly by its own path is unsupported; use `hatfield`. A
 session launched with a different `HOME` from the collector locks elsewhere and
 is protected only by current/previous retention.
+
+Sources: [castor check](../.castor/tasks.php), [PHAR compile](../.castor/helpers.php),
+[distribution tasks](../.castor/distribution.php),
+[docs catalog](../src/CodingAgent/Docs/BuiltinDocsCatalog.php),
+[installer](../installer/bash-installer), [release workflow](../.github/workflows/release.yml),
+[distribution](../docs/distribution.md), [PHAR packaging](../docs/phar-packaging.md),
+[Datadog development setup](../docs/datadog.md), [testing procedure](../.agents/skills/testing/SKILL.md).

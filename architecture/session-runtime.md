@@ -28,6 +28,9 @@ it before canonical suffix catch-up and `session.ready`.
 
 - `run_command` retains pending bodies only. Apply/reject deletes the row; completed
   command IDs are not a durable deduplication ledger. Resubmission can repeat input.
+- Native background and detached-child completions keep retained admission and
+  forwarding evidence in `background_completion_receipt`, independent of the pending
+  mailbox. `run_command` has no such record.
 - Active batch rows retain scheduling order, admission and human/deferred waits.
   Call/result rows hold bounded references, not serialized envelopes or arguments.
 - Bodies live in private immutable JSON files under the run's session (or child

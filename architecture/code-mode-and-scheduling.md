@@ -64,10 +64,11 @@ or retired workspace. Terminal reports and standalone terminal replies use separ
 storage.
 
 `CodeModeTerminalObserver` runs inside `BackgroundProcessCompletionPoller`. It
-supervises native processes and may resend a terminal report after confirmed exit,
-or immediately for a timeout, interruption or unknown launch outcome; it does not
-process normal success. For canonical calls only the shared worker delivers
-completion to `run_control`.
+supervises native processes and may resend a terminal report after confirmed exit:
+immediately for a timeout, interruption or unknown launch outcome, and after a
+normal exit only if the invocation is still pending 60 seconds later. It never reads
+the script result, which `CodeModeTerminalReportHandler` does. For canonical calls
+only the shared worker delivers completion to `run_control`.
 
 ### Tool surface and script functions
 
@@ -132,7 +133,8 @@ author keeps them in step with the tool. `scriptOnly` tools (`replace`,
 
 The script budget defaults to **1,800 seconds** with no tool-specific cap; memory
 defaults to **256 MiB** (maximum **1,024**). Until background acceptance, the
-parent's remaining tool budget can shorten the script budget. After acceptance
+calling tool's timeout (`ToolContext::timeoutSeconds()`) can shorten the script
+budget; both count from launch. After acceptance
 only an explicit `timeout_seconds` applies, measured from launch.
 
 Nested calls run with `timeoutSeconds: null` and observe the current script
@@ -266,7 +268,10 @@ instead uses `extension_agent`.
 
 - File-completion index refresh (`CompletionFileIndexRefreshCommand`, every 30
   seconds) and the session resource sampler are built-in tasks on the same
-  `default` schedule, not user `schedule` definitions.
+  `default` schedule, not user `schedule` definitions. The background-process
+  cleanup, recovery and sidecar-lock prune tasks (every 300 seconds) and temporary
+  session cleanup (every 1800 seconds) use the same schedule; see
+  [backgrounding](backgrounding.md).
 - Deferred child-batch deadlines use **durable `run_control` messages with
   `DelayStamp`**, not the in-memory recurring schedule.
 - Code-mode and Bash timeouts belong to their invocation; recurring cancellation
@@ -283,4 +288,6 @@ Sources: [CodeModeHostBridge](../src/CodingAgent/Tool/CodeMode/CodeModeHostBridg
 [SchedulingExtension](../src/CodingAgent/Extension/Builtin/Scheduling/SchedulingExtension.php),
 [schedule repository](../src/CodingAgent/Extension/Builtin/Scheduling/SessionScheduleRepository.php),
 [recurring registry](../src/CodingAgent/Extension/ExtensionRecurringJobRegistry.php),
-[ExtensionToolInvoker](../src/CodingAgent/Extension/ExtensionToolInvoker.php).
+[ExtensionToolInvoker](../src/CodingAgent/Extension/ExtensionToolInvoker.php),
+[code mode lifecycle listener](../src/CodingAgent/Runtime/Controller/CodeModeProcessSessionLifecycleListener.php),
+[post-exit wakeup](../src/CodingAgent/Tool/CodeMode/CodeModeWakeup.php).

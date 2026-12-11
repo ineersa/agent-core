@@ -151,7 +151,7 @@ so no span outlives its callback.
 
 | Span names | Level | Opened by |
 |---|---|---|
-| Run-control message event type (for example `command.subagent_progress`), `root: true` | DEBUG | `RunOrchestrator::dispatch()` |
+| Run-control message event types that pass span attributes (for example `command.start_run`, `turn.orchestrator.advance`), `root: true` | DEBUG | `RunOrchestrator::dispatch()`; `ApplyShellCommand` and `CommitSubagentProgress` pass none and are not traced |
 | `turn.execution.llm_worker`, `turn.execution.tool_worker`, `turn.execution.compaction_worker`, `compaction.call` | DEBUG | Execution workers |
 | `llm.call`, `tool.call` | INFO | `ExecuteLlmStepWorker`, `ExecuteToolCallWorker` |
 | `run_control.consume`, `root: true` | DEBUG | `OwnerRunInitializationMiddleware` |
@@ -189,7 +189,8 @@ flowchart TB
 Application work never depends on Datadog. It writes JSONL logs; the Agent collects
 the files it is configured to read. The only direct emission is the opt-in session
 resource sampler: `castor run:agent` enables it, direct binary and PHAR launches do
-not, and a failed sample logs `session.resource_sample.failed` instead of
+not. A successful sample logs `session.resource_sample.sent` at INFO with the same
+correlation fields; a failed sample logs `session.resource_sample.failed` instead of
 interrupting scheduled work. File collection requires a separately configured
 Datadog Agent: installing the application does not ship log files. Process metrics
 come from the Agent's Process Check, not from Monolog or `RunTracer`. Log-based
@@ -199,8 +200,8 @@ APM spans, `trace.*` metrics, profiling, and `dd.trace_id` log fields are
 intentionally absent since the ddtrace extension was retired; see
 [Datadog setup](../docs/datadog.md).
 
-The supplied Agent configuration uses example checkout paths and collects the main
-checkout plus worktrees. Custom log paths need matching collector configuration.
+The checked-in Agent configuration hard-codes one developer's checkout and worktree
+paths; edit them before using it elsewhere. Custom log paths need matching collector configuration.
 `castor datadog:smoke-log` writes the project's default `.hatfield/logs` path, not
 every possible configured sink.
 

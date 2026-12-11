@@ -15,19 +15,20 @@ down SQL is not a supported populated-database rollback: the former non-null bat
 has no recoverable value or default. Roll back deployment with a matching database
 backup instead of invoking migration down on live data.
 
-A packaged probe confirmed that Doctrine's `DependencyFactory::fromConnection()`
-with `Configuration::addMigrationClass()` can use the application's existing
-DBAL connection and load all 35 migrations directly from both a Box PHAR and
-its fused Linux x86-64 binary. Both produced the same application schema on a
-fresh database and on an executor-built database with one migration pending,
-after normalizing known bare versions to fully qualified class names. Existing
-qualified entries took precedence over duplicate bare entries; unrelated
-versions were left intact.
+Doctrine's `DependencyFactory::fromConnection()` with
+`Configuration::addMigrationClass()` can use the application's existing DBAL
+connection and load the application migration classes from both a Box PHAR and its
+fused Linux x86-64 binary. A replacement must normalize existing bare version entries
+to fully qualified class names; qualified entries take precedence over duplicate bare
+ones, and unrelated versions stay intact.
 
 The custom executor remains in use: a migration runner swap also has to cover
-the metadata transition and concurrent startup. Two independently computed
-Doctrine plans attempted the same DDL; the second failed even though execution
-was ordered. Serializing planning and execution with a per-database lock let
+the metadata transition and concurrent startup. The current executor takes no
+cross-process lock: it checks `doctrine_migration_versions` for each migration and runs
+each in its own transaction, so two processes starting on the same database are not
+serialized. Two independently computed Doctrine plans attempted the same DDL;
+the second failed even though execution was ordered. Serializing planning and
+execution with a per-database lock let
 the contender plan after the first commit and skip the already-applied
 migration. A replacement must also protect metadata initialization and
 normalization with that lock. In SQLite, Doctrine's per-migration transactions

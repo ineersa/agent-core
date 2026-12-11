@@ -40,7 +40,7 @@ project. A broker or listener failure before consumer launch stops the broker an
 releases the lock; a consumer launch failure also stops started consumers and
 dispatches `ControllerSessionShutdownEvent` before rethrowing.
 
-The broker and its async SQLite helper are distinct from the application DB
+The broker and its asynchronous SQLite driver process are distinct from the application DB
 connection to `.hatfield/state.sqlite`.
 
 ## Routing and owners
@@ -134,25 +134,15 @@ flowchart TB
 
 ### Admission and consumer policy
 
-The LLM consumer has an internal ten-slot admission limit. Eligible parallel tool
-calls have no numeric batch limit; registered sequential and interrupt barriers
-still apply. The Amp HTTP host connection pool is independent of LLM admission.
-
 The shared tool consumer reads both `tool` and `agent` queues, including retained
-agent messages after a controller restart. It has no worker-level concurrency cap.
-Child launch returns once deferred completion is registered rather than waiting
-for the child's lifetime. Synchronous filesystem, database and CPU work can
-still block sibling Fibers; concurrency does not make every tool non-blocking.
+agent messages after a controller restart.
 
-The shared tool process sends Bash, code-mode and child lifecycle metadata writes
-to `run_control` and reads scalar snapshots. It does not retain managed entities
-across tool waits or recycle after a fixed number of messages. Services are not
-reset beneath active Fibers. The normal worker memory limit remains in effect.
-Metadata redelivery does not repeat an external launch or resume action; it does
-not guarantee exactly-once external tool effects.
-The code-mode handler registers deferred correlation when execution begins and
-marks readiness locally after accepting the script socket. Permission refusals
-do not allocate execution metadata.
+The shared tool process sends Bash, code-mode and child lifecycle metadata writes to
+`run_control` and reads scalar snapshots. It is not recycled after a fixed number of
+messages. Metadata redelivery does not repeat an external launch or resume action; it
+does not guarantee exactly-once external tool effects. The code-mode handler registers
+deferred correlation when execution begins and marks readiness locally after accepting
+the script socket. Permission refusals do not allocate execution metadata.
 
 ## Shared services and persistence
 

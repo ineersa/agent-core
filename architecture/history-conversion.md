@@ -18,6 +18,9 @@ replay from `llm_step_completed.model`, not a second stored assistant-payload fi
 Provider aliases do not choose conversion policy; exact `provider/model` identity
 does. Unknown source identity takes the different-model path, so signatures are
 treated as nonportable. Matching tool results inherit the assistant call's mapping.
+Assistant metadata `preserve_native_item_ids` records the outcome of the conversion
+(true for an exact same-model message, false for a converted one); only
+`ConversationHistoryConversion` reads it.
 Thinking is dropped rather than converted to text because a target model treats
 readable reasoning in an assistant message as part of the visible reply.
 Incomplete call/result batches are rejected earlier by

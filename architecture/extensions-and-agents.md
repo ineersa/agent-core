@@ -71,6 +71,10 @@ classes. Packages use public contracts. The host owns adapters and runtime execu
 registration and subscriber attachment, records the failure and continues loading
 other extensions. Partial registrations are not rolled back.
 
+Prompt contributors registered with `registerPromptContributor()` are drained into the
+system message by `SystemPromptBuilder`; see
+[system prompt and initial context](context-and-projection.md#system-prompt-and-initial-context).
+
 ## Live session events
 
 Public `Session\Event` classes reach subscribers only in the interactive process.
@@ -169,7 +173,8 @@ sequenceDiagram
         Child->>RC: ObserveDeferredSubagentBatchChildTurnMessage
         RC->>Batch: Read unseen child events, advance observation cursor
         opt Parent tool call is not settled
-            RC->>RC: CommitSubagentProgress for the parent progress card
+            RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage when progress or a terminal state needs delivery
+            RC->>RC: Progress delivery appends the parent progress card (CommitSubagentProgress)
         end
     end
     alt Child terminal outcome
@@ -182,7 +187,7 @@ sequenceDiagram
         RC->>Batch: Persist interruption outcome
         RC->>RC: Settle deferred parent call
     end
-    Note over RC,Batch: After parent cancellation settles the call, late child termination updates only the child projection, without parent progress or delivery
+    Note over RC,Batch: After parent cancellation settles the call, late child turns update only the child projection (no progress, no delivery). Other settled batches ignore late child turns; an already terminal child is not updated.
     Note over RC,Batch: On run_control worker start, RecoverDeferredSubagentBatchLifecycleMessage reconciles unfinished batches
 ```
 
@@ -231,7 +236,7 @@ sequenceDiagram
     Note over Dispatcher,Queue: sync:// transport is refused<br/>Model work must not run inline in the hook
     Queue->>Worker: Consume job
     Worker->>Worker: Skip if a child run's extension allowlist excludes the owner
-    Worker->>Handler: handle(ExtensionApi, payload, jobId, correlationId)
+    Worker->>Handler: handle(ExtensionApiInterface, payload, jobId, correlationId)
     Handler->>Handler: Extension-owned work and storage
     opt Job fails after Messenger retries
         Worker-->>UI: ExtensionAgentJobFailedEventSubscriber emits exhausted-job event
