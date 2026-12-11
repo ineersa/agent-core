@@ -45,8 +45,10 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PromptContractTestSupport;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
@@ -110,15 +112,18 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
             return;
         }
-        // MCP context, then the code mode functions when the tool set has any,
-        // then the scratch directory and the user message.
+        // MCP context, then the code mode functions when the tool set has any, then the
+        // hatfield tools when it has bash, then the scratch directory and the user message.
         $this->assertSame('scratch_directory', $canonical[\count($canonical) - 2]->metadata['source']);
-        $withFunctions = 'code_mode_runtime' === $canonical[\count($canonical) - 3]->metadata['source'];
-        $this->assertSame('' === $allowed, $withFunctions);
+        $withBash = '' === $allowed && 'bash' !== $excluded;
+        $this->assertSame($withBash, 'hatfield_tools' === $canonical[\count($canonical) - 3]->metadata['source']);
+        $offset = $withBash ? 4 : 3;
+        $withFunctions = 'code_mode_runtime' === $canonical[\count($canonical) - $offset]->metadata['source'];
+        $this->assertSame('' === $allowed && 'code_mode' !== $excluded, $withFunctions);
         if ($withFunctions) {
-            $this->assertStringContainsString('function read(string $path', PromptContractTestSupport::messageText($canonical[\count($canonical) - 3]));
+            $this->assertStringContainsString('function read(string $path', PromptContractTestSupport::messageText($canonical[\count($canonical) - $offset]));
+            ++$offset;
         }
-        $offset = $withFunctions ? 4 : 3;
         $context = $canonical[\count($canonical) - $offset];
         $this->assertSame('mcp_servers', $context->metadata['source']);
         $this->assertSame('user-context', $context->role);
@@ -141,11 +146,48 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $this->assertFalse($hasContext($attachments[1]->messages));
     }
 
+    /** The CLI's guideline is the same text in every `cli` run, its tool listing follows the tool set, and ACP's `direct` runs get neither. */
+    public function testCliRunsShareOneGuidelineAndDirectRunsHaveNoCliPrompting(): void
+    {
+        $container = self::getContainer();
+        $filters = $container->get(ToolFilterRuntimeConfig::class);
+        $registry = $container->get(ToolRegistryInterface::class);
+        $start = function (string $task) use ($container): array {
+            $run = $container->get(HatfieldSessionStore::class)->createSession($task);
+            $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest($task, $run));
+            $messages = $this->pipelineRunner->lastStartInput->messages;
+            $system = PromptContractTestSupport::messageText($messages[0]);
+            $tools = array_values(array_filter($messages, static fn (AgentMessage $message): bool => 'hatfield_tools' === ($message->metadata['source'] ?? null)));
+
+            return [1 === preg_match('~<tool name="bash">.*?</tool>~s', $system, $match) ? $match[0] : '', [] === $tools ? '' : PromptContractTestSupport::messageText($tools[0])];
+        };
+
+        [$guideline, $tools] = $start('every tool');
+        foreach (HatfieldCliCommand::PROMPT_GUIDELINES as $line) {
+            $this->assertStringContainsString($line, $guideline);
+        }
+        $this->assertStringContainsString('hatfield tools bg_status --action', $tools);
+
+        $filters->applyFromCli('', 'bg_status', $registry);
+        [$narrowGuideline, $narrowTools] = $start('fewer tools');
+        $this->assertSame($guideline, $narrowGuideline);
+        $this->assertStringNotContainsString('bg_status', $narrowTools);
+        $this->assertStringContainsString('hatfield tools hatfield_docs', $narrowTools);
+
+        $filters->applyFromCli('', '', $registry);
+        $filters->surface = ToolSurfaceModeEnum::Direct;
+        [$directGuideline, $directTools] = $start('acp');
+        $this->assertStringNotContainsString('hatfield', $directGuideline);
+        $this->assertSame('', $directTools);
+        $this->assertStringNotContainsString('hatfield mcp', json_encode($this->pipelineRunner->lastStartInput->messages, \JSON_THROW_ON_ERROR));
+    }
+
     public static function parentFilters(): iterable
     {
         yield 'unrestricted' => ['', '', true];
         yield 'native only' => ['read,code_mode', '', false];
-        yield 'code mode excluded' => ['', 'code_mode', false];
+        // Bash runs `hatfield mcp`, which reaches every server.
+        yield 'code mode excluded' => ['', 'code_mode', true];
         yield 'code mode not allowlisted' => ['read', '', false];
         yield 'unrelated exclusion' => ['', 'bash', true];
         yield 'permitted MCP allowlist' => ['code_mode,fixture_read', '', true];
@@ -208,11 +250,11 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → code_mode_runtime → scratch_directory → user.',
+            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → code_mode_runtime → hatfield_tools → scratch_directory → user.',
         );
-        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[4]));
+        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[5]));
 
         $skillsText = PromptContractTestSupport::messageText($canonical[1]);
         $this->assertStringContainsString('gf05-test-skill', $skillsText);
@@ -259,9 +301,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → code_mode_runtime → scratch_directory → user.',
+            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → code_mode_runtime → hatfield_tools → scratch_directory → user.',
         );
 
         $capture = ProviderBoundaryCaptureSupport::create(self::getContainer()->get(ToolboxInterface::class));

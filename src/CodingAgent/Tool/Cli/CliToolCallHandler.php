@@ -13,8 +13,10 @@ use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
@@ -159,7 +161,7 @@ final readonly class CliToolCallHandler
 
     /**
      * The call line of a tool: each top-level property a flag, optional ones in
-     * brackets, enums inline. Lists and objects go through --json.
+     * brackets, enums inline, a list or object's JSON shape from its schema.
      *
      * @param array<string, mixed>|null $parameters
      */
@@ -168,22 +170,81 @@ final readonly class CliToolCallHandler
         $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
         $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
         $parts = ['hatfield', $group, $name];
-        $nested = [];
         foreach ($properties as $property => $schema) {
             $type = self::type($schema);
-            if (\in_array($type, ['array', 'object'], true)) {
-                $nested[] = (string) $property;
-                continue;
-            }
-            $enum = \is_array($schema) && \is_array($schema['enum'] ?? null) ? implode('|', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $schema['enum'])) : null;
-            $flag = '--'.$property.('boolean' === $type ? '' : ' <'.($enum ?? $type ?? 'value').'>');
+            $value = \in_array($type, ['array', 'object'], true) ? self::shape($schema) : (self::enum($schema) ?? $type ?? 'value');
+            $flag = '--'.$property.('boolean' === $type ? '' : ' <'.$value.'>');
             $parts[] = \in_array($property, $required, true) ? $flag : '['.$flag.']';
-        }
-        if ([] !== $nested) {
-            $parts[] = "--json '{".implode(', ', array_map(static fn (string $property): string => '"'.$property.'": …', $nested))."}'";
         }
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * The tools a group reaches in a tool set, as `hatfield tools` lists them and the
+     * `<hatfield_tools>` context shows them: the schema-built usage line and the
+     * description's first sentence.
+     *
+     * @param list<string> $allowList
+     *
+     * @return list<array{name: string, usage: string, summary: string}>
+     */
+    public function toolRows(string $group, array $allowList): array
+    {
+        $rows = [];
+        foreach ($allowList as $name) {
+            if (null === $this->reach($group, $name, $allowList)) {
+                $rows[] = [
+                    'name' => $name,
+                    'usage' => self::usage($group, $name, $this->parameters($name)),
+                    'summary' => self::firstSentence($this->registry->toolDefinition($name)->description ?? ''),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * A JSON value's shape, TypeScript-like: `string[]`, `{priority?: low|high}`. Cut to
+     * `…` past depth 2 or about 80 characters; a schema without one type (`anyOf`, no
+     * type) is `json`.
+     */
+    private static function shape(mixed $schema, int $depth = 0): string
+    {
+        if ($depth > 2) {
+            return '…';
+        }
+        $enum = self::enum($schema);
+        if (null !== $enum) {
+            return $enum;
+        }
+        $type = self::type($schema);
+        if ('array' === $type) {
+            $item = self::shape(\is_array($schema) ? ($schema['items'] ?? null) : null, $depth + 1);
+
+            return (str_contains($item, '|') ? '('.$item.')' : $item).'[]';
+        }
+        if ('object' === $type) {
+            $properties = \is_array($schema) && \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+            if ([] === $properties) {
+                return '{…}';
+            }
+            $required = \is_array($schema['required'] ?? null) ? $schema['required'] : [];
+            $fields = [];
+            foreach ($properties as $property => $field) {
+                $fields[] = $property.(\in_array($property, $required, true) ? '' : '?').': '.self::shape($field, $depth + 1);
+                if (mb_strlen(implode(', ', $fields)) > 80) {
+                    array_pop($fields);
+                    $fields[] = '…';
+                    break;
+                }
+            }
+
+            return '{'.implode(', ', $fields).'}';
+        }
+
+        return $type ?? 'json';
     }
 
     /** @return array{int, string} */
@@ -192,7 +253,7 @@ final readonly class CliToolCallHandler
         if (ToolSurfaceModeEnum::Cli !== $this->toolFilters->surface) {
             return self::refused('The hatfield CLI is not available in this session: every tool is a direct tool.');
         }
-        if (0 !== $this->validator->validate($request)->count() || ([] !== $request->arguments && array_is_list($request->arguments))) {
+        if (0 !== $this->validator->validate($request)->count()) {
             return self::usageError('Invalid hatfield CLI request.');
         }
         $owner = json_decode($request->owner, true);
@@ -207,15 +268,24 @@ final readonly class CliToolCallHandler
             return self::refused('The bash call that ran hatfield is no longer running.');
         }
         $parent = new RunCancellationToken($this->status, $request->runId);
-        $token = new class($parent, $state['backgrounded'], fn (): bool => true !== ($this->processes->invocationState($request->runId, $request->owner)['running'] ?? false)) implements CancellationTokenInterface {
-            public function __construct(private CancellationTokenInterface $parent, private bool $backgrounded, private \Closure $exited)
+        $token = new class($parent, fn (): ?array => $this->processes->invocationState($request->runId, $request->owner)) implements CancellationTokenInterface {
+            private bool $backgrounded = false;
+
+            public function __construct(private CancellationTokenInterface $parent, private \Closure $state)
             {
             }
 
             public function isCancellationRequested(): bool
             {
-                // A backgrounded bash call outlives its turn, as its own job does.
-                return ($this->exited)() || (!$this->backgrounded && $this->parent->isCancellationRequested());
+                $state = ($this->state)();
+                if (true !== ($state['running'] ?? false)) {
+                    return true;
+                }
+                // A backgrounded bash call outlives its turn, as its own job does. Read on every check, since bash
+                // can be backgrounded while the call runs, and latched: a backgrounded call never rejoins its turn.
+                $this->backgrounded = $this->backgrounded || $state['backgrounded'];
+
+                return !$this->backgrounded && $this->parent->isCancellationRequested();
             }
         };
         if ($token->isCancellationRequested()) {
@@ -230,9 +300,7 @@ final readonly class CliToolCallHandler
                     'server' => $server->serverName, 'tools' => \count($server->tools), 'description' => $server->description ?? '',
                 ], $this->discovery->availableServers($active, $request->runId)))])],
                 'search' => $this->search($request, $active),
-                'list' => [0, self::toon(['tools' => array_map(fn (string $name): array => [
-                    'name' => $name, 'usage' => self::usage($request->group, $name, $this->parameters($name)), 'summary' => self::firstSentence($this->registry->toolDefinition($name)->description ?? ''),
-                ], $this->reachable($request->group, $active))])],
+                'list' => [0, self::toon(['tools' => $this->toolRows($request->group, $active->allowListNames)])],
                 'describe' => $this->describe($request, $active),
                 default => $this->call($request, $active, $turn, $stepId, $toolCallId, $call?->parentModel, $token),
             };
@@ -284,7 +352,7 @@ final readonly class CliToolCallHandler
                 throw new McpDiscoveryNotAvailableException('MCP tool not available.');
             }
         }
-        $refusal = $this->reach($request->group, $name, $active);
+        $refusal = $this->reach($request->group, $name, $active->allowListNames);
         if (null !== $refusal) {
             return $refusal;
         }
@@ -292,11 +360,14 @@ final readonly class CliToolCallHandler
         $parameters = $this->parameters($name);
         $arguments = [];
         foreach (\is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [] as $property => $schema) {
+            $type = self::type($schema);
+            $json = \in_array($type, ['array', 'object'], true);
+            $description = \is_array($schema) && \is_string($schema['description'] ?? null) ? trim($schema['description']) : '';
             $arguments[] = [
                 'name' => (string) $property,
-                'type' => self::type($schema) ?? 'any',
+                'type' => $json ? self::shape($schema) : $type ?? 'any',
                 'required' => \in_array($property, \is_array($parameters['required'] ?? null) ? $parameters['required'] : [], true),
-                'description' => \is_array($schema) && \is_string($schema['description'] ?? null) ? $schema['description'] : '',
+                'description' => $json ? ('' !== $description ? $description.' ' : '').'JSON '.('array' === $type ? 'array' : 'object').'.' : $description,
             ];
         }
 
@@ -312,14 +383,14 @@ final readonly class CliToolCallHandler
     /** @return array{int, string} */
     private function call(CliToolCallDTO $request, ActiveToolSet $active, int $turn, string $stepId, string $ownerId, ?string $parentModel, CancellationTokenInterface $token): array
     {
-        $refusal = $this->reach($request->group, $request->name, $active);
+        $refusal = $this->reach($request->group, $request->name, $active->allowListNames);
         if (null !== $refusal) {
             return $refusal;
         }
         $parameters = $this->parameters($request->name);
         $usage = self::usage($request->group, $request->name, $parameters);
         try {
-            $arguments = [...$request->arguments, ...$this->typedFlags($request->flags, $parameters)];
+            $arguments = $this->typedFlags($request->flags, $parameters);
         } catch (\InvalidArgumentException $exception) {
             return self::usageError($exception->getMessage(), 'Call it as '.$usage.'.');
         }
@@ -333,26 +404,46 @@ final readonly class CliToolCallHandler
             // The original error, as a direct call's failure carries it.
             return [self::EXIT_FAILED, self::failure($error)];
         }
-        if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension || !\is_string($value)) {
+        if ($value instanceof ToolExecutionRefusal) {
+            // A hook stopped the call: its refusal, as a direct call reports it.
+            return self::refused(ToolCallFailure::resultText($value->result));
+        }
+        if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension) {
             return [self::EXIT_FAILED, self::toon(['error' => 'Deferred or interactive results are not supported in hatfield CLI calls.', 'hint' => null, 'retryable' => false])];
         }
-
-        return [0, $value];
+        // An MCP tool's structured value is the server's whole result: print the server's own
+        // structured content, else its text parts.
+        if (\is_array($value) && $this->registry->toolDefinition($request->name)?->handler instanceof McpToolHandler) {
+            $value = \array_key_exists('structuredContent', $value) ? $value['structuredContent']
+                : MessageContentText::join(\is_array($value['content'] ?? null) ? $value['content'] : [], textPartsOnly: true);
+        }
+        if (\is_string($value) || $value instanceof \Stringable) {
+            // A tool's own text, unchanged.
+            return [0, (string) $value];
+        }
+        try {
+            // Data, as JSON for jq.
+            return [0, json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR)."\n"];
+        } catch (\JsonException $error) {
+            return [self::EXIT_FAILED, self::failure($error)];
+        }
     }
 
     /**
      * The reach rule, enforced here whatever the client sent.
      *
+     * @param list<string> $allowList
+     *
      * @return array{int, string}|null
      */
-    private function reach(string $group, string $name, ActiveToolSet $active): ?array
+    private function reach(string $group, string $name, array $allowList): ?array
     {
         // Refused by name first, whether or not this run registers it.
         if (\in_array($name, self::UNREACHABLE, true)) {
             return self::refused(\sprintf('Tool "%s" is not available through hatfield: call it directly.', $name));
         }
         $definition = $this->registry->toolDefinition($name);
-        if (null === $definition || !\in_array($name, $active->allowListNames, true)) {
+        if (null === $definition || !\in_array($name, $allowList, true)) {
             return null === $definition
                 ? self::usageError(\sprintf('Unknown tool "%s".', $name), 'mcp' === $group ? 'Find it with: hatfield mcp search <query>.' : 'List them with: hatfield tools.')
                 : self::refused(\sprintf('Tool "%s" is not in the active execution allowlist.', $name));
@@ -366,12 +457,6 @@ final readonly class CliToolCallHandler
         }
 
         return null;
-    }
-
-    /** @return list<string> */
-    private function reachable(string $group, ActiveToolSet $active): array
-    {
-        return array_values(array_filter($active->allowListNames, fn (string $name): bool => null === $this->reach($group, $name, $active)));
     }
 
     /**
@@ -419,12 +504,36 @@ final readonly class CliToolCallHandler
                     : (\in_array($raw, ['false', '0'], true) ? false : throw new \InvalidArgumentException(\sprintf('Flag --%s takes true or false.', $flag))),
                 'integer' => \is_string($raw) && 1 === preg_match('/^-?\d+$/D', $raw) ? (int) $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes an integer.', $flag)),
                 'number' => \is_string($raw) && is_numeric($raw) ? $raw + 0 : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a number.', $flag)),
-                'array', 'object' => throw new \InvalidArgumentException(\sprintf('Argument %s is a list or object: pass it with --json.', $flag)),
+                'array', 'object' => self::jsonFlag($flag, $type, $raw),
                 default => \is_string($raw) ? $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a value.', $flag)),
             };
         }
 
         return $typed;
+    }
+
+    /**
+     * A list or object flag's JSON value, decoded as PHP arrays as a direct call's
+     * arguments arrive. Only invalid JSON is a usage error here; a value of the wrong
+     * type is left to the tool's own argument validation.
+     *
+     * @throws \InvalidArgumentException a usage error, with the decoder's own message
+     */
+    private static function jsonFlag(string $flag, string $type, string|true $raw): mixed
+    {
+        try {
+            return json_decode(\is_string($raw) ? $raw : '', true, flags: \JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \InvalidArgumentException(\sprintf('Flag --%s takes a JSON %s, e.g. --%s %s (%s).', $flag, $type, $flag, 'array' === $type ? '\'["a"]\'' : '\'{"key": "value"}\'', $exception->getMessage()), previous: $exception);
+        }
+    }
+
+    /** A schema's enum as `a|b`, or null without one. */
+    private static function enum(mixed $schema): ?string
+    {
+        return \is_array($schema) && \is_array($schema['enum'] ?? null)
+            ? implode('|', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $schema['enum']))
+            : null;
     }
 
     private static function type(mixed $schema): ?string

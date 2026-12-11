@@ -44,6 +44,7 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\SubagentExecutionServiceFa
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -112,6 +113,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'appConfig' => $container->get(AppConfig::class),
             'modelResolver' => $container->get(ModelResolver::class),
             'mcpContext' => $container->get(McpContextBuilder::class),
+            'hatfieldToolsContext' => $container->get(HatfieldToolsContextBuilder::class),
             'scratch' => $container->get(SessionScratchDirectory::class),
             'batchRepository' => $container->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => $container->get(SubagentChildRunBatchLifecycleListener::class),

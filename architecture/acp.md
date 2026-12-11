@@ -477,8 +477,9 @@ again. The catalog outlives the client's servers, and the initialize of an attac
 rewrites it only once its first server is discovered on the `mcp` queue, so
 `InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
 synchronously and with a new generation, the marked entries the attaching client does
-not give again. Client servers are `direct`, so they appear in no `mcp_servers`
-context: their tools are declared directly, with their schemas.
+not give again. Client servers appear in no `mcp_servers` context, which is built
+from the configuration: they are `direct`, and their tools are declared directly, with
+their schemas.
 
 A consumer launched in place of one that ended is a new process and holds none of
 them, so the controller gives them to it: `ConsumerSupervisor::launch()` tells the

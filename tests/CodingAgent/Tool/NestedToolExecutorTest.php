@@ -135,12 +135,25 @@ final class NestedToolExecutorTest extends TestCase
         }
     }
 
-    /** A CLI call gets a direct call's text, but a deferred outcome stays an object its handler refuses. */
-    public function testACliCallGetsTextAndKeepsADeferredOutcome(): void
+    /**
+     * A CLI call gets the value a script gets when the call succeeded: the raw value as the tool returned it
+     * (a deferred outcome stays an object its handler refuses), or a typed result's structured content.
+     */
+    public function testACliCallGetsTheValueOfASuccessfulCall(): void
     {
-        $this->assertSame('{"a":1}', $this->execute(['a' => 1], programmatic: false));
+        $this->assertSame(['a' => 1], $this->execute(['a' => 1], programmatic: false));
         $outcome = new DeferredToolCompletionOutcome('deferred-1');
         $this->assertSame($outcome, $this->execute($outcome, programmatic: false));
+        $this->assertSame(['items' => [1]], $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: ['items' => [1]]), programmatic: false));
+        $this->assertSame("first\nsecond", $this->execute(new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => 'first'], ['type' => 'text', 'text' => 'second']]), programmatic: false));
+    }
+
+    /** A failed typed result stays a failure for a CLI call, structured content or not. */
+    public function testACliCallOfAFailedResultWithStructuredContentThrows(): void
+    {
+        $this->expectException(ToolCallException::class);
+
+        $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, isError: true, structuredContent: ['exit' => 1]), programmatic: false);
     }
 
     private function execute(mixed $value, ?array $outputSchema = null, bool $programmatic = true): mixed

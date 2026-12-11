@@ -101,6 +101,17 @@ allowlist, and runs the tool through `NestedToolExecutor` without human input. T
 reply goes on a per-request `cli_reply.<id>` queue. The ACP agent selects the
 `direct` surface, which bash gets no owner on and the handler refuses.
 
+The model learns the CLI only on the `cli` surface and only with bash in its tool
+set. `SystemPromptBuilder` adds `HatfieldCliCommand::PROMPT_GUIDELINES` to bash's
+guidelines when it builds the prompt, since the surface is set after tools are
+registered. `HatfieldToolsContextBuilder` writes the `hatfield_tools` generated
+user context from `CliToolCallHandler::toolRows()`, the reach rule `hatfield tools
+list` applies, over the launch tool set's `allowListNames`: the parent's in
+`InProcessAgentSessionClient`, rebuilt on every attach, and a child's in
+`SubagentChildLaunchInputFactory`. With bash on the `cli` surface,
+`McpContextBuilder` lists every configured server in scope and points at
+`hatfield mcp`; otherwise its code-mode listing applies.
+
 Direct shell (`ExecuteShellToolCall`) uses the ordinary tool route.
 `ToolPayloadMiddleware` replaces large bodies with validated immutable file
 references while retaining routing. Scheduler-generated extension jobs are

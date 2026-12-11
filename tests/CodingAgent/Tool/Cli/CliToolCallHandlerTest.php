@@ -19,9 +19,14 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpResultMapper;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerSupervisor;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
@@ -44,6 +49,8 @@ use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\SqliteQueue\Messenger\Transport;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\NullLogger;
+use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
+use Symfony\AI\Agent\Toolbox\ToolResult as SymfonyToolResult;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -81,6 +88,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     private static ?string $previousEndpoint = null;
 
     private string $probeMarker;
+
+    /** Created by a test to let a waiting probe finish without being cancelled. */
+    private string $probeRelease;
 
     /** Unique per test: native bash paths derive from run and call, and run IDs repeat across tests. */
     private string $callId;
@@ -130,27 +140,40 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         // A tool that reports the context a CLI call gives it, or waits for its cancellation.
         // The registry outlives a test, so the marker is the class's.
         $this->probeMarker = self::$brokerDir.'/probe-entered';
+        $this->probeRelease = self::$brokerDir.'/probe-release';
         @unlink($this->probeMarker);
+        @unlink($this->probeRelease);
         $accessor = $container->get(StackToolExecutionContextAccessor::class);
         $marker = $this->probeMarker;
+        $release = $this->probeRelease;
         $container->get(ToolRegistryInterface::class)->registerTool(
             name: self::PROBE,
             description: 'Probe the CLI call context. Second sentence.',
-            handler: new class($accessor, $marker) {
-                public function __construct(private StackToolExecutionContextAccessor $accessor, private string $marker)
+            handler: new class($accessor, $marker, $release) {
+                public function __construct(private StackToolExecutionContextAccessor $accessor, private string $marker, private string $release)
                 {
                 }
 
                 /** @param array<string, mixed> $arguments */
-                public function __invoke(array $arguments): string
+                public function __invoke(array $arguments): string|ToolResult
                 {
                     $context = $this->accessor->requireCurrent();
+                    if (\in_array($arguments['mode'] ?? null, ['structured', 'failed'], true)) {
+                        // A typed result with data; a failed one carries its data too.
+                        $failed = 'failed' === $arguments['mode'];
+
+                        return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => $failed ? 'probe failed' : 'probe data']], isError: $failed, structuredContent: ['items' => [['id' => 1, 'title' => 'first']], 'exit' => $failed ? 1 : 0]);
+                    }
                     if ('wait' === ($arguments['mode'] ?? null)) {
                         touch($this->marker);
-                        // Safety cap only: the test cancels the run once the marker exists.
+                        // Safety cap only: the test cancels the run, or releases the probe, once the marker exists.
                         $deadline = hrtime(true) + 10_000_000_000;
-                        while (!$context->cancellationToken()->isCancellationRequested() && hrtime(true) < $deadline) {
+                        while (!$context->cancellationToken()->isCancellationRequested() && !file_exists($this->release) && hrtime(true) < $deadline) {
                             delay(0.01);
+                        }
+                        // Checked once more after the release, which follows everything the test changed.
+                        if (!$context->cancellationToken()->isCancellationRequested() && file_exists($this->release)) {
+                            return 'probe kept running';
                         }
                         throw new ToolCallException($context->cancellationToken()->isCancellationRequested() ? 'probe cancelled' : 'probe was never cancelled', retryable: false);
                     }
@@ -160,15 +183,18 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                         'programmatic' => $context->programmaticOutput(),
                         'count' => $arguments['count'] ?? null,
                         'tags' => $arguments['tags'] ?? null,
+                        // Present only when given, so other calls print as they did.
+                        ...array_intersect_key($arguments, ['fields' => true]),
                     ], \JSON_THROW_ON_ERROR);
                 }
             },
             promptLine: 'probe',
             // The shape an MCP catalog hydrates: only the root is an array, nested objects stay objects.
             parametersJsonSchema: (array) json_decode('{"type": "object", "properties": {
-                "mode": {"type": "string", "enum": ["context", "wait"]},
+                "mode": {"type": "string", "enum": ["context", "wait", "structured", "failed"]},
                 "count": {"type": "integer", "description": "How many."},
-                "tags": {"type": "array", "items": {"type": "string"}}
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "fields": {"type": "object", "properties": {"priority": {"type": "string", "enum": ["low", "high"]}}}
             }, "required": ["mode"]}', flags: \JSON_THROW_ON_ERROR),
             // A tool code mode also reaches: with code mode on, as in this project, the others leave the allowlist.
             runtimeDefinition: 'function cli_probe(string $mode, ?int $count = null, ?array $tags = null)',
@@ -186,7 +212,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     {
         $output = $this->runBash(implode('; ', [
             self::cli('tools bg_status --action list'),
-            self::cli('tools '.self::PROBE.' --mode context --count 3 --json \'{"tags":["a"]}\''),
+            self::cli('tools '.self::PROBE.' --mode context --count 3 --tags \'["a"]\''),
             self::cli('tools'),
             self::cli('tools '.self::PROBE.' --help'),
             // Refused: the direct tools, by name, whether or not this run registers them; the wrong group.
@@ -216,7 +242,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         // The tool's own text, and the context of every CLI call: no human input, the direct call's output.
         $this->assertSame([0, '{"human":false,"programmatic":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
         $this->assertSame(0, $sections[2]['exit']);
-        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait> [--count <integer>] --json', $sections[2]['text']);
+        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait|structured|failed> [--count <integer>] [--tags <string[]>] [--fields <{priority?: low|high}>]', $sections[2]['text']);
         $this->assertStringContainsString('Probe the CLI call context.', $sections[2]['text']);
         $this->assertStringNotContainsString('Second sentence', $sections[2]['text']);
         $this->assertDoesNotMatchRegularExpression('/^\s+(bash|read|edit|ask_human),/m', $sections[2]['text']);
@@ -233,7 +259,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[9]['text']);
         $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[9]['text']);
         $this->assertStringContainsString('Unknown flag --nope.', $sections[10]['text']);
-        $this->assertStringContainsString('pass it with --json', $sections[11]['text']);
+        $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[11]['text']);
         $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[12]['text']);
         $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[13]['text']);
         $this->assertSame(1, $sections[14]['exit'], $sections[14]['text']);
@@ -243,6 +269,178 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
         $this->assertSame(0, $sections[16]['exit'], $sections[16]['text']);
         $this->assertStringStartsWith('Hatfield ', trim($sections[16]['text']));
+    }
+
+    /**
+     * A call prints data as JSON for jq and text unchanged; a failure writes nothing to stdout,
+     * only to stderr, with its exit code, even when the failed result carries data.
+     */
+    public function testACallPrintsDataAsJsonAndFailuresOnStderr(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools '.self::PROBE.' --mode structured'),
+            // The tool's own text, unchanged.
+            self::cli('tools bg_status --action list'),
+            // Failures, with stderr dropped: nothing reaches stdout.
+            'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action log --pid 999999 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bg_status --action bogus 2>/dev/null; echo ">>> $?"',
+            'echo "<<<"; "$HATFIELD_CLI" tools bash --command true 2>/dev/null; echo ">>> $?"',
+            // The same failure with stdout dropped: it is all on stderr.
+            'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>&1 >/dev/null; echo ">>> $?"',
+        ])));
+
+        $this->assertSame([0, '{"items":[{"id":1,"title":"first"}],"exit":0}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        $this->assertSame(0, $sections[1]['exit']);
+        $this->assertStringStartsWith('processes[0]:', $sections[1]['text']);
+        foreach ([2 => 1, 3 => 1, 4 => 2, 5 => 3] as $index => $exit) {
+            $this->assertSame([$exit, ''], [$sections[$index]['exit'], $sections[$index]['text']]);
+        }
+        $this->assertSame(1, $sections[6]['exit']);
+        $this->assertStringContainsString('error: probe failed', $sections[6]['text']);
+    }
+
+    /** An MCP call prints the server's structured content as JSON, else its text parts; a server-reported error is a failed call. */
+    public function testAnMcpCallPrintsTheServersStructuredContentOrItsText(): void
+    {
+        $container = self::getContainer();
+        $servers = $this->createStub(McpConnectionManagerInterface::class);
+        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => match ($arguments['q'] ?? null) {
+            'structured' => ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]],
+            'error' => ['content' => [['type' => 'text', 'text' => 'Server says: quota exceeded']], 'isError' => true, 'structuredContent' => ['code' => 429]],
+            default => ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false],
+        });
+        $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
+        $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
+        $toolSets = $this->createStub(ToolSetResolverInterface::class);
+        $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
+        try {
+            $sections = self::sections($this->runBash(implode('; ', [
+                self::cli('mcp fixture_lookup --q structured'),
+                self::cli('mcp fixture_lookup --q text'),
+                // The server's error: nothing on stdout, then all of it on stderr.
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>/dev/null; echo ">>> $?"',
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>&1 >/dev/null; echo ">>> $?"',
+            ]), toolSets: $toolSets));
+        } finally {
+            $container->get(ToolRegistryInterface::class)->removeDynamicTool('fixture_lookup');
+        }
+
+        $this->assertSame([0, '{"total":2,"ids":["a","b"]}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        $this->assertSame([0, "first part\nsecond part"], [$sections[1]['exit'], trim($sections[1]['text'])]);
+        $this->assertSame([1, ''], [$sections[2]['exit'], $sections[2]['text']]);
+        $this->assertSame(1, $sections[3]['exit']);
+        $this->assertStringContainsString('Server says: quota exceeded', $sections[3]['text']);
+        $this->assertStringNotContainsString('429', $sections[3]['text']);
+    }
+
+    /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */
+    public function testListAndObjectFlagsTakeJson(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["ui"]\' --fields \'{"priority":"high"}\''),
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["ui"\''),
+            self::cli('tools '.self::PROBE.' --mode context --json \'{"tags":["ui"]}\''),
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["a"]\' --tags \'["b"]\''),
+        ])));
+
+        $this->assertSame([0, '{"human":false,"programmatic":false,"count":null,"tags":["ui"],"fields":{"priority":"high"}}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        foreach ([1, 2, 3] as $usage) {
+            $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
+        }
+        // The decoder's own message beside the CLI's.
+        $this->assertStringContainsString('Flag --tags takes a JSON array, e.g. --tags \'[\"a\"]\' (Syntax error).', $sections[1]['text']);
+        $this->assertStringContainsString('Unknown flag --json.', $sections[2]['text']);
+        $this->assertStringContainsString('Flag --tags is given more than once.', $sections[3]['text']);
+    }
+
+    /** The usage line shows a list or object flag's JSON shape, cut short when deep or long. */
+    public function testUsageShowsTheShapeOfListAndObjectFlags(): void
+    {
+        $schema = json_decode('{"type": "object", "required": ["labels"], "properties": {
+            "labels": {"type": "array", "items": {"type": "string"}},
+            "fields": {"type": "object", "required": ["priority"], "properties": {
+                "priority": {"enum": ["low", "high"]},
+                "owner": {"type": "object", "properties": {"team": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
+                "steps": {"type": "array", "items": {"enum": ["a", "b"]}}
+            }},
+            "anything": {"type": "object"},
+            "either": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+            "long": {"type": "object", "properties": {
+                "first_long_property_name": {"type": "string"}, "second_long_property_name": {"type": "string"},
+                "third_long_property_name": {"type": "string"}, "fourth_long_property_name": {"type": "string"}
+            }}
+        }}', true, flags: \JSON_THROW_ON_ERROR);
+
+        $this->assertSame(
+            'hatfield mcp make --labels <string[]> [--fields <{priority: low|high, owner?: {team?: {id?: …}}, steps?: (a|b)[]}>] [--anything <{…}>] [--either <json[]>]'
+            .' [--long <{first_long_property_name?: string, second_long_property_name?: string, …}>]',
+            CliToolCallHandler::usage('mcp', 'make', $schema),
+        );
+    }
+
+    /** A hook that stops the call is a refusal, with the hook's own message, never the tool's output. */
+    public function testAHookRefusalIsRefused(): void
+    {
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        $refuse = static function (ToolCallRequested $event): void {
+            if (self::PROBE === $event->getToolCall()->getName()) {
+                $event->setResult(new SymfonyToolResult($event->getToolCall(), new ToolExecutionRefusal('Denied by the hook: no human can approve this call.')));
+            }
+        };
+        $dispatcher->addListener(ToolCallRequested::class, $refuse);
+        try {
+            $sections = self::sections($this->runBash(self::cli('tools '.self::PROBE.' --mode context').' && echo next-ran'));
+        } finally {
+            $dispatcher->removeListener(ToolCallRequested::class, $refuse);
+        }
+
+        $this->assertSame(3, $sections[0]['exit'], $sections[0]['text']);
+        $this->assertStringContainsString('Denied by the hook: no human can approve this call.', $sections[0]['text']);
+        $this->assertStringNotContainsString('next-ran', $sections[0]['text']);
+    }
+
+    /** Backgrounded while a CLI call runs, bash keeps the call alive through the turn's cancellation. */
+    public function testACallBackgroundedWhileRunningSurvivesTheTurnsCancellation(): void
+    {
+        $result = $this->tmpDir.'/backgrounded.out';
+        $cancelled = false;
+        $status = $this->createStub(RunOperationalStatusReaderInterface::class);
+        $status->method('findOperationalStatus')->willReturnCallback(static function () use (&$cancelled): RunOperationalStatusDTO {
+            return new RunOperationalStatusDTO($cancelled ? RunStatus::Cancelling : RunStatus::Running, 0);
+        });
+        // As Ctrl+B does, once the CLI call runs: the call's token was built while bash was in the foreground.
+        $manager = self::getContainer()->get(BackgroundProcessManager::class);
+        $marker = $this->probeMarker;
+        $runId = $this->runId;
+        $callId = $this->callId;
+        $backgrounder = async(function () use ($manager, $marker, $runId, $callId): void {
+            // Safety cap only: the probe's marker and the bash row are the readiness signals.
+            $deadline = hrtime(true) + 10_000_000_000;
+            $selected = [];
+            while (([] === $selected || !file_exists($marker)) && hrtime(true) < $deadline) {
+                $selected = array_values(array_filter($manager->foregroundTools($runId), static fn ($tool): bool => $callId === $tool->toolCallId));
+                delay(0.02);
+            }
+            $this->assertNotSame([], $selected);
+            $this->assertTrue($manager->requestBackground($runId, $selected[0]->id, $callId));
+        });
+        $release = $this->probeRelease;
+
+        $this->runBash('{ '.self::cli('tools '.self::PROBE.' --mode wait').'; } > '.escapeshellarg($result.'.tmp').' 2>&1; mv '.escapeshellarg($result.'.tmp').' '.escapeshellarg($result),
+            status: $status, until: static function () use (&$cancelled, $release, $result): bool {
+                // Bash returned backgrounded: cancel the turn, then let the probe check its token once more.
+                if (!$cancelled) {
+                    $cancelled = true;
+                    touch($release);
+                }
+
+                return file_exists($result);
+            });
+        $backgrounder->await();
+
+        $this->assertStringContainsString('probe kept running', (string) file_get_contents($result));
+        $this->assertStringContainsString('>>> 0', (string) file_get_contents($result));
     }
 
     public function testTheOwningCallsToolSetDecides(): void

@@ -60,21 +60,29 @@ hatfield mcp <tool> --query … --limit 5
 hatfield tools
 hatfield tools bg_status --help
 hatfield tools bg_status --action list
-cat args.json | hatfield tools schedule --json -
+hatfield mcp create_issue --title "Bug" --labels '["ui"]' --fields '{"priority":"high"}'
 ```
 
-Each top-level argument of a tool is a `--flag`, typed from its schema; lists and
-objects go in `--json '{…}'`, or `--json -` to read the JSON from stdin. There are
+Each top-level argument of a tool is a `--flag`, typed from its schema; a list or
+object is JSON on its own flag, and the usage line shows its shape (`--labels
+<string[]>`, `--fields <{priority?: low|high}>`). A flag is given once. There are
 no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
 the others; bash, the file tools, `code_mode`, `ask_human`, `view_image` and the
 agent tools are refused, since the model calls them directly.
 
-On success `hatfield` prints the tool's own output, as a direct call returns it.
-Everything else it prints (lists, descriptions, errors) is TOON. The exit code
-tells the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
+On success a call prints the tool's result on stdout: its data as JSON, for `jq`
+(`hatfield mcp list_issues --state open | jq '.[].title'`), or its text unchanged
+when the tool returns text. A native or extension tool's data is its structured
+content or its raw value; an MCP tool's is the server's `structuredContent`, and
+without one the call prints the text parts. Lists, descriptions and help are TOON.
+Errors, refusals and usage errors are TOON on stderr, so stdout carries only a
+success; the model still sees them, since bash merges both. The exit code tells
+the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,
 `retryable`, with the tool's own error text), `2` usage (unknown tool or flag, bad
 JSON, invalid arguments), `3` refused (no running bash call owns it, a direct tool,
-or a tool outside the run's allowlist).
+a tool outside the run's allowlist, or a hook stopped the call, with the hook's own
+message). A bash call backgrounded while a `hatfield` call runs keeps that call
+running when the turn is cancelled.
 
 A `hatfield` call belongs to the bash call that runs it and ends with it: bash's
 timeout or the run's cancellation stops it. Approval applies once, to the bash
@@ -85,6 +93,15 @@ call is not a separate tool call in the session history; the bash call's command
 and output are. Other `hatfield` commands run in bash as usual, with the same
 Hatfield build as the session. ACP sessions offer every tool directly and have no CLI (see
 [ACP](acp.md)).
+
+When the run has bash, the model learns the CLI from its prompt. Bash's guidelines
+in the system prompt describe the commands and exit codes, the same text in every
+run. A `<hatfield_tools>` context message lists, one line each, the tools of the
+run's tool set that `hatfield tools` reaches: the call with its flags, then the
+first sentence of the tool's description. A subagent's list follows its own tools.
+`<mcp_servers>` lists the configured MCP servers in scope, whatever their
+`discovery` setting, and points at `hatfield mcp search` and `hatfield mcp describe`.
+ACP sessions get none of this.
 
 ## Output and failures
 

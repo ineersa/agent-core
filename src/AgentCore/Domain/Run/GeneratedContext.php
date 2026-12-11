@@ -11,7 +11,7 @@ final class GeneratedContext
 {
     public static function isGeneratedUserContext(AgentMessage $message): bool
     {
-        return 'user-context' === $message->role && \in_array($message->metadata['source'] ?? null, ['agents_context', 'skills_context', 'agents_definitions_context', 'mcp_servers', 'code_mode_runtime', 'scratch_directory'], true);
+        return 'user-context' === $message->role && \in_array($message->metadata['source'] ?? null, ['agents_context', 'skills_context', 'agents_definitions_context', 'mcp_servers', 'code_mode_runtime', 'hatfield_tools', 'scratch_directory'], true);
     }
 
     /**

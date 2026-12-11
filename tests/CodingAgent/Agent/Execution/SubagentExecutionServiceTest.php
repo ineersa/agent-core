@@ -42,6 +42,7 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\SubagentExecutionServiceFa
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\Clock\NativeClock;
@@ -176,6 +177,7 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
+            'hatfieldToolsContext' => self::getContainer()->get(HatfieldToolsContextBuilder::class),
             'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'clock' => new NativeClock(),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),

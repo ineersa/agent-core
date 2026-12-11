@@ -35,6 +35,7 @@ use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
@@ -213,6 +214,7 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
             bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
             codeModeContext: self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
+            hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),

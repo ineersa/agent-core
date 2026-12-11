@@ -49,6 +49,7 @@ use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -98,6 +99,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $toolSets,
         private readonly SessionScratchDirectory $scratch,
         private readonly McpClientServerCatalogPruner $mcpClientServers,
@@ -406,7 +408,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // A client's instructions (an ACP systemPrompt) ride inside this same message,
         // after a blank line: every provider still receives one system message, and the
         // context refresh on attach replaces Hatfield's text and the client's together.
-        $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($this->toolSets->resolveForLaunch('registered', null, null))->toolNames);
+        $launchTools = $this->toolSets->resolveForLaunch('registered', null, null);
+        $systemPromptText = $this->systemPromptBuilder->build(McpDiscoveryToolSetResolver::surface($launchTools)->toolNames);
         $clientSystemPrompt = $this->sessionMetaStore->findClientSystemPrompt($runId);
         if (null !== $clientSystemPrompt) {
             $systemPromptText = '' !== $systemPromptText ? $systemPromptText."\n\n".$clientSystemPrompt : $clientSystemPrompt;
@@ -466,6 +469,11 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $codeModeContext = $this->codeModeContext->build();
         if ('' !== $codeModeContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);
+        }
+
+        $hatfieldTools = $this->hatfieldToolsContext->build($launchTools->allowListNames);
+        if ('' !== $hatfieldTools) {
+            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $hatfieldTools]], metadata: ['source' => HatfieldToolsContextBuilder::SOURCE]);
         }
 
         // Generated context, so it is rebuilt on attach (recreating a directory

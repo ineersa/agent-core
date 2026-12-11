@@ -23,6 +23,8 @@ use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tool\BashTool;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -39,6 +41,7 @@ final class SubagentChildLaunchInputFactory
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
+        private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $childToolSets,
         private readonly SessionScratchDirectory $scratch,
     ) {
@@ -106,11 +109,15 @@ final class SubagentChildLaunchInputFactory
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,
-            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true)),
+            mcpContext: $this->mcpContext->build(array_values(array_intersect($allowedTools, $mcpTools)), \in_array(CodeModeTool::NAME, $allowedTools, true), \in_array(BashTool::NAME, $allowedTools, true)),
         );
         $codeModeContext = $this->codeModeContext->build($childTools->allowListNames);
         if ('' !== $codeModeContext) {
             array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE])]);
+        }
+        $hatfieldTools = $this->hatfieldToolsContext->build($childTools->allowListNames);
+        if ('' !== $hatfieldTools) {
+            array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $hatfieldTools]], metadata: ['source' => HatfieldToolsContextBuilder::SOURCE])]);
         }
         // Children share their parent's scratch directory; say so before the task message.
         array_splice($messages, -1, 0, [new AgentMessage('user-context', [['type' => 'text', 'text' => $this->scratch->context($identity->parentRunId)]], metadata: ['source' => 'scratch_directory'])]);

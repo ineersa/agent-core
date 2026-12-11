@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\SystemPrompt;
 
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
@@ -12,9 +13,12 @@ use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
@@ -195,6 +199,22 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertStringNotContainsString('Use read for files', $main);
     }
 
+    /** On the cli surface, bash's guidelines carry the hatfield CLI's, the same text whatever else the run has. */
+    public function testTheCliGuidelineJoinsBashOnTheCliSurfaceOnly(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: '- bash: runs shell');
+        $registry->registerTool(name: 'other', description: 'Other', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: '- other: other', promptGuidelines: ['Other guide']);
+        $block = "<tool name=\"bash\">\n".implode("\n", HatfieldCliCommand::PROMPT_GUIDELINES)."\n</tool>";
+
+        $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash', 'other']));
+        $this->assertStringContainsString($block, $this->createBuilder($registry)->build(['bash']));
+        $this->assertStringContainsString("A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq '.[].title'`; errors go to stderr with a nonzero exit.", $block);
+        // No bash to run hatfield from, or the direct surface (ACP): no CLI.
+        $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry)->build(['other']));
+        $this->assertStringNotContainsString('hatfield', $this->createBuilder($registry, surface: ToolSurfaceModeEnum::Direct)->build(['bash', 'other']));
+    }
+
     public function testGuidelinesRenderGroupedByToolWithEscapedNameAndNoEmptyGroups(): void
     {
         $registry = new ToolRegistry();
@@ -223,7 +243,8 @@ final class SystemPromptBuilderTest extends TestCase
             promptGuidelines: ['Escaped owner guide'],
         );
 
-        $builder = $this->createBuilder($registry);
+        // The direct surface: no hatfield CLI guideline joins bash's own.
+        $builder = $this->createBuilder($registry, surface: ToolSurfaceModeEnum::Direct);
         $result = $builder->build($this->toolNames($registry));
 
         $expected = <<<'XML'
@@ -648,7 +669,11 @@ XML;
         ?string $projectDir = null,
         ?string $cwd = null,
         ?ExtensionHookRegistry $promptContributorProvider = null,
+        ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
     ): SystemPromptBuilder {
+        $toolFilters = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false));
+        $toolFilters->surface = $surface;
+
         return new SystemPromptBuilder(
             toolRegistry: $registry ?? $this->createEmptyRegistry(),
             pathResolver: new SettingsPathResolver($projectDir ?? $this->projectDir),
@@ -658,6 +683,7 @@ XML;
                 logging: new LoggingConfig(),
                 cwd: $cwd ?? $this->tmpDir,
             ),
+            toolFilters: $toolFilters,
             projectDir: $projectDir ?? $this->projectDir,
             promptContributorProvider: $promptContributorProvider,
         );

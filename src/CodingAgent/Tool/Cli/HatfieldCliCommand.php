@@ -16,6 +16,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Envelope;
@@ -28,8 +29,9 @@ use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
  * `tool` transport and prints the host's reply. The host checks the owner,
  * applies the reach rule and types flags from the tool's schema.
  *
- * Exit codes: 0 the tool returned (its own output), 1 the call failed,
- * 2 usage, 3 refused. Everything else it prints is TOON.
+ * Exit codes: 0 the tool returned, 1 the call failed, 2 usage, 3 refused. A
+ * call prints the tool's data as JSON, or its text unchanged; everything else
+ * it prints is TOON, and only exit 0 writes to stdout.
  */
 #[AsCommand(name: 'hatfield:cli', description: 'Run MCP and extension tools from a bash tool call (hatfield mcp …, hatfield tools …)', hidden: true)]
 final readonly class HatfieldCliCommand
@@ -40,6 +42,19 @@ final readonly class HatfieldCliCommand
 
     public const string ENV_SHIM = 'HATFIELD_CLI';
 
+    /**
+     * Bash's system-prompt guidelines on the `cli` surface: the same text for every run there.
+     *
+     * @var list<string>
+     */
+    public const array PROMPT_GUIDELINES = [
+        '`hatfield` in bash runs the tools in <hatfield_tools> and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
+        'MCP tools: `hatfield mcp servers`, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find them; `hatfield mcp <tool> --<arg> <value> …` calls one.',
+        'A list or object argument is JSON on its own flag: `--labels \'["ui"]\' --fields \'{"priority": "high"}\'`; the usage line shows its shape.',
+        'A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq \'.[].title\'`; errors go to stderr with a nonzero exit.',
+        'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused: not available through hatfield, or a hook stopped the call.',
+    ];
+
     private const string HELP = <<<'TEXT'
         hatfield mcp servers                     MCP servers in scope
         hatfield mcp search <query> [--server <name>] [--limit <n>]
@@ -48,8 +63,8 @@ final readonly class HatfieldCliCommand
         hatfield tools                           the other tools you can run here
         hatfield tools <tool> --help             a tool's arguments
         hatfield tools <tool> --<arg> <value> …  call a tool
-        Lists and objects: --json '{"arg": …}', or --json - to read the JSON from stdin.
-        Exit 0: the tool's output. 1: the call failed. 2: usage. 3: refused.
+        Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
+        Exit 0: the tool's output, JSON data or its text. On stderr: 1 the call failed, 2 usage, 3 refused.
         TEXT;
 
     public function __construct(
@@ -89,8 +104,8 @@ final readonly class HatfieldCliCommand
             while ([] !== $tokens && !str_starts_with($tokens[0], '--')) {
                 $subject[] = array_shift($tokens);
             }
-            [$flags, $arguments, $error] = self::parseFlags($tokens);
-            if (null !== $error || ('describe' === $first && 1 !== \count($subject)) || [] !== $arguments) {
+            [$flags, $error] = self::parseFlags($tokens);
+            if (null !== $error || ('describe' === $first && 1 !== \count($subject))) {
                 return $this->print($output, 2, self::toon(['error' => $error ?? 'Invalid arguments.', 'usage' => self::HELP]));
             }
 
@@ -100,7 +115,7 @@ final readonly class HatfieldCliCommand
         if (str_starts_with($name, '-')) {
             return $this->print($output, 2, self::toon(['error' => \sprintf('Expected a tool name, got "%s".', $name), 'usage' => self::HELP]));
         }
-        [$flags, $arguments, $error] = self::parseFlags($tokens);
+        [$flags, $error] = self::parseFlags($tokens);
         if (null !== $error) {
             return $this->print($output, 2, self::toon(['error' => $error, 'hint' => \sprintf('See: hatfield %s %s --help', $group, $name)]));
         }
@@ -108,7 +123,7 @@ final readonly class HatfieldCliCommand
             return $this->send($output, $group, 'describe', $name);
         }
 
-        return $this->send($output, $group, 'call', $name, $arguments, $flags);
+        return $this->send($output, $group, 'call', $name, $flags);
     }
 
     /**
@@ -171,10 +186,9 @@ final readonly class HatfieldCliCommand
     }
 
     /**
-     * @param array<string, mixed>                    $arguments
      * @param array<string, string|true|list<string>> $flags
      */
-    private function send(OutputInterface $output, string $group, string $operation, string $name = '', array $arguments = [], array $flags = []): int
+    private function send(OutputInterface $output, string $group, string $operation, string $name = '', array $flags = []): int
     {
         $runId = getenv(self::ENV_RUN);
         $owner = getenv(self::ENV_OWNER);
@@ -185,7 +199,7 @@ final readonly class HatfieldCliCommand
         $replies = $this->transports->createTransport('sqlite-queue://'.CliToolCallHandler::REPLY_QUEUE_PREFIX.$id, ['endpoint' => $this->endpoint], $this->serializer);
         $requests = $this->transports->createTransport('sqlite-queue://tool', ['endpoint' => $this->endpoint], $this->serializer);
         try {
-            $requests->send(new Envelope(new CliToolCallDTO($id, $runId, $owner, $group, $operation, $name, $arguments, $flags)));
+            $requests->send(new Envelope(new CliToolCallDTO($id, $runId, $owner, $group, $operation, $name, $flags)));
             // The host always replies; bash's timeout or the session's end stops a wait that outlives it.
             while (true) {
                 foreach ($replies->get() as $delivery) {
@@ -204,36 +218,28 @@ final readonly class HatfieldCliCommand
     }
 
     /**
-     * --name value, --name=value, or --name alone (true). --json takes a JSON
-     * object, or - to read it from stdin. There are no positional arguments.
+     * --name value, --name=value, or --name alone (true). The host types each value
+     * from the tool's schema; a list or object is JSON on its own flag. There are no
+     * positional arguments.
      *
      * @param list<string> $tokens
      *
-     * @return array{array<string, string|true|list<string>>, array<string, mixed>, ?string}
+     * @return array{array<string, string|true|list<string>>, ?string}
      */
     private static function parseFlags(array $tokens): array
     {
         $flags = [];
-        $arguments = [];
         while ([] !== $tokens) {
             $token = array_shift($tokens);
             if (!str_starts_with($token, '--') || '--' === $token) {
-                return [[], [], \sprintf('Unexpected argument "%s": pass every argument as --name value.', $token)];
+                return [[], \sprintf('Unexpected argument "%s": pass every argument as --name value.', $token)];
             }
             [$flag, $value] = str_contains($token, '=') ? explode('=', substr($token, 2), 2) : [substr($token, 2), null];
             if (null === $value && [] !== $tokens && !str_starts_with($tokens[0], '--')) {
                 $value = array_shift($tokens);
             }
-            if ('json' === $flag) {
-                $json = '-' === $value ? stream_get_contents(\STDIN) : $value;
-                $decoded = \is_string($json) ? json_decode($json, true) : null;
-                if (!\is_array($decoded) || ([] !== $decoded && array_is_list($decoded))) {
-                    return [[], [], '--json takes a JSON object, or - to read one from stdin.'];
-                }
-                $arguments = [...$arguments, ...$decoded];
-                continue;
-            }
             $value ??= true;
+            // Kept as a list so the host refuses a repeated flag.
             if (\array_key_exists($flag, $flags)) {
                 $previous = $flags[$flag];
                 $flags[$flag] = [...(\is_array($previous) ? $previous : [(string) $previous]), (string) $value];
@@ -242,12 +248,13 @@ final readonly class HatfieldCliCommand
             $flags[$flag] = $value;
         }
 
-        return [$flags, $arguments, null];
+        return [$flags, null];
     }
 
+    /** Only a success writes to stdout, so `| jq` never reads an error; the bash wrapper merges stderr for the model. */
     private function print(OutputInterface $output, int $exitCode, string $text): int
     {
-        $output->write($text, false, OutputInterface::OUTPUT_RAW);
+        (0 !== $exitCode && $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output)->write($text, false, OutputInterface::OUTPUT_RAW);
 
         return $exitCode;
     }

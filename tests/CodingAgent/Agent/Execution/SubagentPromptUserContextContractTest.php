@@ -50,6 +50,7 @@ use Ineersa\CodingAgent\Tests\Agent\Execution\Support\ProviderBoundaryCaptureSup
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeUnsupportedTools;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -433,6 +434,11 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $this->assertCount(1, $runtime);
         $this->assertStringContainsString('function replace(string $path, string $old, string $new)', PromptContractTestSupport::messageText($runtime[0]));
 
+        // A child with every tool has bash, so its prologue lists what `hatfield tools` reaches, just before its scratch directory.
+        $messages = $pipelineRunner->lastStartInput->messages ?? [];
+        $this->assertSame('hatfield_tools', $messages[\count($messages) - 3]->metadata['source'] ?? null);
+        $this->assertStringContainsString('hatfield tools bg_status --action', PromptContractTestSupport::messageText($messages[\count($messages) - 3]));
+
         // Its tool set keeps replace executable without a provider schema, so the
         // admission reply (the allowlisted, non-direct definitions) defines it in the script.
         $resolver = new McpDiscoveryToolSetResolver(new SubagentToolSetResolver(
@@ -487,6 +493,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
+            'hatfieldToolsContext' => self::getContainer()->get(HatfieldToolsContextBuilder::class),
             'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),

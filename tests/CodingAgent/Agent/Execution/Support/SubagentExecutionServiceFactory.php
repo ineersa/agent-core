@@ -91,6 +91,7 @@ final class SubagentExecutionServiceFactory
                 $args['modelResolver'],
                 $args['mcpContext'],
                 new CodeModeRuntimeContextBuilder($args['toolRegistry']),
+                $args['hatfieldToolsContext'],
                 $args['childToolSets'] ?? new SubagentToolSetResolver(new CodingAgentToolSetResolver($args['toolRegistry']), $args['metadataReader'], $args['toolRegistry']),
                 $args['scratch'],
             );
