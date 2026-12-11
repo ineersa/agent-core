@@ -93,10 +93,14 @@ final readonly class NestedToolExecutor
             if (null !== $failure) {
                 throw new ToolCallException($failure, retryable: false);
             }
+            // A CLI call prints by where its value came from, so a success gets the
+            // result itself; a failure stays a failure.
+            if (!$programmatic && !$result->isError) {
+                return $result;
+            }
             // A structured result stays data the script can branch on, even
-            // when the tool reports it as unsuccessful (e.g. a nonzero exit). A
-            // CLI call gets it only on success: a failure stays a failure.
-            if (($programmatic || !$result->isError) && $this->returnsStructuredContent($name, $result)) {
+            // when the tool reports it as unsuccessful (e.g. a nonzero exit).
+            if ($programmatic && $this->returnsStructuredContent($name, $result)) {
                 return $result->structuredContent;
             }
             $text = MessageContentText::join($result->content, textPartsOnly: true);
@@ -114,7 +118,7 @@ final readonly class NestedToolExecutor
      * schema and succeeded (so a declared null stays null); otherwise the
      * tool's text. A failure without structured content keeps its diagnostic.
      */
-    private function returnsStructuredContent(string $name, ToolResult $result): bool
+    public function returnsStructuredContent(string $name, ToolResult $result): bool
     {
         return null !== $result->structuredContent
             || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);

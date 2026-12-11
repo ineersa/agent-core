@@ -85,7 +85,10 @@ hatfield mcp create_issue --title "Bug" --labels '["ui"]' --fields '{"priority":
 
 Each top-level argument of a tool is a `--flag`, typed from its schema; a list or
 object is JSON on its own flag, and the usage line shows its shape (`--labels
-<string[]>`, `--fields <{priority?: low|high}>`). A flag is given once. There are
+<string[]>`, `--fields <{priority?: low|high}>`). An argument without a type
+(`<json>`) takes any JSON value, and a value that is not JSON stays a plain string:
+`--value abc` is the string `abc`, `--value 123` the number, `--value '"123"'` the
+string `"123"`. A flag is given once. There are
 no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
 the others; bash, the file tools, `code_mode`, `ask_human`, `view_image` and the
 agent tools are refused, since the model calls them directly.
@@ -93,8 +96,9 @@ agent tools are refused, since the model calls them directly.
 On success a call prints the tool's result on stdout: its data as JSON, for `jq`
 (`hatfield mcp list_issues --state open | jq '.[].title'`), or its text unchanged
 when the tool returns text. A native or extension tool's data is its structured
-content or its raw value; an MCP tool's is the server's `structuredContent`, and
-without one the call prints the text parts. Lists, descriptions and help are TOON.
+content, always JSON, so a stored string prints quoted (`"abc"`), or its raw value;
+an MCP tool's is the server's `structuredContent`, and without one the call prints
+the result's text, with resource text and saved-image references. Lists, descriptions and help are TOON.
 Errors, refusals and usage errors are TOON on stderr, so stdout carries only a
 success; the model still sees them, since bash merges both. The exit code tells
 the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,

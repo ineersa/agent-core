@@ -17,6 +17,7 @@ use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
 use Ineersa\CodingAgent\Mcp\Exception\McpDiscoveryNotAvailableException;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
@@ -157,7 +158,7 @@ final readonly class CliToolCallHandler
         $parts = ['hatfield', $group, $name];
         foreach ($properties as $property => $schema) {
             $type = self::type($schema);
-            $value = \in_array($type, ['array', 'object'], true) ? self::shape($schema) : (self::enum($schema) ?? $type ?? 'value');
+            $value = \in_array($type, ['array', 'object'], true) ? self::shape($schema) : (self::enum($schema) ?? $type ?? 'json');
             $flag = '--'.$property.('boolean' === $type ? '' : ' <'.$value.'>');
             $parts[] = \in_array($property, $required, true) ? $flag : '['.$flag.']';
         }
@@ -350,9 +351,13 @@ final readonly class CliToolCallHandler
             $description = \is_array($schema) && \is_string($schema['description'] ?? null) ? trim($schema['description']) : '';
             $arguments[] = [
                 'name' => (string) $property,
-                'type' => $json ? self::shape($schema) : $type ?? 'any',
+                'type' => $json ? self::shape($schema) : $type ?? 'json',
                 'required' => \in_array($property, \is_array($parameters['required'] ?? null) ? $parameters['required'] : [], true),
-                'description' => $json ? ('' !== $description ? $description.' ' : '').'JSON '.('array' === $type ? 'array' : 'object').'.' : $description,
+                'description' => match (true) {
+                    $json => ('' !== $description ? $description.' ' : '').'JSON '.('array' === $type ? 'array' : 'object').'.',
+                    null === $type => ('' !== $description ? $description.' ' : '').'Any JSON value, or a plain string.',
+                    default => $description,
+                },
             ];
         }
 
@@ -396,18 +401,36 @@ final readonly class CliToolCallHandler
         if ($value instanceof DeferredToolCompletionOutcome || $value instanceof ToolExecutionHumanInputSuspension) {
             return [self::EXIT_FAILED, self::toon(['error' => 'Deferred or interactive results are not supported in hatfield CLI calls.', 'hint' => null, 'retryable' => false])];
         }
-        // An MCP tool's structured value is the server's whole result: print the server's own
-        // structured content, else its text parts.
-        if (\is_array($value) && $this->registry->toolDefinition($request->name)?->handler instanceof McpToolHandler) {
-            $value = \array_key_exists('structuredContent', $value) ? $value['structuredContent']
-                : MessageContentText::join(\is_array($value['content'] ?? null) ? $value['content'] : [], textPartsOnly: true);
+        if ($value instanceof ToolResult) {
+            if ($this->registry->toolDefinition($request->name)?->handler instanceof McpToolHandler) {
+                // An MCP tool's structured content is the server's whole result: print the server's
+                // own structured content, else the mapped text, which keeps resources and image refs.
+                $server = \is_array($value->structuredContent) && \array_key_exists('structuredContent', $value->structuredContent);
+
+                return $server ? self::json($value->structuredContent['structuredContent'])
+                    : [0, MessageContentText::join($value->content, textPartsOnly: true)];
+            }
+
+            // Structured content is data, a string included, so it keeps its JSON type; without it, the tool's text.
+            return $this->executor->returnsStructuredContent($request->name, $value) ? self::json($value->structuredContent)
+                : [0, MessageContentText::join($value->content, textPartsOnly: true)];
         }
         if (\is_string($value) || $value instanceof \Stringable) {
             // A tool's own text, unchanged.
             return [0, (string) $value];
         }
+
+        return self::json($value);
+    }
+
+    /**
+     * Data, as JSON for jq.
+     *
+     * @return array{int, string}
+     */
+    private static function json(mixed $value): array
+    {
         try {
-            // Data, as JSON for jq.
             return [0, json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR)."\n"];
         } catch (\JsonException $error) {
             return [self::EXIT_FAILED, self::failure($error)];
@@ -490,11 +513,19 @@ final readonly class CliToolCallHandler
                 'integer' => \is_string($raw) && 1 === preg_match('/^-?\d+$/D', $raw) ? (int) $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes an integer.', $flag)),
                 'number' => \is_string($raw) && is_numeric($raw) ? $raw + 0 : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a number.', $flag)),
                 'array', 'object' => self::jsonFlag($flag, $type, $raw),
+                // Any JSON value: valid JSON is decoded, anything else stays the string given.
+                null => \is_string($raw) ? self::anyJson($raw) : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a value.', $flag)),
                 default => \is_string($raw) ? $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a value.', $flag)),
             };
         }
 
         return $typed;
+    }
+
+    /** An untyped flag's value: valid JSON decoded, as PHP arrays; anything else the plain string, so `--value abc` is "abc". */
+    private static function anyJson(string $raw): mixed
+    {
+        return json_validate($raw) ? json_decode($raw, true) : $raw;
     }
 
     /**

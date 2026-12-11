@@ -137,15 +137,16 @@ final class NestedToolExecutorTest extends TestCase
 
     /**
      * A CLI call gets the value a script gets when the call succeeded: the raw value as the tool returned it
-     * (a deferred outcome stays an object its handler refuses), or a typed result's structured content.
+     * (a deferred outcome stays an object its handler refuses), or a successful typed result itself.
      */
     public function testACliCallGetsTheValueOfASuccessfulCall(): void
     {
         $this->assertSame(['a' => 1], $this->execute(['a' => 1], programmatic: false));
         $outcome = new DeferredToolCompletionOutcome('deferred-1');
         $this->assertSame($outcome, $this->execute($outcome, programmatic: false));
-        $this->assertSame(['items' => [1]], $this->execute(new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: ['items' => [1]]), programmatic: false));
-        $this->assertSame("first\nsecond", $this->execute(new ToolResult('nested-call', 'fixture', [['type' => 'text', 'text' => 'first'], ['type' => 'text', 'text' => 'second']]), programmatic: false));
+        // A successful typed result is handed over whole: the CLI prints by where its value came from.
+        $result = new ToolResult('nested-call', 'fixture', self::CONTENT, structuredContent: ['items' => [1]]);
+        $this->assertSame($result, $this->execute($result, programmatic: false));
     }
 
     /** A failed typed result stays a failure for a CLI call, structured content or not. */

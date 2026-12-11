@@ -33,7 +33,7 @@ final class HatfieldToolsContextBuilderTest extends IsolatedKernelTestCase
         $this->assertSame(
             self::HEADER.self::BG_STATUS."\n"
             ."hatfield tools hatfield_docs --operation <list|read> [--id <string>] — List or read bundled Hatfield documentation by logical document ID.\n"
-            ."hatfield tools session_store --action <save|load|list|delete|clear> [--key <string>] [--value <value>] — Save, load, list, delete or clear small JSON working values in this conversation.\n"
+            ."hatfield tools session_store --action <save|load|list|delete|clear> [--key <string>] [--value <json>] — Save, load, list, delete or clear small JSON working values in this conversation.\n"
             .'</hatfield_tools>',
             $builder->build(['bash', 'ask_human', 'subagent', 'view_image', 'read', 'bg_status', 'hatfield_docs', 'session_store', 'fixture_read']),
         );
