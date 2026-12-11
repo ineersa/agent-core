@@ -32,16 +32,12 @@ final class ToolFilterRuntimeConfig
     public string $toolsExcluded = '';
 
     /**
-     * The launch's tool surface: the `tools.surface` setting, unless this process
-     * belongs to a launch that passed its own down (ACP forces `direct`).
+     * The launch's tool surface: the `tools.surface` setting, unless this process is
+     * a controller or worker whose launch passed its own (ACP forces `direct`).
      */
-    public ToolSurfaceModeEnum $surface;
-
-    public function __construct(ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli)
-    {
-        // A launch passes its surface to its controller, workers and child runs through the
-        // environment; every user-facing launch drops the variable, so only those inherit it.
-        $this->surface = ToolSurfaceModeEnum::tryFrom(EnvironmentVariableReader::read('HATFIELD_TOOL_SURFACE') ?? '') ?? $surface;
+    public function __construct(
+        public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
+    ) {
     }
 
     /**
@@ -58,10 +54,10 @@ final class ToolFilterRuntimeConfig
     }
 
     /**
-     * When running outside AgentCommand (messenger:consume workers), hydrate from
-     * dedicated internal env vars set by the process-transport spawn path.
+     * In a controller or messenger worker, hydrate from the dedicated internal env
+     * vars its launch set. The launch's surface replaces the setting's.
      *
-     * Does not overwrite non-empty state already set from CLI in this process.
+     * Does not overwrite non-empty filters already set from CLI in this process.
      */
     public function hydrateFromEnvironment(): void
     {
@@ -77,6 +73,11 @@ final class ToolFilterRuntimeConfig
             if (null !== $fromEnv && '' !== $fromEnv) {
                 $this->toolsExcluded = $fromEnv;
             }
+        }
+
+        $surface = ToolSurfaceModeEnum::tryFrom(EnvironmentVariableReader::read('HATFIELD_TOOL_SURFACE') ?? '');
+        if (null !== $surface) {
+            $this->surface = $surface;
         }
     }
 

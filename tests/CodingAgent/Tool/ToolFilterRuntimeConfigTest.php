@@ -51,7 +51,7 @@ final class ToolFilterRuntimeConfigTest extends TestCase
     /**
      * No surface offers code mode. A launch's surface, `direct` for ACP, reaches its controller, its consumers,
      * a consumer that replaces one, and the child runs they execute through the environment the launch gives
-     * them; without it a process starts from the setting.
+     * them, over the setting's.
      */
     public function testNoSurfaceOffersCodeModeAndALaunchsSurfaceReachesEveryProcess(): void
     {
@@ -87,7 +87,5 @@ final class ToolFilterRuntimeConfigTest extends TestCase
         $worker->applyToRegistry($registry);
         $this->assertSame(ToolSurfaceModeEnum::Direct, $worker->surface);
         $this->assertSame(['edit', 'bash'], $registry->activeToolNames());
-
-        $this->assertSame(ToolSurfaceModeEnum::Direct, new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Direct)->surface, 'Without a launch, the setting decides.');
     }
 }

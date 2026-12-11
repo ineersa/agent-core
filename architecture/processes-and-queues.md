@@ -102,8 +102,9 @@ reply goes on a per-request `cli_reply.<id>` queue. The ACP agent selects the
 `direct` surface, which bash gets no owner on and the handler refuses.
 
 The surface comes from the `tools.surface` setting, which the DI container passes to
-`ToolFilterRuntimeConfig`; a process whose launch passed `HATFIELD_TOOL_SURFACE`
-(the ACP agent forces `direct`) takes that instead. On the `cli` surface,
+`ToolFilterRuntimeConfig`; the controller and workers of a launch take its
+`HATFIELD_TOOL_SURFACE` instead (the ACP agent forces `direct`), and any other
+command keeps the setting, whatever environment it inherited. On the `cli` surface,
 `ToolSurfaceToolSetResolver` offers a run that has bash only
 `CLI_DIRECT_TOOLS` and keeps every tool in its execution allowlist, which is what
 the CLI reaches. `ProviderToolSurfaceSubscriber` refuses a model call to a tool the

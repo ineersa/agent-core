@@ -40,8 +40,8 @@ flowchart TB
 - `AcpCommand` sets `ToolFilterRuntimeConfig::$surface` to `direct` before startup,
   whatever `tools.surface` says. The surface travels as `HATFIELD_TOOL_SURFACE` in
   the controller's environment, which the controller, its consumers, a consumer
-  that replaces one, and the child runs they execute read back when their
-  `ToolFilterRuntimeConfig` is built. On it every tool is a provider tool, so each
+  that replaces one, and the child runs they execute read back as
+  `ExtensionLoaderSubscriber` hydrates their filters; other commands keep the setting. On it every tool is a provider tool, so each
   call and approval reaches the client; bash gets no `hatfield` CLI owner and
   `CliToolCallHandler` refuses requests.
 

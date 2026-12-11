@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Component\Console\Command\Command;
@@ -143,13 +144,39 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertStringContainsString('Unknown tool name in allowlist: "nonexistent".', $process->getErrorOutput().$process->getOutput());
     }
 
+    /**
+     * The controller and the workers of a launch take its surface from the environment; any other command,
+     * such as a TUI started from a shell that inherited a session's environment, keeps the setting's.
+     */
+    public function testOnlyALaunchsOwnProcessesTakeItsSurface(): void
+    {
+        $this->inherit('', '');
+        $previous = getenv('HATFIELD_TOOL_SURFACE');
+        putenv('HATFIELD_TOOL_SURFACE=direct');
+        try {
+            foreach ([['agent', []], ['acp', []]] as [$command, $input]) {
+                $this->filter = new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Cli);
+                $this->dispatch($command, $input);
+                $this->assertSame(ToolSurfaceModeEnum::Cli, $this->filter->surface, $command);
+            }
+            foreach ([['agent', ['--controller' => true]], [ConsumerSupervisor::WORKER_COMMANDS[0], []]] as [$command, $input]) {
+                $this->filter = new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Cli);
+                $this->dispatch($command, $input);
+                $this->assertSame(ToolSurfaceModeEnum::Direct, $this->filter->surface, $command);
+            }
+        } finally {
+            putenv(false === $previous ? 'HATFIELD_TOOL_SURFACE' : 'HATFIELD_TOOL_SURFACE='.$previous);
+        }
+    }
+
     private function inherit(string $tools, string $toolsExcluded): void
     {
         putenv('HATFIELD_TOOLS='.$tools);
         putenv('HATFIELD_TOOLS_EXCLUDED='.$toolsExcluded);
     }
 
-    private function dispatch(string $commandName): void
+    /** @param array<string, mixed> $input */
+    private function dispatch(string $commandName, array $input = []): void
     {
         $subscriber = new ExtensionLoaderSubscriber(
             self::getContainer()->get(ExtensionManager::class),
@@ -157,7 +184,7 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
             $this->registry,
             new NullLogger(),
         );
-        $subscriber->onConsoleCommand(new ConsoleCommandEvent(new Command($commandName), new ArrayInput([]), new NullOutput()));
+        $subscriber->onConsoleCommand(new ConsoleCommandEvent(new Command($commandName), new ArrayInput($input), new NullOutput()));
     }
 
     /** @param list<string> $args */

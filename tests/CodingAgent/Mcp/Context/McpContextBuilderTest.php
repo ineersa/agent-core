@@ -66,6 +66,16 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('', $this->builder(['one' => []], enabled: false)->build());
     }
 
+    /** A child's tool list may still name code_mode with the setting on; the filters hide the tool on every surface. */
+    public function testAChildIsNotPointedAtCodeModeTheRegistryHides(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
+        new ToolFilterRuntimeConfig()->applyToRegistry($registry);
+
+        $this->assertSame('', $this->builder(['one' => ['description' => 'One service']], registry: $registry)->build(['one_read'], bashAllowed: false));
+    }
+
     /** `hatfield mcp` reaches every server from bash, so the cli surface lists them all; ACP's direct surface has no CLI. */
     public function testTheCliListsEveryServerInScopeAndTheDirectSurfaceHasNoCli(): void
     {
