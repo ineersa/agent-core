@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session\Repair;
 
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
 use Ineersa\AgentCore\Application\Handler\EffectDispatchFailedEvent;
@@ -42,6 +43,7 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -60,7 +62,10 @@ use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
@@ -76,6 +81,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
     private const string TOOL_CALL_ID = 'call_00_abc';
 
     private const string STEP_ID = 'follow_up-xyz';
+    private ?ProcessLifecycle $processLifecycle = null;
 
     private string $projectDir = '';
 
@@ -142,6 +148,53 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertSame('Code mode was removed in this version of Hatfield. This code_mode script\'s result is lost; it was not retried.', $result->result['content'][0]['text']);
         $this->assertSame(DeferredToolCompletionStatusEnum::Completed, $deferred->status($call->deferredId), 'Settled once its result was committed.');
         $this->assertSame(RunStatus::Running, $store->requireLoaded($run)->status, 'The result reaches the turn through ordinary result admission.');
+    }
+
+    public function testApplyingRepairRetiresOnlyTheRepairedRunsCodeModeWork(): void
+    {
+        // A real wrapper proves native ownership; the host blocks opening a FIFO
+        // nobody writes, so it runs until repair stops it. Three seconds is only a safety cap.
+        $runId = '1';
+        $this->persistRunEvents($runId, (new EventFactory())->eventsFromSpecs($runId, 1, 1, [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['messages' => []]],
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 1, 'step_id' => 'follow_up-1']],
+            ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => ['reason' => 'completed']],
+        ]));
+        $runStore = new TestActiveRunContext();
+        $runStore->loadRecovered(new RunState(runId: $runId, status: RunStatus::Completed, version: 1, turnNo: 1, lastSeq: 3, model: 'test-model'));
+        $service = $this->createService($runStore);
+        $lifecycle = $this->processLifecycle();
+        $finished = $this->codeModeSet($runId, 'finished', "0\n");
+        $rowless = $this->codeModeSet($runId, 'rowless', "0\n", row: false);
+        $other = $this->codeModeSet('other-run', 'finished', "0\n");
+        $live = $this->backgroundDirectory().'/code-mode-'.hash('sha256', $runId).'-'.hash('sha256', 'live');
+        $fifo = $this->projectDir.'/host.fifo';
+        $this->assertTrue(posix_mkfifo($fifo, 0o600));
+        $host = $lifecycle->launchProcess('exec cat '.escapeshellarg($fifo), $live.'.pid', $live.'.log', $live.'.status')['pid'];
+        try {
+            $liveRow = $this->codeModeRow($runId, $live, 'live');
+
+            $service->repair($runId, false, Uuid::v4()->toRfc4122());
+            $this->assertTrue($lifecycle->isAlive($host), 'A preview retires nothing.');
+            $this->assertFileExists($finished['prefix'].'.pid');
+
+            $this->assertNull($service->repair($runId, true, Uuid::v4()->toRfc4122())->refusalReason);
+            $this->assertFalse($lifecycle->isAlive($host));
+        } finally {
+            if ($lifecycle->isAlive($host)) {
+                $lifecycle->withSidecarLock($live.'.status', static fn () => $lifecycle->stopProcess($host, $host, $live.'.status'));
+            }
+        }
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $this->assertSame([$other['id']], array_map(intval(...), $connection->fetchFirstColumn('SELECT id FROM background_process WHERE id IN (?) ORDER BY id', [[$finished['id'], $liveRow, $other['id']]], [ArrayParameterType::INTEGER])));
+        foreach ([$finished['prefix'], $rowless['prefix'], $live] as $prefix) {
+            foreach (['pid', 'log', 'status'] as $extension) {
+                $this->assertFileDoesNotExist($prefix.'.'.$extension);
+            }
+        }
+        foreach (['pid', 'log', 'status'] as $extension) {
+            $this->assertFileExists($other['prefix'].'.'.$extension, 'Another run\'s code-mode work is untouched.');
+        }
     }
 
     public function testNoRepairNeededWhenSessionIsCleanlyTerminal(): void
@@ -1051,6 +1104,9 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ),
             deferredBatches: self::getContainer()->get(DeferredSubagentBatchRepository::class),
             deferred: self::getContainer()->get(DeferredToolCompletionRepository::class),
+            processes: self::getContainer()->get(ProcessStore::class),
+            processLifecycle: $this->processLifecycle(),
+            backgroundProcesses: new BackgroundProcessConfig(storageDir: $this->backgroundDirectory()),
             sources: new class($eventStore) implements RunHistorySourceProviderInterface {
                 public function __construct(private SessionRunEventStore $store)
                 {
@@ -1062,6 +1118,41 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
                 }
             },
         );
+    }
+
+    private function backgroundDirectory(): string
+    {
+        $directory = $this->projectDir.'/.hatfield/tmp/bg';
+        TestDirectoryIsolation::ensureDirectory($directory);
+
+        return $directory;
+    }
+
+    private function processLifecycle(): ProcessLifecycle
+    {
+        $this->processLifecycle ??= new ProcessLifecycle(new BackgroundProcessConfig(storageDir: $this->backgroundDirectory()), new NullLogger(), new LockFactory(new FlockStore($this->backgroundDirectory())), TestProcessRuntime::source());
+
+        return $this->processLifecycle;
+    }
+
+    /** A row as the removed code-mode runtime wrote it: no PID, its invocation in code_mode_id. */
+    private function codeModeRow(string $runId, string $prefix, string $invocation): int
+    {
+        $id = self::getContainer()->get(ProcessStore::class)->insertRecord(['session_id' => $runId, 'command' => 'code_mode', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()->update('background_process', ['code_mode_id' => $runId.':'.$invocation], ['id' => $id]);
+
+        return $id;
+    }
+
+    /** @return array{prefix: string, id: ?int} */
+    private function codeModeSet(string $runId, string $invocation, string $status, bool $row = true): array
+    {
+        $prefix = $this->backgroundDirectory().'/code-mode-'.hash('sha256', $runId).'-'.hash('sha256', $invocation);
+        foreach (['pid' => 'evidence', 'log' => 'evidence', 'status' => $status] as $extension => $content) {
+            file_put_contents($prefix.'.'.$extension, $content);
+        }
+
+        return ['prefix' => $prefix, 'id' => $row ? $this->codeModeRow($runId, $prefix, $invocation) : null];
     }
 
     private function createStaleCancellationRunStore(string $runId, bool $unresolvedTool): TestActiveRunContext

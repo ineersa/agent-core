@@ -25,7 +25,9 @@ use Symfony\Component\Clock\Clock;
  * Schema is managed by Doctrine migrations.
  *
  * Rows with a `code_mode_id` were left by the removed code-mode runtime; the
- * queries that list, supervise, recover or expire bash work skip them.
+ * queries that list, supervise, recover or expire bash work skip them. Only
+ * session repair retires them, one run at a time: older versions sharing this
+ * database may still own them.
  */
 final class ProcessStore
 {
@@ -298,11 +300,11 @@ final class ProcessStore
             ->orderBy('p.id')->setMaxResults($limit)->fetchAllAssociative();
     }
 
-    /** @return array<string, list<int>> row IDs left by the removed code-mode runtime, by status path */
-    public function codeModeRecords(int $limit): array
+    /** @return array<string, list<int>> one run's row IDs left by the removed code-mode runtime, by status path */
+    public function codeModeRecords(string $runId): array
     {
         $records = [];
-        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT id, status_path FROM background_process WHERE code_mode_id IS NOT NULL ORDER BY id LIMIT ?', [$limit], [ParameterType::INTEGER]) as $row) {
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT id, status_path FROM background_process WHERE session_id = ? AND code_mode_id IS NOT NULL ORDER BY id', [$runId]) as $row) {
             $records[(string) $row['status_path']][] = (int) $row['id'];
         }
 
@@ -310,9 +312,9 @@ final class ProcessStore
     }
 
     /** @param list<int> $ids */
-    public function deleteCodeModeRecords(array $ids): void
+    public function deleteCodeModeRecords(string $runId, array $ids): void
     {
-        $this->entityManager->getConnection()->executeStatement('DELETE FROM background_process WHERE id IN (?) AND code_mode_id IS NOT NULL', [$ids], [ArrayParameterType::INTEGER]);
+        $this->entityManager->getConnection()->executeStatement('DELETE FROM background_process WHERE session_id = ? AND id IN (?) AND code_mode_id IS NOT NULL', [$runId, $ids], [ParameterType::STRING, ArrayParameterType::INTEGER]);
     }
 
     /** @param list<int> $ids

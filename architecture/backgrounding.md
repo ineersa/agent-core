@@ -146,16 +146,18 @@ Chunks without acquired locks skip the catalog read.
   does not protect against arbitrary filesystem mutation.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
-- Rows with a `code_mode_id` were left by the removed code-mode runtime. Bash
-  listing, supervision, recovery and retention skip them. Each recovery pass also
-  retires them: it selects at most 500 such rows and the `code-mode-*` sidecar
-  sets its directory scan finds (any of `.pid`, `.log` or `.status`, since a live
-  host has no status yet). Under each set's sidecar lock it stops a host only
-  when `ownedPgid()` proves the PID file names that set's live wrapper, then
-  deletes the rows and the set. A PID it cannot prove is never signalled. Script
-  workspaces (`hcm*` in the system temp directory) are left to temp cleanup.
-  The `code_mode_id` and `code_mode_launch` columns stay mapped until a later
-  schema change drops them.
+- Rows with a `code_mode_id` and `code-mode-*` sidecars were left by the removed
+  code-mode runtime. The project database and storage directory are shared with
+  older Hatfield versions that may still run code mode, so periodic recovery and
+  retention never touch them. Only an applied session repair retires them, for
+  the repaired run alone and under its controller owner lock: that run's rows and
+  its `code-mode-<sha256(run)>-*` sets (any of `.pid`, `.log` or `.status`, since a
+  live host has no status yet). Under each set's sidecar lock a host is stopped
+  only when `ownedPgid()` proves the PID file names that set's live wrapper; a PID
+  it cannot prove is never signalled. Sessions nobody repairs keep their rows and
+  files until a later cleanup. Script workspaces (`hcm*` in the system temp
+  directory) are left to temp cleanup. The `code_mode_id` and `code_mode_launch`
+  columns stay mapped until a later schema change drops them.
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).
 
