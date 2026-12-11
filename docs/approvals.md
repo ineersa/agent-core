@@ -57,6 +57,11 @@ the question blocks the call as cancelled by the user. Each prompt decides one c
 A denied or cancelled call returns a refusal to the model and does not run.
 A `sudo` call is refused directly and is never offered for approval.
 
+The path rules (write outside working directory, protected file read) apply to the
+`read`, `write` and `edit` tools, which the default `cli` [tool surface](tools.md#tool-surfaces)
+does not offer; there the model reads and writes files through bash, which only the
+command rules check.
+
 ## Interactive versus unattended
 
 Interactive sessions can show approval questions. Without a real answer channel,

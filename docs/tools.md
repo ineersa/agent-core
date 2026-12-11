@@ -107,7 +107,9 @@ running when the turn is cancelled.
 A `hatfield` call belongs to the bash call that runs it and ends with it: bash's
 timeout or the run's cancellation stops it. Approval applies once, to the bash
 command: an extension hook that would ask a human inside a `hatfield` call denies
-it instead. A backgrounded bash call keeps the tools of the turn that started it.
+it instead (exit `3`, with the hook's message), and a tool that returns a deferred
+or interactive result fails (exit `1`). Such tools only run on the `direct`
+[tool surface](#tool-surfaces). A backgrounded bash call keeps the tools of the turn that started it.
 A scheduled bash job has no owning call, so `hatfield` refuses it. A `hatfield`
 call is not a separate tool call in the session history; the bash call's command
 and output are. Other `hatfield` commands run in bash as usual, with the same
