@@ -7,12 +7,19 @@ description: Read when enabling a bundled AI provider, running `hatfield provide
 
 Hatfield ships a curated AI provider catalog: connection settings plus a small
 model list per known provider (`mistral`, `zai`, `deepseek`, `opencode-go`, `openai-codex`, `grok-cli`).
-The bundled file is frozen in the install. Its `version` (currently 22) increases
+The bundled file is frozen in the install. Its `version` (currently 23) increases
 when the bundled catalog changes. Known providers ship **with
 definitions present and `enabled: false`**. Enabling a provider is a settings /
 setup step, not an automatic first-run action. Runtime never downloads
 models.dev; only `hatfield providers:update` does, and only for metadata on
 models you already have.
+
+GPT-6.3 Astra is included under `openai-codex` for text/image input and local
+function tools. It uses the pinned 272k context tier and supports reasoning
+efforts `low`, `medium`, `high`, `xhigh` and `max`. Thinking cannot be disabled:
+`off` and `minimal` selections resolve to `low`. Run `hatfield providers:update`
+after upgrading to add it to an existing user catalog. An explicit settings
+`models:` map still replaces the catalog list.
 
 ## Precedence
 

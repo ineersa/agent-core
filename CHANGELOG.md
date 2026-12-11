@@ -64,6 +64,10 @@ configuration and extensions.
 
 ### Added
 
+- **GPT-6.3 Astra** in the ChatGPT provider, with text/image input, local function
+  tools and reasoning efforts from `low` through `max`. Run
+  `hatfield providers:update` after upgrading to refresh an existing catalog.
+
 - **The `hatfield` CLI in bash.** On the `cli` surface, a bash call can run:
   - `hatfield mcp servers` to list the MCP servers in scope with their state
     (`connected`, `connecting`, `needs_auth`, or `failed` with the server's error);

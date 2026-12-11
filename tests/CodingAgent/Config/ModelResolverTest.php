@@ -824,6 +824,7 @@ class ModelResolverTest extends TestCase
             'zai/glm-5.3' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
             'zai/glm-5.3-flash' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
             'zai/glm-5.4' => ['low low low high high max max', [$zai('low'), $zai('low'), $zai('low'), $zai('high'), $zai('high'), $zai('max'), $zai('max')]],
+            'openai-codex/gpt-6.3-astra' => ['low low low medium high xhigh max', [$codex('low'), $codex('low'), $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
             'openai-codex/gpt-6.2-astra' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
             'openai-codex/gpt-6.2-sol' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],
             'openai-codex/gpt-6.1-sol' => ['off minimal low medium high xhigh max', [[], [], $codex('low'), $codex('medium'), $codex('high'), $codex('xhigh'), $codex('max')]],

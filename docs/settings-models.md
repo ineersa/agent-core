@@ -79,6 +79,20 @@ models appear in `/model`.
 | `openai-codex` | none; run `hatfield auth:chatgpt login --consent` | see [OAuth providers](#oauth-providers) |
 | `grok-cli` | none; run `hatfield auth:grok` | see [OAuth providers](#oauth-providers); do not set `api_key` |
 
+### ChatGPT GPT-6.3 Astra
+
+Run `hatfield providers:update` after upgrading, then select
+`openai-codex/gpt-6.3-astra` (GPT-6.3 Astra). This does not switch your default
+model. It supports text/image input, function tools, and reasoning efforts
+`low`, `medium`, `high`, `xhigh`, and `max`. Thinking cannot be disabled:
+requested UI levels `off` and `minimal` both resolve to `low`, rather than
+sending unsupported `none` or `minimal` efforts to the API.
+
+Hatfield pins its context window to the curated **272,000-token** pricing tier.
+The catalog records **128,000 tokens** of output metadata; this is not an enforced
+request output limit. An explicit provider `models:` map in settings replaces
+the catalog list, so include the new model there if you maintain such a map.
+
 ### ChatGPT GPT-6.2 models
 
 Run `hatfield providers:update` to refresh an existing user catalog, then select
