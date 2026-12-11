@@ -82,8 +82,8 @@ expand in automatic messages or in answers to human-input questions.
 
 ## Frontmatter and limits
 
-Only `description` affects help and completion. Without it, the first nonempty body
-line is used, cut to 60 characters and followed by `...` when longer. Unknown keys,
+Only `description` affects terminal help and completion. Without it, the first nonempty body
+line is used, cut to 60 characters and followed by `...` when longer. Unknown keys
 do nothing. The optional string `argument-hint` supplies the input hint when
 [ACP](acp.md) advertises the template; it does not change expansion. Malformed YAML logs a warning and ignores the
 metadata; the body is still the content after the frontmatter block.
