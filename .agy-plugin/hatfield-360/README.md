@@ -12,8 +12,11 @@ Hatfield 360 desktop app over its local Unix domain sockets:
 - **Agent mail & worker orchestration** (`H360_MAIL_ENDPOINT`): exposes
   `list_peers`, `message_peer`, `h360_notify`, and (for leads) `start_worker`,
   `resume_worker`, `stop_worker`, `close_worker`, and `read_worker` over the
-  `hatfield-360_h360` stdio MCP server, and delivers pushed inbound peer/app
-  mail into the active AGY conversation via `agy agentapi send-message`.
+  `hatfield-360_h360` stdio MCP server. Inbound peer/app mail is queued into a
+  launch-scoped private inbox and delivered during active turns via
+  `PreInvocation` (`injectSteps`) and `Stop` (`continue`), and while idle via
+  `src/wake-daemon.mjs` (launched once via `run_command` with `IsDaemon: true`,
+  which receives `ANTIGRAVITY_LS_ADDRESS` and calls `agy agentapi send-message`).
 
 Zero external npm dependencies (requires Node.js 18.14+).
 

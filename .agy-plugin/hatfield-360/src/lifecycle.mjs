@@ -129,11 +129,13 @@ export function observe(previous, hook, extras = {}) {
             name: toolCall.name,
             wait: toolCall.name === 'ask_question' ? sequence : null,
         };
+        if (state.title === null) refreshTitle = true;
     } else if (event === 'PostToolUse') {
         if (!state || state.session !== session) return null;
         const toolId = hook.toolCall?.id;
         if (!id(toolId) || !Object.hasOwn(state.tools, toolId)) return null;
         delete state.tools[toolId];
+        if (state.title === null) refreshTitle = true;
     } else if (event === 'Stop') {
         if (!state || state.session !== session) {
             state = selectSession(state, hook, sequence);
@@ -153,7 +155,16 @@ export function observe(previous, hook, extras = {}) {
         }
         state.tools = {};
         refreshTitle = true;
-        sampleSubagents = true;
+        // AGY's Stop payload sets fullyIdle=true only when all subagents and background
+        // tasks are done. Reporting activeSubagents=0 directly lets Hatfield 360 fire
+        // turn-completion notifications even when hooks lack ANTIGRAVITY_LS_ADDRESS.
+        if (hook.fullyIdle === true) {
+            state.activeSubagents = 0;
+            sampleSubagents = false;
+        } else {
+            state.activeSubagents = null;
+            sampleSubagents = true;
+        }
     } else {
         return null;
     }

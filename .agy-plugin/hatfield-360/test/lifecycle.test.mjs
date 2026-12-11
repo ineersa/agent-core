@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { inspectTranscriptUserInput, parseResumedConversationId, readTranscriptTail } from '../src/agy-api.mjs';
+import { countActiveSubagents, inspectTranscriptUserInput, parseResumedConversationId, readLocalConversationTitle, readTranscriptTail } from '../src/agy-api.mjs';
+import { mkdirSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { mapTerminationReason, observe, snapshot } from '../src/lifecycle.mjs';
 import { formatInboundMail } from '../src/mcp-server.mjs';
 import { capabilities } from '../src/protocol.mjs';
@@ -328,5 +330,72 @@ test('agentapi wake-up does not emit prompt.submitted while real user prompts (e
         assert.equal(lazyUser.userPromptSubmitted, true);
     } finally {
         rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Stop sets activeSubagents=0 when fullyIdle=true and null when fullyIdle=false', () => {
+    const start = observe(null, { hookEventName: 'PreInvocation', conversationId: CONV_A, invocationNum: 0, lastUserInput: 'go' });
+    const idleStop = observe(start.state, { hookEventName: 'Stop', conversationId: CONV_A, terminationReason: 'NO_TOOL_CALL', fullyIdle: true });
+    assert.equal(idleStop.state.activeSubagents, 0);
+    assert.equal(idleStop.sampleSubagents, false);
+    assert.equal(snapshot(idleStop.state).activeSubagents, 0);
+
+    const busyStop = observe(start.state, { hookEventName: 'Stop', conversationId: CONV_A, terminationReason: 'NO_TOOL_CALL', fullyIdle: false });
+    assert.equal(busyStop.state.activeSubagents, null);
+    assert.equal(busyStop.sampleSubagents, true);
+    assert.equal(snapshot(busyStop.state).activeSubagents, null);
+});
+
+test('readLocalConversationTitle reads summary DB and falls back to conversation_metadata.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-title-'));
+    try {
+        const logsDir = join(dir, 'brain', CONV_A, '.system_generated', 'logs');
+        mkdirSync(logsDir, { recursive: true });
+        mkdirSync(join(dir, 'cache'), { recursive: true });
+        const transcriptPath = join(logsDir, 'transcript.jsonl');
+        writeFileSync(transcriptPath, '');
+        writeFileSync(join(dir, 'cache', 'conversation_metadata.json'), JSON.stringify({
+            conversations: {
+                [CONV_A]: { summary: { ID: CONV_A, Title: 'Cached Title', Preview: 'Fallback Preview' } },
+                [CONV_B]: { summary: { ID: CONV_B, Title: '', Preview: 'Preview Only' } },
+            },
+        }));
+
+        assert.equal(await readLocalConversationTitle(CONV_A, transcriptPath), 'Cached Title');
+        assert.equal(await readLocalConversationTitle(CONV_B, join(dir, 'brain', CONV_B, '.system_generated', 'logs', 'transcript.jsonl')), 'Preview Only');
+
+        // When conversation_summaries.db is present, it takes precedence (live updated before cache flush).
+        const { DatabaseSync } = await import('node:sqlite');
+        const db = new DatabaseSync(join(dir, 'conversation_summaries.db'));
+        db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT "", preview TEXT NOT NULL DEFAULT "")');
+        db.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)').run(CONV_A, 'Live DB Title', 'Old preview');
+        db.close();
+
+        assert.equal(await readLocalConversationTitle(CONV_A, transcriptPath), 'Live DB Title');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('countActiveSubagents treats proto3 empty {} response from ListConversations as 0', async () => {
+    const server = createHttpServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const prevAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+    const prevCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    process.env.ANTIGRAVITY_LS_ADDRESS = `127.0.0.1:${port}`;
+    process.env.ANTIGRAVITY_CSRF_TOKEN = 'test-csrf';
+    try {
+        const count = await countActiveSubagents(CONV_A, performance.now() + 2000);
+        assert.equal(count, 0);
+    } finally {
+        if (prevAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevAddr;
+        if (prevCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+        server.close();
     }
 });

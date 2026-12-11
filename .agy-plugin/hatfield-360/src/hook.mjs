@@ -3,15 +3,17 @@ import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { countActiveSubagents, fetchConversationTitle, inspectTranscriptUserInput, readTranscriptTail } from './agy-api.mjs';
+import { drainInbox, formatInboxMessages } from './inbox.mjs';
 import { launch } from './launch.mjs';
 import { observe, snapshot } from './lifecycle.mjs';
-import { diagnostic, object, send, text, WorkerEventsUnsupportedError } from './protocol.mjs';
+import { diagnostic, object, send, text, uuid, WorkerEventsUnsupportedError } from './protocol.mjs';
 import { privateDirectory, withState } from './state.mjs';
 import { pendingWork, workerEvents } from './worker-events.mjs';
 
 const hookBudgetMs = 7000;
 const deadline = performance.now() + hookBudgetMs;
 const notify = process.argv[2] === '--notify';
+let hookOutput = null;
 const timeout = setTimeout(() => {
     diagnostic('hook_deadline');
     // Emit empty stdout on all lifecycle hooks so AGY treats the hook as a neutral
@@ -58,17 +60,44 @@ async function report() {
     }
 
     const endpointAvailable = existsSync(endpoint);
+    const isMainConversation = !hook.rootConversationId || hook.rootConversationId === hook.conversationId;
+    const launchId = process.env.H360_STATUS_LAUNCH_ID;
+
+    // On Stop (except user cancellation), drain any unread Hatfield 360 mail first:
+    // if mail arrived while the turn was finishing, instruct AGY to continue instead
+    // of prematurely emitting turn.ended.
+    if (!notify && isMainConversation && hook.hookEventName === 'Stop' &&
+        hook.terminationReason !== 'USER_CANCELED' && uuid(launchId)) {
+        const queued = await drainInbox(dirname(endpoint), launchId, Math.min(deadline - 500, performance.now() + 500));
+        if (queued.length > 0) {
+            hookOutput = { decision: 'continue', reason: formatInboxMessages(queued) };
+            return true;
+        }
+    }
+
     const tail = !notify && hook.hookEventName === 'Stop' ? readTranscriptTail(hook.transcriptPath) : { text: null, context: null };
     const transcriptUserInput = !notify && hook.hookEventName === 'PreInvocation'
         ? inspectTranscriptUserInput(hook.transcriptPath)
         : null;
     const titlePromise = !notify && endpointAvailable && typeof hook.conversationId === 'string' &&
         ['SessionStart', 'PreInvocation', 'Stop'].includes(hook.hookEventName)
-        ? fetchConversationTitle(hook.conversationId, deadline - 500)
+        ? fetchConversationTitle(hook.conversationId, deadline - 500, hook.transcriptPath)
         : null;
-    const subagentsPromise = !notify && endpointAvailable && hook.hookEventName === 'Stop' && typeof hook.conversationId === 'string'
+    const subagentsPromise = !notify && endpointAvailable && hook.hookEventName === 'Stop' &&
+        hook.fullyIdle !== true && typeof hook.conversationId === 'string'
         ? countActiveSubagents(hook.conversationId, deadline - 500)
         : null;
+
+    // On PreInvocation for the main conversation, drain any queued Hatfield 360 mail
+    // even when observe() has no status delta to report (e.g. invocationNum > 0).
+    if (!notify && isMainConversation && hook.hookEventName === 'PreInvocation' && uuid(launchId)) {
+        const queued = await drainInbox(dirname(endpoint), launchId, Math.min(deadline - 500, performance.now() + 500));
+        if (queued.length > 0) {
+            hookOutput = {
+                injectSteps: [{ systemMessage: { systemMessage: formatInboxMessages(queued) } }],
+            };
+        }
+    }
 
     return withState(dirname(endpoint), context, deadline, async (previous, save) => {
         const negotiationKey = digest(JSON.stringify([endpoint, context.name, context.secret]));
@@ -91,8 +120,11 @@ async function report() {
             if (!result) return false;
             state = result.state;
             kind = result.kind;
-            if (result.refreshTitle && titlePromise) {
-                state.title = (await titlePromise) ?? state.title;
+            if (result.refreshTitle) {
+                const refreshed = titlePromise
+                    ? await titlePromise
+                    : (endpointAvailable ? await fetchConversationTitle(hook.conversationId, deadline - 500, hook.transcriptPath) : null);
+                state.title = refreshed ?? state.title;
             }
             if (result.sampleSubagents && subagentsPromise) {
                 state.activeSubagents = await subagentsPromise;
@@ -157,7 +189,10 @@ try {
 } catch (error) {
     diagnostic('hook_reporting_unavailable', error);
 } finally {
-    // Emit empty stdout so every AGY lifecycle hook remains a passive observer
-    // (printing `{}` on PreToolUse causes AGY to deny tool execution).
+    // Emit hook output JSON only when explicitly injecting mail on PreInvocation or
+    // continuing on Stop; otherwise emit empty stdout so PreToolUse never denies tools.
+    if (!notify && hookOutput !== null) {
+        process.stdout.write(`${JSON.stringify(hookOutput)}\n`);
+    }
     timeout.unref();
 }
