@@ -99,9 +99,8 @@ function format_step_failures(array $failures): string
 /**
  * Assert tmux is installed.
  *
- * The TUI E2E tasks (test:tui, test:tui-update) require tmux for
- * snapshots.
- * Call this at the top of those tasks to fail early
+ * The TUI E2E task (test:tui) requires tmux.
+ * Call this at the top of such tasks to fail early
  * with a clear diagnostic instead of a cryptic proc_open error.
  */
 function check_tmux(): void

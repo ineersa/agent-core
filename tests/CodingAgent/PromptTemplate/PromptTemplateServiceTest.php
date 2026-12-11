@@ -144,6 +144,8 @@ final class PromptTemplateServiceTest extends TestCase
 
         $expanded = $this->service->expandPromptTemplate('/review security performance');
         $this->assertSame("Review changes with focus on:\nsecurity performance", $expanded);
+        // Dispatch lowercases the command name, so a capitalised name expands the same template.
+        $this->assertSame("Review changes with focus on:\nsecurity", $this->service->expandPromptTemplate('/Review security'));
     }
 
     public function testNonSlashTextPassthrough(): void

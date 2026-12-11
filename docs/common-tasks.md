@@ -50,7 +50,7 @@ Details: [Sessions and history](session-storage.md).
 With code mode on, the model sees only the direct tools and calls `read()`, `write()`
 and the other functions from PHP scripts. `edit` is not available. Code mode is always off in ACP sessions.
 
-Details: [Tool surface](tools.md#tool-surface) and [Settings](settings.md#code-mode).
+Details: [Tool surface](tools.md#tool-surface) and [Settings](settings.md#code_mode).
 
 ## Use Hatfield from an ACP editor
 

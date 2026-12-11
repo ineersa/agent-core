@@ -119,8 +119,9 @@ final class AgentCommand
             );
 
             // Run pending database migrations once on agent startup.
-            // StartupDatabaseMigrator is idempotent per process lifetime and
-            // safe for concurrent controller+consumer processes.
+            // StartupDatabaseMigrator is idempotent per process lifetime. The
+            // controller runs it before launching consumers; it takes no
+            // cross-process lock (see StartupDatabaseMigrator).
             // Applies explicit generated application then transport migration lists.
             // Running here ensures migrations complete before any
             // controller/TUI path accesses the DB.

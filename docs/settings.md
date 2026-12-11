@@ -97,7 +97,7 @@ Relative paths in settings resolve against the **active project CWD** (not the i
 | Key | Meaning | Default (built-in) |
 |---|---|---|
 | `tui.theme` | Theme id. Bundled ids, file format and lookup: [themes](themes.md) | `cyberpunk` |
-| `tui.theme_paths` | Theme YAML search paths, in precedence order (list replace) | bundled `config/themes`, `.hatfield/themes`, `~/.hatfield/themes` |
+| `tui.theme_paths` | Theme YAML search paths, in precedence order (list replace) | `.hatfield/themes`, `~/.hatfield/themes`; bundled themes load after these |
 | `tui.transcript.compact_groups` | Start with consecutive tool calls and thinking grouped in the TUI; `false` starts in the ordinary transcript | `true` |
 | `tui.transcript.thinking.visible` | Show thinking blocks | `true` |
 | `tui.transcript.thinking.style` | Thinking presentation: `dim_italic`, `dim` or `italic`; other values leave the base style unchanged | `dim_italic` |

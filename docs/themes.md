@@ -31,21 +31,12 @@ Each bundled file lives in `config/themes/` and its id is the `name:` field insi
 
 ## Where custom themes are read
 
-`tui.theme_paths` is a list of directories. The default is the bundled `config/themes` directory, then `.hatfield/themes` (relative to the working directory), then `~/.hatfield/themes`. A `theme_paths` list in a settings file replaces the default list. Relative entries resolve against the working directory.
+`tui.theme_paths` is a list of directories. The default is `.hatfield/themes` (relative to the working directory), then `~/.hatfield/themes`. A `theme_paths` list in a settings file replaces the default list. Relative entries resolve against the working directory.
 
 - Only files ending in `.yaml` or `.yml` are read.
 - A theme is identified by the `name:` field inside the file. The file name does not matter.
 - When two files have the same `name:`, the one registered first wins. The other is reported as a conflict in the loaded-resources block.
-- The bundled directory is always read last, so it only supplies ids that no other directory defines.
-
-Because the default list starts with the bundled directory, a custom file that reuses a bundled id does not replace the bundled theme. Either give your theme a new name, or set `tui.theme_paths` to your own directories only. The bundled directory is still read last, so it fills only the gaps.
-
-```yaml
-tui:
-  theme_paths:
-    - ~/.hatfield/themes
-    - .hatfield/themes
-```
+- The bundled directory is always read after `tui.theme_paths`, so a custom theme with a bundled id replaces the bundled theme.
 
 ## File format
 
@@ -74,7 +65,6 @@ Each token below is a key under `colors:`. A token you omit, or leave empty, ren
 ## Troubleshooting
 
 - **Your theme does not appear.** Check that its directory is in `tui.theme_paths`, that the file ends in `.yaml` or `.yml`, and that its `name:` is set. A file that cannot be parsed is skipped, and a warning is written to the log.
-- **A bundled theme still wins.** See the name clash rule in [Where custom themes are read](#where-custom-themes-are-read).
 - **Hatfield does not start and names available themes.** `tui.theme` names an id that no loaded file defines. Set it to one of the ids listed in the error, or add the missing file.
 - **A colour is ignored.** A value that is not a string, a malformed hex colour, or an unknown name is dropped. Hatfield logs a `tui.theme.invalid_color` warning with the file and key, and that token renders unstyled.
 - **Check what loaded.** The startup loaded-resources block, when it is shown, has a **Themes** section. Press Ctrl+R to expand its source paths. Name clashes are listed there too.

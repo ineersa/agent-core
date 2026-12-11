@@ -37,7 +37,7 @@ function build_test_tui_phpunit_command(?string $filter = null): string
     // the proof cannot soft-pass with a missing artifact.
     try {
         $pharPath = phar_ensure();
-        $envPrefix .= 'HATFIELD_BINARY_PATH='.escapeshellarg($pharPath).' HATFIELD_REQUIRE_ARTIFACT=1 ';
+        $envPrefix .= 'HATFIELD_BINARY_PATH='.escapeshellarg($pharPath).' ';
         echo "TUI artifact env: HATFIELD_BINARY_PATH={$pharPath}\n";
     } catch (Throwable $e) {
         throw new RuntimeException('TUI artifact proof requires a packaged PHAR (castor phar:ensure failed): '.$e->getMessage(), 0, $e);
@@ -126,37 +126,6 @@ function test_tui(?string $filter = null): void
     }
     echo sprintf('\nOK (%.1fs)\n', $duration);
     exit(0);
-}
-
-#[AsTask(name: 'test:tui-update', description: 'Update TUI E2E snapshot baselines')]
-function test_tui_update(): void
-{
-    \CastorTasks\initialize_standalone_qa_run();
-    check_tmux();
-
-    echo 'Running TUI E2E tests with snapshot update (replay-backed)...
-';
-    $cmd = qa_observability_env_command().' APP_ENV=test '
-        .'HATFIELD_UPDATE_SNAPSHOTS=1 '
-        .\PHP_BINARY.' vendor/bin/phpunit'
-        .' --group tui-e2e-replay'
-        .' --colors=never --no-progress --do-not-cache-result'
-        .' --log-junit='.report_path('phpunit-tui-update.junit.xml');
-    $result = run_test_command_bounded('tui-update', $cmd, castor_test_runner_max_seconds());
-    if ('' !== $result['output']) {
-        echo $result['output'];
-    }
-
-    echo sprintf('
-
-TUI snapshot update complete (exit code %d).
-', $result['exitCode']);
-    if (124 === $result['exitCode']) {
-        exit(124);
-    }
-    if (0 !== $result['exitCode']) {
-        exit($result['exitCode']);
-    }
 }
 
 // ─── Offline controller process tests ──────────

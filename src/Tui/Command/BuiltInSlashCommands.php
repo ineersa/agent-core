@@ -68,7 +68,7 @@ final class BuiltInSlashCommands
             new CommandMetadata(
                 name: 'repair',
                 aliases: [],
-                description: 'Repair stale cancellation for the active session',
+                description: 'Repair stale cancellation, an incomplete event log tail and missing tool results in the active session',
                 usage: '/repair',
                 acceptsArguments: false,
             ),

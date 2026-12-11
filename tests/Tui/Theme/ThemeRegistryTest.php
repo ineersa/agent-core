@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -18,6 +19,7 @@ use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Yaml\Yaml;
 
 #[CoversClass(ThemeRegistry::class)]
 final class ThemeRegistryTest extends TestCase
@@ -122,6 +124,24 @@ final class ThemeRegistryTest extends TestCase
 
         $this->assertSame([], $registry->getThemeCollisions());
         $this->assertContains('nord', $registry->getNames());
+    }
+
+    public function testDefaultThemePathsLetAProjectThemeReplaceABundledOne(): void
+    {
+        $projectDir = $this->tempDir.'/project';
+        TestDirectoryIsolation::ensureDirectory($projectDir.'/.hatfield/themes');
+        file_put_contents($projectDir.'/.hatfield/themes/my-nord.yaml', "name: nord\ncolors:\n    accent: '#123456'\n");
+
+        $defaults = Yaml::parseFile($this->projectRoot.'/config/hatfield.defaults.yaml');
+        $resolver = new SettingsPathResolver($this->projectRoot, $this->tempDir.'/home');
+        $themePaths = array_map(
+            static fn (string $path): string => $resolver->resolve($path, $projectDir),
+            $defaults['tui']['theme_paths'],
+        );
+        $appConfig = new AppConfig(tui: new TuiConfig('cyberpunk', $themePaths), logging: new LoggingConfig());
+        $registry = new ThemeRegistry($appConfig, new AppResourceLocator($this->projectRoot), new NullLogger());
+
+        $this->assertSame('#123456', $registry->getOrThrow('nord')->get(ThemeColorEnum::Accent));
     }
 
     public function testSameSourcePathDuplicateRegistrationProducesNoCollision(): void
