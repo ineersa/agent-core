@@ -22,7 +22,7 @@ Review `git diff --cached`. Focus on $1. Additional instructions: ${@:2}
 Invoke `/review "error handling" "check authorization"`. Quotes group argument
 whitespace and are removed. Empty quoted arguments are skipped; unclosed quotes
 consume the remaining input. Backslash is not an escape character.
-Type the template name in lowercase. Only the exact lowercase name is expanded; `/Review` is sent unchanged.
+Template names are not case-sensitive: `/Review` expands `review.md`.
 
 Prompt templates have no tab in `hatfield setup`. Edit the Markdown file directly.
 Templates are read once per Hatfield process, so restart Hatfield or run `/reload`

@@ -181,7 +181,7 @@ final class HeadlessController
             // - tool consumes generic tools, child launch/resume execution, and
             //   code-mode nested call requests
             // - mcp consumes McpInitializeSessionCommand, McpRefreshCatalogCommand,
-            //   McpDisconnectSessionCommand, and MCP-backed tool calls stamped by
+            //   and MCP-backed tool calls stamped by
             //   McpExecuteToolCallRoutingMiddleware.
             //   Exactly ONE mcp consumer per session — serialized MCP calls and
             //   single owner for STDIO child processes.

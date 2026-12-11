@@ -48,8 +48,7 @@ declare(strict_types=1);
  *   process.php  — process management (run_commands_parallel, session
  *                   cleanup, timeout-hardstop smoke proof)
  *   phpunit.php  — PHPUnit tasks (test, ParaTest, sequential builders)
- *   e2e.php      — E2E tasks (test:tui, test:tui-update,
- *                   test:controller-replay)
+ *   e2e.php      — E2E tasks (test:tui, test:controller-replay)
  *   phar.php     — PHAR packaging tasks
  *   tools.php    — static analysis and code-style tasks
  *   run.php      — agent runtime launchers

@@ -32,7 +32,7 @@ Children that cannot ask must return the need for approval to main, not repeat w
   metadata. A bare request means the current change when unambiguous. Ask only
   when meaningful scope ambiguity remains. Do not infer that the primary checkout
   is the task worktree or silently review only the last commit.
-- First version: full committed reviews in a clean, matching checkout. For PRs,
+- Review full committed changes in a clean, matching checkout. For PRs,
   establish actual repository, base/head and matching checkout using read-only
   metadata. For branches, explicitly establish the comparison base. Pin base-ref,
   merge-base and head SHAs separately and inventory the entire merge-base-to-head

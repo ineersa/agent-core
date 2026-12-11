@@ -27,9 +27,11 @@ use Psr\Log\LoggerInterface;
  *   - Relying on GlobResource/Finder which uses realpath() (broken inside
  *     phar:// stream wrappers)
  *
- * Safe for concurrent controller+consumer processes because the migration
- * executor records applied versions in the doctrine_migration_versions table.
- * Only one process executes migrations; others skip when already applied.
+ * Within one session, the controller runs this before it launches Messenger
+ * consumers, so consumers never migrate concurrently with it. The executor
+ * takes no cross-process lock: it skips versions already recorded in
+ * doctrine_migration_versions, but two separate launches starting on the same
+ * database at the same moment are not serialized.
  * Session catalog recovery is independently idempotent (ON CONFLICT(id) DO NOTHING).
  */
 final class StartupDatabaseMigrator

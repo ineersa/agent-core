@@ -1,6 +1,6 @@
 # Temporary artifacts
 
-`castor check` and the standalone test tasks (`test`, `test:tui`, `test:tui-update`, `test:controller-replay`, `test:acp-live`, `llm:cassette:record`) allocate one QA run ID of the form `qa-<date>-<time>-<pid>-<hex>` and export it as `HATFIELD_QA_RUN_ID`. Standalone tasks keep caller-provided report, temporary and cache overrides.
+`castor check` and the standalone test tasks (`test`, `test:tui`, `test:controller-replay`, `test:acp-live`, `llm:cassette:record`) allocate one QA run ID of the form `qa-<date>-<time>-<pid>-<hex>` and export it as `HATFIELD_QA_RUN_ID`. Standalone tasks keep caller-provided report, temporary and cache overrides.
 
 | Scope | Location |
 |---|---|

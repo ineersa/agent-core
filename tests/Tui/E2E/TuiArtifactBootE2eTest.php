@@ -18,8 +18,7 @@ use Symfony\Component\Yaml\Yaml;
  * No live LLM / no prompt — boot + logo + clean Ctrl+D exit only.
  *
  * Hard requirement: a real packaged artifact must be present. Castor
- * `test:tui` ensures the PHAR via phar:ensure when filtering this test /
- * when HATFIELD_REQUIRE_ARTIFACT is set for the gate.
+ * `test:tui` ensures the PHAR via phar:ensure.
  */
 #[Group('tui-e2e-replay')]
 #[Group('phar')]

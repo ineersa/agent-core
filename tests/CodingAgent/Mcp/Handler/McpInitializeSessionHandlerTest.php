@@ -27,7 +27,6 @@ use Ineersa\CodingAgent\Mcp\Client\McpSdkClientFactory;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDiscoveryEnum;
 use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
-use Ineersa\CodingAgent\Mcp\Message\McpDisconnectSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
@@ -842,8 +841,8 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->assertCount($running, ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The other session started none of it');
 
             // The session that was given the server ends.
-            $handler->onDisconnectSession(new McpDisconnectSessionCommand('run-without-servers'));
-            $handler->onDisconnectSession(new McpDisconnectSessionCommand('run-with-servers'));
+            $manager->disconnectAll('run-without-servers');
+            $manager->disconnectAll('run-with-servers');
             $this->awaitNoProcessWith($token);
         } finally {
             $manager->disconnectAll('run-with-servers');

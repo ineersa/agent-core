@@ -218,7 +218,8 @@ final class BuiltinDocsCatalog
     {
         $slug = mb_strtolower(trim($heading), 'UTF-8');
         $slug = preg_replace('/[^\p{L}\p{N}\s_-]+/u', '', $slug) ?? '';
-        $slug = preg_replace('/[\s_]+/u', '-', $slug) ?? '';
+        // GitHub keeps underscores; only whitespace becomes a hyphen.
+        $slug = preg_replace('/\s+/u', '-', $slug) ?? '';
         $slug = trim($slug, '-');
 
         return $slug;
