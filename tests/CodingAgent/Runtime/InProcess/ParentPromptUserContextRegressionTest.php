@@ -79,7 +79,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $container = self::getContainer();
         $bus = new TestMessageBus();
         $container->set('agent.command.bus', $bus);
-        $filters = new ToolFilterRuntimeConfig(new CodeModeConfig(true));
+        $filters = new ToolFilterRuntimeConfig();
         $container->set(ToolFilterRuntimeConfig::class, $filters);
         $registry = $container->get(ToolRegistryInterface::class);
         foreach (['fixture', 'specialist'] as $server) {
@@ -112,18 +112,14 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
             return;
         }
-        // MCP context, then the code mode functions when the tool set has any, then the
-        // hatfield tools when it has bash, then the scratch directory and the user message.
+        // MCP context, then the hatfield tools when bash reaches any, then the scratch
+        // directory and the user message.
         $this->assertSame('scratch_directory', $canonical[\count($canonical) - 2]->metadata['source']);
-        $withBash = '' === $allowed && 'bash' !== $excluded;
-        $this->assertSame($withBash, 'hatfield_tools' === $canonical[\count($canonical) - 3]->metadata['source']);
-        $offset = $withBash ? 4 : 3;
-        $withFunctions = 'code_mode_runtime' === $canonical[\count($canonical) - $offset]->metadata['source'];
-        $this->assertSame('' === $allowed && 'code_mode' !== $excluded, $withFunctions);
-        if ($withFunctions) {
-            $this->assertStringContainsString('function read(string $path', PromptContractTestSupport::messageText($canonical[\count($canonical) - $offset]));
-            ++$offset;
-        }
+        // The hatfield tools appear when bash reaches any; an allowlist of bash and MCP tools leaves none.
+        $withTools = '' === $allowed;
+        $this->assertSame($withTools, 'hatfield_tools' === $canonical[\count($canonical) - 3]->metadata['source']);
+        $offset = $withTools ? 4 : 3;
+        $this->assertSame([], array_filter($canonical, static fn (AgentMessage $message): bool => 'code_mode_runtime' === ($message->metadata['source'] ?? null)));
         $context = $canonical[\count($canonical) - $offset];
         $this->assertSame('mcp_servers', $context->metadata['source']);
         $this->assertSame('user-context', $context->role);
@@ -185,15 +181,15 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
     public static function parentFilters(): iterable
     {
         yield 'unrestricted' => ['', '', true];
-        yield 'native only' => ['read,code_mode', '', false];
-        // Bash runs `hatfield mcp`, which reaches every server.
+        yield 'native only' => ['read', '', false];
+        // Bash runs `hatfield mcp`, which reaches every server; no surface offers code mode.
         yield 'code mode excluded' => ['', 'code_mode', true];
-        yield 'code mode not allowlisted' => ['read', '', false];
-        yield 'unrelated exclusion' => ['', 'bash', true];
-        yield 'permitted MCP allowlist' => ['code_mode,fixture_read', '', true];
+        yield 'code mode alone' => ['read,code_mode', '', false];
+        yield 'no bash' => ['', 'bash', false];
+        yield 'permitted MCP allowlist' => ['bash,fixture_read', '', true];
         yield 'MCP denylist' => ['', 'fixture_read', false];
-        yield 'MCP exclusion wins' => ['code_mode,fixture_read', 'fixture_read', false];
-        yield 'parent cannot grant specific server' => ['code_mode,specialist_read', '', false];
+        yield 'MCP exclusion wins' => ['bash,fixture_read', 'fixture_read', false];
+        yield 'parent cannot grant specific server' => ['bash,specialist_read', '', false];
     }
 
     public function testParentPromptCarriesGuidelinesOfExactlyTheResolvedProviderToolsExceptMcp(): void

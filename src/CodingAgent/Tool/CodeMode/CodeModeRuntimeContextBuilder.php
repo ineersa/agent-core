@@ -90,7 +90,7 @@ final readonly class CodeModeRuntimeContextBuilder
         if ([] !== $replace) {
             $header[] = implode('/', $replace).' match exact bytes. A missing or empty $old throws without writing; $old === $new succeeds without writing. lines are 1-based starts in the updated file.';
         }
-        // Every tool set with code_mode offers bash directly too (CodeModeUnsupportedTools::DIRECT_AND_SCRIPT).
+        // Every tool set with code_mode offered bash directly too.
         if (isset($definitions[BashTool::NAME])) {
             $header[] = 'bash is also a direct tool with the same contract.';
         }

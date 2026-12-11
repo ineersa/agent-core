@@ -47,8 +47,10 @@ final readonly class McpContextBuilder
         // tool must actually be available, not just globally enabled.
         $cli = ToolSurfaceModeEnum::Cli === $this->toolFilters->surface && $bashAllowed
             && (!$parentScope || null !== $this->registry->toolDefinition(BashTool::NAME));
+        // The registry decides in every scope: the filters hide code_mode on both surfaces, and a child's
+        // list may still name it.
         $scripts = $this->codeMode->enabled && $codeModeAllowed
-            && (!$parentScope || null !== $this->registry->toolDefinition(CodeModeTool::NAME));
+            && null !== $this->registry->toolDefinition(CodeModeTool::NAME);
         if (!$cli && !$scripts) {
             return '';
         }

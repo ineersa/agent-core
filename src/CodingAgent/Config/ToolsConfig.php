@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Config;
 
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+
 /**
  * Tool settings resolved from Hatfield config.
  *
@@ -12,6 +14,8 @@ namespace Ineersa\CodingAgent\Config;
 final readonly class ToolsConfig
 {
     public function __construct(
+        public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
+
         public OutputCapConfig $outputCap = new OutputCapConfig(),
 
         public BackgroundProcessConfig $backgroundProcess = new BackgroundProcessConfig(),

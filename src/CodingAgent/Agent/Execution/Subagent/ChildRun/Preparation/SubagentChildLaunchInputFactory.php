@@ -20,7 +20,6 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
-use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryToolSetResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\BashTool;
@@ -28,6 +27,7 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
 final class SubagentChildLaunchInputFactory
 {
@@ -43,6 +43,7 @@ final class SubagentChildLaunchInputFactory
         private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $childToolSets,
+        private readonly ToolSurfaceToolSetResolver $toolSurface,
         private readonly SessionScratchDirectory $scratch,
     ) {
     }
@@ -105,7 +106,7 @@ final class SubagentChildLaunchInputFactory
             definition: $definition,
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
-            allowedTools: McpDiscoveryToolSetResolver::surface($childTools)->toolNames,
+            allowedTools: $this->toolSurface->narrow($childTools)->toolNames,
             agentsMd: $resolvedLaunchContext->agentsMd,
             skillsContext: $resolvedLaunchContext->skillsContext,
             allowedExtensions: $effectiveExtensions,

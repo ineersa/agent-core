@@ -69,9 +69,9 @@ final class AcpCommand
         bool $temporary = false,
     ): int {
         try {
-            // Every session runs on the direct surface: the client sees and approves each tool call, bash gets no
-            // hatfield CLI, and code mode stays off whatever the settings say. The surface reaches the controller,
-            // its consumers and every child run through the tool filters' arguments and environment.
+            // Every session runs on the direct surface, whatever tools.surface says: the client sees and approves
+            // each tool call, and bash gets no hatfield CLI. The surface reaches the controller, its consumers and
+            // every child run through the environment.
             $this->toolFilters->surface = ToolSurfaceModeEnum::Direct;
 
             ($this->agentStartup)($cwd, false, [], [], false, [], $tools, $toolsExcluded);

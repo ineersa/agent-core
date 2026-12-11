@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\SystemPrompt;
 
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
@@ -671,7 +670,7 @@ XML;
         ?ExtensionHookRegistry $promptContributorProvider = null,
         ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
     ): SystemPromptBuilder {
-        $toolFilters = new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false));
+        $toolFilters = new ToolFilterRuntimeConfig();
         $toolFilters->surface = $surface;
 
         return new SystemPromptBuilder(

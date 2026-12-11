@@ -58,6 +58,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -473,6 +474,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             self::getContainer()->get(CodeModeRuntimeContextBuilder::class),
             self::getContainer()->get(HatfieldToolsContextBuilder::class),
             self::getContainer()->get(SubagentToolSetResolver::class),
+            self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             self::getContainer()->get(SessionScratchDirectory::class),
         );
         $launchPreparation = new SubagentLaunchPreparationService(

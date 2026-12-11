@@ -308,6 +308,8 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => match ($arguments['q'] ?? null) {
             'structured' => ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]],
             'error' => ['content' => [['type' => 'text', 'text' => 'Server says: quota exceeded']], 'isError' => true, 'structuredContent' => ['code' => 429]],
+            'resource' => ['content' => [['type' => 'resource', 'resource' => ['uri' => 'file:///notes.txt', 'mimeType' => 'text/plain', 'text' => 'resource body']], ['type' => 'resource_link', 'uri' => 'https://example.com/doc']], 'isError' => false],
+            'image' => ['content' => [['type' => 'image', 'data' => base64_encode(self::png()), 'mimeType' => 'image/png']], 'isError' => false],
             default => ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false],
         });
         $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
@@ -318,6 +320,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $sections = self::sections($this->runBash(implode('; ', [
                 self::cli('mcp fixture_lookup --q structured'),
                 self::cli('mcp fixture_lookup --q text'),
+                // Without structured content, the mapped text: a resource's text and links, an image's saved ref.
+                self::cli('mcp fixture_lookup --q resource'),
+                self::cli('mcp fixture_lookup --q image'),
                 // The server's error: nothing on stdout, then all of it on stderr.
                 'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>/dev/null; echo ">>> $?"',
                 'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>&1 >/dev/null; echo ">>> $?"',
@@ -328,10 +333,43 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
         $this->assertSame([0, '{"total":2,"ids":["a","b"]}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
         $this->assertSame([0, "first part\nsecond part"], [$sections[1]['exit'], trim($sections[1]['text'])]);
-        $this->assertSame([1, ''], [$sections[2]['exit'], $sections[2]['text']]);
-        $this->assertSame(1, $sections[3]['exit']);
-        $this->assertStringContainsString('Server says: quota exceeded', $sections[3]['text']);
-        $this->assertStringNotContainsString('429', $sections[3]['text']);
+        $this->assertSame(0, $sections[2]['exit']);
+        $this->assertStringContainsString('resource body', $sections[2]['text']);
+        $this->assertStringContainsString('[MCP resource: https://example.com/doc]', $sections[2]['text']);
+        $this->assertSame(0, $sections[3]['exit']);
+        $this->assertStringContainsString('[MCP image saved: ', $sections[3]['text']);
+        $this->assertSame([1, ''], [$sections[4]['exit'], $sections[4]['text']]);
+        $this->assertSame(1, $sections[5]['exit']);
+        $this->assertStringContainsString('Server says: quota exceeded', $sections[5]['text']);
+        $this->assertStringNotContainsString('429', $sections[5]['text']);
+    }
+
+    /**
+     * An untyped flag takes any JSON value, or a plain string when it is not JSON; structured content prints as
+     * JSON, so a stored string stays a quoted JSON string for jq.
+     */
+    public function testUntypedFlagsTakeJsonAndStructuredStringsStayJson(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools session_store --action save --key object --value \'{"n":1}\''),
+            self::cli('tools session_store --action save --key number --value 123'),
+            self::cli('tools session_store --action save --key word --value abc'),
+            self::cli('tools session_store --action save --key quoted --value \'"123"\''),
+            self::cli('tools session_store --action save --key boolean_word --value \'"true"\''),
+            self::cli('tools session_store --action load --key object'),
+            self::cli('tools session_store --action load --key number'),
+            self::cli('tools session_store --action load --key word'),
+            self::cli('tools session_store --action load --key quoted'),
+            self::cli('tools session_store --action load --key boolean_word'),
+            self::cli('tools session_store --help'),
+        ])));
+
+        foreach (range(0, 4) as $index) {
+            $this->assertSame(0, $sections[$index]['exit'], $sections[$index]['text']);
+        }
+        $this->assertSame(['{"n":1}', '123', '"abc"', '"123"', '"true"'], array_map(static fn (array $section): string => trim($section['text']), \array_slice($sections, 5, 5)));
+        $this->assertStringContainsString('[--value <json>]', $sections[10]['text']);
+        $this->assertStringContainsString('Any JSON value, or a plain string.', $sections[10]['text']);
     }
 
     /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */
@@ -662,5 +700,15 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         preg_match_all('/<<<\n(.*?)>>> (\d+)/s', $output, $matches, \PREG_SET_ORDER);
 
         return array_map(static fn (array $match): array => ['exit' => (int) $match[2], 'text' => $match[1]], $matches);
+    }
+
+    /** A valid 1x1 PNG. */
+    private static function png(): string
+    {
+        $image = imagecreatetruecolor(1, 1);
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
     }
 }

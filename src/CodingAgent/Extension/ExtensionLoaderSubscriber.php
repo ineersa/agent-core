@@ -58,14 +58,18 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
 
         // ConsumerSupervisor passes the controller environment on consumer
         // launch/recycle; workers get no filter options. The controller itself
-        // receives the same filters via --tools / --tools-excluded argv. An
-        // unknown name here is a configuration error from the worker's own
-        // controller and still throws.
-        if (\in_array($event->getCommand()?->getName(), ConsumerSupervisor::WORKER_COMMANDS, true)) {
+        // receives the same filters via --tools / --tools-excluded argv, and its
+        // surface, like the workers', only through the environment. An unknown
+        // name here is a configuration error from the worker's own controller
+        // and still throws. Any other command keeps the settings' surface, even
+        // when it inherited a session's environment.
+        $command = $event->getCommand()?->getName();
+        if (\in_array($command, ConsumerSupervisor::WORKER_COMMANDS, true)
+            || ('agent' === $command && $event->getInput()->hasParameterOption('--controller'))) {
             $this->toolFilterConfig->hydrateFromEnvironment();
         }
         // Every command applies the filters: without inherited ones they still
-        // hide the tools settings disable (code_mode), for example in setup's
+        // hide code_mode, which no surface offers, for example in setup's
         // tool list, which never runs AgentStartup.
         $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
 

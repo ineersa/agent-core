@@ -24,7 +24,9 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
 final class SubagentExecutionServiceFactory
 {
@@ -79,6 +81,7 @@ final class SubagentExecutionServiceFactory
         $artifactLifecycle = $args['artifactLifecycle'] ?? new ChildRunArtifactLifecycleService($args['artifactRegistry'], $args['childRunDirectory']);
 
         $definitionPolicy = new SubagentLaunchDefinitionPolicyService($args['catalog'], $args['depthGuard'], $args['policyResolver'], $args['relationshipReader']);
+        $childToolSets = $args['childToolSets'] ?? new SubagentToolSetResolver(new CodingAgentToolSetResolver($args['toolRegistry']), $args['metadataReader'], $args['toolRegistry']);
         $launchInputFactory = $args['launchInputFactory'] instanceof SubagentChildLaunchInputFactory
             ? $args['launchInputFactory']
             : new SubagentChildLaunchInputFactory(
@@ -92,7 +95,8 @@ final class SubagentExecutionServiceFactory
                 $args['mcpContext'],
                 new CodeModeRuntimeContextBuilder($args['toolRegistry']),
                 $args['hatfieldToolsContext'],
-                $args['childToolSets'] ?? new SubagentToolSetResolver(new CodingAgentToolSetResolver($args['toolRegistry']), $args['metadataReader'], $args['toolRegistry']),
+                $childToolSets,
+                new ToolSurfaceToolSetResolver($childToolSets, $args['toolFilters'] ?? new ToolFilterRuntimeConfig()),
                 $args['scratch'],
             );
         $launchPreparation = new SubagentLaunchPreparationService(

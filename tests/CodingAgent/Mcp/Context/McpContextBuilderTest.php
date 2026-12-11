@@ -66,6 +66,16 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('', $this->builder(['one' => []], enabled: false)->build());
     }
 
+    /** A child's tool list may still name code_mode with the setting on; the filters hide the tool on every surface. */
+    public function testAChildIsNotPointedAtCodeModeTheRegistryHides(): void
+    {
+        $registry = new ToolRegistry();
+        $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
+        new ToolFilterRuntimeConfig()->applyToRegistry($registry);
+
+        $this->assertSame('', $this->builder(['one' => ['description' => 'One service']], registry: $registry)->build(['one_read'], bashAllowed: false));
+    }
+
     /** `hatfield mcp` reaches every server from bash, so the cli surface lists them all; ACP's direct surface has no CLI. */
     public function testTheCliListsEveryServerInScopeAndTheDirectSurfaceHasNoCli(): void
     {
@@ -143,13 +153,16 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         file_put_contents($path, json_encode(['mcpServers' => $servers], \JSON_THROW_ON_ERROR));
         $loader = TestMcpConfigLoaderFactory::create(new SettingsPathResolver($this->directory, $this->directory), $this->directory);
 
-        $filters = new ToolFilterRuntimeConfig(new CodeModeConfig($enabled));
+        $filters = new ToolFilterRuntimeConfig();
         $filters->surface = $surface;
         if (null === $registry) {
             $registry = new ToolRegistry();
             $registry->registerTool(CodeModeTool::NAME, 'Code mode', static fn () => null, 'Code mode');
         }
-        $filters->applyToRegistry($registry);
+        // The filters hide code_mode on every surface; cases with code mode on keep its listing, removed with it, in reach.
+        if (!$enabled) {
+            $filters->applyToRegistry($registry);
+        }
 
         return new McpContextBuilder($loader, new CodeModeConfig($enabled), $logger ?? new TestLogger(), $filters, $registry);
     }

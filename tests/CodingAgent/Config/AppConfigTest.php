@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyAccess\PropertyAccess;
@@ -18,6 +19,7 @@ use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 use Symfony\Component\Serializer\SerializerInterface;
@@ -418,6 +420,24 @@ class AppConfigTest extends TestCase
         $this->assertSame(18, $config->tools->backgroundProcess->logTailChars);
     }
 
+    public function testTheToolSurfaceDefaultsToCliAndTakesDirect(): void
+    {
+        $this->assertSame(ToolSurfaceModeEnum::Cli, $this->buildConfig()->tools->surface);
+
+        $this->defaultsWith(['tools' => ['surface' => 'direct']]);
+        $this->assertSame(ToolSurfaceModeEnum::Direct, $this->buildConfig()->tools->surface);
+    }
+
+    public function testAnUnknownToolSurfaceFails(): void
+    {
+        $this->defaultsWith(['tools' => ['surface' => 'code_mode']]);
+
+        $this->expectException(\Throwable::class);
+        $this->expectExceptionMessage('The data must be one of the following values: "cli", "direct"');
+
+        $this->buildConfig();
+    }
+
     // ──────────────────────────────────────────────
     //  Helpers
     // ──────────────────────────────────────────────
@@ -496,6 +516,8 @@ class AppConfigTest extends TestCase
         $classMetadataFactory = new ClassMetadataFactory(new AttributeLoader());
 
         $denormalizers = [
+            // As the framework serializer has it, for tools.surface.
+            new BackedEnumNormalizer(),
             // ObjectNormalizer with ClassMetadataFactory + MetadataAwareNameConverter
             // reads #[SerializedName] attributes from config DTOs.
             new ObjectNormalizer(

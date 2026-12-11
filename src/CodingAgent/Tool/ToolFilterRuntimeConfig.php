@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Utility\CommaSeparatedListParser;
 use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
 
@@ -33,13 +32,11 @@ final class ToolFilterRuntimeConfig
     public string $toolsExcluded = '';
 
     /**
-     * The launch's tool surface. Workers receive it only through the environment,
-     * the controller through the code_mode exclusion it implies.
+     * The launch's tool surface: the `tools.surface` setting, unless this process is
+     * a controller or worker whose launch passed its own (ACP forces `direct`).
      */
-    public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli;
-
     public function __construct(
-        private readonly CodeModeConfig $codeModeConfig = new CodeModeConfig(),
+        public ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli,
     ) {
     }
 
@@ -57,10 +54,10 @@ final class ToolFilterRuntimeConfig
     }
 
     /**
-     * When running outside AgentCommand (messenger:consume workers), hydrate from
-     * dedicated internal env vars set by the process-transport spawn path.
+     * In a controller or messenger worker, hydrate from the dedicated internal env
+     * vars its launch set. The launch's surface replaces the setting's.
      *
-     * Does not overwrite non-empty state already set from CLI in this process.
+     * Does not overwrite non-empty filters already set from CLI in this process.
      */
     public function hydrateFromEnvironment(): void
     {
@@ -150,11 +147,9 @@ final class ToolFilterRuntimeConfig
     private function effectiveExcludedToolNames(): array
     {
         $excluded = self::parseToolNameList($this->toolsExcluded);
-        // The direct surface keeps code mode out whatever the settings say; an
-        // exclusion wins over the allowlist, so --tools cannot bring it back.
-        if (!$this->codeModeConfig->enabled || ToolSurfaceModeEnum::Direct === $this->surface) {
-            $excluded[] = CodeModeTool::NAME;
-        }
+        // Neither surface offers code mode, whatever the settings say; an exclusion
+        // wins over the allowlist, so --tools cannot bring it back.
+        $excluded[] = CodeModeTool::NAME;
 
         return array_values(array_unique($excluded));
     }

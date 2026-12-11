@@ -37,9 +37,9 @@ starts from the model and reasoning it is stored with, or from your defaults whe
 that model is no longer offered; a client can change both for that session (see [Model and reasoning effort](#model-and-reasoning-effort)).
 
 Every session runs on the direct tool surface: the model is offered every tool directly, with
-its schema, so the client sees each tool call and asks for each approval. Code mode stays off
-whatever `tools.code_mode.enabled` says, and bash gets no `hatfield` CLI. `--tools` cannot bring
-`code_mode` back. Subagents of a session run on the same surface.
+its schema, so the client sees each tool call and asks for each approval, whatever `tools.surface`
+says. Bash gets no `hatfield` CLI, and `code_mode` is not offered; `--tools` cannot bring it back.
+Subagents of a session run on the same surface.
 
 ## Configure an editor
 

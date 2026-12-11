@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when the user asks how to add an MCP server, schedule recurring work, resume a session, enable code mode, use Hatfield from an editor, customise the system prompt, add a skill, agent or prompt template, switch the default model, add a provider, install an extension or change the theme, and you need the steps and the guide to read next.
+description: Read when the user asks how to add an MCP server, schedule recurring work, resume a session, choose the tool surface, use Hatfield from an editor, customise the system prompt, add a skill, agent or prompt template, switch the default model, add a provider, install an extension or change the theme, and you need the steps and the guide to read next.
 ---
 
 # Common tasks
@@ -42,15 +42,16 @@ Details: [Background and recurring work](background-processes.md#recurring-work-
 
 Details: [Sessions and history](session-storage.md).
 
-## Enable code mode
+## Choose the tool surface
 
-1. Set `tools.code_mode.enabled: true` in settings.
-2. Ask the user to run `/reload` or restart Hatfield.
+1. Set `tools.surface` in settings: `cli` (the default) or `direct`.
+2. Ask the user to restart Hatfield.
 
-With code mode on, the model sees only the direct tools and calls `read()`, `write()`
-and the other functions from PHP scripts. `edit` is not available. Code mode is always off in ACP sessions.
+On `cli` the model is offered bash and a few direct tools, and reaches the other tools,
+MCP tools included, with `hatfield tools` and `hatfield mcp` in bash. On `direct` every
+tool is offered with its schema. ACP sessions always run `direct`.
 
-Details: [Tool surface](tools.md#tool-surface) and [Settings](settings.md#code_mode).
+Details: [Tool surfaces](tools.md#tool-surfaces) and [Settings](settings.md#tool-surface).
 
 ## Use Hatfield from an ACP editor
 

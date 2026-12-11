@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Definition\SystemPromptModeEnum;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\CodeModeConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
@@ -91,7 +90,7 @@ final class Gf05ChildAppendStructuralPermanentSubsetContractTest extends TestCas
             pathResolver: new SettingsPathResolver($this->tmpDir),
             templateRenderer: new StringTemplateRenderer(),
             appConfig: new AppConfig(tui: new TuiConfig(theme: 'test'), logging: new LoggingConfig(), cwd: $this->tmpDir),
-            toolFilters: new ToolFilterRuntimeConfig(new CodeModeConfig(enabled: false)),
+            toolFilters: new ToolFilterRuntimeConfig(),
             projectDir: \dirname(__DIR__, 4),
             promptContributorProvider: $hookRegistry,
         );
