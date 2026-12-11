@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-11)
 
 The model now reaches most tools and MCP servers through a `hatfield` command in bash,
 and code mode is gone. This release has breaking changes for settings, MCP
