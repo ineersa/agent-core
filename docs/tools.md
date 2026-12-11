@@ -69,7 +69,8 @@ command: an extension hook that would ask a human inside a `hatfield` call denie
 it instead. A backgrounded bash call keeps the tools of the turn that started it.
 A scheduled bash job has no owning call, so `hatfield` refuses it. A `hatfield`
 call is not a separate tool call in the session history; the bash call's command
-and output are. ACP sessions offer every tool directly and have no CLI (see
+and output are. Other `hatfield` commands run in bash as usual, with the same
+Hatfield build as the session. ACP sessions offer every tool directly and have no CLI (see
 [ACP](acp.md)).
 
 ## Output and failures

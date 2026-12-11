@@ -10,6 +10,8 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Psr\Container\ContainerInterface;
@@ -80,7 +82,9 @@ final readonly class NestedToolExecutor
 
             $result = $toolboxResult->getResult();
             if (!$result instanceof ToolResult) {
-                return $programmatic ? $result : ToolCallFailure::resultText($result);
+                // Deferred and interactive outcomes stay objects, for the caller to refuse.
+                return $programmatic || $result instanceof DeferredToolCompletionOutcome || $result instanceof ToolExecutionHumanInputSuspension
+                    ? $result : ToolCallFailure::resultText($result);
             }
             if ($result->toolCallId !== $toolCallId || $result->toolName !== $name) {
                 throw new ToolCallException('Typed tool result identity does not match its invocation.', retryable: false);

@@ -202,6 +202,11 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             self::cli('tools '.self::PROBE.' positional'),
             // The call failed: the tool's own error, unchanged.
             self::cli('tools bg_status --action log --pid 999999'),
+            // `hatfield` on PATH, from another directory: the CLI runs in the session's project, and any
+            // other command runs the session's own build unchanged.
+            'mkdir -p '.escapeshellarg($this->tmpDir.'/elsewhere').' && cd '.escapeshellarg($this->tmpDir.'/elsewhere'),
+            'echo "<<<"; hatfield tools bg_status --action list; echo ">>> $?"',
+            'echo "<<<"; hatfield --version; echo ">>> $?"',
         ]));
 
         $sections = self::sections($output);
@@ -232,6 +237,11 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[13]['text']);
         $this->assertSame(1, $sections[14]['exit'], $sections[14]['text']);
         $this->assertStringContainsString('error:', $sections[14]['text']);
+        $this->assertSame(0, $sections[15]['exit'], $sections[15]['text']);
+        $this->assertStringContainsString('No background processes tracked', $sections[15]['text']);
+        $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
+        $this->assertSame(0, $sections[16]['exit'], $sections[16]['text']);
+        $this->assertStringStartsWith('Hatfield ', trim($sections[16]['text']));
     }
 
     public function testTheOwningCallsToolSetDecides(): void

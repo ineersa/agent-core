@@ -15,6 +15,7 @@ use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Envelope;
@@ -66,6 +67,9 @@ final readonly class HatfieldCliCommand
         OutputInterface $output,
         #[Argument(description: 'mcp or tools, then the command')]
         array $tokens = [],
+        // bin/console resolves it and changes into it before the kernel boots; the shim passes the session's.
+        #[Option(description: 'Working directory of the session (defaults to current CWD)')]
+        string $cwd = '',
     ): int {
         $group = array_shift($tokens);
         if ('mcp' !== $group && 'tools' !== $group) {
@@ -128,10 +132,12 @@ final readonly class HatfieldCliCommand
                 if (!is_dir($bin) && !@mkdir($bin, 0700) && !is_dir($bin)) {
                     throw new \RuntimeException(\sprintf('Cannot create "%s".', $bin));
                 }
-                // The launch command boots as the bash log writer does, without the
-                // session's APP_ENV/APP_DEBUG. "--" keeps the model's --help and other
-                // flags away from Symfony Console.
-                $script = "#!/bin/sh\nexec ".implode(' ', array_map(escapeshellarg(...), $this->runtime->executableCommand()))." hatfield:cli -- \"\$@\"\n";
+                // `hatfield` in a session is always the session's own build: `mcp` and `tools` run
+                // the CLI in the session's project ("--" keeps the model's --help and other flags
+                // away from Symfony Console); anything else runs the app unchanged, where bash is.
+                // Neither sets APP_ENV/APP_DEBUG: a PHAR launch boots its own kernel only.
+                $launch = implode(' ', array_map(escapeshellarg(...), $this->runtime->executableCommand()));
+                $script = "#!/bin/sh\ncase \"\$1\" in\n  mcp|tools) exec ".$launch.' '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." hatfield:cli -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
                 $temporary = $shim.'.'.bin2hex(random_bytes(4));
                 if (false === @file_put_contents($temporary, $script) || !@chmod($temporary, 0700) || !@rename($temporary, $shim)) {
                     @unlink($temporary);

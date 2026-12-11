@@ -88,9 +88,11 @@ flowchart TD
 `hatfield` CLI requests are not tool calls and skip this routing. A bash call of a
 model turn on the `cli` surface gets its owner (run, and the turn, step and call
 of its invocation), the broker endpoint and a per-launch `hatfield` shim on `PATH`;
-all are session-internal variables. The shim runs `hatfield:cli` with the app's own
-launch command (`HatfieldCliCommand`), which sends one `CliToolCallDTO` straight to
-the `tool` queue. `CliToolCallHandler` runs in the shared tool consumer, beside the
+all are session-internal variables. The shim sends `hatfield mcp …` and `hatfield tools …` to
+`hatfield:cli` (`HatfieldCliCommand`) through the app's own launch command, with
+`--cwd` set to the session's project; any other `hatfield` command runs that launch
+command unchanged, so `hatfield` in a session is always its own build. The CLI
+sends one `CliToolCallDTO` straight to the `tool` queue. `CliToolCallHandler` runs in the shared tool consumer, beside the
 bash call it serves: it checks on every request that the bash wrapper still runs
 (its PID sidecar, which exists before the bash row) and that the canonical call is
 that bash call while its batch exists, applies the reach rule and the run's

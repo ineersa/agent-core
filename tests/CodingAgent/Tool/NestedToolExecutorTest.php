@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
@@ -134,8 +135,15 @@ final class NestedToolExecutorTest extends TestCase
         }
     }
 
-    /** @param array<string, mixed>|null $outputSchema */
-    private function execute(mixed $value, ?array $outputSchema = null): mixed
+    /** A CLI call gets a direct call's text, but a deferred outcome stays an object its handler refuses. */
+    public function testACliCallGetsTextAndKeepsADeferredOutcome(): void
+    {
+        $this->assertSame('{"a":1}', $this->execute(['a' => 1], programmatic: false));
+        $outcome = new DeferredToolCompletionOutcome('deferred-1');
+        $this->assertSame($outcome, $this->execute($outcome, programmatic: false));
+    }
+
+    private function execute(mixed $value, ?array $outputSchema = null, bool $programmatic = true): mixed
     {
         $registry = $this->createStub(ToolRegistryInterface::class);
         $registry->method('toolDefinition')->willReturn(new ToolDefinitionDTO('fixture', 'Fixture.', new \stdClass(), outputJsonSchema: $outputSchema));
@@ -149,6 +157,6 @@ final class NestedToolExecutorTest extends TestCase
             new ServiceLocator(['toolbox' => static fn () => $toolbox, 'registry' => static fn () => $registry]),
         );
 
-        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken());
+        return $executor->execute('nested-call', 'fixture', [], null, new NullCancellationToken(), $programmatic);
     }
 }
