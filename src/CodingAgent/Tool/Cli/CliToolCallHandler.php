@@ -160,7 +160,7 @@ final readonly class CliToolCallHandler
 
     /**
      * The call line of a tool: each top-level property a flag, optional ones in
-     * brackets, enums inline. Lists and objects go through --json.
+     * brackets, enums inline, a list or object's JSON shape from its schema.
      *
      * @param array<string, mixed>|null $parameters
      */
@@ -169,22 +169,56 @@ final readonly class CliToolCallHandler
         $properties = \is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [];
         $required = \is_array($parameters['required'] ?? null) ? $parameters['required'] : [];
         $parts = ['hatfield', $group, $name];
-        $nested = [];
         foreach ($properties as $property => $schema) {
             $type = self::type($schema);
-            if (\in_array($type, ['array', 'object'], true)) {
-                $nested[] = (string) $property;
-                continue;
-            }
-            $enum = \is_array($schema) && \is_array($schema['enum'] ?? null) ? implode('|', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $schema['enum'])) : null;
-            $flag = '--'.$property.('boolean' === $type ? '' : ' <'.($enum ?? $type ?? 'value').'>');
+            $value = \in_array($type, ['array', 'object'], true) ? self::shape($schema) : (self::enum($schema) ?? $type ?? 'value');
+            $flag = '--'.$property.('boolean' === $type ? '' : ' <'.$value.'>');
             $parts[] = \in_array($property, $required, true) ? $flag : '['.$flag.']';
-        }
-        if ([] !== $nested) {
-            $parts[] = "--json '{".implode(', ', array_map(static fn (string $property): string => '"'.$property.'": …', $nested))."}'";
         }
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * A JSON value's shape, TypeScript-like: `string[]`, `{priority?: low|high}`. Cut to
+     * `…` past depth 2 or about 80 characters; a schema without one type (`anyOf`, no
+     * type) is `json`.
+     */
+    private static function shape(mixed $schema, int $depth = 0): string
+    {
+        if ($depth > 2) {
+            return '…';
+        }
+        $enum = self::enum($schema);
+        if (null !== $enum) {
+            return $enum;
+        }
+        $type = self::type($schema);
+        if ('array' === $type) {
+            $item = self::shape(\is_array($schema) ? ($schema['items'] ?? null) : null, $depth + 1);
+
+            return (str_contains($item, '|') ? '('.$item.')' : $item).'[]';
+        }
+        if ('object' === $type) {
+            $properties = \is_array($schema) && \is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+            if ([] === $properties) {
+                return '{…}';
+            }
+            $required = \is_array($schema['required'] ?? null) ? $schema['required'] : [];
+            $fields = [];
+            foreach ($properties as $property => $field) {
+                $fields[] = $property.(\in_array($property, $required, true) ? '' : '?').': '.self::shape($field, $depth + 1);
+                if (mb_strlen(implode(', ', $fields)) > 80) {
+                    array_pop($fields);
+                    $fields[] = '…';
+                    break;
+                }
+            }
+
+            return '{'.implode(', ', $fields).'}';
+        }
+
+        return $type ?? 'json';
     }
 
     /** @return array{int, string} */
@@ -193,7 +227,7 @@ final readonly class CliToolCallHandler
         if (ToolSurfaceModeEnum::Cli !== $this->toolFilters->surface) {
             return self::refused('The hatfield CLI is not available in this session: every tool is a direct tool.');
         }
-        if (0 !== $this->validator->validate($request)->count() || ([] !== $request->arguments && array_is_list($request->arguments))) {
+        if (0 !== $this->validator->validate($request)->count()) {
             return self::usageError('Invalid hatfield CLI request.');
         }
         $owner = json_decode($request->owner, true);
@@ -302,11 +336,14 @@ final readonly class CliToolCallHandler
         $parameters = $this->parameters($name);
         $arguments = [];
         foreach (\is_array($parameters['properties'] ?? null) ? $parameters['properties'] : [] as $property => $schema) {
+            $type = self::type($schema);
+            $json = \in_array($type, ['array', 'object'], true);
+            $description = \is_array($schema) && \is_string($schema['description'] ?? null) ? trim($schema['description']) : '';
             $arguments[] = [
                 'name' => (string) $property,
-                'type' => self::type($schema) ?? 'any',
+                'type' => $json ? self::shape($schema) : $type ?? 'any',
                 'required' => \in_array($property, \is_array($parameters['required'] ?? null) ? $parameters['required'] : [], true),
-                'description' => \is_array($schema) && \is_string($schema['description'] ?? null) ? $schema['description'] : '',
+                'description' => $json ? ('' !== $description ? $description.' ' : '').'JSON '.('array' === $type ? 'array' : 'object').'.' : $description,
             ];
         }
 
@@ -329,7 +366,7 @@ final readonly class CliToolCallHandler
         $parameters = $this->parameters($request->name);
         $usage = self::usage($request->group, $request->name, $parameters);
         try {
-            $arguments = [...$request->arguments, ...$this->typedFlags($request->flags, $parameters)];
+            $arguments = $this->typedFlags($request->flags, $parameters);
         } catch (\InvalidArgumentException $exception) {
             return self::usageError($exception->getMessage(), 'Call it as '.$usage.'.');
         }
@@ -433,12 +470,36 @@ final readonly class CliToolCallHandler
                     : (\in_array($raw, ['false', '0'], true) ? false : throw new \InvalidArgumentException(\sprintf('Flag --%s takes true or false.', $flag))),
                 'integer' => \is_string($raw) && 1 === preg_match('/^-?\d+$/D', $raw) ? (int) $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes an integer.', $flag)),
                 'number' => \is_string($raw) && is_numeric($raw) ? $raw + 0 : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a number.', $flag)),
-                'array', 'object' => throw new \InvalidArgumentException(\sprintf('Argument %s is a list or object: pass it with --json.', $flag)),
+                'array', 'object' => self::jsonFlag($flag, $type, $raw),
                 default => \is_string($raw) ? $raw : throw new \InvalidArgumentException(\sprintf('Flag --%s takes a value.', $flag)),
             };
         }
 
         return $typed;
+    }
+
+    /**
+     * A list or object flag's JSON value, decoded as PHP arrays as a direct call's
+     * arguments arrive. Only invalid JSON is a usage error here; a value of the wrong
+     * type is left to the tool's own argument validation.
+     *
+     * @throws \InvalidArgumentException a usage error, with the decoder's own message
+     */
+    private static function jsonFlag(string $flag, string $type, string|true $raw): mixed
+    {
+        try {
+            return json_decode(\is_string($raw) ? $raw : '', true, flags: \JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \InvalidArgumentException(\sprintf('Flag --%s takes a JSON %s, e.g. --%s %s (%s).', $flag, $type, $flag, 'array' === $type ? '\'["a"]\'' : '\'{"key": "value"}\'', $exception->getMessage()), previous: $exception);
+        }
+    }
+
+    /** A schema's enum as `a|b`, or null without one. */
+    private static function enum(mixed $schema): ?string
+    {
+        return \is_array($schema) && \is_array($schema['enum'] ?? null)
+            ? implode('|', array_map(static fn (mixed $value): string => \is_scalar($value) ? (string) $value : '…', $schema['enum']))
+            : null;
     }
 
     private static function type(mixed $schema): ?string

@@ -13,8 +13,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class CliToolCallDTO
 {
     /**
-     * @param array<string, mixed>                    $arguments arguments given with --json
-     * @param array<string, string|true|list<string>> $flags     raw --flag values, typed by the host from the tool's schema
+     * @param array<string, string|true|list<string>> $flags raw --flag values, typed by the host from the tool's schema
      */
     public function __construct(
         #[Assert\Regex('/^[a-f0-9]{32}$/D')] public string $requestId,
@@ -23,7 +22,6 @@ final readonly class CliToolCallDTO
         #[Assert\Choice(choices: ['mcp', 'tools'])] public string $group,
         #[Assert\Choice(choices: ['call', 'list', 'describe', 'search', 'servers'])] public string $operation,
         #[Assert\Length(max: 1024)] public string $name = '',
-        public array $arguments = [],
         public array $flags = [],
     ) {
     }

@@ -48,7 +48,7 @@ final readonly class HatfieldCliCommand
         hatfield tools                           the other tools you can run here
         hatfield tools <tool> --help             a tool's arguments
         hatfield tools <tool> --<arg> <value> …  call a tool
-        Lists and objects: --json '{"arg": …}', or --json - to read the JSON from stdin.
+        Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
         Exit 0: the tool's output. 1: the call failed. 2: usage. 3: refused.
         TEXT;
 
@@ -89,8 +89,8 @@ final readonly class HatfieldCliCommand
             while ([] !== $tokens && !str_starts_with($tokens[0], '--')) {
                 $subject[] = array_shift($tokens);
             }
-            [$flags, $arguments, $error] = self::parseFlags($tokens);
-            if (null !== $error || ('describe' === $first && 1 !== \count($subject)) || [] !== $arguments) {
+            [$flags, $error] = self::parseFlags($tokens);
+            if (null !== $error || ('describe' === $first && 1 !== \count($subject))) {
                 return $this->print($output, 2, self::toon(['error' => $error ?? 'Invalid arguments.', 'usage' => self::HELP]));
             }
 
@@ -100,7 +100,7 @@ final readonly class HatfieldCliCommand
         if (str_starts_with($name, '-')) {
             return $this->print($output, 2, self::toon(['error' => \sprintf('Expected a tool name, got "%s".', $name), 'usage' => self::HELP]));
         }
-        [$flags, $arguments, $error] = self::parseFlags($tokens);
+        [$flags, $error] = self::parseFlags($tokens);
         if (null !== $error) {
             return $this->print($output, 2, self::toon(['error' => $error, 'hint' => \sprintf('See: hatfield %s %s --help', $group, $name)]));
         }
@@ -108,7 +108,7 @@ final readonly class HatfieldCliCommand
             return $this->send($output, $group, 'describe', $name);
         }
 
-        return $this->send($output, $group, 'call', $name, $arguments, $flags);
+        return $this->send($output, $group, 'call', $name, $flags);
     }
 
     /**
@@ -171,10 +171,9 @@ final readonly class HatfieldCliCommand
     }
 
     /**
-     * @param array<string, mixed>                    $arguments
      * @param array<string, string|true|list<string>> $flags
      */
-    private function send(OutputInterface $output, string $group, string $operation, string $name = '', array $arguments = [], array $flags = []): int
+    private function send(OutputInterface $output, string $group, string $operation, string $name = '', array $flags = []): int
     {
         $runId = getenv(self::ENV_RUN);
         $owner = getenv(self::ENV_OWNER);
@@ -185,7 +184,7 @@ final readonly class HatfieldCliCommand
         $replies = $this->transports->createTransport('sqlite-queue://'.CliToolCallHandler::REPLY_QUEUE_PREFIX.$id, ['endpoint' => $this->endpoint], $this->serializer);
         $requests = $this->transports->createTransport('sqlite-queue://tool', ['endpoint' => $this->endpoint], $this->serializer);
         try {
-            $requests->send(new Envelope(new CliToolCallDTO($id, $runId, $owner, $group, $operation, $name, $arguments, $flags)));
+            $requests->send(new Envelope(new CliToolCallDTO($id, $runId, $owner, $group, $operation, $name, $flags)));
             // The host always replies; bash's timeout or the session's end stops a wait that outlives it.
             while (true) {
                 foreach ($replies->get() as $delivery) {
@@ -204,36 +203,28 @@ final readonly class HatfieldCliCommand
     }
 
     /**
-     * --name value, --name=value, or --name alone (true). --json takes a JSON
-     * object, or - to read it from stdin. There are no positional arguments.
+     * --name value, --name=value, or --name alone (true). The host types each value
+     * from the tool's schema; a list or object is JSON on its own flag. There are no
+     * positional arguments.
      *
      * @param list<string> $tokens
      *
-     * @return array{array<string, string|true|list<string>>, array<string, mixed>, ?string}
+     * @return array{array<string, string|true|list<string>>, ?string}
      */
     private static function parseFlags(array $tokens): array
     {
         $flags = [];
-        $arguments = [];
         while ([] !== $tokens) {
             $token = array_shift($tokens);
             if (!str_starts_with($token, '--') || '--' === $token) {
-                return [[], [], \sprintf('Unexpected argument "%s": pass every argument as --name value.', $token)];
+                return [[], \sprintf('Unexpected argument "%s": pass every argument as --name value.', $token)];
             }
             [$flag, $value] = str_contains($token, '=') ? explode('=', substr($token, 2), 2) : [substr($token, 2), null];
             if (null === $value && [] !== $tokens && !str_starts_with($tokens[0], '--')) {
                 $value = array_shift($tokens);
             }
-            if ('json' === $flag) {
-                $json = '-' === $value ? stream_get_contents(\STDIN) : $value;
-                $decoded = \is_string($json) ? json_decode($json, true) : null;
-                if (!\is_array($decoded) || ([] !== $decoded && array_is_list($decoded))) {
-                    return [[], [], '--json takes a JSON object, or - to read one from stdin.'];
-                }
-                $arguments = [...$arguments, ...$decoded];
-                continue;
-            }
             $value ??= true;
+            // Kept as a list so the host refuses a repeated flag.
             if (\array_key_exists($flag, $flags)) {
                 $previous = $flags[$flag];
                 $flags[$flag] = [...(\is_array($previous) ? $previous : [(string) $previous]), (string) $value];
@@ -242,7 +233,7 @@ final readonly class HatfieldCliCommand
             $flags[$flag] = $value;
         }
 
-        return [$flags, $arguments, null];
+        return [$flags, null];
     }
 
     private function print(OutputInterface $output, int $exitCode, string $text): int

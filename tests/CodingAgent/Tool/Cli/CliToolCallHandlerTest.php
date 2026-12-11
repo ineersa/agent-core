@@ -173,6 +173,8 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                         'programmatic' => $context->programmaticOutput(),
                         'count' => $arguments['count'] ?? null,
                         'tags' => $arguments['tags'] ?? null,
+                        // Present only when given, so other calls print as they did.
+                        ...array_intersect_key($arguments, ['fields' => true]),
                     ], \JSON_THROW_ON_ERROR);
                 }
             },
@@ -181,7 +183,8 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             parametersJsonSchema: (array) json_decode('{"type": "object", "properties": {
                 "mode": {"type": "string", "enum": ["context", "wait"]},
                 "count": {"type": "integer", "description": "How many."},
-                "tags": {"type": "array", "items": {"type": "string"}}
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "fields": {"type": "object", "properties": {"priority": {"type": "string", "enum": ["low", "high"]}}}
             }, "required": ["mode"]}', flags: \JSON_THROW_ON_ERROR),
             // A tool code mode also reaches: with code mode on, as in this project, the others leave the allowlist.
             runtimeDefinition: 'function cli_probe(string $mode, ?int $count = null, ?array $tags = null)',
@@ -199,7 +202,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     {
         $output = $this->runBash(implode('; ', [
             self::cli('tools bg_status --action list'),
-            self::cli('tools '.self::PROBE.' --mode context --count 3 --json \'{"tags":["a"]}\''),
+            self::cli('tools '.self::PROBE.' --mode context --count 3 --tags \'["a"]\''),
             self::cli('tools'),
             self::cli('tools '.self::PROBE.' --help'),
             // Refused: the direct tools, by name, whether or not this run registers them; the wrong group.
@@ -229,7 +232,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         // The tool's own text, and the context of every CLI call: no human input, the direct call's output.
         $this->assertSame([0, '{"human":false,"programmatic":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
         $this->assertSame(0, $sections[2]['exit']);
-        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait> [--count <integer>] --json', $sections[2]['text']);
+        $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait> [--count <integer>] [--tags <string[]>] [--fields <{priority?: low|high}>]', $sections[2]['text']);
         $this->assertStringContainsString('Probe the CLI call context.', $sections[2]['text']);
         $this->assertStringNotContainsString('Second sentence', $sections[2]['text']);
         $this->assertDoesNotMatchRegularExpression('/^\s+(bash|read|edit|ask_human),/m', $sections[2]['text']);
@@ -246,7 +249,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[9]['text']);
         $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[9]['text']);
         $this->assertStringContainsString('Unknown flag --nope.', $sections[10]['text']);
-        $this->assertStringContainsString('pass it with --json', $sections[11]['text']);
+        $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[11]['text']);
         $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[12]['text']);
         $this->assertStringContainsString('Unexpected argument \\"positional\\"', $sections[13]['text']);
         $this->assertSame(1, $sections[14]['exit'], $sections[14]['text']);
@@ -256,6 +259,51 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($this->tmpDir.'/elsewhere/.hatfield', 'The CLI booted in the directory bash was in.');
         $this->assertSame(0, $sections[16]['exit'], $sections[16]['text']);
         $this->assertStringStartsWith('Hatfield ', trim($sections[16]['text']));
+    }
+
+    /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */
+    public function testListAndObjectFlagsTakeJson(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["ui"]\' --fields \'{"priority":"high"}\''),
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["ui"\''),
+            self::cli('tools '.self::PROBE.' --mode context --json \'{"tags":["ui"]}\''),
+            self::cli('tools '.self::PROBE.' --mode context --tags \'["a"]\' --tags \'["b"]\''),
+        ])));
+
+        $this->assertSame([0, '{"human":false,"programmatic":false,"count":null,"tags":["ui"],"fields":{"priority":"high"}}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        foreach ([1, 2, 3] as $usage) {
+            $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
+        }
+        // The decoder's own message beside the CLI's.
+        $this->assertStringContainsString('Flag --tags takes a JSON array, e.g. --tags \'[\"a\"]\' (Syntax error).', $sections[1]['text']);
+        $this->assertStringContainsString('Unknown flag --json.', $sections[2]['text']);
+        $this->assertStringContainsString('Flag --tags is given more than once.', $sections[3]['text']);
+    }
+
+    /** The usage line shows a list or object flag's JSON shape, cut short when deep or long. */
+    public function testUsageShowsTheShapeOfListAndObjectFlags(): void
+    {
+        $schema = json_decode('{"type": "object", "required": ["labels"], "properties": {
+            "labels": {"type": "array", "items": {"type": "string"}},
+            "fields": {"type": "object", "required": ["priority"], "properties": {
+                "priority": {"enum": ["low", "high"]},
+                "owner": {"type": "object", "properties": {"team": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
+                "steps": {"type": "array", "items": {"enum": ["a", "b"]}}
+            }},
+            "anything": {"type": "object"},
+            "either": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
+            "long": {"type": "object", "properties": {
+                "first_long_property_name": {"type": "string"}, "second_long_property_name": {"type": "string"},
+                "third_long_property_name": {"type": "string"}, "fourth_long_property_name": {"type": "string"}
+            }}
+        }}', true, flags: \JSON_THROW_ON_ERROR);
+
+        $this->assertSame(
+            'hatfield mcp make --labels <string[]> [--fields <{priority: low|high, owner?: {team?: {id?: …}}, steps?: (a|b)[]}>] [--anything <{…}>] [--either <json[]>]'
+            .' [--long <{first_long_property_name?: string, second_long_property_name?: string, …}>]',
+            CliToolCallHandler::usage('mcp', 'make', $schema),
+        );
     }
 
     /** A hook that stops the call is a refusal, with the hook's own message, never the tool's output. */

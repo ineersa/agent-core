@@ -47,11 +47,12 @@ hatfield mcp <tool> --query … --limit 5
 hatfield tools
 hatfield tools bg_status --help
 hatfield tools bg_status --action list
-cat args.json | hatfield tools schedule --json -
+hatfield mcp create_issue --title "Bug" --labels '["ui"]' --fields '{"priority":"high"}'
 ```
 
-Each top-level argument of a tool is a `--flag`, typed from its schema; lists and
-objects go in `--json '{…}'`, or `--json -` to read the JSON from stdin. There are
+Each top-level argument of a tool is a `--flag`, typed from its schema; a list or
+object is JSON on its own flag, and the usage line shows its shape (`--labels
+<string[]>`, `--fields <{priority?: low|high}>`). A flag is given once. There are
 no positional arguments. `hatfield mcp` reaches MCP tools only, `hatfield tools`
 the others; bash, the file tools, `code_mode`, `ask_human`, `view_image` and the
 agent tools are refused, since the model calls them directly.
