@@ -31,7 +31,11 @@ Core settings overview: [settings.md](settings.md).
 
 Every selectable model must be listed under its provider. Unknown model names are rejected even if a backend could load arbitrary models.
 
-If `ai.default_model` names a model that is not available at startup, Hatfield uses the first available model and shows a warning. A value without a `/` is rejected. In the `/model` picker, Ctrl+F toggles a favorite.
+A session's model is the first of these that is available: the explicit `--model` (or request), the model saved with a resumed session, `ai.default_model`, then the first available model.
+
+If `ai.default_model` names a model that is not available, Hatfield starts with the first available model and lists the stale default under **Default model** in the loaded-resources block (Ctrl+R). A value without a `/` stops startup with `Configured ai.default_model "…" is invalid. Expected format: provider/model.` In the `/model` picker, Ctrl+F toggles a favorite.
+
+Choosing a model or reasoning level in the TUI changes the default for future sessions. `/model`, Ctrl+P and Shift+Tab save `ai.default_model` or `ai.default_reasoning` to user settings. `hatfield agent --resume <session-id> --model <ref>` (or `--reasoning`) saves them too. To change the default on purpose, edit `ai.default_model` in user settings or use `hatfield setup`.
 
 ## Provider entries (`ai.providers`)
 
@@ -47,9 +51,33 @@ and enable the provider with the Providers tab in `hatfield setup`. An explicit 
 setting overrides the default, including `env:` references.
 
 Muse uses the Responses endpoint; the other bundled models use chat completions.
-OpenCode restricts Muse by region and permits training on Contributor prompts
-and completions. `/usage` does not report Go subscription limits because the
-console endpoint requires separate browser-session credentials.
+`/usage` does not report Go subscription limits because the console endpoint
+requires separate browser-session credentials.
+
+### Enable a bundled provider
+
+Every bundled provider ships disabled. Enable it in the Providers tab of
+`hatfield setup`, or with a sparse overlay in user settings:
+
+```yaml
+ai:
+  providers:
+    deepseek:
+      enabled: true
+      api_key: env:DEEPSEEK_API_KEY
+```
+
+Export the variable in the environment that starts Hatfield. Enabled providers'
+models appear in `/model`.
+
+| Provider id | Credential | Notes |
+|---|---|---|
+| `mistral` | `env:MISTRAL_API_KEY` (catalog default) | see [Mistral](#mistral-and-vibe-subscription-keys) |
+| `zai` | add `api_key: env:ZAI_API_KEY`; the catalog has none | GLM Coding Plan endpoint |
+| `deepseek` | add `api_key: env:DEEPSEEK_API_KEY`; the catalog has none | any variable name works |
+| `opencode-go` | `env:OPENCODE_API_KEY` (catalog default) | an explicit `api_key` overrides it |
+| `openai-codex` | none; run `hatfield auth:chatgpt login --consent` | see [OAuth providers](#oauth-providers) |
+| `grok-cli` | none; run `hatfield auth:grok` | see [OAuth providers](#oauth-providers); do not set `api_key` |
 
 ### ChatGPT GPT-6.2 models
 
@@ -63,13 +91,8 @@ Both support text/image input, function tools, and API reasoning efforts
 
 Hatfield pins both context windows to the curated **272,000-token** pricing tier.
 The catalog records **128,000 tokens** of output metadata; this is not an enforced
-request output limit. The upstream API model pages advertise a
-raw 1.05M-token window and premium pricing above 272K; these are not Hatfield's
-configured limits. Codex metadata also differs (Astra 272K, Sol 500K), so neither
-upstream API nor Codex windows should replace the curated cap during updates.
-See the official [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra)
-and [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) model pages,
-and [Pi's Codex catalog](https://github.com/earendil-works/pi/blob/cead615b48b80d1c61eecab2f0b576d16eeaf4c5/packages/ai/catalog/providers/openai-codex.ts).
+request output limit. Do not replace the curated cap with upstream API or Codex
+window sizes during updates.
 
 ### Mistral and Vibe subscription keys
 
@@ -91,24 +114,22 @@ ai:
       api_key: env:MISTRAL_API_KEY
 ```
 
-Only these models are bundled (prices in USD per million tokens):
+The bundled Mistral models are:
 
-| Model reference | Input | Cached input | Output | Reasoning levels |
-|---|---:|---:|---:|---|
-| `mistral/zai-glm-5-3-flash` | 0.15 | 0.03 | 0.50 | low, high, max |
-| `mistral/deepseek-v4-1-flash-1017` | 0.30 | 0.007 | 1.20 | off, low, high, xhigh, max |
-| `mistral/zai-glm-5-3` | 1.40 | 0.14 | 4.40 | low, high, max |
-| `mistral/mistral-large-4` | 0.70 | 0.07 | 2.10 | low, medium, high |
+| Model reference | Reasoning levels |
+|---|---|
+| `mistral/zai-glm-5-3-flash` | low, high, max |
+| `mistral/deepseek-v4-1-flash-1017` | off, low, high, xhigh, max |
+| `mistral/zai-glm-5-3` | low, high, max |
+| `mistral/mistral-large-4` | low, medium, high |
 
 All four support tools; all except GLM 5.3 support image input. GLM 5.3/Flash
 and Large 4 cannot disable reasoning; an inherited **off** setting leaves the
 API's default reasoning enabled. Model access depends on the key and plan.
 An explicit `api_key` setting overrides the catalog default.
 
-Subscription usage consumes the plan's shared Studio/API/Vibe budget; it is not
-unlimited. Regular API keys may incur ordinary API charges. Hatfield's token cost
-display uses API-equivalent prices, not your subscription balance or bill.
-Hatfield does not currently query Mistral subscription quota.
+Subscription usage shares the plan's budget and is not unlimited. Hatfield does
+not currently query Mistral subscription quota.
 
 ### Z.ai (GLM)
 
@@ -124,8 +145,7 @@ ai:
       api_key: env:ZAI_API_KEY
 ```
 
-**GLM 5.4** (multimodal input, 1M context, 128K output, thinking levels `low`/`high`/`max`) is in the GLM Coding Plan catalog entry. No pay-as-you-go rates are published, so the catalog omits `cost`: the cost is unknown, not free. The bundled `thinking_level_map` and `zai_tool_stream`/`supports_reasoning_effort`
-compatibility mirror GLM 5.3/Flash.
+**GLM 5.4** (multimodal input, 1M context, 128K output, thinking levels `low`/`high`/`max`) is in the GLM Coding Plan catalog entry. No pay-as-you-go rates are published, so the catalog omits `cost`: the cost is unknown, not free.
 
 GLM 5.3, 5.3 Flash and 5.4 always think: they accept only the `low`, `high` and
 `max` thinking levels and cannot turn thinking off. Every request enables thinking
@@ -149,10 +169,10 @@ Common fields:
 | `compatibility` | Thinking format and other request quirks; see the compatibility flags below |
 | `models` | Map of model id → model metadata |
 
-OAuth providers:
+### OAuth providers
 
-- `type: chatgpt` uses verified direct-token OAuth in `~/.hatfield/chatgpt-auth.json` via `hatfield auth:chatgpt login`. The bundled identifier remains `openai-codex` to preserve existing model references. Old Codex grants are not reused.
-- `type: grok` (Grok CLI / cli-chat-proxy) stores tokens under key `grok-cli` via `hatfield auth:grok`. Do not set `api_key`.
+- `type: chatgpt` (bundled id `openai-codex`) keeps one verified account in `~/.hatfield/chatgpt-auth.json`. Enable the provider in `hatfield setup`, then sign in with `hatfield auth:chatgpt login --consent`. Without `--consent`, the sign-in is saved but ChatGPT plan usage stays disabled, and requests fail with `ChatGPT plan usage is disabled. Run auth:chatgpt login --consent to enable it.` `--no-browser` prints the URL instead of opening a browser. `--manual` asks you to paste the complete callback URL instead of waiting on a local listener. `hatfield auth:chatgpt refresh` renews credentials, and `hatfield auth:chatgpt disconnect` removes them. The bundled identifier remains `openai-codex` to preserve existing model references. Old Codex grants are not reused.
+- `type: grok` (bundled id `grok-cli`) uses one saved xAI account, stored in `~/.hatfield/auth.json`. Enable the provider in `hatfield setup`, then run `hatfield auth:grok`. `--no-browser` prints the URL instead of opening a browser, `--timeout` (default 300 seconds) bounds the callback wait, `--port` (default 56122) sets the callback port, and `--refresh` renews existing credentials. Do not set `api_key`.
 
 ChatGPT uses HTTP/SSE only at `https://api.openai.com/v1/responses` and sends full history on every request. There are no `transport` or WebSocket-cache settings. Remove old `type: codex` overrides; they are unsupported. The configured YAML model list is not proof of account entitlement. `/usage` shows the plan-management URL, not a numeric ChatGPT quota.
 
@@ -185,7 +205,7 @@ explicitly disable thinking. For `mistral` models, `off` sends the mapped value 
 thinking: the level picker offers only the levels that request an effort, and a
 configured `off` runs at the lowest one.
 
-`ai.default_reasoning` supplies the session default; TUI `/model` flows may persist sparse overrides.
+`ai.default_reasoning` supplies the default level. Shift+Tab saves the level you choose as that default. A model change that lowers the current level to one the new model supports also saves the lower level (see [Selection keys](#selection-keys)).
 
 ChatGPT sends the selected reasoning level as request-level `reasoning.effort` on every request, including resumed sessions and subagents. Changing the effort can reduce prompt-cache reuse.
 
@@ -195,32 +215,12 @@ reasoning.
 
 ## HTTP reliability policy
 
-Outbound LLM timeouts and the **application** retry budget are internal policy,
-not settings. ChatGPT generation uses 300 seconds idle and no total deadline;
-other providers use the shared policy below. OAuth operations and explicit
-operation-specific budgets remain separate. Known permanent ChatGPT
-subscription-limit errors are terminal and are not retried.
-
-These values are not configurable in settings.
-
-| Policy | Value | Meaning |
-|---|---|---|
-| `timeout` | `30` | Idle timeout per HTTP request (seconds) |
-| `max_duration` | `0` | Total request duration budget (seconds); `0` = no total limit |
-| `max_retries` | `5` | Retries after the initial attempt (six attempts total) |
-| `base_delay_ms` | `1000` | Exponential backoff base delay |
-| `max_delay_ms` | `60000` | Cap for a single backoff delay |
-
-`timeout` is the SSE/body idle timeout while waiting for the next chunk after headers. A silent HTTP 200 stream therefore fails over through `LlmRequestRetryExecutor` at `timeout`. User cancel during that wait aborts the in-flight request through the HTTP progress hook instead of waiting for the timer.
-
-Total duration is fixed at `0` (off) for ordinary generation so that long
-responses are not cut off while still producing reasoning or output.
-Idle timeouts still detect stalled connections. The former `ai.http` overrides
-are unsupported and should be removed from settings.
-
-`LlmRequestRetryExecutor` owns the single bounded budget, including HTTP status errors, idle timeouts, failed stream chunks, and thinking-only recoveries. Outbound LLM HTTP clients apply only `timeout` / `max_duration`; they are not wrapped in Symfony `RetryableHttpClient`. Retry progress is emitted as transient `llm.request_retrying` (seq=`0`) for the TUI working status. User cancellation stops further attempts and backoff. Failed partial streams are discarded before the next attempt; tool side effects are not replayed.
-
-After the application budget is exhausted, failures are terminal (`retryable: false`) and emit `llm_step_failed` then `agent_end(reason=failed)`. Messenger `llm` transport retries are not a second hidden LLM retry budget for these classified provider errors.
+Timeouts and retries are not settings. Each LLM request has an idle timeout of 30
+seconds (300 seconds for ChatGPT generation), and there is no total request deadline.
+A failed request is retried up to 5 times with exponential backoff starting at 1
+second and capped at 60 seconds. Cancelling the run stops further attempts. A
+ChatGPT subscription-limit error is not retried. A failure that remains after the
+retries is reported as a failed step.
 
 ## Model reference format
 
@@ -250,6 +250,31 @@ ai:
           tool_calling: true
           reasoning: true
 ```
+
+### Add an OpenAI-compatible endpoint
+
+Use a new provider id. A bundled id such as `deepseek` would replace that provider's catalog model list instead. The model names and sizes below are illustrative.
+
+```yaml
+ai:
+  default_model: myproxy/gpt-4.1   # optional; see Selection keys
+  providers:
+    myproxy:
+      type: generic                 # default; OpenAI-compatible chat completions
+      enabled: true
+      base_url: https://llm.example.com
+      api_key: env:MYPROXY_API_KEY  # unset or empty means no key
+      completions_path: /v1/chat/completions   # default
+      models:
+        gpt-4.1:
+          name: GPT-4.1
+          context_window: 1047576
+          input: [text]
+          tool_calling: true
+          reasoning: false
+```
+
+Requests go to `base_url` followed by `completions_path`, here `https://llm.example.com/v1/chat/completions`. Only models listed under `models:` can be selected. Check the result with `/model`, or with `/settings-show ai.providers.myproxy`.
 
 ## Related
 

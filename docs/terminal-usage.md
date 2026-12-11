@@ -8,6 +8,7 @@ description: Read when learning the interactive terminal, including keys, slash 
 Hatfield's interactive terminal contains a conversation transcript, status information,
 a prompt editor, and a footer. The transcript shows your prompts, streamed responses,
 and tool calls with their results. Questions and approvals appear in the session.
+Colours come from the active theme; see [themes](themes.md).
 
 For installation and provider setup, see [installation and upgrades](installation.md).
 
@@ -20,12 +21,11 @@ cd /path/to/your/project
 hatfield agent
 ```
 
-Before the session opens, Hatfield checks installed extensions and automatically
-installs available updates without prompting. Check failures warn and leave the
-installed versions in use; installation failures or lock timeouts stop startup.
-Set `extensions.auto_update: false` or pass `--no-interaction` to skip automatic
-updates. Redirecting input or output alone does not disable them. See
-[extension updates](installation.md#extension-updates-at-interactive-startup).
+Flags such as `--model`, `--resume` and `--temporary` are listed in the [command-line reference](cli.md).
+
+Before the session opens, Hatfield checks installed extensions and installs available
+updates. Set `extensions.auto_update: false` or pass `--no-interaction` to skip this.
+See [extension updates](installation.md#extension-updates-at-interactive-startup).
 
 Type a request in the editor and press Enter to submit it. For example:
 
@@ -51,6 +51,17 @@ still apply. Other pasted content remains text.
 An existing absolute file/directory path submitted as a message is a normal
 prompt, not a slash command. Missing paths can still parse as slash commands.
 Ordinary prose containing a path does not automatically attach that file.
+
+## Run shell commands and mention files
+
+Start an editor line with `!` to run a shell command in the session, for example
+`!git status`. Its output appears in the transcript but is not added to the model's
+context, so ask in a normal prompt when the model needs the result. `!!` is not
+supported and is rejected.
+
+Type `@` to complete project file names from an index of the current project. To
+rebuild that index now, for example after creating files, run
+`hatfield completion:file-index:refresh`.
 
 ## Read tool activity
 
@@ -94,7 +105,7 @@ to use `bg_status` for background Bash jobs. See
 | `/compact [instructions]` | `/cmp` | Compact model-visible conversation context. |
 | `/usage` | | Show session usage plus ChatGPT and z.ai quota status. |
 | `/copy` | `/cp` | Copy the last model output to the clipboard. |
-| `/export [path]` | `/exp` | Export the current session transcript to a file. |
+| `/export [path]` | `/exp` | Save the session to a file. Without a path it writes `hatfield-session-<id>.html` in the current directory. A path ending in `.jsonl` writes the raw session events; any other path gets an HTML export. Relative paths resolve against the current directory. |
 | `/clear` | `/cls` | Clear the visible transcript. Model context and the saved session are unchanged. |
 | `/bg` | | Inspect and stop background processes in the visible session. |
 | `/mcp` | | Open the live MCP server manager. Enter opens details; Esc goes back or cancels pending authentication. |
@@ -118,7 +129,11 @@ commands available in your installation. For reusable instructions, see
 ship disabled, so configure them with the Providers tab in `hatfield setup` before model use.
 Ctrl+P cycles through your favourite models (`ai.favorite_models`, managed with
 `/model-favourites`); it does nothing when no favourites are set. Shift+Tab cycles
-reasoning levels when the current model supports them.
+reasoning levels when the current model supports them. In the `/model` picker,
+Ctrl+F toggles a favourite.
+
+Changing the model or reasoning level this way also saves it as your default for
+future sessions. See [model settings](settings-models.md#selection-keys).
 
 Available reasoning levels depend on the model. See [model settings](settings-models.md)
 and [the provider catalog](ai-catalog.md). Changing a selection does not install a

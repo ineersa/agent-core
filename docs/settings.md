@@ -28,7 +28,7 @@ Catalog-provider and Extension actions save when confirmed. Custom providers use
 **Save changes** or **Save and enable** action. **Apply model to draft** stages a model
 without saving the provider. Enable/disable changes preserve other provider overrides.
 Esc cancels an open editor or unsaved provider draft. Package installations still require confirmation. Saving rewrites YAML and
-does not preserve comments or formatting. Start a new session to load changes.
+does not preserve comments or formatting. Settings are read when Hatfield starts: run `/reload` or restart Hatfield to apply saved changes. A new session in the same process keeps the settings it started with.
 
 ## Precedence
 
@@ -82,6 +82,8 @@ Related focused references:
 | `~/.hatfield/agents/`, `<cwd>/.hatfield/agents/` | Agent definitions |
 | `~/.hatfield/prompts/`, `<cwd>/.hatfield/prompts/` | Prompt templates |
 | `~/.hatfield/mcp.json`, `<cwd>/.hatfield/mcp.json` | MCP servers |
+| `~/.hatfield/SYSTEM.md`, `<cwd>/.hatfield/SYSTEM.md`, `APPEND_SYSTEM.md` in the same places | System prompt replacement and additions (see [system prompt](system-prompt.md)) |
+| `~/.agents/`, `<cwd>/.agents/` | Also searched for skills, agent definitions and `AGENTS.md` (see [system prompt](system-prompt.md)) |
 
 ## Path resolution
 
@@ -94,8 +96,8 @@ Relative paths in settings resolve against the **active project CWD** (not the i
 
 | Key | Meaning | Default (built-in) |
 |---|---|---|
-| `tui.theme` | Theme id | `cyberpunk` |
-| `tui.theme_paths` | Theme YAML search paths (list replace) | `%kernel.project_dir%/config/themes`, `.hatfield/themes`, `~/.hatfield/themes` |
+| `tui.theme` | Theme id. Bundled ids, file format and lookup: [themes](themes.md) | `cyberpunk` |
+| `tui.theme_paths` | Theme YAML search paths, in precedence order (list replace) | bundled `config/themes`, `.hatfield/themes`, `~/.hatfield/themes` |
 | `tui.transcript.compact_groups` | Start with consecutive tool calls and thinking grouped in the TUI; `false` starts in the ordinary transcript | `true` |
 | `tui.transcript.thinking.visible` | Show thinking blocks | `true` |
 | `tui.transcript.thinking.style` | Thinking presentation: `dim_italic`, `dim` or `italic`; other values leave the base style unchanged | `dim_italic` |
@@ -115,10 +117,6 @@ Theme colour tokens that are missing or empty render with the default terminal f
 | `logging.path` | Log directory (relative → CWD) | `.hatfield/logs` |
 | `logging.level` | Minimum PSR-3 level: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency` | `warning` |
 | `logging.max_files` | Daily rotated log files to retain | `2` |
-
-### ChatGPT reasoning effort
-
-ChatGPT sends the selected reasoning level through request-level `reasoning.effort`. Effort changes can reduce prompt-cache reuse.
 
 ### Compaction (summary)
 
@@ -145,9 +143,9 @@ Parent reminders are off by default. Subagent reminders remain on by default. Ea
 
 ### Tool execution
 
-There is **no** global tool timeout. Blocking tools own their deadlines
-(bash, subagent, MCP, per-tool registration budgets). `ToolExecutor` does not rewrite
-a successful late result into a timeout failure.
+There is **no** global tool timeout. Each blocking tool sets its own deadline, such
+as `tools.bash.default_timeout_seconds`, or the `timeout_seconds` argument of a
+`code_mode` call.
 
 ### Output cap
 
@@ -167,8 +165,7 @@ cleanup uses an internal 24-hour retention; lifecycle cleanup runs earlier.
 | `tools.image.max_width` | `4096` |
 | `tools.image.max_height` | `2000` |
 
-Resize/encoding policy is internal: 2000-pixel target, 4.5 MiB encoded budget,
-initial quality 80 and minimum quality 40. Input rejection limits remain configurable.
+Resize and encoding limits are internal. The keys above set the input limits.
 
 ### Bash / background
 
@@ -179,26 +176,19 @@ initial quality 80 and minimum quality 40. Input rejection limits remain configu
 | `tools.bash.log_tail_chars` | `20000` (maximum log characters returned as command output) |
 | `tools.background_process.log_tail_chars` | `5000` |
 
-Background logs use `.hatfield/tmp/bg` under the active project CWD. Supervision
-cadence (100 ms) and graceful-stop allowance (5 seconds) are internal policy.
+Background logs use `.hatfield/tmp/bg` under the active project CWD.
 
 ### Removed settings
 
-`tools.execution.*`, `runtime.llm_concurrency` and `ai.http.*` are no longer
-supported settings. Tool scheduling and HTTP reliability are application policy.
-The former image encoding/resize, Bash polling, artifact path/retention and
-background stop-grace keys described above are also no longer configurable.
-Remove these keys from existing overrides; Hatfield does not rewrite settings on startup.
-Forks were removed: a leftover `forks` section or
-`context_budget_reminders.disable_for_forks` key is ignored. The `fork` tool
-name is unknown now, so remove it from `--tools` and `--tools-excluded` filters.
-Provider `api` and `compatibility.supports_developer_role` controls are removed;
-model `max_tokens` may remain descriptive catalog metadata but is not an enforced
-output limit or an editable setup control.
+These keys are no longer read: `tools.execution.*`, `runtime.llm_concurrency`,
+`ai.http.*`, the former image encoding, Bash polling, artifact and background
+stop-grace keys, `forks`, `context_budget_reminders.disable_for_forks`, provider
+`api`, `compatibility.supports_developer_role`, and
+`extensions.settings.observational_memory.{storage,model,observer,reflector,pools}`.
+Remove them from your overrides; Hatfield does not rewrite settings files. The `fork`
+tool no longer exists, so remove it from `--tools` and `--tools-excluded` too.
 
-Compaction and early reminder thresholds remain absolute, independently
-configurable values (250000 and 200000 tokens). Transcript preview lengths and
-thinking style remain configurable.
+Model `max_tokens` is descriptive catalog metadata, not an enforced output limit.
 
 ### code_mode
 
@@ -229,23 +219,31 @@ Librarian owns observation, reflection, storage and journal-backed evidence. Hat
 sends only terminal boundary identifiers asynchronously and reads current-session
 projections for compaction and `/om-view`. Unavailable or empty projections continue
 ordinary compaction. `memory_search` and ID-only `recall` stay project-scoped MCP tools.
-There is no local retrieval fallback, local OM database writer, `/om-status`, or
-activity poller. Linked Git worktrees and child runs are excluded from OM;
-worktrees are never redirected to the primary checkout.
-
-The obsolete keys `storage`, `model`, `observer`, `reflector`, and `pools` under `extensions.settings.observational_memory` are ignored and may be deleted. Ignoring them does not restore local storage or processing. Other unknown keys remain errors, and a valid `librarian.url` is still required.
+Linked Git worktrees and child runs are excluded from OM; worktrees are never
+redirected to the primary checkout. Other unknown keys in that block remain errors,
+and a valid `librarian.url` is still required.
 
 Install/configure the package with the Extensions tab in `hatfield setup` for user-wide
 settings, or under project `extensions`. Keep OM in `extensions.enabled` when
 replacing that list. See the package README at `.hatfield/extensions/observational-memory/README.md` for
 configuration. Existing SQLite files are neither opened nor deleted by the thin client.
 
+## When a setting seems ignored
+
+- Check the effective value and where it comes from: `/settings-show <group-or-path>`, for example `/settings-show ai`.
+- A project `.hatfield/settings.yaml` overrides the same key from user settings.
+- Lists (`extensions.enabled`, `prompts`, `agents.paths`, `tui.theme_paths`) and a provider's `models:` map replace the lower layer instead of merging. To add extensions to the inherited list, use `extensions.project_extensions` in project settings.
+- Settings are read at startup. Run `/reload` or restart Hatfield after editing a file.
+- A misspelled key usually has no effect and no error, so check the spelling against this guide. The exception is `agents.*`: an unknown key there is rejected.
+- The model is chosen in this order: `--model`, the model saved with a resumed session, `ai.default_model`, then the first available model. Each step applies only when its model is available. See [model settings](settings-models.md#selection-keys).
+
 ## Environment variables
 
 | Variable | Role |
 |---|---|
 | `HATFIELD_CAPTURE_ERRORS` | `1` (default) surface caught errors in TUI; `0` crash for tests |
-| `HATFIELD_CWD` | Override project CWD |
+| `HATFIELD_AGENTS_DISABLED` | `1` or `true` blocks every subagent launch in the process. The launch fails with `Agent subagent launches are globally disabled (HATFIELD_AGENTS_DISABLED=1).` |
+| `HATFIELD_CWD` | Set by Hatfield at startup, from `--cwd` or the current directory; do not set it yourself. Use `hatfield agent --cwd=<dir>` to choose a project |
 | `HATFIELD_CACHE_DIR` | Override cache directory |
 | `HATFIELD_LOG_DIR` | Override log directory |
 | `HATFIELD_BINARY_PATH` | Subprocess/runtime executable override (tests, custom installs) |
@@ -253,6 +251,8 @@ configuration. Existing SQLite files are neither opened nor deleted by the thin 
 | `HATFIELD_WRITE_PROMPT_CACHE_DIAGNOSTICS` | `0` (default) skips append-only structural prompt-cache diagnostics; launch future runs with `HATFIELD_WRITE_PROMPT_CACHE_DIAGNOSTICS=1` to enable privacy-safe `diagnostics/prompt-cache.jsonl` records for `session:cache:inspect` |
 | `HATFIELD_LLM_RAW_STREAM_CAPTURE_PATH` | Capture path |
 | `HATFIELD_APPROVAL_CHANNEL` | Non-empty capability signal that an approval channel exists (see [approvals.md](approvals.md)) |
+
+Provider API keys are not `HATFIELD_*` variables. Reference your own variable name with `api_key: env:NAME` (see [model settings](settings-models.md)).
 
 ## `.hatfield/` policy
 

@@ -16,29 +16,13 @@ models you already have.
 
 ## Precedence
 
-```
-bundled config/ai-catalog.yaml (ver N)
-        │  first run: byte-copy
-        ▼
-~/.hatfield/ai-catalog.yaml          ◀── providers:update writes here
-        │  lowest layer (catalog folded under defaults)
-        ▼
-overlay:
-  catalog  <  hatfield.defaults.yaml
-           <  ~/.hatfield/settings.yaml
-           <  <project>/.hatfield/settings.yaml
-        │
-        ▼
-effective AiConfig → model picker
+The catalog is the lowest layer of the settings overlay:
 
-models.dev ── only via `hatfield providers:update` ──▶
-  • metadata deltas on EXISTING catalog model ids
-    (context_window, max_tokens, input, reasoning, tool_calling, cost)
-    — except context_window for models pinned with
-    compatibility.pin_context_window
-  • NEW upstream ids → printed hints only (never auto-added)
-  • whitelist never touches base_url / api / paths / thinking_level_map
 ```
+catalog  <  hatfield.defaults.yaml  <  ~/.hatfield/settings.yaml  <  <project>/.hatfield/settings.yaml
+```
+
+`hatfield providers:update` refreshes the metadata of existing catalog model ids from models.dev (context window, token limits, modalities, reasoning, tool calling and cost). It never adds new model ids, which it prints as hints, and never changes `base_url`, `api`, paths, auth, compatibility flags or `thinking_level_map`.
 
 Settings win over the catalog. An explicit provider `models:` map in settings
 **replaces** the catalog list wholesale (not a deep merge). Prefer sparse
@@ -126,22 +110,9 @@ Related: [settings.md](settings.md), [settings-models.md](settings-models.md).
 
 ## Cost estimates
 
-Catalog `cost` values are Standard short-context API rates in USD per 1M tokens.
+Catalog `cost` values are standard short-context API rates in USD per 1M tokens.
 For the bundled GPT-6.x and GPT-5.6 models, Hatfield pins `context_window` to 272000 so
-estimates stay on that flat tier. Only the documented default 30m cache-write
-rate is modeled. The 272k pin does not select or price 12h retention. ChatGPT
-subscription sessions still show API-priced estimates, not billed subscription
-charges.
+estimates stay on that flat tier. ChatGPT subscription sessions still show API-priced
+estimates, not billed subscription charges.
 
-Input token classes are billed once as
-`ordinary = input_tokens - cache_read_tokens - cache_creation_tokens`, with
-`cache_read_tokens` preferred over the `cached_tokens` alias when both are
-present. Impossible counts are clamped to remaining input. Historical sessions
-cannot recover `cache_write_tokens` that were never persisted.
-
-Output cost uses inclusive `output_tokens`. Supported OpenResponses and Generic
-Completions extractors already include reasoning in that total and expose
-`thinking_tokens` only as detail, so Hatfield does not add thinking again.
-
-Long-context premiums above 272k are not modeled. 12h retention and
-mixed-lifetime write pricing are outside the scope of these estimates.
+Long-context premiums above 272k are not modeled.

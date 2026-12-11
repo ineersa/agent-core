@@ -11,6 +11,7 @@ settings keys and discovery rules only.
 - Agent runtime behavior → [agents.md](agents.md)
 - Reviewer/auditor/verifier setup and model defaults → [code-review.md](code-review.md)
 - Prompt templates → [prompt-templates.md](prompt-templates.md)
+- System prompt and AGENTS.md project instructions → [system-prompt.md](system-prompt.md)
 - Core settings → [settings.md](settings.md)
 - Approvals / SafeGuard → [approvals.md](approvals.md)
 
@@ -52,24 +53,7 @@ name wins, so these do not override an auto-discovered name. Use
 
 ## Skills
 
-Skill discovery is controlled by CLI/runtime flags and registered package skill directories.
-Built-in skills ship under the install tree (`src/CodingAgent/Resources/skills`) and are
-**materialized into `~/.hatfield/skills/` even when `--no-skills` is set** (so later sessions stay current);
-`--no-skills` only disables auto-discovery scanning of project/user/extension skill dirs for the current run.
-CLI `--skills-path` entries are always scanned. Extensions may `registerSkill()` for package-local skills (lowest precedence when auto-discovery is on).
-
-Search order (first match by name wins):
-
-1. CLI `--skills-path` entries
-2. `<cwd>/.hatfield/skills`
-3. `~/.hatfield/skills` (includes materialized built-in skills)
-4. `<cwd>/.agents/skills`
-5. `~/.agents/skills`
-6. Extension-registered skill directories
-
-Steps 2–6 are skipped with `--no-skills`. Use `--skills <name>` (repeatable) to preload a skill.
-
-Behavioral detail (discoverable vs on-demand-only, `/skill:<name>`, frontmatter): [skills.md](skills.md).
+Skills have no `skills:` settings key. Control them with the `--no-skills`, `--skills-path` and `--skills` flags, and with the directories extensions register. `--no-skills` does not stop the built-in skills from being copied to `~/.hatfield/skills/`. Search order, precedence and the frontmatter rules are in [skills.md](skills.md).
 
 ## Extensions (`extensions:`)
 

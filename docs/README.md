@@ -7,8 +7,11 @@
 | Install or upgrade | [Installation](installation.md) |
 | Use the terminal, paste attachments, navigate or cancel | [Terminal usage](terminal-usage.md) |
 | Drive Hatfield from an editor or another ACP client | [ACP agent](acp.md) |
+| Look up command-line flags and subcommands | [Command-line reference](cli.md) |
 | Change settings or discover effective configuration | [Settings](settings.md) |
+| Change the terminal theme or write a theme file | [Themes](themes.md) |
 | Connect providers and select models | [Model settings](settings-models.md), [provider catalog](ai-catalog.md) |
+| Change the system prompt or project instructions (AGENTS.md) | [System prompt and project context](system-prompt.md) |
 | Define agents, tools, skills or prompts | [Agent settings](settings-agents.md), [agents](agents.md), [skills](skills.md), [prompt templates](prompt-templates.md) |
 | Review a committed change | [Code review](code-review.md) |
 | Choose tools or enable PHP orchestration | [Tools and code mode](tools.md) |

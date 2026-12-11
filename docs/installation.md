@@ -99,6 +99,24 @@ on `PATH`. Quote `$HOME`; a bare `~` inside `--install-dir=...` does not expand.
 Provider catalog updates are separate from executable upgrades. See
 [the provider catalog](ai-catalog.md) for `hatfield providers:update`.
 
+## Uninstall and clean up
+
+Quit all Hatfield sessions first. Then remove the `hatfield` link from the install
+directory (default `~/.local/bin`) and the `.hatfield-versions` directory next to it.
+
+Installed builds keep caches in `$XDG_CACHE_HOME/hatfield`, or in `~/.cache/hatfield`
+when `XDG_CACHE_HOME` is unset. Remove that directory to reclaim the space. Your
+settings, sessions and auth tokens in `~/.hatfield/` and in each project's `.hatfield/`
+directory are not removed. Delete them yourself if you no longer need them.
+
+To remove unused installed versions and caches without uninstalling, preview first:
+
+```bash
+hatfield cache:installed:cleanup --install-dir="$HOME/.local/bin" --dry-run
+```
+
+Run the same command without `--dry-run` to apply it.
+
 ### Extension updates at interactive startup
 
 Extensions are separate Composer installations. Before an interactive `hatfield`
@@ -123,12 +141,8 @@ and preserves whether development dependencies were installed. Set
 `extensions.auto_update: false` (see [settings](settings.md)) to skip checking
 and updating.
 
-Resolution uses disposable manifests and lockfiles outside the installations,
-with the original working directories so relative repositories keep working.
 Composer scripts and plugins are disabled during both checking and installation.
-Checks can use the network and write to Composer's cache, but do not change the
-installation. Local Composer credentials in `auth.json` are copied privately
-for resolution, then the copy is removed without changing the original.
+Checking does not change the installation.
 
 A resolution failure or stale plan warns with the underlying error and starts
 with the installed versions. An installation failure stops startup: Composer
@@ -137,10 +151,8 @@ before retrying. Hatfield does not roll back a partial install automatically.
 
 Startup waits up to 60 seconds for active Hatfield automatic installations before
 loading extensions, even when automatic updates are off. A lock timeout stops
-startup. This coordination applies across projects sharing a user installation;
-it does not protect already-running sessions' later lazy loads or coordinate with
-external Composer commands. Running sessions do not block updates,
-but can mix old and new extension code afterwards; restart them after an update.
+startup. Running sessions are not blocked by updates, but they can mix old and new
+extension code, so restart them after an update.
 
 `agent --controller` commands, workers, child runs and `--no-interaction`
 invocations do not check for updates. Same-process `/reload` does not check again
