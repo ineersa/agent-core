@@ -43,8 +43,13 @@ stateDiagram-v2
 stored value.
 
 A direct model call can set `backgrounded: true`; the user can request backgrounding
-of an eligible foreground call with Ctrl+B. Both set the record's background
-request; the running `BashTool` loop then resolves and accepts it. The manager
+of an eligible foreground call with Ctrl+B. Ctrl+B also offers eligible child-agent
+and code-mode calls; those use the `BackgroundChild` and `BackgroundCodeMode`
+commands, which the controller's `BackgroundBashHandler` routes to the child and
+code-mode services instead of this Bash record path (see
+[child agents](extensions-and-agents.md) and
+[code mode](code-mode-and-scheduling.md#background-and-launch-evidence)). Both Bash
+forms set the record's background request; the running `BashTool` loop then resolves and accepts it. The manager
 validates the exact run, record and tool-call identity and rechecks completion and
 cancellation before acceptance. If the process already finished, its ordinary
 foreground result wins. Acceptance persists before returning the original call's
@@ -96,7 +101,7 @@ sequenceDiagram
 ```
 
 If the controller rejects the request, or `RequestBashBackgroundHandler` finds the
-call no longer eligible, the TUI receives a protocol error on the runtime event
+call ineligible, the TUI receives a protocol error on the runtime event
 stream instead of a second reply channel. A completion for a child run that has
 already finished is forwarded to the root session's mailbox.
 
@@ -149,10 +154,8 @@ Chunks without acquired locks skip the catalog read.
   busy locks, unknown files and ambiguous evidence remain. Database contention
   aborts the page rather than multiplying busy waits across all candidates.
 - Native sidecar locks keep their canonical keys and dedicated project FlockStore,
-  with exclusive removal on release enabled. Restart every session when upgrading
-  from v0.0.99 or older; mixed versions are unsupported because an older waiter
-  can acquire an unlinked inode alongside a new holder. The new Symfony mode
-  validates the inode after acquisition. `NativeSidecarLockPruneTask` scans at
+  with exclusive removal on release. The Symfony lock mode validates the inode after
+  acquisition, so a waiter cannot keep a holder's unlinked inode. `NativeSidecarLockPruneTask` scans at
   most 500 direct entries of `.hatfield/locks/bash-sidecars` every 300 seconds.
   It acquires at most one lock at a time and unlinks while holding it after
   rechecking inode, type, size and age (at least one day). Symfony's truncated,
@@ -186,7 +189,7 @@ Chunks without acquired locks skip the catalog read.
   outside this deletion. To avoid permanent dead-owner backlog, retirement does
   not wait for an owner to observe an exit after completion and receipt
   consumption; in that rare case a live owner may retain a stale running indicator.
-  Existing owner lifecycle handles workspace cleanup; once a catalog row is gone,
+  Existing owner lifecycle handles workspace cleanup; once a catalog row is removed,
   any leftover temporary workspace is subject to the host’s temporary-file policy
   (for example, a 30-day age policy that activity may defer). See
   [code mode](code-mode-and-scheduling.md#background-and-launch-evidence).
@@ -208,4 +211,6 @@ Sources: [BashTool](../src/CodingAgent/Tool/BashTool.php),
 [Ctrl+B listener](../src/Tui/Listener/BackgroundBashInputListener.php),
 [completion poller](../src/CodingAgent/Runtime/Controller/BackgroundProcessCompletionPoller.php),
 [completion delivery](../src/CodingAgent/Application/BackgroundCompletion/BackgroundCompletionRunHandler.php),
-[lifecycle cleanup](../src/CodingAgent/Runtime/Controller/BackgroundProcessControllerSessionLifecycleListener.php).
+[lifecycle cleanup](../src/CodingAgent/Runtime/Controller/BackgroundProcessControllerSessionLifecycleListener.php),
+[controller background command handler](../src/CodingAgent/Runtime/Controller/CommandHandler/BackgroundBashHandler.php),
+[background request service](../src/CodingAgent/Tool/BashBackgroundRequestService.php).

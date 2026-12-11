@@ -55,7 +55,7 @@ priority (higher first), respecting focus:
 ```mermaid
 flowchart TD
     Submit["Submitted editor text, trimmed"] --> Ready{"Session ready?"}
-    Ready -->|"No, not /reload, /new, /temporary, /exit, /resume or an alias"| Restore["Restore text, show restoring notice"]
+    Ready -->|"No, not /reload, /new, /temporary, /exit, /resume, /repair or an alias"| Restore["Restore text, show restoring notice"]
     Ready -->|Yes| Parse[CommandParser]
     Parse -->|"Empty or // prefix"| Prompt[Normal prompt]
     Parse -->|"!! prefix"| Unsupported["Unsupported-notice message"]
@@ -171,7 +171,7 @@ the signal is ignored. PHP CLI ignores SIGPIPE, so a stdout pipe whose reader
 exits (`hatfield | tee log`) is not covered: the library drops the failed
 write and the session keeps running headless, without the spin because stdin
 stays readable. The stdin spin is fixed by symfony/symfony#68868, which the
-fork does not contain yet.
+vendored fork does not include.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
@@ -205,8 +205,9 @@ Session switching stops the old UI loop and constructs fresh session-scoped serv
 `/reload` instead shuts the client down and returns a dedicated exit code so the outer
 bootstrap rebuilds the kernel.
 
-`InteractiveMode` installs SIGTERM/SIGINT handlers that log `signal_exit` and call
-`exit(0)`, so PHP shutdown still runs client cleanup and stops the controller.
+`InteractiveMode` installs SIGTERM/SIGINT handlers (`pcntl_async_signals`) that only
+record the signal. A tick then stops the Tui, and `run()` logs `signal_exit` and calls
+`$client->shutdown()` before it returns, so the controller stops without `exit()`.
 
 ## Extension UI
 

@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Agent discovery, prompt paths, skills, and extension loading settings.
+description: Read when configuring agent definition discovery and paths, prompt template paths, skill search paths, or extension loading for agents.
 ---
 
 # Agent and Prompt Settings
@@ -11,6 +11,7 @@ settings keys and discovery rules only.
 - Agent runtime behavior → [agents.md](agents.md)
 - Reviewer/auditor/verifier setup and model defaults → [code-review.md](code-review.md)
 - Prompt templates → [prompt-templates.md](prompt-templates.md)
+- System prompt and AGENTS.md project instructions → [system-prompt.md](system-prompt.md)
 - Core settings → [settings.md](settings.md)
 - Approvals / SafeGuard → [approvals.md](approvals.md)
 
@@ -52,24 +53,7 @@ name wins, so these do not override an auto-discovered name. Use
 
 ## Skills
 
-Skill discovery is controlled by CLI/runtime flags and registered package skill directories.
-Built-in skills ship under the install tree (`src/CodingAgent/Resources/skills`) and are
-**materialized into `~/.hatfield/skills/` even when `--no-skills` is set** (so later sessions stay current);
-`--no-skills` only disables auto-discovery scanning of project/user/extension skill dirs for the current run.
-CLI `--skills-path` entries are always scanned. Extensions may `registerSkill()` for package-local skills (lowest precedence when auto-discovery is on).
-
-Search order (first match by name wins):
-
-1. CLI `--skills-path` entries
-2. `<cwd>/.hatfield/skills`
-3. `~/.hatfield/skills` (includes materialized built-in skills)
-4. `<cwd>/.agents/skills`
-5. `~/.agents/skills`
-6. Extension-registered skill directories
-
-Steps 2–6 are skipped with `--no-skills`. Use `--skills <name>` (repeatable) to preload a skill.
-
-Behavioral detail (discoverable vs on-demand-only, `/skill:<name>`, frontmatter): [skills.md](skills.md).
+Skills have no `skills:` settings key. Control them with the `--no-skills`, `--skills-path` and `--skills` flags, and with the directories extensions register. `--no-skills` does not stop the built-in skills from being copied to `~/.hatfield/skills/`. Search order, precedence and the frontmatter rules are in [skills.md](skills.md).
 
 ## Extensions (`extensions:`)
 
@@ -79,22 +63,9 @@ Behavioral detail (discoverable vs on-demand-only, `/skill:<name>`, frontmatter)
 | `extensions.project_extensions` | Project settings only: classes appended to the resolved `extensions.enabled` list (see [settings.md](settings.md)) |
 | `extensions.settings.<key>` | Opaque settings bag returned by `ExtensionApiInterface::getSettings()` |
 
-Extensions load from project `.hatfield/extensions/vendor/autoload.php`, then user
-`~/.hatfield/extensions/vendor/autoload.php`, when present; project packages win collisions.
-Registrations are process-local and load on console command startup, including
-workers. Restart Hatfield after changing extension code or enablement; `/new`
-inside an already running host does not reload PHP classes.
-
-Keep `.hatfield/extensions/composer.json` with `config.prepend-autoloader: false`.
-Otherwise the extensions autoloader can shadow host packages such as `symfony/tui`.
-
-Built-in SafeGuard and Scheduling need no Composer package; use
-the Extensions tab in `hatfield setup` to select enablement. SafeGuard is in child always-on
-defaults; Scheduling is optional and disabled by default.
-Project packages (task-workflow, observational-memory) document setup and settings
-in **package-local README files** shipped with each extension repository/package.
-For task workflow, read the installed `ineersa/hatfield-ext-task-workflow` package's
-`README.md`. Extension-specific settings are **not** core `hatfield_docs` catalog entries.
+Installing, enabling, configuring and auto-updating extensions, and the bundled
+extensions, are described in [extensions](extensions.md). SafeGuard is in the child
+always-on defaults. Scheduling and Hatfield 360 are optional and disabled by default.
 
 ## MCP
 

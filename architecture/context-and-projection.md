@@ -2,11 +2,61 @@
 
 [Architecture](README.md) · [Request lifecycle](request-lifecycle.md) · [TUI](tui.md)
 
+## System prompt and initial context
+
+A run's history starts with one generated `system` message, followed by generated
+`user-context` messages. `GeneratedContext` recognizes them by role and
+`metadata.source`, and a refresh replaces only those messages and keeps the
+conversation (`RefreshRunContextHandler`). `InProcessAgentSessionClient::buildContextMessages()`
+builds the set when a run starts. Attach sends a rebuilt set with `AttachRun`, and
+`SessionMaintenanceHandler` applies it as a `RefreshRunContext`. A new attach therefore
+reads the current instructions, skills and agent definitions again, and recreates the
+scratch directory when it is missing.
+
+The system message comes from `SystemPromptBuilder::build()`:
+
+- The base template is the first existing file of `{cwd}/.hatfield/SYSTEM.md`,
+  `~/.hatfield/SYSTEM.md` and the built-in `config/SYSTEM.md`. An override replaces the
+  template; the files are not merged.
+- The template fills `{registered_guidelines}`, `{background_coordination}`,
+  `{appends_part}`, `{date}` and `{cwd}`.
+- `{appends_part}` holds, in order, `~/.hatfield/APPEND_SYSTEM.md`,
+  `{cwd}/.hatfield/APPEND_SYSTEM.md` and the output of each prompt contributor
+  registered with `registerPromptContributor()`, in registration order.
+- An ACP client's system prompt, when the session has one, follows after a blank line
+  in the same message. Each provider therefore receives one system message.
+
+The `user-context` messages follow the system message, each with its `metadata.source`:
+
+- `agents_context`: AGENTS.md files from `AgentsContextDiscovery`, the global
+  `~/.hatfield` and `~/.agents` directories, then the directories from the working
+  directory up to the filesystem root, the first match per directory.
+- `skills_context`: the skills from `SkillsContextBuilder`, with their instructions and
+  preloaded bodies.
+- `agents_definitions_context`: the agent definitions the subagent tool can launch
+  (`AgentsContextBuilder`).
+- `mcp_servers`: the configured MCP servers (`McpContextBuilder`), generated from
+  configuration without connecting.
+- `code_mode_runtime`: the PHP functions that code-mode scripts can call
+  (`CodeModeRuntimeContextBuilder`).
+- `scratch_directory`: the session scratch directory (`SessionScratchDirectory`).
+
+The first four and `code_mode_runtime` are omitted when empty.
+
+Child runs do not use the parent template. `AgentPromptBuilder` builds their system
+message from the definition body, followed by the child-safe harness in
+`config/SUBAGENT_SYSTEM.md`. With `systemPromptMode: append`, it adds the rendered
+`APPEND_SYSTEM.md` files and the prompt contributors of the child's allowed extensions;
+`replace` omits them. The parent `SYSTEM.md` is never included
+([agent settings](../docs/agents.md)). Child runs also receive the `agents_context`,
+`skills_context`, `mcp_servers` and `scratch_directory` messages, and an
+`agent_child_contract` message.
+
 ## Provider request
 
 ```mermaid
 flowchart TD
-    Instructions["System prompt, AGENTS.md, skills and agent catalog"] --> Context["Current canonical conversation context"]
+    Instructions["System message, then user-context messages"] --> Context["Current canonical conversation context"]
     Context --> Retry["LlmRequestRetryExecutor<br/>bounded retry, cancellation polled between attempts"]
     Retry --> Hooks["TransformContextHookInterface loop<br/>for example OutputCapLlmTransformHook"]
     Hooks --> Validate["AgentMessageToolCallSequenceValidator<br/>fails loudly on broken call/result order"]
@@ -48,7 +98,7 @@ flowchart LR
     Commit["run_control transition commit"] --> Log[(events.jsonl)]
     Commit --> Publish["StreamingCommittedRuntimeEventStore<br/>finalized hot batch"]
     Publish --> Mapper["RuntimeEventMapper"]
-    Mapper -->|"Committed events"| ConsumerOut
+    Mapper -->|"Committed events, consumer processes only"| ConsumerOut
     ConsumerOut --> Controller["ConsumerStdoutPoller<br/>controller stdout"]
     Controller --> Client["AgentSessionClient"]
     Client --> Poller["RuntimeEventPoller"]
@@ -64,11 +114,14 @@ controller pipe only when stdout is a pipe; otherwise they use the in-process si
 
 Committed events are mapped from the finalized in-memory batch after the canonical
 append, not read back from `events.jsonl`. The mapper consumes `RunEvent`, not
-`RunState`. `TranscriptProjector` wraps each runtime event in a
+`RunState`. Committed events are written to stdout only in consumer processes that set
+`HATFIELD_CONSUMER_STDOUT_EVENTS`; the in-process sink carries transient deltas only.
+`TranscriptProjector` wraps each runtime event in a
 `TranscriptProjectionEvent` and dispatches it to family subscribers (assistant stream,
 tools, HITL, compaction, run lifecycle, user messages and others) that mutate shared
 `TranscriptProjectionState`. Canonical finalization completes streamed blocks;
-`run.completed` clears activity without creating another answer. Sequence-0 deltas
+`run.completed` removes orphaned tool-call blocks, marks assistant messages completed
+and cancels pending questions, without creating another answer. Sequence-0 deltas
 never become a replay source.
 
 ## Cold attach

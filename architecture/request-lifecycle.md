@@ -57,7 +57,7 @@ completions return to `run_control` like ordinary tool results.
 ```mermaid
 flowchart TD
     Submit["Submit editor text"] --> Ready{"Session ready?"}
-    Ready -->|"No, and not /reload /new /temporary /exit /quit /resume"| Hold["Keep text; show restoring status"]
+    Ready -->|"No, and not /reload /new /temporary /exit /quit /resume /repair"| Hold["Keep text; show restoring status"]
     Ready -->|Yes| Question{"Active question?"}
     Question -->|Yes| Answer["Answer question (allowed live-view navigation slash commands excepted)"]
     Question -->|No| Live{"Child live view active?"}
@@ -90,7 +90,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A["AdvanceRun"] --> Stale{"A different operation already active?"}
+    A["AdvanceRun"] --> Stale{"Continuation pending, turn differs,<br/>key already applied, or another operation active?"}
     Stale -->|Yes| Noop["No-op"]
     Stale -->|No| Pending{"Unresolved tool calls?"}
     Pending -->|Yes| Noop

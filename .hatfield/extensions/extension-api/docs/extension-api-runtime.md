@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Commands, prompts, exec, session events, compaction hooks, lifecycle, and agent jobs.
+description: Read when writing an extension that registers commands or prompts, runs exec or agent jobs, reads session events, or hooks compaction and lifecycle.
 ---
 
 # Extension Runtime Capabilities
@@ -48,8 +48,9 @@ $result = $api->exec()->exec(
 
 No shell string evaluation. `ExecOptionsDTO` also accepts `env` (merged over the inherited
 environment) and a `cancellationToken`. The inherited environment leaves out the Hatfield
-session's internal variables (its queue paths, transport DSNs, tool filters, worker settings,
-`HATFIELD_CWD`, `HATFIELD_APPROVAL_CHANNEL`, `SHELL_VERBOSITY`, `LINES`, `COLUMNS`, `APP_ENV` and
+session's internal variables (queue paths, transport DSNs, tool filters, code-mode variables,
+`HATFIELD_CWD`, `HATFIELD_APPROVAL_CHANNEL`, `HATFIELD_SCRATCH_DIR`, `HATFIELD_CONSUMER_STDOUT_EVENTS`,
+`HATFIELD_CODE_MODE_REPLY_SLOT`, `SHELL_VERBOSITY`, `LINES`, `COLUMNS`, `APP_ENV` and
 `APP_DEBUG`); `HATFIELD_SESSION_ID`
 stays. Pass a value in `env` when the command needs one of them. `ExecResultDTO` exposes `stdout`, `stderr`,
 `exitCode`, `timedOut` and `cancelled`; check them rather than assuming success.
@@ -70,8 +71,8 @@ from `sessionEvents()` during recovery or compaction.
 `onAfterSessionStart(AfterSessionStartHookContextDTO $context)` (carrying the session
 `runId`) runs once when an interactive controller session starts,
 before the event loop and before any turn. Use it for startup background work that must
-call `dispatchExtensionAgentJob()` on the async extension_agent transport. The TUI parent
-process remains fail-closed for that dispatch path.
+call `dispatchExtensionAgentJob()` on the async extension_agent transport. The call throws a
+`RuntimeException` when that transport is configured as `sync://`, so extension jobs never run on the caller thread.
 
 ## Run identity
 
@@ -97,7 +98,7 @@ when it is dispatched.
 `sessionEvents()` returns a `SessionEventReaderInterface`. `readRange(string $runId,
 int $startSeq, int $endSeq): iterable` yields `SessionEventDTO` (`runId`, `seq`, `turnNo`,
 `type`, `payload`, `createdAt`) with inclusive bounds; unknown or empty sessions yield
-nothing, and read failures throw `SessionEventReaderException`. Implementations may scan
+nothing, and read failures throw `SessionEventReaderException`. An empty `runId` or a non-positive `startSeq` or `endSeq` throws `InvalidArgumentException`; `endSeq < startSeq` yields nothing. Implementations may scan
 the whole log: use it for recovery/compaction catch-up, not on every turn, and not as a
 substitute for missing public APIs.
 
@@ -129,8 +130,7 @@ discards the turns after it. The model receives only `text`, as a user-role
 message without prompt-template expansion; write it so the model can tell who
 sent it. It is not human input and confers no authority. The transcript shows
 it as a dimmed automatic message headed by `label` and the optional `preview`
-(the first line of `text` when omitted), with the full text, `source` and the
-string `details` in the expanded view. A blank `source`, `label`, `text` or
+(the first line of `text` when omitted), with the full text, `source` and `details` (an array whose values must be strings) in the expanded view. A blank `source`, `label`, `text` or
 `preview` fails validation.
 
 When the session cannot take the message, `sendMessage` throws
@@ -157,7 +157,7 @@ runtime observations and local interactive actions for the selected session:
 | `TurnCompletedEvent` / `TurnFailedEvent` / `TurnCancelledEvent` | The main run completed, or a main turn or run failed or was cancelled. `TurnFailedEvent::errorMessage` is the nullable canonical user-facing `AgentEnd.error` diagnostic, passed through without further rewriting. It may already be redacted, control-normalized, and length-capped upstream; it is not necessarily raw provider text. |
 | `AssistantMessageCompletedEvent` | A main assistant message completed. `text` is its full visible text, with separate text blocks joined by a blank line; empty for tool-only messages. |
 | `ToolStartedEvent` / `ToolFinishedEvent` | A main tool execution started, or completed, failed, was cancelled or acknowledged. Tool inputs and results are not included. |
-| `InputRequestedEvent` / `InputResolvedEvent` | A question or approval of the main run, or of the child named by `childRunId`, is pending or resolved. Match them by `requestId`. The request has nullable `toolName` and `arguments` for approvals or `question` and `options` for questions, when known. Options are ordered `{label: string, description: string}` records; boolean confirmations expose Yes and No. |
+| `InputRequestedEvent` / `InputResolvedEvent` | A question or approval of the main run, or of the child named by `childRunId`, is pending or resolved. Match them by `requestId`. `InputRequestedEvent::$type` is `InputRequestTypeEnum::Approval` or `InputRequestTypeEnum::Question`. The request has nullable `toolName` and `arguments` for approvals or `question` and `options` for questions, when known. Options are ordered `{label: string, description: string}` records; boolean confirmations expose Yes and No. |
 | `ChildExecutionStartedEvent` / `ChildExecutionEndedEvent` | A child run owned by the session started or ended. `sequence` is the child-local order. |
 | `BackgroundJobStartedEvent` / `BackgroundJobEndedEvent` | A background job owned by the session (native owner `ownerRunId`) started or ended, also while the session is idle. |
 

@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Public Extension API installation, lifecycle, settings, skills, and minimal extension skeleton.
+description: Read when writing a Hatfield extension package, starting from its composer.json and entry class, or checking the extension API overview, lifecycle, host capabilities, settings, skills and session accessors.
 ---
 
 # Hatfield Extension API Authoring Overview
@@ -17,30 +17,114 @@ and consumes these contracts but must not depend on concrete extension implement
 Host adapters intentionally map public DTOs and handlers into internal models; this small cost
 keeps the separately published API stable and is not an internal boundary workaround.
 
-## Enablement
+## Minimal extension
 
-1. Install the extension package under the project `.hatfield/extensions` Composer root (or ship with the monorepo).
-2. List the extension class in `.hatfield/settings.yaml` → `extensions.enabled`.
-3. Restart Hatfield. `HatfieldExtensionInterface::register(ExtensionApiInterface $api)`
-   runs on console command startup in each process, including consumers. `/new`
-   inside a running host does not reload classes. Session-start hooks are a
-   separate interactive-controller lifecycle, not worker-start callbacks.
-   Failures in construction, logger injection, registration or subscriber attachment
-   are caught and logged; other extensions continue loading. Partial registrations
-   are **not rolled back**, so a failed load can leave earlier registrations active.
+A package needs a `composer.json` and an entry class. This example adds one tool.
 
-```php
-use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
-use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
+```text
+acme-hello/
+├── composer.json
+└── src/HelloExtension.php
+```
 
-final class ExampleExtension implements HatfieldExtensionInterface
+`composer.json`:
+
+```json
 {
-    public function register(ExtensionApiInterface $api): void
-    {
-        // register tools, hooks, commands, skills, …
+    "name": "acme/hatfield-ext-hello",
+    "description": "Adds a greeting tool to Hatfield.",
+    "type": "hatfield-extension",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.5",
+        "ineersa/hatfield-extension-api": "*"
+    },
+    "extra": {
+        "hatfield": {
+            "extension": "Acme\\HelloExtension\\HelloExtension"
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Acme\\HelloExtension\\": "src/"
+        }
     }
 }
 ```
+
+`type` and `extra.hatfield.extension` let setup and automatic updates identify the
+package. Loading depends only on the enabled class and the Composer autoloader.
+Composer must be able to find `ineersa/hatfield-extension-api`. Until it is on
+Packagist, add a `vcs` repository for `https://github.com/ineersa/hatfield-extension-api`
+to the package's `composer.json`, as that package's README describes.
+
+`src/HelloExtension.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\HelloExtension;
+
+use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
+use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
+
+final class HelloExtension implements HatfieldExtensionInterface
+{
+    public function register(ExtensionApiInterface $api): void
+    {
+        $api->registerTool(new ToolRegistrationDTO(
+            name: 'hello_greet',
+            description: 'Return a greeting for a name.',
+            parametersJsonSchema: [
+                'type' => 'object',
+                'properties' => ['name' => ['type' => 'string']],
+                'required' => ['name'],
+                'additionalProperties' => false,
+            ],
+            handler: new class implements ExtensionToolHandlerInterface {
+                public function __invoke(array $arguments): mixed
+                {
+                    return 'Hello, '.$arguments['name'].'!';
+                }
+            },
+        ));
+    }
+}
+```
+
+To install it, add a Composer repository for the package to the root's `composer.json`
+(for example a `path` or `vcs` entry), then run `composer require acme/hatfield-ext-hello:*`
+in that root: `~/.hatfield/extensions` for user scope or `<project>/.hatfield/extensions`
+for project scope. Setup does not list packages outside Hatfield's catalog.
+
+Enable the class in settings, then run `/reload` or restart Hatfield:
+
+```yaml
+extensions:
+  enabled:
+    - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
+    - Acme\HelloExtension\HelloExtension
+```
+
+Verify the load in the **Extensions** section of the startup summary. The `hello_greet`
+tool then appears in the tool catalog. Keep SafeGuard in the list. Installation,
+enablement and troubleshooting for users are in [extensions](../../../../docs/extensions.md).
+
+## Lifecycle
+
+Hatfield loads extensions when a console command starts, in each process, including
+consumer processes. `HatfieldExtensionInterface::register(ExtensionApiInterface $api)`
+runs once per process. `/new` inside a running host does not reload classes; `/reload`
+restarts the process. Session-start hooks are a separate interactive-controller
+lifecycle, not worker-start callbacks.
+
+Failures in construction, logger injection, registration or subscriber attachment
+are caught and logged; other extensions continue loading. Partial registrations
+are **not rolled back**, so a failed load can leave earlier registrations active.
 
 ## Core host capabilities
 
@@ -67,17 +151,9 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `notifyOwner` | Attributed notification through the owner mailbox |
 | `registerRecurringJobSource` | Extension-owned recurring jobs on Symfony Scheduler |
 
-Tool handlers can return `Tool\DTO\ToolResponseDTO(content, structuredContent, isError)`.
-`content` is what the model reads. `structuredContent` is any JSON value (a map, a
-list, or a scalar) for scripts and extensions; it is not sent to the model when
-`content` has text. Without text, the model receives the value as JSON. Do not put a
-serialized copy of the value in `content`. `null` means absent; `[]` is a present
-empty value. Existing handler return forms remain supported. Registered calls expose
-the same value on `ToolInvocationResultDTO::structuredContent`, independently of
-`content` and `text`. `ToolRegistrationDTO::outputSchema` optionally declares the
-value's JSON Schema; declare one when a tool can return a structured `null`, so
-code-mode scripts receive `null` instead of text.
-
+Tool handlers can return `Tool\DTO\ToolResponseDTO`, with the model-facing `content`
+blocks and an optional `structuredContent` value for scripts. The rules for both,
+and for `outputSchema`, are in [extension-api-tools.md](extension-api-tools.md#tool-registration).
 
 Focused references: [extension-api-tools.md](extension-api-tools.md),
 [extension-api-runtime.md](extension-api-runtime.md),
@@ -105,8 +181,9 @@ Configuration inspection does not call `register()`.
 The Extensions tab in `hatfield setup` lists built-ins and matching packages from Hatfield's
 own Composer `suggest` catalog, not every installed extension. For catalog packages,
 Composer `extra.hatfield.extension` identifies the entry class; it does not add an
-arbitrary package to setup. Configure other custom extensions manually through
-`extensions.enabled` and `extensions.settings.<tree-root>` in settings YAML.
+arbitrary package to setup. A custom package's settings are YAML only: configure it
+through `extensions.enabled` (or the project-only `extensions.project_extensions`) and
+`extensions.settings.<tree-root>`.
 
 ## Skills
 
@@ -120,23 +197,14 @@ resolution does not depend on process CWD.
 
 Treat this package as a published API. Additive methods may appear; do not rely on host-private classes.
 
-### Live session metadata and events
+## Session context
 
 `session()->getSessionEventsPath(): ?string` returns the absolute path to the selected session's canonical `events.jsonl`, using the configured sessions directory. It returns `null` when no session is selected; the accessor does not open, create, or modify the file.
 
 `session()->getContextUsage(): ?SessionContextUsageDTO` reads the selected interactive session's model and context usage from the same live projection as the footer and `/usage`. The data-only DTO lives in `Ineersa\Hatfield\ExtensionApi\Session\DTO` and contains `model: ?string` (the footer model name), `contextTokens: ?int` (latest-turn input tokens, not cumulative billing tokens), and `contextWindow: ?int`. Unknown fields are `null`; no measurement is fabricated before usage arrives. It returns `null` when no matching interactive session state is selected, including outside the interactive process. Reads do not poll providers or read transcripts.
 
-The following `Ineersa\Hatfield\ExtensionApi\Session\Event` additions are observed in the interactive process:
+The fields of each `Ineersa\Hatfield\ExtensionApi\Session\Event` class, including approval and question details, are listed in [extension-api-runtime.md](extension-api-runtime.md#selected-session-and-live-events). Do not log event prompt text or tool arguments by default; treat them as sensitive.
 
-| Event | Additional data |
-| --- | --- |
-| `InputRequestedEvent` | For approvals, `toolName` (`?string`) and `arguments` (`?array`, keyed by argument name). For questions, `question` (`?string`) and `options` (`?array`, an ordered list of `['label' => string, 'description' => string]`, including Yes/No for boolean confirmations). Fields are `null` when not applicable or not supplied. This includes observed child requests when details are available; `childRunId` still identifies the child. |
-| `TurnFailedEvent` | `errorMessage` (`?string`), the canonical user-facing `AgentEnd.error` when supplied, passed through without further rewriting. It may already be redacted, control-normalized and length-capped upstream; it is not necessarily raw provider text. A failed turn does not mean the interactive session closed. |
-| `SessionClosingEvent` | `reason` (`?string`) is `'graceful'` for a normal quit or `'failure'` for a fatal interactive/controller failure. `lastError` (`?string`) carries the original fatal error when supplied. Reload and session switch are not closes. Signal shutdown or abrupt process exit may send no event; detect those outside the app. |
-| `UserPromptSubmittedEvent` | `sessionId` and `text` (both `string`). Emitted for locally submitted interactive chat prompts, including the prompt given on the command line at startup (a launcher’s initial prompt is indistinguishable from the user’s), and not for automatic messages, schedules, mail, replay, shell/slash commands or approval/question answers. Published after local validation and canonical selection, before transport dispatch or queuing. It reports submission, not that the model consumed the prompt. |
-
-Existing constructors still work; the newly added constructor parameters default to `null`. Extensions subscribing to prompt or input events should treat prompt text and arguments as potentially sensitive and avoid logging or exposing them by default.
-
-### Permanent session deletion
+## Permanent session deletion
 
 Register `AfterSessionDeletedHookInterface` with `registerSessionDeletedHook()`. The host calls `onAfterSessionDeleted()` only after the local metadata transaction and filesystem removal succeed. Its data-only `DTO\AfterSessionDeletedHookContextDTO` carries the normalized `runId`, stored `cwd`, and nullable `parentRunId`, captured before deletion. Do not look up deleted identity or substitute the attached session. Ordinary shutdown, switching sessions, missing sessions and failed deletion do not call this hook. Hook exceptions are logged and isolated; they cannot undo local deletion or prevent subsequent hooks. Callbacks run synchronously; bound external requests and do not dispatch into the deleted session's queue. There is no durable retry or eventual-delivery guarantee.

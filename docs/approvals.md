@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Configure SafeGuard, understand allow/block/approval decisions, and avoid unattended approval waits.
+description: Read when configuring SafeGuard, deciding whether a tool call is allowed, blocked or sent for approval, explaining an approval prompt to the user, or avoiding unattended approval waits.
 ---
 
 # Tool approvals
@@ -11,10 +11,19 @@ not require another model decision turn. Model questions use [ask_human](human-i
 
 ## SafeGuard
 
-Built-in `Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension`
-checks Bash, writes/edits and protected reads. Its fixed policy returns allow,
-require approval or block; there is no SafeGuard "mode" setting. Hard blocks such
-as `sudo` are not negotiable through the approval dialog.
+The built-in SafeGuard extension (enabled by default; see [extensions](extensions.md#safeguard))
+classifies these tools:
+
+- `bash`, by command text.
+- `write` and `edit`, and code mode's script-only `replace()` and `replace_all()`, by target path.
+- `read`, by path against protected patterns.
+
+Other tools, including MCP and extension tools, are not classified by SafeGuard.
+Their availability is governed by the tool catalog, not by these rules.
+
+SafeGuard's policy is fixed: each classified call is allowed, blocked or sent for
+approval. There is no SafeGuard mode setting. `sudo` is a hard block; it is refused
+without a prompt.
 
 Configure under `extensions.settings.safe_guard`:
 
@@ -31,6 +40,23 @@ Protected secret-path defaults cannot be removed by YAML; patterns are additive.
 Keep exemptions narrow. Tool availability and approval policy are separate, and
 neither creates a sandbox. Raw PHP in `code_mode` bypasses tool hooks.
 
+### Approval prompts
+
+A prompt reads `Allow <category>?` and offers **✅ Allow** or **❌ Deny**. Cancelling
+the question blocks the call as cancelled by the user. Each prompt decides one call.
+
+| Category in the prompt | Examples that trigger it |
+|---|---|
+| destructive command | `rm`, `rmdir`, `git clean`, `git reset --hard`, `git checkout -- .` |
+| dangerous git operation | `git push --force`, `git rebase`, `git branch -d`, `git tag -d`, `git reflog expire` |
+| sensitive information access | `env` or `printenv`, including when piped |
+| custom dangerous operation | A match for `dangerous_command_patterns` |
+| write outside working directory | A `write` or `edit` target outside the project directory, unless listed in `allow_write_outside_cwd` |
+| protected file read | A `read` of a protected path, such as `auth.json`, `.ssh/id_*`, `.aws/credentials`, `.kube/config` or `*.pem` |
+
+A denied or cancelled call returns a refusal to the model and does not run.
+A `sudo` call is refused directly and is never offered for approval.
+
 ## Interactive versus unattended
 
 Interactive sessions can show approval questions. Without a real answer channel,
@@ -45,7 +71,7 @@ Children inherit `agents.extensions.always_on`, which includes SafeGuard by
 default. Parent optional extensions are not automatically inherited; see
 [agent settings](settings-agents.md).
 
-Extension authors: use the public tool/approval hooks documented in
-`extension-api-tools` through `hatfield_docs`, not host-internal policy classes.
+Extension authors register their own tool and approval hooks as described in
+[registering extension tools](../.hatfield/extensions/extension-api/docs/extension-api-tools.md).
 
 Related: [settings](settings.md), [human input](human-input.md), [tools](tools.md).

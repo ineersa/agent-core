@@ -1,12 +1,13 @@
 ---
 builtin: true
-description: Resume and name sessions, navigate history, repair interrupted work, and understand backup limits.
+description: Read when resuming, renaming or listing sessions, repairing an interrupted session, or planning backups and storage cleanup.
 ---
 
 # Sessions and history
 
 Each session has one identity: `session_id === run_id`. Child agents have their
-own sessions. A new interactive draft immediately has a session row and stores its
+own run identity; their events and handoffs are stored under the parent session's
+`artifacts/agents/` directory. A new interactive draft immediately has a session row and stores its
 selected model and reasoning there, without starting a model run. Its first
 submission promotes that same session and sets its name from the input.
 
@@ -31,8 +32,8 @@ cannot be resumed: `--temporary` is refused together with `--resume`, and
 carry the status. Use `/new` first to reload into a normal session.
 
 A temporary session left behind by a crash or SIGKILL is removed by a scheduled
-cleanup after a day without accepted input. The rule is age only, so a
-temporary session left open and idle for a day is removed as well.
+cleanup once a day has passed with no accepted input or metadata write. The rule is age
+only, so a temporary session left open and idle for a day is removed as well.
 
 ## Daily commands
 
@@ -45,6 +46,10 @@ temporary session left open and idle for a day is removed as well.
 | `/history` | Select a conversation position; does not revert files |
 | `/reload` | Reload the current session |
 | `/repair` | Apply explicit repair to the current session; no arguments |
+
+From a shell, `hatfield --resume=<id>` opens a stored session. `hatfield --cwd <dir> --resume=<id>`
+opens one for another project. `hatfield session:list --json` lists the IDs.
+`--resume` and `--temporary` cannot be combined.
 
 Resume refreshes the system prompt, project instructions, skills and agent catalog.
 Conversation messages and compaction summaries remain. This does not start a model
@@ -116,7 +121,9 @@ Default storage is project-local:
 ```text
 .hatfield/state.sqlite                # application metadata and coordination
 .hatfield/sessions/<id>/events.jsonl   # canonical conversation history
-.hatfield/sessions/<id>/artifacts/     # child handoffs, when present
+.hatfield/sessions/<id>/messenger-queue.sqlite  # session message queue (pending work)
+.hatfield/sessions/<id>/history-index.sqlite     # derived history index
+.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events, metadata and handoffs
 ```
 
 `sessions.path` can override the session root. Keep runtime files out of Git.
@@ -129,14 +136,8 @@ recover basic session entries from events. It cannot recover DB-only renames,
 pending questions, child supervision, queues or background records. SQLite WAL
 with `synchronous=NORMAL` can lose recent transactions on machine/power failure.
 
-On healthy shutdown, the session queue broker checkpoints and truncates its WAL
-and compacts the queue database when enough unused space can be reclaimed.
-Maintenance runs when the remaining shutdown budget allows; a forced stop can
-interrupt it, and the next healthy shutdown tries again. An interrupted,
-uncommitted VACUUM preserves the prior logical database through SQLite transaction
-recovery, not necessarily identical file sizes; if already committed, compaction
-may already be complete. This does not compact `.hatfield/state.sqlite` or remove
-conversation history.
+Hatfield compacts its session queue database on healthy shutdown when there is enough
+unused space. That does not change `state.sqlite` or conversation history.
 
 Large tool outputs are temporary inspection files, not permanent attachments.
 Their notices can remain in history after files expire or are cleared on

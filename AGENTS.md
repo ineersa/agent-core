@@ -17,7 +17,7 @@
 - Use the smallest solution. Keep configuration in YAML except `config/bundles.php`. Prefer invokable Symfony commands.
 - Delete dead code and unsupported fallback paths. Add compatibility only when requested or required by a published API.
 - Do not add HTTP controllers, routes, web sessions, or web-serving FrameworkBundle features.
-- Use Hatfield settings for themes. When adding core settings, update `.hatfield/settings.yaml` and `docs/settings.md` together. Document extension-owned settings in the extension package's documentation.
+- Use Hatfield settings for themes. When adding core settings, update `.hatfield/settings.yaml` and `docs/settings.md` together. Document bundled extensions' user-facing tools, commands and settings in `docs/extensions.md`, which `hatfield_docs` serves; keep package internals in the package README.
 - Keep `session_id === run_id`. Use canonical session `events.jsonl`; do not add `metadata.yaml`.
 
 ## Development rules

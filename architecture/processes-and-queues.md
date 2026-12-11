@@ -40,7 +40,7 @@ project. A broker or listener failure before consumer launch stops the broker an
 releases the lock; a consumer launch failure also stops started consumers and
 dispatches `ControllerSessionShutdownEvent` before rethrowing.
 
-The broker and its async SQLite helper are distinct from the application DB
+The broker and its asynchronous SQLite driver process are distinct from the application DB
 connection to `.hatfield/state.sqlite`.
 
 ## Routing and owners
@@ -147,6 +147,18 @@ flowchart TB
   (`LlmFiberConsumeWaitSubscriber`). A Revolt timer, not `SIGALRM`, renews leases
   every five seconds while the event loop can run. Stock consumers use Messenger's
   native keepalive.
+
+### Admission and consumer policy
+
+The shared tool consumer reads both `tool` and `agent` queues, including retained
+agent messages after a controller restart.
+
+The shared tool process sends Bash, code-mode and child lifecycle metadata writes to
+`run_control` and reads scalar snapshots. It is not recycled after a fixed number of
+messages. Metadata redelivery does not repeat an external launch or resume action; it
+does not guarantee exactly-once external tool effects. The code-mode handler registers
+deferred correlation when execution begins and marks readiness locally after accepting
+the script socket. Permission refusals do not allocate execution metadata.
 
 ## Shared services and persistence
 

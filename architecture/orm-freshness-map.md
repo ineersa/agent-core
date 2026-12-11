@@ -12,13 +12,15 @@ EntityManager before every query.
 | Area | Read/write boundary |
 |---|---|
 | Session catalog | `HatfieldSessionRepository::findForCatalog()` uses scalar DBAL rows; existence (`existsById()`) and relationship reads use dedicated SQL queries. |
-| Run operational projection | `RunOperationalProjectionRepository::replace()` rewrites the disposable, payload-free projection from canonical `RunState` inside `wrapInTransaction()`; cross-process status and relationship reads are scalar DBAL rows. |
+| Session metadata (model, reasoning, client system prompt) | `HatfieldSessionStore::updateMetadata()` loads the row through `fetchEntityOrNull()`, which refreshes it before any assignment, so Doctrine compares a change with the committed row. Reads of these fields are scalar (`findModelMetadata()`, `findClientSystemPrompt()`) and bypass the identity map. |
+| Run operational projection | `RunOperationalProjectionRepository::replace()` rewrites the disposable, payload-free projection from canonical `RunState` inside `wrapInTransaction()`. It reads its row with a plain `find()`, without a refresh: its only caller is `ActiveRunContext`, the run owner, which is the single writer of that row. Cross-process status and relationship reads are scalar DBAL rows. |
+| Command store (AgentCore) | `DoctrineCommandStore::insert()` persists and flushes a `CommandRecord`, then detaches it in `finally`, so no managed copy stays in the identity map. |
 | Deferred completion | `DeferredToolCompletionRepository` reads mutable entities through `findFreshOneBy()` with `Query::HINT_REFRESH`; conditional SQL completion detaches a matching managed entity. |
 | Deferred batches and children | Repositories use targeted fresh entity reads (`findFreshOneBy()`, `HINT_REFRESH` header queries), scalar candidate queries and version/status-checked writes. `DeferredSubagentBatchRepository` clears the whole EntityManager after committing child-lifecycle projection, launch-failure preparation and launch-success transactions. |
 | Background Bash | `ProcessStore` reads immutable scalar snapshots and performs conditioned DBAL writes. No managed process entity crosses a cooperative wait. |
 | Background process and completion receipts | `BackgroundProcessRepository` (code-mode launch state) and `BackgroundCompletionReceiptRepository` query and write through DBAL only. |
 | Run-control worker failure | `RunControlDoctrineFailureResetSubscriber` closes the DBAL connection and resets the manager after a failed `run_control` message, so later messages do not reuse an EntityManager closed by a failed transaction. |
-| Queue broker | The session-owned sqlite-queue broker process and its async SQLite helper own transport rows; Messenger clients reach it over sockets. ORM refresh does not affect queue delivery. |
+| Queue broker | The session-owned sqlite-queue broker process and the asynchronous SQLite driver child process of `ineersa/sqlite-queue` own transport rows; Messenger clients reach it over sockets. ORM refresh does not affect queue delivery. |
 | Extension storage | Concrete packages own their storage. Observational memory is a thin client of the external Librarian and keeps no host database state. |
 
 ## Stale identity-map read

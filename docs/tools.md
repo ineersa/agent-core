@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Choose workspace tools, use code mode safely, recover capped output, and find optional tools.
+description: Read when choosing a Hatfield tool, using code mode or nested tool calls, interpreting capped or failed tool output, or finding optional tools.
 ---
 
 # Tools
@@ -30,9 +30,22 @@ bypass approvals or sandbox it.
 | `agent_cancel` | Stop a running subagent. |
 | `schedule` | Optional recurring Bash/code-mode work; enable Scheduling first. |
 
-Task-board and observational-memory tools come from optional extensions, not every
-Hatfield installation. MCP tools use server-advertised runtime names/schemas.
-See [agents](agents.md), [MCP](mcp.md) and [background/scheduled work](background-processes.md).
+Task-board, observational-memory and Hatfield 360 tools come from extensions and
+appear only when their extension is enabled and configured; see [extensions](extensions.md).
+Hatfield 360 adds `list_peers` and `message_peer` in a launched session. In a lead
+session it also adds `start_worker`, `read_worker`, `stop_worker`, `resume_worker` and
+`close_worker`. These tools are main-only. Use the schema of each tool for its arguments.
+MCP tools use server-advertised runtime names and schemas. See [agents](agents.md),
+[MCP](mcp.md) and [background/scheduled work](background-processes.md).
+
+`hatfield_docs` IDs have no `.md` suffix. `list` returns `mcp` for `mcp.md`, and
+`read` with `id: "mcp"` loads it. `read` with `mcp.md` is refused as an unknown document.
+
+## Limit the tool set
+
+`hatfield --tools=a,b` shows the model only the listed tools. `hatfield --tools-excluded=a,b`
+hides the listed tools. `hatfield acp` accepts the same flags and always excludes
+`code_mode`. These filters restrict what the model sees; they do not sandbox anything.
 
 ## The hatfield CLI in bash
 
@@ -90,9 +103,8 @@ values in diagnostics.
 contention persists, it fails with `E_PATCH_LOCK_TIMEOUT` without modifying the
 file and logs a structured error; it does not schedule a delayed edit or retry
 automatically. Investigate the competing writer before retrying. This limit also
-applies to edits called from `code_mode`; it is an edit-lock limit, not a general
-nested-tool deadline. Maintainer diagnostics are described in the repository's
-`docs/datadog.md`, under “Edit lock contention”.
+applies to `replace()` and `replace_all()` called from `code_mode`; it is an edit-lock
+limit, not a general nested-tool deadline.
 
 ## Bash results and timeouts
 
@@ -101,8 +113,8 @@ combined stdout and stderr. A nonzero exit returns `Command failed with exit cod
 N.` followed by the output and is marked unsuccessful. Capped output returns a
 notice naming the retained command log and a bounded tail; inspect the log with
 a bounded `read`. Uncapped command output is returned verbatim for both zero and
-nonzero exits: tool execution exceptions, not command output, use diagnostic
-sanitization. Avoid printing secrets.
+nonzero exits. Only tool execution exceptions, not command output, pass through
+diagnostic sanitization. Avoid printing secrets.
 
 The same result carries a structured outcome for scripts and the TUI:
 `state: completed`, `output`, an integer `exit_code` and `pid`, and
@@ -118,21 +130,17 @@ structured outcome; completion is notified separately. Supervision failures,
 cancellation and timeouts retain their diagnostics instead of reporting a
 completed command.
 
-Foreground Bash uses its configured default when `timeout` is omitted, capped
-by any configured maximum. Once backgrounded, Bash honors an explicit timeout
+Foreground Bash uses `tools.bash.default_timeout_seconds` (30 by default) when `timeout`
+is omitted. An explicit `timeout` above `tools.bash.max_timeout_seconds` is rejected with
+a validation error when that maximum is set. Once backgrounded, Bash honors an explicit timeout
 from launch. If `timeout` is omitted, the configured maximum applies from launch;
 without a configured maximum there is no background deadline.
 
-Bash commands, code-mode scripts, MCP stdio servers without their own `env` and
-extension commands start without the session's internal variables: its queue
-paths and transport DSNs, tool filters, `HATFIELD_CWD`,
-`HATFIELD_APPROVAL_CHANNEL`, worker settings, the `SHELL_VERBOSITY`, `LINES` and
-`COLUMNS` Hatfield's console sets, and the `APP_ENV`/`APP_DEBUG` Hatfield runs
-with. `APP_ENV` and `APP_DEBUG` stay unset; set them in the
-command when it needs them. `HATFIELD_SESSION_ID` stays and marks the process as
-the session's. An inherited `HATFIELD_SCRATCH_DIR` is removed too; bash commands
-and code-mode scripts receive the current session's
-[scratch directory](#scratch-directory) in it instead.
+Bash commands, code-mode scripts, and MCP stdio servers without their own `env` do not
+inherit Hatfield's internal variables. `HATFIELD_SESSION_ID` is kept. `APP_ENV` and
+`APP_DEBUG` are unset, so set them in the command when it needs them. Bash and
+code-mode scripts receive the session's [scratch directory](#scratch-directory) as
+`HATFIELD_SCRATCH_DIR`.
 
 ## Session working values
 
@@ -158,8 +166,8 @@ scripts receive it as `$HATFIELD_SCRATCH_DIR`. Subagents use their session's
 directory, so a child can hand a large result to its parent as a file.
 
 The directory is under the system temp directory, outside the project, so its
-files never show in `git status`. Its name combines the session ID with a hash
-of the project's session store, so sessions of different projects or worktrees
+files never show in `git status`. Its name combines the session ID with a value
+unique to the project, so sessions of different projects or worktrees
 never share one. Hatfield creates it readable only by you. If the path already
 exists as a symbolic link, as something other than a directory, or owned by
 another user, Hatfield refuses it: the model is told the reason, commands get no
@@ -179,7 +187,7 @@ When code mode is on, the model is given only the direct tools: `code_mode`,
 `ask_human`, `schedule`, `bg_status`, `view_image`, `subagent`, `agent_resume`,
 `agent_steer`, `agent_retrieve`, `agent_cancel` and `notify_parent`, and also
 `bash`, which stays the function `bash()` in scripts too, and the MCP tools of
-`direct` servers. Every other tool stays available, but only from scripts. The same applies to a subagent whose
+`direct` servers. Built-in tools with a script function (`read`, `write`, `replace`, `replace_all`, `session_store`, `hatfield_docs`) stay available only from scripts. `edit` and any other tool without a script function are not available while code mode is on. MCP tools of `codemode` servers are reached through `mcp_tool()`. The same applies to a subagent whose
 tool set includes `code_mode`. With code mode off, nothing changes.
 
 Inside a script:
@@ -203,15 +211,8 @@ Inside a script:
 - Functions take positional or named arguments as declared. A `null` argument
   counts as omitted, so `session_store('save', $key, null)` cannot store `null`.
   Wrong argument names, counts or types throw `ArgumentCountError` or `TypeError`
-  before the tool runs, including more arguments than declared. A failed call
-  throws `ToolError`, a `RuntimeException` with the tool's error as its message
-  and readonly `$hint` and `$retryable`, as a direct call's error has them.
-  Invalid arguments name each failing argument, with the function's signature as
-  the hint. Uncaught, it reads as the direct call's error does, plus the script
-  line. A script that does not parse fails with PHP's parser message and a hint
-  about common syntax from other languages. A function whose name PHP already defines is left out, and one whose
-  declaration is invalid throws that reason when called; both are reported on
-  stderr.
+  before the tool runs. A failed call throws `ToolError`, a `RuntimeException` whose
+  readonly `$hint` and `$retryable` carry the tool's hint and retry flag.
 
 If code mode is enabled but no PHP CLI can run scripts (a fused binary with no
 `php` on PATH), Hatfield keeps the normal tool surface, logs a warning and shows
@@ -250,9 +251,8 @@ converting objects to PHP arrays. Structured results reach scripts as PHP arrays
 so an empty JSON object and empty list are both `[]`; a script that must send an
 empty object to another tool must construct it explicitly. Image and audio blocks
 replace `data` with `path` and `bytes`; embedded blobs replace `blob` with those
-fields inside `resource`. The path identifies the original decoded file. Invalid
-binary blocks become text diagnostics. When no text is available, the model sees
-the server’s `structuredContent` as JSON, if supplied.
+fields inside `resource`. The path identifies the original decoded file. When no
+text is available, the model sees the server’s `structuredContent` as JSON, if supplied.
 
 A server-reported tool error (`isError: true`) is still a result. Transport
 failures, cancellation, and schema mismatches throw `RuntimeException` inside
@@ -267,8 +267,6 @@ For MCP discovery inside scripts:
 Limits are 1–100. Unknown and unauthorized names fail the same way. The helpers don't change permissions or declarations. `mcp_tool()` invokes a discovered tool by the returned runtime name.
 
 The discovery helpers are PHP functions, not tools, so `mcp_tool()` does not reach them.
-
-Output-schema metadata preserves JSON object/list distinctions: nested JSON objects are PHP `stdClass` values. The schema root remains an associative array unless that would encode as a list (for example, an empty object). `json_encode()` and a direct `return describeTool(...)` preserve those shapes. This does not change the associative-array contract of ordinary `mcp_tool()` execution results.
 
 A script's final return is rendered as text, subject to normal output capping.
 Attachment-shaped fields in that value are data, not instructions to attach files;
@@ -342,36 +340,20 @@ rules determine when the owner sees the notice and whether it is forwarded.
 
 ### Structured tool results
 
-A tool result has three audiences. Its `content` is what the model reads. Its
-`details` hold UI and log data and are never sent to the model. Its
-`structuredContent` is any JSON value for scripts and extensions: a map, a list,
-or a scalar. A result with no text reaches the model as the JSON of its
-structured content, so results recorded by earlier versions resume unchanged.
-
+Some tools return structured data next to their text. The model reads the text. Scripts
+read the structured value as PHP data, so read its fields directly and do not decode
+JSON or TOON. For example, `return read_task('example-id')['task']['title'];`.
 Task-workflow tools, `memory_search`, `recall`, `agent_retrieve` and Bash return
-structured content, and their functions return it as native PHP data. Read fields
-directly; do not decode JSON or TOON. For example,
-`return read_task('711')['task']['title'];`.
-Registered extension invocations expose the same field. For MCP calls, this field
-holds the complete normalized result envelope; the server value, when supplied,
-is nested inside it as `structuredContent`.
+structured content. A result with no text reaches the model as JSON.
 
-A call returns structured content as data even when the tool marks the outcome
-as an error. For example, an ambiguous `recall` result can carry candidate IDs
-for a retry, and a failed Bash command still returns its exit code. Execution
-exceptions and error results without structured content still throw with the
-original diagnostic. An extension `ToolResponseDTO` without structured content
-returns its joined text, or `''` for no content. A present empty map takes
-precedence over content.
+A call returns structured content even when the outcome is an error. For example,
+an ambiguous `recall` can carry candidate IDs for a retry, and a failed Bash command
+still returns its exit code. Execution exceptions still throw with the original
+diagnostic. Output caps apply to both the text and the structured content.
 
 Tool failures reach the model as the original diagnostic. When the tool supplies
-a hint, a `Hint:` line follows; when the failure is retryable, a
-`Retryable: yes` line follows that. Both are also kept as typed `hint` and
-`retryable` fields in the result details.
-
-Existing output caps still apply to both the text and the structured content: an
-oversized result can become a retained-output notice rather than retaining a
-second uncapped inline value.
+a hint, a `Hint:` line follows; when the failure is retryable, a `Retryable: yes`
+line follows that.
 
 ### Trust and unsupported operations
 

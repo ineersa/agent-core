@@ -43,7 +43,8 @@ The controller ACKs a supported command before dispatch, so an accepted command
 can still fail at dispatch or execution. `run_control` owns canonical state
 changes, and `RuntimeEventMapper` maps committed
 `RunEvent` values into protocol DTOs without consuming `RunState`. LLM stream
-events are transient sequence-0 deltas. Partial stdout records remain buffered
+events are transient sequence-0 deltas, and application LLM retries emit transient
+`llm.request_retrying` at sequence 0 for TUI working-status progress. Partial stdout records remain buffered
 until their newline, both in the controller's consumer poller and in the client.
 
 ## Controller replacement

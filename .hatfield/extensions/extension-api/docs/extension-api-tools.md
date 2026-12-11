@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Registering extension tools, handlers, hooks, rewrites, results, and approvals.
+description: Read when registering an extension tool, writing its handlers, hooks, rewrites, results or approval behavior, or notifying the owner.
 ---
 
 # Registering Extension Tools
@@ -68,8 +68,8 @@ Handlers implement one of:
 `ToolInvocationContextDTO` carries `runId`, optional `cancellationToken`
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
-handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is
-what the model reads. Its optional `structuredContent` is any JSON value (a map, a
+handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is a list
+of blocks that the model reads, such as `[['type' => 'text', 'text' => 'Done.']]`. Its optional `structuredContent` is any JSON value (a map, a
 list, or a scalar) for scripts and extensions: `null` is absent; `[]` is a present
 empty value. The model receives `structuredContent` as JSON only when `content` has
 no text, so keep model-facing text in `content`, not a serialized copy. Legacy
@@ -92,8 +92,9 @@ throw.
 | `registerToolResultHook` | `ToolResultHookInterface` | `onToolResult(ToolResultContextDTO): ToolResultDecisionDTO` |
 
 `ToolCallContextDTO` has `toolCallId`, `toolName`, `arguments`, `orderIndex`,
-nullable `runId`, `turnNo`, `cwd`, and `metadata`. `ToolResultContextDTO` adds
-`isError`, `content` blocks and `details` (no `orderIndex`).
+nullable `runId`, `turnNo` and `cwd`, and `metadata` (an array, default `[]`).
+`ToolResultContextDTO` has `toolCallId`, `toolName`, `arguments`, `isError`, `content` blocks,
+`details`, `structuredContent`, nullable `runId`, `turnNo` and `cwd`, and `metadata` (no `orderIndex`).
 
 ## Tool-call hooks
 
@@ -125,8 +126,6 @@ see them. Hooks for the exact name run first, then `'*'` hooks, each group in re
 order; each receives the latest arguments. Return the full rewritten map, or `null` to leave it unchanged.
 Rewrite contexts set only `toolCallId`, `toolName`, `arguments` and `orderIndex`.
 
-### Argument shapes
-
 Rewrite and result hooks receive the flat provider-visible argument map (typed built-ins and raw dynamic tools alike); rewrite hooks must return the same flat shape.
 
 ## Tool-result hooks
@@ -136,7 +135,7 @@ Rewrite and result hooks receive the flat provider-visible argument map (typed b
 ?array $content, ?array $details)`; later hooks see the replaced values. A throwing
 result hook is logged and skipped. The context exposes the canonical
 `structuredContent` (any JSON value) separately from `content` and `details`:
-`null` means absent, and `[]` means a present empty value. Replacing `content` clears the map for later
+`null` means absent, and `[]` means a present empty value. Replacing `content` sets `structuredContent` to `null` for later
 hooks, without changing the live result.
 
 **Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`
@@ -157,7 +156,7 @@ See also [extension-api.md](extension-api.md) and [extension-api-runtime.md](ext
 
 `ExtensionApiInterface::tools()->invoke(ToolInvocationRequestDTO)` executes a registered tool through the current owner's native tool policy and result processors. Requests carry owner run ID, stable invocation ID, tool name, arguments and optional `retainOutput`. Invocation is synchronous and noninteractive. It cannot detach, launch deferred child work, or ask for human input. Approval-required operations are denied. Results expose processed content, model-facing text, cancellation and structured output references. Retained files belong to the session and survive provisional output cleanup. This capability does not promise exactly-once execution.
 
-`notifyOwner(OwnerNotificationDTO)` submits text through the canonical background-completion mailbox. The notification identity is idempotent at admission. An interrupted invocation must set `interrupted`; native admission and consumption retire interrupted notifications without reviving the owner. Notification delivery does not imply immediate model execution.
+`notifyOwner(OwnerNotificationDTO)` submits text through the canonical background-completion mailbox. Build it as `new OwnerNotificationDTO(runId: $runId, identity: $identity, text: $text)`, where `runId` is the owner run and `identity` and `text` must be non-blank. The notification identity is idempotent at admission. An interrupted invocation must set `interrupted`; native admission and consumption retire interrupted notifications without reviving the owner. Notification delivery does not imply immediate model execution.
 
 `registerRecurringJobSource($sourceId, $source)` contributes extension-owned definitions to Symfony Scheduler; `$sourceId` must be unique and nonempty. The host periodically calls `RecurringJobSourceInterface::jobs(string $runId)` with the session run ID. Sources return `RecurringJobDTO(id, handlerId, payload, every, from, until)`: a stable ID, a handler registered with `registerExtensionAgentJobHandler()`, a JSON-safe payload, a Symfony Scheduler interval such as `'10 minutes'`, and a lifetime. Jobs are skipped before `from` and from `until`; the first eligible occurrence runs on discovery. The handler must belong to the same enabled extension. Due occurrences use the existing extension-job worker on the tool transport; ordinary extension-agent dispatch retains its dedicated transport. Registration installs reconciliation only when an enabled extension contributes a source.
 

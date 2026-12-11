@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Run Hatfield as an ACP agent so an editor or another ACP client can drive its sessions.
+description: Read when connecting an editor or another ACP client to Hatfield, including starting `hatfield acp`, client configuration, sessions, model options, MCP servers, approvals and limits.
 ---
 
 # ACP agent
@@ -15,6 +15,10 @@ the protocol alone; logs go to the logger.
 cd /path/to/your/project
 hatfield acp
 ```
+
+`hatfield acp` uses your default model unless `--model` is set, so configure a provider
+and a default model first (`hatfield setup`, Providers tab; see [installation](installation.md)).
+`--model` and `--reasoning` only change what new sessions start with.
 
 | Option | Meaning |
 |---|---|
@@ -61,6 +65,7 @@ does not resolve it.
 
 ## Sessions and turns
 
+- The agent does not offer `session/list`, `session/resume`, `session/delete` or `session/set_mode`; the protocol answers them as unsupported. Sessions are resumed with `session/load` only.
 - `session/new` creates a stored session of the project.
 - `session/load` resumes a stored session and replays its conversation before it answers: user and
   assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
@@ -100,35 +105,19 @@ resume them later. A session that was never prompted is removed when the connect
 `session/new` and `session/load` answer `configOptions` with two `select` options, as a
 client's model picker shows them:
 
-- `model` (category `model`): the value and the name of each choice are `provider/model`,
-  the models `/model` offers in the terminal, favorites first. The current value is
-  the model the session runs on: its stored model while that is still offered,
-  otherwise your default model.
-- `effort` (category `thought_level`): the reasoning levels that can be set for the
-  session, named as `hatfield` names them (`off`, `minimal`, `low`, `medium`, `high`,
-  `xhigh`, `max`). They are the levels the model keeps when `hatfield` clamps a level
-  to it: those of the model's thinking level map when it declares one, a level that
-  sends no reasoning option to the provider included; every level when it declares
-  none; and `off` alone when the model does not run with thinking levels. The current
-  value is the level the session runs at, its stored level as that clamp leaves it, so
-  the option never shows another one: setting the shown value again changes nothing.
+- `model` (category `model`): the choices are `provider/model`, the models `/model` offers
+  in the terminal, favorites first. The current value is the session's model, or your
+  default model when the stored one is no longer offered.
+- `effort` (category `thought_level`): the reasoning levels the session's model can use,
+  named `off` to `max`. The current value is the level the session runs at.
 
 `session/set_config_option` changes one of them for that session and answers the whole
-list as it is then, so a client shows what the answer says:
-
-- `model` switches the session to another model. The effort is kept as far as the new model
-  supports it, and the effort option lists that model's levels.
-- `effort` sets the level. A level the `effort` option does not offer is refused
-  with `invalid params` and changes nothing.
-
-The change holds from the next request the session makes to the model: the next step of a
-running turn, or its next turn, as `/model` does in the terminal. It is accepted while the
-session is new, idle or running a turn, and refused for a session that failed, with its
-error, or is still loading. An unknown option or value is refused with `invalid params`
-and changes nothing.
-
-Only the session changes. Your default model and reasoning level are not written, and a
-session created afterwards does not inherit the change.
+list as it is then. `model` switches the session to another model and keeps the effort
+as far as the new model supports it. `effort` sets the level; a level the list does not
+offer is refused with `invalid params`. A change applies from the next model request, as
+`/model` does in the terminal. Changes are refused while the session is loading or after
+it has failed. Only the session changes: your default model and reasoning level are not
+written, and a session created afterwards does not inherit the change.
 
 ## Client system prompt
 
@@ -182,8 +171,8 @@ each declared as an `http` or a `stdio` server.
 
 A stdio server from a client is a command Hatfield starts on the client's word. Its
 `env` variables are set over a default environment (`HOME`, `LOGNAME`, `PATH`,
-`SHELL`, `TERM` and `USER`); the `env` of a configured server replaces the
-environment instead.
+`SHELL`, `TERM` and `USER`). The variables the client sets are added over that default
+environment and win by name.
 
 - The servers belong to that session alone, beside the ones configured for the
   project in the [MCP settings](mcp.md). Another session of the same agent has
@@ -269,37 +258,3 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 - A question a subagent raises as its turn is cancelled may be asked once more, first, when that
   subagent is resumed and asks again. The runtime ignores the answer to it, and the turn waits
   until the client cancels it.
-- No ACP session publishes the `SessionClosingEvent` extension event when the connection
-  closes. A temporary session is deleted without it.
-
-## Acceptance tests
-
-`castor test:acp-live` runs the ACP acceptance scenarios against a live `hatfield acp` process and
-the model `llama_cpp/flash`: a real client, the process, its controllers, their consumers and the
-model. It is not part of `castor test` or `castor check`, because it needs the model to run and
-takes a few minutes.
-
-- Prerequisite: your settings configure the provider `llama_cpp` with the model `flash`, and its
-  endpoint is running. The task reads that connection before it enters its isolated environment
-  and never writes your settings.
-- Before the first scenario the model is asked for one token. When it does not answer, the run
-  fails with the URL and the error and no scenario runs. It never passes or skips on an
-  unreachable model.
-- The scenarios assert what the protocol reports and what the controllers asked the model, never
-  what the model answered. A scenario that needs a tool call names the tool and its exact
-  arguments in its prompt; when the model does not make that call, the scenario fails and says so.
-  Nothing is retried. The message of a failure says what the session reported for that turn: its
-  updates, how the turn ended and what the assistant answered.
-- The task runs under `pi-bwrap` when the wrapper is available, and its output says whether it
-  did.
-- The model's answer reaches the controller whole, so the suite does not exercise the timing of
-  chunk-by-chunk streaming. The cassette-backed process tests cover that:
-  `castor test --filter=Acp`.
-- The agent under test is launched from source in the test environment, as the other tests launch
-  it (`php bin/console acp`). The suite does not exercise the built PHAR.
-
-A run leaves nothing behind, whether it passes or fails: the connection is written only to a
-disposable directory that is removed with the run, and no process of an agent outlives its
-scenario. With `HATFIELD_KEEP_TMP=1` the directories of the scenarios are kept under
-`var/reports/<run-id>/diagnostics/` for diagnosis; their settings then hold your connection, so
-remove them before you share a run.

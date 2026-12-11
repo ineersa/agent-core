@@ -1,14 +1,14 @@
 ---
 builtin: true
-description: Bundled AI provider catalog, user copy, providers:update, and settings overlay.
+description: Read when enabling a bundled AI provider, running `hatfield providers:update`, adding a model to the catalog, or interpreting catalog version or cost estimates.
 ---
 
 # AI Catalog
 
 Hatfield ships a curated AI provider catalog: connection settings plus a small
 model list per known provider (`mistral`, `zai`, `deepseek`, `opencode-go`, `openai-codex`, `grok-cli`).
-The bundled file is frozen in the install (`version: 22` at this writing; the
-integer bumps when the bundled catalog changes). Known providers ship **with
+The bundled file is frozen in the install. Its `version` (currently 22) increases
+when the bundled catalog changes. Known providers ship **with
 definitions present and `enabled: false`**. Enabling a provider is a settings /
 setup step, not an automatic first-run action. Runtime never downloads
 models.dev; only `hatfield providers:update` does, and only for metadata on
@@ -16,33 +16,17 @@ models you already have.
 
 ## Precedence
 
-```
-bundled config/ai-catalog.yaml (ver N)
-        │  first run: byte-copy
-        ▼
-~/.hatfield/ai-catalog.yaml          ◀── providers:update writes here
-        │  lowest layer (catalog folded under defaults)
-        ▼
-overlay:
-  catalog  <  hatfield.defaults.yaml
-           <  ~/.hatfield/settings.yaml
-           <  <project>/.hatfield/settings.yaml
-        │
-        ▼
-effective AiConfig → model picker
+The catalog is the lowest layer of the settings overlay:
 
-models.dev ── only via `hatfield providers:update` ──▶
-  • metadata deltas on EXISTING catalog model ids
-    (context_window, max_tokens, input, reasoning, tool_calling, cost)
-    — except context_window for models pinned with
-    compatibility.pin_context_window
-  • NEW upstream ids → printed hints only (never auto-added)
-  • whitelist never touches base_url / api / paths / thinking_level_map
 ```
+catalog  <  hatfield.defaults.yaml  <  ~/.hatfield/settings.yaml  <  <project>/.hatfield/settings.yaml
+```
+
+`hatfield providers:update` refreshes the metadata of existing catalog model ids from models.dev (context window, token limits, modalities, reasoning, tool calling and cost). It never adds new model ids, which it prints as hints, and never changes `base_url`, `api`, paths, auth, compatibility flags or `thinking_level_map`.
 
 Settings win over the catalog. An explicit provider `models:` map in settings
 **replaces** the catalog list wholesale (not a deep merge). Prefer sparse
-settings (`enabled`, `api_key`) and use `ai.favorite_models` for a lean picker.
+settings (`enabled`, `api_key`). Favorites (`ai.favorite_models`) only sort the picker and feed Ctrl+P cycling; they do not hide other models.
 
 ## Where each field comes from
 
@@ -69,7 +53,7 @@ settings (`enabled`, `api_key`) and use `ai.favorite_models` for a lean picker.
    only the fields they provide and keep existing `cache_read` / `cache_write`
    values when those fields are absent. Explicit numeric zeros still apply.
    Every other metadata key still syncs. Unknown
-   upstream ids are listed as `available upstream (not added): …`.
+   upstream ids are listed as `available upstream (not added): …`. Providers without a models.dev mapping are skipped with a warning and keep their catalog metadata; currently `opencode-go` is skipped.
 4. Atomic write (`0600`). Offline / HTTP / JSON failures soft-fail (exit 0) and
    leave the file untouched.
 
@@ -104,12 +88,12 @@ non-interactive alternative.
 Catalog presence is curated. New upstream ids from `providers:update` are hints
 only. To use one:
 
-1. Copy a full model block under the provider’s `models:` map in
-   `~/.hatfield/settings.yaml` (or project settings).
-2. **Warning:** adding `models:` replaces the catalog list for that provider
-   entirely. Include every model id you still want selectable, not only the new
-   one — or keep settings sparse and instead append the model under
-   `~/.hatfield/ai-catalog.yaml` (user-only ids survive rebase).
+1. Append the model under the provider’s `models:` map in
+   `~/.hatfield/ai-catalog.yaml`. Ids that exist only in your user copy survive
+   `providers:update`.
+2. Or put a full `models:` map in `~/.hatfield/settings.yaml` (or project settings).
+   This replaces the catalog list for that provider, so include every model id you
+   still want selectable, not only the new one.
 
 Favorites (`ai.favorite_models`) only quick-pick; they do not invent models.
 
@@ -126,31 +110,9 @@ Related: [settings.md](settings.md), [settings-models.md](settings-models.md).
 
 ## Cost estimates
 
-Catalog `cost` values are Standard short-context API rates in USD per 1M tokens.
+Catalog `cost` values are standard short-context API rates in USD per 1M tokens.
 For the bundled GPT-6.x and GPT-5.6 models, Hatfield pins `context_window` to 272000 so
-estimates stay on that flat tier. Only the documented default 30m cache-write
-rate is modeled. The 272k pin does not select or price 12h retention. ChatGPT
-subscription sessions still show API-priced estimates, not billed subscription
-charges.
+estimates stay on that flat tier. ChatGPT subscription sessions still show API-priced
+estimates, not billed subscription charges.
 
-Input token classes are billed once as
-`ordinary = input_tokens - cache_read_tokens - cache_creation_tokens`, with
-`cache_read_tokens` preferred over the `cached_tokens` alias when both are
-present. Impossible counts are clamped to remaining input. Historical sessions
-cannot recover `cache_write_tokens` that were never persisted.
-
-Output cost uses inclusive `output_tokens`. Supported OpenResponses and Generic
-Completions extractors already include reasoning in that total and expose
-`thinking_tokens` only as detail, so Hatfield does not add thinking again.
-
-Audit limits (OpenAI docs and models.dev checked 2026-10-23):
-
-- Sources: [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching),
-  [API pricing](https://developers.openai.com/api/docs/pricing),
-  [gpt-5.6-luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna),
-  [gpt-5.6-sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol),
-  [gpt-5.6-terra](https://developers.openai.com/api/docs/models/gpt-5.6-terra).
-- Exact official rates for `gpt-5.3-codex-spark` were not verified; the catalog
-  keeps its prior values unchanged.
-- Long-context premiums above 272k are not modeled. 12h retention and
-  mixed-lifetime write pricing are outside the scope of these estimates.
+Long-context premiums above 272k are not modeled.

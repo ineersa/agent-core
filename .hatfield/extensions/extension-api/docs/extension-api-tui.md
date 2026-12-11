@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: TUI extension interfaces for overlays, status-panel rows, focus, ticks, and retained prompt lookup.
+description: Read when building a TUI extension with overlays, status-panel rows, focus, ticks or retained prompt lookup.
 ---
 
 # TUI Extension API
@@ -9,6 +9,22 @@ TUI-capable extensions implement `TuiExtensionInterface` in addition to
 `HatfieldExtensionInterface`. The interactive host calls
 `registerTui(TuiExtensionContextInterface $context): void`; keep the context for later
 overlay, status and render calls.
+
+```php
+use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
+use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
+use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
+
+final class HelloExtension implements HatfieldExtensionInterface, TuiExtensionInterface
+{
+    // register(ExtensionApiInterface $api): void, as in extension-api.md
+
+    public function registerTui(TuiExtensionContextInterface $context): void
+    {
+        $context->setStatus('hello', 'hello extension ready');
+    }
+}
+```
 
 ## Approved dependency
 
@@ -28,7 +44,7 @@ implement `TuiExtensionInterface` directly.
 - `insertOverlayAfterEditor` / `removeOverlay` — overlay widgets below the editor
 - `setFocus` — focus an overlay widget
 - `onTick` — idle-safe tick callbacks (host discards return values; self-throttle)
-- `requestRender`
+- `requestRender(bool $force = false)`
 - `formatMuted` / `formatRolePrefix` — themed text helpers for pickers
 - `turnRowsInDisplayOrder($sessionId)` — **read-only** retained user-prompt rows
   (`turnNo`, `title`, `displayRole`) for session-history pickers

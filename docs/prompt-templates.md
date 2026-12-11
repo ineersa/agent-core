@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Create reusable Markdown prompts, invoke slash templates, and control discovery and argument expansion.
+description: Read when creating or debugging reusable Markdown prompt templates, including /name commands, discovery order, frontmatter and argument placeholders.
 ---
 
 # Prompt templates
@@ -22,15 +22,23 @@ Review `git diff --cached`. Focus on $1. Additional instructions: ${@:2}
 Invoke `/review "error handling" "check authorization"`. Quotes group argument
 whitespace and are removed. Empty quoted arguments are skipped; unclosed quotes
 consume the remaining input. Backslash is not an escape character.
+Type the template name in lowercase. Only the exact lowercase name is expanded; `/Review` is sent unchanged.
+
+Prompt templates have no tab in `hatfield setup`. Edit the Markdown file directly.
+Templates are read once per Hatfield process, so restart Hatfield or run `/reload`
+after a change. Type `/` to see the name and description in command completion.
 
 ## Discovery and precedence
 
-Templates load in this order; **first duplicate name wins**:
+Templates load in this order. **The first template with a given name wins**:
 
 1. `~/.hatfield/prompts/*.md`
 2. `<cwd>/.hatfield/prompts/*.md`
 3. Top-level settings `prompts:` files/directories
 4. Repeatable CLI `--prompt-template` files/directories
+
+Because the user folder loads first, `~/.hatfield/prompts/review.md` shadows
+`<cwd>/.hatfield/prompts/review.md`. Rename one of them to use both.
 
 Directories are nonrecursive. Names are lowercased filename stems. Real slash
 commands take precedence over templates, so avoid names such as `help` or `model`.
@@ -68,12 +76,16 @@ placeholder-like text as argument values: a later pass can reinterpret it.
 `$ARGUMENTS_EXTRA` replaces the recognized prefix and retains `_EXTRA`.
 An expanded `/other` is not recursively invoked as another template.
 
+Templates expand in messages you type, including steer and follow-up messages sent
+while a run is active, and in the `--prompt` text of a new session. They do not
+expand in automatic messages or in answers to human-input questions.
+
 ## Frontmatter and limits
 
-Only `description` affects help/completion; otherwise the first nonempty body
-line supplies a short description. Unknown keys, including `argument-hint`, do
-nothing. Malformed YAML logs a warning and ignores the metadata; the body is still
-the content after the frontmatter block.
+Only `description` affects help and completion. Without it, the first nonempty body
+line is used, cut to 60 characters and followed by `...` when longer. Unknown keys,
+including `argument-hint`, do nothing. Malformed YAML logs a warning and ignores the
+metadata; the body is still the content after the frontmatter block.
 
 Templates are flat text substitution: no conditionals, model/reasoning override,
 recursive expansion or extension resource-manifest loader. No templates ship by

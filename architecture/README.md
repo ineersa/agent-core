@@ -28,7 +28,7 @@ Architecture pages are repository references, not part of `hatfield_docs`.
 flowchart TB
     TUI["TUI process: AgentSessionClient"] <-->|"JSONL stdin/stdout: commands, ACKs, runtime events"| Controller["Session controller: agent --controller"]
     ACP["ACP process: hatfield acp"] <-->|"One AgentSessionClient per session, each with its own controller"| Controller
-    Controller -->|Supervises| Broker["Session sqlite-queue broker + async SQLite helper"]
+    Controller -->|Supervises| Broker["Session sqlite-queue broker + asynchronous SQLite driver process"]
     Controller -->|Supervises| RC["run_control consumer"]
     Controller -->|Supervises| LLM["llm consumer: handler Fibers"]
     Controller -->|Supervises| Tool["Shared tool consumer: handler Fibers"]

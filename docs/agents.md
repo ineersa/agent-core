@@ -1,22 +1,9 @@
 ---
 builtin: true
-description: Agent definitions, discovery, subagent execution, retrieval, and live view.
+description: Read when defining, configuring or debugging child-agent roles, including frontmatter, discovery order, subagent tools and the live view.
 ---
 
 # Agent Definitions
-
-The **Agents** tab in `hatfield setup` lists definitions with their source path
-and shadowing information. Use **F2** to switch to the owning scope before
-editing frontmatter, editing the prompt body, or deleting a definition. Definitions
-outside the owning scope remain read-only. Setup preserves the body on metadata edits and asks for confirmation before
-deletion, showing the exact target and any definition that would become active.
-Deleting an agent removes only its definition file.
-Bundled agents installed by `agents:init` can be edited or deleted in User scope.
-Discovery does not recreate deleted agent files. Explicitly running `agents:init`
-can reinstall missing files; `agents:init --force` can overwrite edits. Bundled
-agents do not pin a model or reasoning level; installed user overrides are preserved.
-Known tools, skills and extensions use multiselects, retaining unavailable current
-entries. Raw tool selectors remain available for custom/MCP expressions.
 
 Named child-agent roles live in Markdown files with YAML frontmatter. The
 model-visible `subagent` tool launches one child per call. Submit independent
@@ -24,6 +11,56 @@ calls together for concurrent execution through the normal tool scheduler.
 Launches wait in the foreground by default. Set `backgrounded: true` for an acknowledgement and a later handoff, or use Ctrl+B while a child invocation runs.
 
 Settings keys: [settings-agents.md](settings-agents.md). Sessions/artifacts: [session-storage.md](session-storage.md).
+The **Agents** tab in `hatfield setup` lists definitions with their source path. Press **F2** to switch to the owning scope before editing or deleting a definition.
+
+## Set up the bundled agents
+
+Hatfield ships seven starter agents: `scout`, `reviewer`, `auditor`, `verifier`, `researcher`, `general-purpose` and `browser`. Hatfield does not load them from its install directory. Copy them into `~/.hatfield/agents/` first:
+
+```bash
+hatfield agents:init
+```
+
+`agents:init` refuses to run when a bundled filename already exists there. `hatfield agents:init --force` overwrites only those bundled filenames, so it discards your edits to them. Discovery does not recreate a bundled file you delete; run `agents:init` again to restore it. The bundled agents do not pin a model or reasoning level.
+
+The [code review](code-review.md) workflow needs `reviewer`, `auditor` and `verifier`, so run this command before using `/code-review`.
+
+## Create a custom agent
+
+Add a Markdown file to `<project>/.hatfield/agents/` for one project, or to `~/.hatfield/agents/` for all projects:
+
+```markdown
+---
+name: strict-reviewer
+description: Reviews a change for correctness bugs only. Use after a non-trivial edit.
+tools:
+  - read
+  - bash
+thinking: high
+---
+
+Review the assigned change for correctness bugs. Report each finding with its file and line, and say what you checked.
+```
+
+Only `name` and `description` are required. `name` must match `^[a-z][a-z0-9-]{0,47}$`. Unknown fields are an error. The Markdown body is the child's whole instruction set. A child does not see the parent conversation, so put the facts it needs in its task.
+
+Verify it:
+
+1. Restart Hatfield or run `/reload`. Definitions are read once per process.
+2. Open `hatfield setup`, choose **Agents**, and check that the agent is listed with its source path.
+3. Check that the parent's context lists it in `<available_agents>`. That list shows only name and description.
+4. Launch it with the `subagent` tool, `agent: strict-reviewer`.
+
+## Override a bundled agent
+
+Use the same `name` in a file that loads later. Two options:
+
+- Edit the copy in `~/.hatfield/agents/`. The change applies to every project.
+- Add a file with the same `name` to `<project>/.hatfield/agents/`. It overrides the user copy for that project.
+
+Discovery is by name: the file loaded last wins. Project `.hatfield/agents/` loads after `~/.hatfield/agents/`, and `agents.paths` loads after both (see [Discovery](#discovery)).
+
+To stop using a bundled agent, delete its file from `~/.hatfield/agents/`. To restore it, run `hatfield agents:init`.
 
 ## File format
 
@@ -53,13 +90,13 @@ System prompt body for the child agent…
 |---|---|---|
 | `name` | Launch key (`^[a-z][a-z0-9-]{0,47}$`) | required |
 | `description` | Catalog description | required |
-| `tools` | Built-in/MCP allowlist; omit to inherit parent-available tools | omit = inherit |
+| `tools` | Built-in/MCP allowlist; omit to inherit parent-available tools. An explicit list must not be empty. | omit = inherit |
 | `model` | Optional child model override | parent/default |
 | `thinking` | `off\|minimal\|low\|medium\|high\|xhigh\|max` | parent/default |
 | `skills` | Skill name list (loads full bodies; names match case-insensitively; works for on-demand-only skills too — see [skills.md](skills.md)) | `[]` |
 | `extensions` | Optional child extension classes (**not** global `extensions.enabled`) | omit = none optional |
 | `inheritProjectContext` | Include project context for the child | `true` |
-| `systemPromptMode` | `replace` or `append` body vs parent system prompt | `replace` |
+| `systemPromptMode` | `replace`: child system prompt is the definition body plus the child-safe harness only. `append`: also adds the rendered `APPEND_SYSTEM.md` and extension prompt contributors. Neither mode includes the parent `SYSTEM.md`. | `replace` |
 
 MCP entries inside `tools` use `mcp:` selectors — see [mcp.md](mcp.md).
 
@@ -72,9 +109,8 @@ agent always-on extensions are resolved separately.
 
 Body after frontmatter is the child system prompt content.
 
-Remove the obsolete `parallelAllowed` field from custom or previously installed agent
-definitions. Unknown frontmatter fields are rejected. Independent tool calls use
-normal scheduling and file/worktree ownership rules instead of a per-agent batch mode.
+Unknown frontmatter fields are rejected. Independent tool calls use normal
+scheduling and file/worktree ownership rules, not a per-agent setting.
 
 ## Discovery
 
@@ -86,15 +122,9 @@ Load order (low → high precedence), non-recursive `*.md`:
 4. `<cwd>/.hatfield/agents/`
 5. `agents.paths`
 
-Bundled starters (`scout`, `reviewer`, `auditor`, `verifier`, `researcher`, `general-purpose`, `browser`) install with:
-
-```bash
-hatfield agents:init
-```
-
 The bundled reviewer and auditor produce candidate findings; the verifier
 independently checks them. Use [code review](code-review.md) for the
-main-orchestrated workflow and safe starter-update instructions.
+main-orchestrated workflow and starter-update instructions.
 
 ## `subagent` tool
 
@@ -110,12 +140,12 @@ main-orchestrated workflow and safe starter-update instructions.
 - Responses over 50,000 characters omit inline handoffs and return a notice with artifact references. The full handoffs remain available through `agent_retrieve`.
 - Default child denylist includes `hatfield_docs` (`agents.subagent_excluded_tools`). Empty list disables the denylist.
 - **Always stripped on every child:** `subagent` and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
-- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption. This is not a generic ToolExecutor cap.
+- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption.
 - Child extensions: `agents.extensions.always_on` ∪ per-agent frontmatter `extensions` only (does **not** use parent `extensions.enabled`).
 
 ## Launch versus continue
 
-Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition explicitly configures its model and thinking level and uses normal child tool permissions. Removing these frontmatter values restores parent/default inheritance. Include relevant decisions and constraints from the conversation in the assignment.
+Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition pins no model or thinking level and has no `tools` list, so it inherits the parent-available tools and the parent/default model and level. Include relevant decisions and constraints from the conversation in the assignment.
 
 Use `agent_resume` when an existing child run in the same parent session already contains useful progress or an incomplete handoff. Resume the existing run instead of launching a duplicate child. Identify the run with the artifact/run identifier returned by the earlier launch; across parent sessions, launch a new child with the prior handoff as context.
 
@@ -181,6 +211,7 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 | `artifact_id` | Child artifact id (preferred) |
 | `agent_run_id` | Child run UUID (optional alternative / cross-check) |
 | `task` | Required continuation instruction |
+| `backgrounded` | Optional boolean, default `false`. `true` returns on acceptance and the result arrives on completion. |
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
 - Rejects in-flight artifacts (`running`, `needs_clarification`). Foreign-session, previous-lifetime, and otherwise ineligible targets fail with actionable errors.
@@ -221,14 +252,14 @@ of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 `agent_steer` and `notify_parent` tell the model the submission was persisted
 at source, and return a structured `submission_id` and `status: source_accepted`
 receipt, not confirmation of delivery or attention.
-These four deferred tools remain unavailable inside `code_mode`.
+`agent_steer`, `notify_parent`, `agent_retrieve` and `agent_cancel` remain unavailable inside `code_mode`.
 
 ## Subagent live view (parent TUI)
 
 - `/agents-live` — picker of known child runs; Enter opens interactive live view for steering / child HITL.
 - `/agents-main` (and `Ctrl+\` toggle) — return to the main agent.
 - Transcript cards surface live child progress and remind about `/agents-live`.
-- Live view is a dedicated navigation mode: most other slash commands require returning to main first.
+- Live view is a dedicated navigation mode: only `/agents-main`, `/main` and `/agents-live` run there. Other slash commands and `!` shell commands require returning to main first.
 
 ## Related
 

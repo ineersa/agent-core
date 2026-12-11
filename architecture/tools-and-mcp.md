@@ -183,6 +183,10 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [MCP lifecycle handler](../src/CodingAgent/Mcp/Handler/McpInitializeSessionHandler.php),
 [MCP manager](../src/CodingAgent/Mcp/Client/McpConnectionManager.php),
 [MCP shutdown](../src/CodingAgent/Mcp/Messenger/McpWorkerShutdownSubscriber.php),
+[MCP tool registrar](../src/CodingAgent/Mcp/Tool/McpToolRegistrar.php),
+[code-mode discovery resolver](../src/CodingAgent/Mcp/Tool/McpDiscoveryToolSetResolver.php),
+[MCP context builder](../src/CodingAgent/Mcp/Context/McpContextBuilder.php),
+[MCP config loader](../src/CodingAgent/Mcp/Config/McpConfigLoader.php),
 [Messenger routes](../config/packages/messenger.yaml).
 
 Code-mode discovery projects provider-visible names only after main/child permission
@@ -241,14 +245,10 @@ consumer still refuses any interactive authorization. Discovery and refresh
 HTTP requests are bounded by the server timeouts.
 
 The SDK store writes owner-only credential files below `~/.hatfield/mcp-auth/`
-keyed by a hash of the server name and URL. Logout deletes only the selected
-file; SDK lock files are retained. The catalog contains status and sanitized
-diagnostics, not credentials or the browser authorization URL. The TUI displays
-the URL only as a transient fallback during interactive authorization.
+keyed by a hash of the server name and URL. The catalog contains status and
+sanitized diagnostics, not credentials or the browser authorization URL.
 
-The MCP picker owns one credential-operation subprocess slot per TUI session.
-Ticks poll the machine output; cancellation requests termination, escalates on
-a later tick if necessary, and retains ownership until exit. Orderly session
-end reaps the child. Forced parent death cannot guarantee cleanup: the SDK
-callback timeout starts only when it begins waiting for the browser, and a
-child waiting on the credential lock has no owner deadline.
+The MCP picker owns one credential-operation subprocess slot per TUI session and
+keeps ownership until the child exits. Forced parent death cannot guarantee
+cleanup: the SDK callback timeout starts only when the child begins waiting for
+the browser, and a child waiting on the credential lock has no owner deadline.

@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Review committed changes using main-orchestrated reviewer, auditor and verifier agents.
+description: Read when running, setting up or debugging /code-review and its bundled reviewer, auditor and verifier agents.
 ---
 
 # Code review
@@ -51,14 +51,14 @@ approval controls still apply.
 
 ```text
 /code-review
-/code-review validate PR 657
+/code-review validate PR <number>
 /code-review validate the work done on our current task
 /code-review review this branch against origin/main, focus on cancellation
 ```
 
 Main resolves and pins the actual checkout and full committed comparison, not only
 the tip commit. A bare request uses the current change when unambiguous; otherwise
-main asks. The first version requires a clean matching checkout and supports full
+main asks. The workflow requires a clean matching checkout and supports full
 PR/branch reviews or an explicit standalone non-merge commit. Dirty/uncommitted
 reviews and incremental changes-since-review are outside this workflow; after fixes,
 do not repeat review without explicit user approval. If another cycle is approved,
@@ -109,16 +109,6 @@ actual limitations. Verification is skipped only after complete reviewer and aud
 reports with no candidates. A missing or failed report is incomplete, not clean;
 uncertain actionable claims prevent a clean conclusion. Same-model verification is
 allowed but does not guarantee independent errors.
-
-The prompt core preserves the Codex review rubric and the Claude finder-angle and
-three-state verification blocks from Piebald's **third-party extraction** (not
-Anthropic's published source), tag `v2.1.325`. Each copied block records its source
-path, pinned commit and adaptations. The skill description is adapted from
-Anthropic's official review command. Intentional differences: one reviewer executes
-all passes, one verifier checks the set, only introduced defects are in scope, rule
-citations and reuse checks belong to the auditor, and upstream `PLAUSIBLE` maps to
-unresolved `uncertain`, not an actionable finding.
-License texts/notices ship in the bundled skill's `references/LICENSE.txt`.
 
 ## Background work and limits
 

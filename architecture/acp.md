@@ -64,10 +64,10 @@ then offers its history view again (`session.restoring`, then `bootstrap.*`),
 which the session acknowledges in every state, as while loading.
 
 A restart during a turn ends that turn with an error instead. The controller
-that ran the turn is gone, and the one that took over cancels its outstanding
+that ran the turn has exited, and the one that took over cancels its outstanding
 questions inside the view it sealed before offering it, so no live event
 reports how the turn ended. The session does not reconstruct that outcome from
-the spool: it fails the pending prompt, takes the question the client still
+the bootstrap spool (`SessionBootstrapSpoolStore`): it fails the pending prompt, takes the question the client still
 has back, and stops its runtime, as after a failed run.
 
 A controller that crashed between two turns is not mistaken for that: a
@@ -106,7 +106,7 @@ no end of the turn can come:
 
 | Runtime event | Why the turn cannot end |
 |---|---|
-| `session.restoring` while a turn runs | The controller that ran the turn is gone and nothing reports its outcome |
+| `session.restoring` while a turn runs | The controller that ran the turn has exited and nothing reports its outcome |
 | `command.rejected` for the follow-up or for an answer | The controller refused to dispatch it at its protocol level; the run was never told |
 | `status.updated` with a rejected follow-up | The runtime refused the command the turn was started with |
 | `status.updated` with a rejected answer | The runtime refused the answer and keeps waiting for the one it asked |
@@ -309,8 +309,8 @@ client's answer could not be written to the controller, or the controller
 refused to dispatch it.
 
 `initialize` reads whether the client advertises form elicitation. When it does
-not, `ask_human` is added to `ToolFilterRuntimeConfig` before the first session
-client spawns, so the controllers of the connection and their child runs hide
+not, and the tool is registered, `ask_human` is added to the excluded tools of
+`ToolFilterRuntimeConfig` before the first session client spawns, so the controllers of the connection and their child runs hide
 the tool through the tool filter's argv and environment.
 
 ## History
@@ -440,8 +440,7 @@ directory of the session (`McpConfigLoader::load()`), so a configured server is 
 replaced from outside; and a name that is a whole number, which PHP keeps as an
 integer and not as a name: the servers of a run are kept by name, as the keys of an
 array. The capability is advertised as
-`McpCapabilities(http: true, sse: false)`, and the warning that the servers were
-ignored is gone.
+`McpCapabilities(http: true, sse: false)`.
 
 The taken servers are state of `AcpSession`. A load hands them to
 `AgentSessionClient::attach()`; the first prompt of a draft hands them to
@@ -454,7 +453,8 @@ sends after replacing a crashed controller carries them too. The controller's
 `McpSessionLifecycleDispatcher::dispatchInitialize()`.
 
 `McpInitializeSessionHandler` adds the servers to the configured ones of the run;
-`clientServersOf()` validates each again and refuses a configured name again,
+`McpInitializeSessionHandler::clientServersOf()` validates each again with
+`McpConfigLoader::hydrateClientServer()` and refuses a configured name again,
 because the command is the boundary of the consumer. `McpConnectionManager::discover()`
 connects them after the configured ones through its one loop, so partial catalogs,
 failures and `disconnectAll()` treat them as any other server
