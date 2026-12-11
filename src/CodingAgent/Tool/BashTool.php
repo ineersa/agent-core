@@ -229,21 +229,6 @@ final class BashTool implements HatfieldToolProviderInterface
             ),
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            runtimeDefinition: \sprintf(<<<'PHP'
-                /**
-                 * Execute bash -c. $timeout: seconds, default %d while awaited%s.
-                 * Nonzero exit codes are returned; timeouts and supervision failures throw.
-                 * Replies over 8 MiB contain the last 768 output bytes and a full-output file path.
-                 * $backgrounded starts a tracked job and returns immediately. Its timeout counts
-                 * from launch; omitted timeout uses the configured maximum, or none.
-                 * Scheduled and standalone scripts cannot start background jobs. Shell-detached processes are untracked.
-                 * @return array{state: 'completed', output: string, exit_code: int, pid: int, output_truncated: bool, output_path: ?string}|array{state: 'backgrounded', pid: int}
-                 */
-                function bash(string $command, ?int $timeout = null, bool $backgrounded = false)
-                PHP,
-                $this->config->defaultTimeoutSeconds,
-                null === $this->config->maxTimeoutSeconds ? '' : \sprintf(' (at most %d)', $this->config->maxTimeoutSeconds),
-            ),
             promptLine: 'bash command [timeout=N] [backgrounded=true|false] — execute a shell command',
         );
     }

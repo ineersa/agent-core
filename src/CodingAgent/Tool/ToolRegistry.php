@@ -78,8 +78,6 @@ final class ToolRegistry implements ToolRegistryInterface
                 timeoutSeconds: $definition->timeoutSeconds,
                 mainOnly: $definition->mainOnly,
                 outputJsonSchema: $definition->outputJsonSchema,
-                scriptOnly: $definition->scriptOnly,
-                runtimeDefinition: $definition->runtimeDefinition,
             );
         }
     }
@@ -96,8 +94,6 @@ final class ToolRegistry implements ToolRegistryInterface
         ?string $extensionOwnerClass = null,
         bool $mainOnly = false,
         ?array $outputJsonSchema = null,
-        bool $scriptOnly = false,
-        ?string $runtimeDefinition = null,
     ): void {
         if ('' === $name || '' === $description) {
             throw new \InvalidArgumentException(\sprintf('Tool name and description must be non-empty strings, got name="%s" description="%s".', $name, $description));
@@ -120,8 +116,6 @@ final class ToolRegistry implements ToolRegistryInterface
             timeoutSeconds: $timeoutSeconds,
             extensionOwnerClass: $extensionOwnerClass,
             mainOnly: $mainOnly,
-            scriptOnly: $scriptOnly,
-            runtimeDefinition: $runtimeDefinition,
         );
         $this->permanentOrder[] = $name;
     }

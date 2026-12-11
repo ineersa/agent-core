@@ -427,11 +427,11 @@ final class ToolExecutorTest extends TestCase
 
     public function testRefusalNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void
     {
-        // Script-only tools are executable but not offered: a direct call cannot use them.
+        // Allowed tools that are not offered (reached another way) cannot be called directly.
         $resolver = new class implements ToolSetResolverInterface {
             public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
             {
-                return new ActiveToolSet(toolNames: ['bash', 'code_mode'], allowListNames: ['bash', 'code_mode', 'read', 'write']);
+                return new ActiveToolSet(toolNames: ['bash', 'ask_human'], allowListNames: ['bash', 'ask_human', 'read', 'write']);
             }
         };
         $executor = new ToolExecutor(
@@ -448,10 +448,10 @@ final class ToolExecutorTest extends TestCase
             ->build());
 
         $this->assertSame(
-            "Tool \"Bash\" is not in the active execution allowlist. Offered tools: bash, code_mode\nHint: Did you mean \"bash\"?",
+            "Tool \"Bash\" is not in the active execution allowlist. Offered tools: bash, ask_human\nHint: Did you mean \"bash\"?",
             $call('Bash')->content[0]['text'],
         );
-        $this->assertSame('Tool "grep" is not in the active execution allowlist. Offered tools: bash, code_mode', $call('grep')->content[0]['text']);
+        $this->assertSame('Tool "grep" is not in the active execution allowlist. Offered tools: bash, ask_human', $call('grep')->content[0]['text']);
     }
 
     public function testMissingToolNamesOnlyOfferedToolsAndACaseInsensitiveMatch(): void

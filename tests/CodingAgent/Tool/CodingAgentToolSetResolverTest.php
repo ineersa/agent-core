@@ -39,21 +39,6 @@ final class CodingAgentToolSetResolverTest extends TestCase
         );
     }
 
-    public function testScriptOnlyToolsStayExecutableWithoutProviderSchema(): void
-    {
-        $registry = $this->createStub(ToolRegistryInterface::class);
-        $registry->method('activeToolNames')->willReturn(['read', 'replace']);
-        $registry->method('activeToolDefinitions')->willReturn([
-            $this->makeDefinition('read'),
-            new ToolDefinitionDTO(name: 'replace', description: 'replace', handler: $this->dummyHandler(), scriptOnly: true),
-        ]);
-
-        $result = (new CodingAgentToolSetResolver($registry))->resolve('registered');
-
-        $this->assertSame(['read'], $result->toolNames);
-        $this->assertSame(['read', 'replace'], $result->allowListNames);
-    }
-
     public function testResolveReturnsEmptySetWhenNoToolsRegistered(): void
     {
         $registry = $this->createMock(ToolRegistryInterface::class);
