@@ -17,7 +17,7 @@ final class ToolResultText
 
     /**
      * The text of a failed tool call: its message, then the hint and whether
-     * to retry. A code_mode script's uncaught failure is rendered the same way.
+     * to retry.
      */
     public static function failure(string $error, ?string $hint, ?bool $retryable): string
     {

@@ -26,12 +26,10 @@ use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\ReadFileTool;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
-use Ineersa\CodingAgent\Tool\ReplaceTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -66,12 +64,9 @@ final readonly class CliToolCallHandler
     /** Called directly by the model, or never reachable from a bash call: the caller is already bash. */
     public const array UNREACHABLE = [
         ...ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS,
-        CodeModeTool::NAME,
         ReadFileTool::NAME,
         WriteFileTool::NAME,
         EditFileTool::NAME,
-        ReplaceTool::NAME,
-        ReplaceTool::ALL_NAME,
     ];
 
     private const int EXIT_FAILED = 1;
@@ -387,7 +382,7 @@ final readonly class CliToolCallHandler
         $owner = new ToolContext($request->runId, $turn, $ownerId, BashTool::NAME, $token, null, 0, stepId: $stepId, parentModel: $parentModel, allowsHumanInput: false);
         $id = 'cli-'.$request->requestId;
         try {
-            $value = $this->contexts->with($owner, fn (): mixed => $this->executor->execute($id, $request->name, $arguments, $owner, $token, programmatic: false));
+            $value = $this->contexts->with($owner, fn (): mixed => $this->executor->execute($id, $request->name, $arguments, $owner, $token));
         } catch (InvalidToolCallArgumentsException $exception) {
             return [self::EXIT_USAGE, self::failure(ToolCallFailure::invalidArguments($exception, 'hatfield '.$request->group.' '.$request->name, $usage, $parameters))];
         } catch (\Throwable $error) {

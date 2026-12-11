@@ -124,8 +124,9 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->job(['finished_at' => null, 'status' => 'stopped']),
             $this->job(['status' => 'running']),
             $this->job(['status' => 'unknown']),
-            $this->job(['code_mode_id' => 'fenced-code-mode']),
-            $this->job(['code_mode_id' => 'running-code-mode', 'status' => 'running', 'finished_at' => null]),
+            // Rows the removed code-mode runtime left keep no pid.
+            $this->job(['pid' => null, 'command' => 'code_mode']),
+            $this->job(['pid' => null, 'command' => 'code_mode', 'status' => 'running', 'finished_at' => null]),
         ];
         foreach ([null, 'pending', 'forwarding', 'consumed'] as $disposition) {
             $id = $this->job(['backgrounded_at' => '2026-12-01 00:00:00', 'completion_notified_at' => '2026-12-01 01:00:00']);
@@ -297,8 +298,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000)
-            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
-            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            INSERT INTO background_process (pid, session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 2147483647, 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         ($this->task)();
         $this->assertNull($this->store->snapshot($first));
@@ -315,8 +316,8 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $prefix = $this->directory.'/'.hash('sha256', 'retention-owner').'-';
         $this->connection->executeStatement(<<<'SQL'
             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 33999)
-            INSERT INTO background_process (session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
-            SELECT 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
+            INSERT INTO background_process (pid, session_id, command, log_path, status_path, status, finished_at, stopped_by_user, background_requested, created_at, updated_at)
+            SELECT 2147483647, 'retention-owner', '', ? || printf('%064x', x) || '.log', ? || printf('%064x', x) || '.status', 'finished', '2026-12-01 12:00:00', 0, 0, '2026-12-01 12:00:00', '2026-12-01 12:00:00' FROM n
             SQL, [$prefix, $prefix]);
         foreach ($this->connection->fetchAllAssociative('SELECT log_path, status_path FROM background_process ORDER BY finished_at, id LIMIT 500') as $row) {
             foreach ([$row['log_path'], $row['status_path'], substr($row['status_path'], 0, -7).'.pid'] as $path) {
@@ -372,37 +373,32 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         // PID reuse; an in-memory fixture cannot prove OS process survival.
         // Pipe readiness/release is the barrier. Three-second timeouts are only
         // safety caps, never synchronization or a required elapsed-time window.
-        foreach ([false, true] as $codeMode) {
-            $id = $this->job(['finished_at' => null, 'status' => 'running', 'code_mode_id' => $codeMode ? 'live-code-mode' : null]);
-            $log = $this->prefix($id).'.log';
-            $command = $codeMode
-                ? [\PHP_BINARY, '-r', 'echo getmypid()."\n"; fgets(STDIN); file_put_contents($argv[1], "alive");', $log]
-                : ['bash', '-c', 'printf "%s\\n" "$$"; IFS= read -r release; printf alive > "$1"', 'writer', $log];
-            $process = Process::start([...$namespace, ...$command]);
-            try {
-                $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
-                $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
-                $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
-                // A finished job may have the same numeric PID as this live job.
-                // Retention must remove its evidence without probing/signalling it.
-                $reusedPid = $this->job(['pid' => (int) $line]);
-                for ($i = 0; $i < 3; ++$i) {
-                    ($this->task)();
-                    $this->assertNull($this->store->snapshot($reusedPid));
-                    $this->assertSidecars($reusedPid, false);
-                    $this->assertSidecars($id, true);
-                    $this->assertSame('running', $this->store->snapshot($id)?->status->value);
-                    $this->assertSame('evidence', file_get_contents($log));
-                }
-                $process->getStdin()->write("release\n");
-            } finally {
-                // EOF releases even a failing assertion; no signal-based teardown.
-                $process->getStdin()->close();
-                $exit = $process->join(new TimeoutCancellation(3));
+        $id = $this->job(['finished_at' => null, 'status' => 'running']);
+        $log = $this->prefix($id).'.log';
+        $process = Process::start([...$namespace, 'bash', '-c', 'printf "%s\\n" "$$"; IFS= read -r release; printf alive > "$1"', 'writer', $log]);
+        try {
+            $line = (new BufferedReader($process->getStdout()))->readUntil("\n", new TimeoutCancellation(3));
+            $this->assertMatchesRegularExpression('/^[0-9]+$/D', $line);
+            $this->connection->update('background_process', ['pid' => (int) $line], ['id' => $id]);
+            // A finished job may have the same numeric PID as this live job.
+            // Retention must remove its evidence without probing/signalling it.
+            $reusedPid = $this->job(['pid' => (int) $line]);
+            for ($i = 0; $i < 3; ++$i) {
+                ($this->task)();
+                $this->assertNull($this->store->snapshot($reusedPid));
+                $this->assertSidecars($reusedPid, false);
+                $this->assertSidecars($id, true);
+                $this->assertSame('running', $this->store->snapshot($id)?->status->value);
+                $this->assertSame('evidence', file_get_contents($log));
             }
-            $this->assertSame(0, $exit);
-            $this->assertSame('alive', file_get_contents($log));
+            $process->getStdin()->write("release\n");
+        } finally {
+            // EOF releases even a failing assertion; no signal-based teardown.
+            $process->getStdin()->close();
+            $exit = $process->join(new TimeoutCancellation(3));
         }
+        $this->assertSame(0, $exit);
+        $this->assertSame('alive', file_get_contents($log));
     }
 
     /** @param array<string, mixed> $options */

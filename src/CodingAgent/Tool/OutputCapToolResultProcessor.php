@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
@@ -34,7 +33,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
         private OutputCap $outputCap,
         private NormalizerInterface $normalizer,
         private ToolPayloadStoreInterface $payloads,
-        private DeferredToolCompletionRepositoryInterface $deferred,
     ) {
     }
 
@@ -42,7 +40,7 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
     {
         $runId = $toolCall->runId ?? ($toolCall->context['run_id'] ?? null);
         $attachmentOwner = $toolCall->context['attachment_owner_tool_call_id'] ?? $toolCall->toolCallId;
-        $retain = \is_string($runId) && (true === ($toolCall->context['retain_output'] ?? false) || (CodeModeTool::NAME === $toolCall->toolName && null !== $this->deferred->findByRunAndToolCall($runId, $toolCall->toolCallId)));
+        $retain = \is_string($runId) && true === ($toolCall->context['retain_output'] ?? false);
         $persist = $retain ? fn (callable $write): string => $this->payloads->saveAttachment($runId, \is_string($attachmentOwner) ? $attachmentOwner : $toolCall->toolCallId, $write) : null;
         $path = $this->outputCap->resolveCapPath(
             $toolCall->toolName,

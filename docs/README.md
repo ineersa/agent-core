@@ -16,7 +16,7 @@
 | Define agents, tools, skills or prompts | [Agent settings](settings-agents.md), [agents](agents.md), [skills](skills.md), [prompt templates](prompt-templates.md) |
 | Install, enable, configure or troubleshoot extensions | [Extensions](extensions.md) |
 | Review a committed change | [Code review](code-review.md) |
-| Choose tools or enable PHP orchestration | [Tools and code mode](tools.md) |
+| Choose tools or use the `hatfield` CLI | [Tools](tools.md) |
 | Run background or recurring work | [Background work and schedules](background-processes.md) |
 | Connect MCP servers | [MCP](mcp.md) |
 | Handle approvals and questions | [Approvals](approvals.md), [human input](human-input.md) |
@@ -34,7 +34,7 @@ references are intentionally not selected.
 ## Develop and operate the implementation
 
 - [Architecture index](../architecture/README.md): ownership, queues, cooperative
-  execution, state, code mode, scheduling and diagrams.
+  execution, state, scheduling and diagrams.
 - [TUI testing](tui-testing.md), [Provider HTTP cassettes](llm-replay.md),
   [test coverage](test-coverage.md), [temporary test artifacts](test-artifacts.md).
 - [Distribution](distribution.md), [PHAR](phar-packaging.md),

@@ -27,7 +27,7 @@ final readonly class NotifyParentTool implements HatfieldToolProviderInterface
     {
         return $this->runtime->run(function () use ($arguments): DeferredToolCompletionOutcome {
             if (1 !== $this->context->depth()) {
-                throw new ToolCallException('notify_parent requires a top-level native tool call and is not supported inside code_mode.', retryable: false);
+                throw new ToolCallException('notify_parent requires a top-level native tool call.', retryable: false);
             }
 
             return $this->submissions->defer($this->context->requireCurrent(), ['text' => $arguments->text]);
@@ -46,7 +46,7 @@ final readonly class NotifyParentTool implements HatfieldToolProviderInterface
                 'Messages are attributed agent-authored text pushed at a safe model boundary, not human input, approval, or runtime control. In-flight tools, provider requests, human waits and compaction are preserved.',
                 'Only a child whose tool policy allows notify_parent may call it. A current running background child notice may continue a normally completed main, never a cancelled or failed main. Delayed notices cannot gain authority from a later resume.',
                 'Submission confirms source persistence only, not receiver delivery, attention, or compliance. Communication uses ordinary tool worker capacity and waits if workers are occupied. There is no reserved messaging worker or preemption; a notice does not release a foreground child wait.',
-                'Text: nonblank UTF-8, at most 8192 bytes. Messages cannot carry attachments or permission changes. Existing terminal handoffs remain unchanged. Not available in code_mode.',
+                'Text: nonblank UTF-8, at most 8192 bytes. Messages cannot carry attachments or permission changes. Existing terminal handoffs remain unchanged.',
             ],
         );
     }

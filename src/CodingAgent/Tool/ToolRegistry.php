@@ -367,20 +367,6 @@ final class ToolRegistry implements ToolRegistryInterface
         return null;
     }
 
-    public function runtimeDefinitions(array $names): array
-    {
-        $requested = $this->normalizeRequestedPermanentNames($names);
-        $definitions = [];
-        foreach ($this->permanentOrder as $name) {
-            $definition = $this->permanentTools[$name]->runtimeDefinition;
-            if (isset($requested[$name]) && $this->isToolVisible($name) && null !== $definition) {
-                $definitions[$name] = $definition;
-            }
-        }
-
-        return $definitions;
-    }
-
     /**
      * @param list<string> $names
      *

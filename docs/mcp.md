@@ -233,12 +233,6 @@ images and images that exceed the `tools.image` size or dimension limits remain
 available as files without being attached to the model request. Invalid base64
 produces a diagnostic for that block instead of a file.
 
-In [code mode](tools.md#code_mode), `mcp_tool()` returns the full MCP result without
-`_meta`, including content blocks, `isError`, and optional `structuredContent`.
-Binary blocks reference the saved original file by `path` and decoded size
-(`bytes`) instead of carrying inline payloads. Normal output caps still apply
-to model-facing results.
-
 ## Related
 
 - Agents / child tools: [agents.md](agents.md)

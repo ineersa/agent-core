@@ -18,8 +18,6 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\NativeBashObservationDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\LogTailResult;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeCancellationToken;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeReplyTransportFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
@@ -61,7 +59,7 @@ final class BashTool implements HatfieldToolProviderInterface
             $sessionId = $context?->runId();
             $cancelToken = $context?->cancellationToken();
             $parentTimeout = $context?->timeoutSeconds();
-            if (!$cancelToken instanceof CodeModeCancellationToken && null !== $parentTimeout && $parentTimeout > 0) {
+            if (null !== $parentTimeout && $parentTimeout > 0) {
                 $timeout = min($timeout, $parentTimeout);
             }
             $now = hrtime(true);
@@ -69,35 +67,24 @@ final class BashTool implements HatfieldToolProviderInterface
             $backgroundTimeout = $arguments->timeout ?? $this->config->maxTimeoutSeconds;
             $backgroundDeadline = null === $backgroundTimeout ? null : $this->deadline($now, $backgroundTimeout);
 
-            $depth = $this->contextAccessor->depth();
-            $outerInvocation = 1 === $depth;
-            // Only code mode pushes a nested context, marked programmatic. Its
-            // call ID is deterministic per script invocation and call.
-            $scriptInvocation = 2 === $depth && true === $context?->programmaticOutput();
+            $outerInvocation = 1 === $this->contextAccessor->depth();
             $toolCallId = $context?->toolCallId();
-            if ($arguments->backgrounded) {
-                if ($scriptInvocation && null === $context?->stepId()) {
-                    throw new ToolCallException('Background Bash requires a model turn; scheduled or standalone code mode scripts cannot start background jobs.', retryable: false);
-                }
-                if (!($outerInvocation || $scriptInvocation) || null === $context?->stepId() || null === $sessionId || '' === $sessionId || null === $toolCallId || '' === $toolCallId) {
-                    throw new ToolCallException('Background launch requires a top-level Bash tool invocation or a code mode script.', retryable: false);
-                }
+            if ($arguments->backgrounded && (!$outerInvocation || null === $context?->stepId() || null === $sessionId || '' === $sessionId || null === $toolCallId || '' === $toolCallId)) {
+                throw new ToolCallException('Background launch requires a top-level Bash tool invocation.', retryable: false);
             }
             $invocationKey = $outerInvocation && null !== $context ? json_encode([$context->turnNo(), $context->stepId(), $toolCallId], \JSON_THROW_ON_ERROR) : null;
             $environment = null === $sessionId || '' === $sessionId ? [] : $this->scratch->environment($sessionId);
-            // Only a model turn's own bash call owns `hatfield` CLI calls: a script's
-            // or a scheduled bash call (no step) gets no owner, so the CLI refuses.
+            // Only a model turn's own bash call owns `hatfield` CLI calls: a scheduled
+            // bash call (no step) gets no owner, so the CLI refuses.
             if (null !== $invocationKey && null !== $context?->stepId() && null !== $sessionId && '' !== $sessionId) {
                 $environment = [...$environment, ...$this->cli->ownerEnvironment($sessionId, $invocationKey)];
             }
             $startResult = $this->manager->start(
                 $command,
                 $sessionId,
-                // A background request from a script is scoped to its run, so the
-                // session owns its record and completion. Foreground nested calls
-                // stay unscoped: their caller retains output, and release removes
-                // their native sidecars.
-                $outerInvocation || $arguments->backgrounded ? $toolCallId : null,
+                // Nested calls stay unscoped: their caller retains output, and
+                // release removes their native sidecars.
+                $outerInvocation ? $toolCallId : null,
                 $backgroundDeadline,
                 backgroundRequested: $arguments->backgrounded,
                 invocationKey: $invocationKey,
@@ -179,7 +166,6 @@ final class BashTool implements HatfieldToolProviderInterface
                             $toolCallId,
                             $retainedOutputPath,
                             $startResult->scoped,
-                            $renderTimeout,
                         );
                         $this->logger->info('bash_tool.timed_out', [
                             'component' => 'tool.bash',
@@ -297,8 +283,8 @@ final class BashTool implements HatfieldToolProviderInterface
     }
 
     /**
-     * Model calls get a presentation bound; programmatic calls get the reply
-     * transport bound. Retain the available log on disk when it will not fit.
+     * Output gets the presentation bound. Retain the available log on disk when
+     * it will not fit.
      *
      * Retention uses the existing session attachment store so the referenced
      * path outlives disposable batch bodies and nested sidecar cleanup.
@@ -310,27 +296,9 @@ final class BashTool implements HatfieldToolProviderInterface
         ?string $toolCallId,
         ?string &$retainedOutputPath,
         bool $scoped,
-        callable $renderError,
     ): string {
         try {
-            $programmatic = $this->contextAccessor->current()?->programmaticOutput() ?? false;
-            $result = $this->manager->readLogTailForNativePaths(
-                $logPath,
-                $statusPath,
-                $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars,
-            );
-
-            if ($programmatic) {
-                if (!$result->truncated) {
-                    $reply = ['ok' => false, 'error' => $renderError('')];
-                    if ($this->fitsProgrammaticLog($result->content, \strlen(CodeModeReplyTransportFactory::encode($reply)))) {
-                        return $result->content;
-                    }
-                }
-                $path = $this->retainNativeLog($logPath, $runId, $toolCallId, $retainedOutputPath);
-
-                return 'Bash output exceeds the code-mode reply size limit. Retained log: '.$path;
-            }
+            $result = $this->manager->readLogTailForNativePaths($logPath, $statusPath, $this->config->logTailChars);
 
             if (!$result->truncated && $result->totalBytes < BashLogWriter::PREFIX) {
                 return $result->content;
@@ -345,22 +313,6 @@ final class BashTool implements HatfieldToolProviderInterface
         } catch (\Throwable $exception) {
             throw new ToolCallException(\sprintf('Failed to read Bash output: %s', $exception->getMessage()), retryable: false, previous: $exception);
         }
-    }
-
-    private function fitsProgrammaticLog(string $text, int $bytes): bool
-    {
-        // Count bounded fragments rather than allocating a second possibly
-        // much larger escaped copy of the log just to reject it.
-        for ($offset = 0, $length = \strlen($text); $offset < $length;) {
-            $fragment = mb_strcut($text, $offset, 8192, 'UTF-8');
-            $bytes += CodeModeReplyTransportFactory::stringPayloadBytes($fragment);
-            if ($bytes > CodeModeReplyTransportFactory::MAX_REPLY_BYTES) {
-                return false;
-            }
-            $offset += \strlen($fragment);
-        }
-
-        return true;
     }
 
     /** @param-out string $retainedOutputPath */
@@ -412,12 +364,7 @@ final class BashTool implements HatfieldToolProviderInterface
         bool $scoped,
     ): ToolResult {
         try {
-            $programmatic = $this->contextAccessor->current()?->programmaticOutput() ?? false;
-            $tail = $this->manager->readLogTailForNativePaths(
-                $entity->logPath,
-                $entity->statusPath,
-                $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars,
-            );
+            $tail = $this->manager->readLogTailForNativePaths($entity->logPath, $entity->statusPath, $this->config->logTailChars);
             if (!is_readable($entity->logPath)) {
                 throw new ToolCallException($tail->content, retryable: false);
             }
@@ -434,25 +381,19 @@ final class BashTool implements HatfieldToolProviderInterface
                 : \sprintf("Command failed with exit code %d.\n\nOutput:\n%s", $exitCode, $output);
             $text = $tail->content;
             // Model caps apply to the model-facing text, which bounds the
-            // structured output too. The nested toolbox instead uses a
-            // transport budget that includes envelope overhead.
+            // structured output too.
             $tailInContent = $tail->totalBytes >= BashLogWriter::PREFIX;
             $truncated = $tail->truncated || $tailInContent;
             if (!$truncated) {
-                $truncated = $programmatic
-                    ? !$this->fitsProgrammaticLog($tail->content, \strlen(CodeModeReplyTransportFactory::encode(['ok' => true, 'result' => array_replace($map, ['output' => ''])])))
-                    : !$this->outputCap->fitsDefaultOutput($render($tail->content));
+                $truncated = !$this->outputCap->fitsDefaultOutput($render($tail->content));
             }
             if ($truncated) {
                 $map['output_truncated'] = true;
                 $map['output_path'] = $tailInContent && $scoped
                     ? $entity->logPath
                     : $this->retainNativeLog($entity->logPath, $runId, $toolCallId, $retainedOutputPath);
-                $map['output'] = mb_strcut($tail->content, -768, null, 'UTF-8');
-                if (!$programmatic) {
-                    $map['output'] = $this->outputCap->defaultOutputTail($map['output']);
-                }
-                $text = $this->truncatedOutputText($tail, $map['output_path'], $programmatic ? CodeModeReplyTransportFactory::MAX_REPLY_BYTES : $this->config->logTailChars);
+                $map['output'] = $this->outputCap->defaultOutputTail(mb_strcut($tail->content, -768, null, 'UTF-8'));
+                $text = $this->truncatedOutputText($tail, $map['output_path'], $this->config->logTailChars);
             }
 
             // A silent success still needs text: an empty result would reach
@@ -517,7 +458,7 @@ final class BashTool implements HatfieldToolProviderInterface
             0 !== $entity->logWriterExitCode => static fn (string $output): string => \sprintf("Bash log writer failed with exit code %d; workload exited with code %d.\n\nPartial output:\n%s", $entity->logWriterExitCode, $exitCode, $output),
             default => static fn (string $output): string => \sprintf("%s\n\nOutput:\n%s%s", $failure, $output, $logHint),
         };
-        $output = $this->readOutputForNativePaths($entity->logPath, $entity->statusPath, $sessionId, $toolCallId, $retainedOutputPath, $scoped, $renderError);
+        $output = $this->readOutputForNativePaths($entity->logPath, $entity->statusPath, $sessionId, $toolCallId, $retainedOutputPath, $scoped);
         throw new ToolCallException($renderError($output), retryable: false);
     }
 

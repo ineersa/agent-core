@@ -17,7 +17,6 @@ use Ineersa\CodingAgent\Runtime\Messenger\InternalSqliteWorkerBootstrap;
 use Ineersa\CodingAgent\Runtime\Process\DetachedProcessLauncher;
 use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\BashLogWriter;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeWakeup;
 use Monolog\Handler\FilterHandler;
 use Monolog\Level;
 use Monolog\Logger;
@@ -168,10 +167,6 @@ if (DetachedProcessLauncher::FLAG === ($workerArgv[1] ?? null)) {
 }
 if (BashLogWriter::FLAG === ($workerArgv[1] ?? null)) {
     BashLogWriter::copy(\STDIN, \STDOUT);
-    exit(0);
-}
-if (CodeModeWakeup::FLAG === ($workerArgv[1] ?? null)) {
-    CodeModeWakeup::send($workerArgv[2], $workerArgv[3], (string) getenv('HATFIELD_SQLITE_QUEUE_ENDPOINT'));
     exit(0);
 }
 unset($workerArgv);

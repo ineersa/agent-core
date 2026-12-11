@@ -184,7 +184,7 @@ instructions. Human escalation still uses `ask_human`.
 `agent_steer` is parent-only. `notify_parent` is available to children only when
 their existing tool policy allows it. An explicit child `tools` list must include
 `notify_parent`; omitted tools inherit it when otherwise allowed. Exclusions and
-approval policy still apply. Neither tool works inside `code_mode`.
+approval policy still apply.
 
 Communication uses ordinary tool workers. If all eligible workers are occupied,
 submission waits; messaging has no reserved worker or preemption. Backgrounding a
@@ -252,7 +252,6 @@ of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 `agent_steer` and `notify_parent` tell the model the submission was persisted
 at source, and return a structured `submission_id` and `status: source_accepted`
 receipt, not confirmation of delivery or attention.
-`agent_steer`, `notify_parent`, `agent_retrieve` and `agent_cancel` remain unavailable inside `code_mode`.
 
 ## Subagent live view (parent TUI)
 

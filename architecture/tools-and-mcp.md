@@ -1,6 +1,6 @@
 # Tools and MCP
 
-[Architecture](README.md) · [Usage](../docs/tools.md) · [Code mode and scheduling](code-mode-and-scheduling.md)
+[Architecture](README.md) · [Usage](../docs/tools.md) · [Scheduling](scheduling.md)
 
 ## Catalog and boundaries
 
@@ -15,6 +15,26 @@ Typed built-ins expose flat argument DTO fields through Symfony AI argument
 resolution and Symfony Validator. Dynamic MCP/extension tools use runtime schemas
 and raw argument maps rather than the built-in DTO path. Schemas describe inputs;
 they are not authorization rules.
+
+## Tool surface
+
+`ToolSurfaceToolSetResolver` (the outermost tool set resolver) narrows a `cli` run that has bash to
+`ToolSurfaceToolSetResolver::CLI_DIRECT_TOOLS` and keeps `allowListNames`
+unchanged, so the hatfield CLI (see [processes and queues](processes-and-queues.md))
+reaches every other tool. Each request resolves its tool set with the run id, so a
+run's MCP tools follow its catalog, server availability and, for a child, its grant;
+children resolve through the same chain.
+
+A run's system prompt carries guidelines for exactly the tools its requests
+declare, MCP tools aside (they have none); the built-in template lists no tool
+lines, since the tool schemas declare the tools. The prompt is built before the run exists,
+and before discovery registers any MCP tool,
+so `SubagentToolSetResolver::resolveForLaunch()` gives the set from the launch
+scope (none for a top-level run, the child's allowed tools and extensions for a
+child) with the rules `resolve()` applies later, and
+`ToolSurfaceToolSetResolver::narrow()` applies the surface. Tool
+guidelines, and prompt lines for a custom template's `{available_tools_list}`,
+come from that set's `toolNames`.
 
 ## Execution
 
@@ -52,8 +72,8 @@ Neither parallel tool batches nor the shared tool worker have a numeric admissio
 cap. Registered Sequential and Interrupt calls remain exclusive ordering barriers.
 `SubagentExecuteToolCallRoutingMiddleware`
 stamps `subagent` / `agent_resume` for the `agent` transport.
-There is no separate agent consumer: the one shared tool consumer reads `tool`,
-`agent` and `code_mode_requests`. `McpExecuteToolCallRoutingMiddleware` stamps
+There is no separate agent consumer: the one shared tool consumer reads `tool`
+and `agent`. `McpExecuteToolCallRoutingMiddleware` stamps
 calls whose name is in the session MCP catalog for `mcp`, consumed by a single
 `mcp` consumer. See [processes](processes-and-queues.md).
 
@@ -65,7 +85,7 @@ Deferred outcomes register correlation and settle later through
 processors and the post-execution cancellation rewrite skip them.
 
 There is no global executor timeout that rewrites a successful late result.
-Bash, PHP scripts and deferred child supervision own their deadlines. Registration
+Bash and deferred child supervision own their deadlines. Registration
 can declare a tool budget; supported handlers check cancellation cooperatively.
 Oversized output becomes bounded text plus an inspection-file notice. Artifacts
 are transient; replay does not require their continued existence.
@@ -161,7 +181,7 @@ wall-clock limit or a guarantee the server stopped/rolled back work.
 
 The SDK adapter keeps the server's JSON object/list shape for output-schema
 validation. `McpResultMapper` then produces a native `ToolResult`: the model
-gets text and processed image references; scripts get the normalized MCP
+gets text and processed image references; its structured content is the normalized MCP
 result envelope without `_meta`, with binary fields replaced by original-file
 references. Without text, the model gets the server’s structured value as JSON
 when present. MCP `isError` is a result flag, not a
@@ -192,10 +212,8 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 The tool surface projects provider-visible names only after main/child permission
 resolution. `ToolSurfaceToolSetResolver` only selects declarations; `ActiveToolSet`
 carries no prompt text. `McpDiscoveryService` exposes typed search, tool-description
-and server-description methods over one permission-scoped catalog view. The existing
-code-mode broker validates wire arguments, dispatches those methods and normalizes
-their data-only DTOs. Output-schema JSON is encoded only across the array-only reply
-store and restored by the PHP bootstrap, preserving nested object/list distinctions.
+and server-description methods over one permission-scoped catalog view;
+`CliToolCallHandler` normalizes their data-only DTOs for `hatfield mcp`.
 
 `McpContextBuilder` reads configuration, not a live catalog. On the `cli` surface,
 with bash in the run's tool set, it renders eligible server aliases with their
@@ -221,8 +239,8 @@ Invalid MCP configuration is logged as optional-context degradation, not a launc
 failure. Protocol server descriptions are not propagated into context or catalogs.
 
 Changing generated context on resume/reload has the ordinary prefix-cache cost;
-there is no separate cache guarantee. Broker discovery requests still use the
-invocation's final allowlist and registered catalog snapshot. Context never grants
+there is no separate cache guarantee. `hatfield mcp` discovery still uses the
+run's final allowlist and registered catalog snapshot. Context never grants
 permissions, activates declarations or changes the nested execution path.
 
 The registrar owns the catalog snapshot for each toolset resolution. It reads
@@ -230,7 +248,7 @@ the invoking run's catalog once and, only when absent, reads its parent's catalo
 Parent availability filters against the registered snapshot using current server
 configuration. Child scope intersects the resulting toolset with the stored
 launch policy; it does not resolve selectors again. Declaration projection and
-code-mode metadata use the same registered snapshot and final allowlist. Failed
+CLI discovery use the same registered snapshot and final allowlist. Failed
 registration clears MCP-owned entries before the resolver delegates.
 
 ## HTTP MCP OAuth

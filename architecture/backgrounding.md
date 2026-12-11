@@ -1,6 +1,6 @@
 # Background execution ownership
 
-[Architecture](README.md) · [Usage](../docs/background-processes.md) · [Code mode](code-mode-and-scheduling.md)
+[Architecture](README.md) · [Usage](../docs/background-processes.md)
 
 ## Bash: one launch, ownership transfer
 
@@ -44,12 +44,9 @@ stored value.
 
 A direct model call can set `backgrounded: true`; the user can request backgrounding
 of an eligible foreground call with Ctrl+B. Ctrl+B also offers eligible child-agent
-and code-mode calls; those use the `BackgroundChild` and `BackgroundCodeMode`
-commands, which the controller's `BackgroundBashHandler` routes to the child and
-code-mode services instead of this Bash record path (see
-[child agents](extensions-and-agents.md) and
-[code mode](code-mode-and-scheduling.md#background-and-launch-evidence)). Both Bash
-forms set the record's background request; the running `BashTool` loop then resolves and accepts it. The manager
+calls; those use the `BackgroundChild` command, which the controller's
+`BackgroundBashHandler` routes to the child service instead of this Bash record
+path (see [child agents](extensions-and-agents.md)). Both Bash forms set the record's background request; the running `BashTool` loop then resolves and accepts it. The manager
 validates the exact run, record and tool-call identity and rechecks completion and
 cancellation before acceptance. If the process already finished, its ordinary
 foreground result wins. Acceptance persists before returning the original call's
@@ -57,24 +54,8 @@ acknowledgement; the background deadline (explicit `timeout`, otherwise the
 configured Bash maximum, if any) still applies. There is no `bg_start` tool. Child/direct
 shell eligibility follows the native supervision policy rather than PID alone.
 
-A code mode script's nested Bash may set `backgrounded: true` when the script
-runs under a model turn. The nested context (depth 2, `programmaticOutput`) has
-the script's run ID, the `code_mode` call's step ID and a deterministic call ID
-derived from the invocation and its call ID. That call ID scopes the catalog
-row, so the job is an ordinary session-owned record: acceptance, `bg_status`,
-`/bg`, completion polling, the receipt keyed by record ID, session shutdown and
-retention apply unchanged. The worker launches the job in its own process
-group, so script exit, cancellation, timeout and workspace cleanup do not stop
-it. A standalone or scheduled script has no step ID and is refused before
-launch. Other nested contexts keep the top-level-only refusal.
-
-Known gap: if the worker dies after a nested background launch but before
-acceptance, broker redelivery of the same call recovers the same native process
-from its sidecars only while the script is still alive. Once the script has
-exited or timed out, `CodeModeCallRequestHandler` refuses the redelivered request
-before Bash runs, so the unaccepted job is invisible to `bg_status` and runs
-until the configured Bash maximum or session shutdown stops it. A top-level call
-is replayed by its tool batch instead.
+Only a top-level Bash call can background; a nested call (depth above 1) is
+refused before launch.
 
 ```mermaid
 sequenceDiagram
@@ -138,11 +119,12 @@ Chunks without acquired locks skip the catalog read.
   most 500 terminal Bash records older than one day. Accepted jobs additionally
   require consumed completion receipts. It rechecks eligibility under the exact
   nonblocking sidecar lock and deletes PID, status, log, then row; it never probes
-  PIDs or changes status. Code-mode rows, orphan files and running rows are excluded.
+  PIDs or changes status. Orphan files, running rows and the PID-less rows the
+  removed code-mode runtime left are excluded.
   Bounded evidence intentionally permits same-intent re-execution if a result was
   not committed before a crash and the session is repaired only after retention.
-- `BackgroundProcessRecoveryTask` separately examines at most 500 rows (unfinished
-  Bash and code-mode share the budget) and 500 unsorted directory entries every
+- `BackgroundProcessRecoveryTask` separately examines at most 500 unfinished Bash
+  rows and 500 unsorted directory entries every
   300 seconds. Exact Bash identities
   and normal two-field drained-writer markers are mandatory; every existing
   sidecar must be older than one day. Under the project-local sidecar lock it
@@ -164,35 +146,9 @@ Chunks without acquired locks skip the catalog read.
   does not protect against arbitrary filesystem mutation.
 - Accepted Bash jobs can outlive a turn and worker recycling. They do not survive
   session-controller shutdown as a supported service.
-- Code-mode scripts are separate native processes with their own catalog rows,
-  independent of the worker that launched them; nested calls reach any shared tool
-  slot over the session broker. Backgrounding a script changes its deferred
-  metadata, not the process. `CodeModeProcessSessionLifecycleListener` fences and
-  stops them at controller start and shutdown. `ProcessStore` classifies observed
-  foreground exits as terminal without inventing background-start/end events;
-  `started_at` remains a notification claim and `finished_at` a launch fence.
-  The recovery pass silently classifies unclaimed foreground exits, regardless of
-  marker age. Its guarded write excludes claimed starts and deferred background
-  admissions; only the owner publishes background observations. The host bridge uses `exec` for PHP, so the wrapper's
-  one-field wait marker (canonical decimal 0–127 followed by LF) proves the
-  immediate PHP process exited, not that inherited output descriptors drained.
-  Maintenance never probes or signals a PID. Once status-file mtime is strictly
-  older than seven days, it can remove the exact `code-mode-<run hash>-<invocation hash>` native
-  siblings and the catalog row. It removes PID, log, catalog row, then status so
-  interrupted retirement retains the native proof. Deferred calls need matching Completed
-  metadata and, if backgrounded there, a consumed receipt keyed by deferred ID;
-  standalone launches need their retirement fence and no contradictory deferred metadata. Rowless exact sets need no
-  metadata but cannot have any sibling references. Recovery shares the bounded
-  row and directory scans and rechecks under the nonblocking sidecar lock.
-  Descendant writes do not extend retention and late output may be lost. Deferred
-  metadata, receipts, workspaces, replies, attachments and canonical results are
-  outside this deletion. To avoid permanent dead-owner backlog, retirement does
-  not wait for an owner to observe an exit after completion and receipt
-  consumption; in that rare case a live owner may retain a stale running indicator.
-  Existing owner lifecycle handles workspace cleanup; once a catalog row is removed,
-  any leftover temporary workspace is subject to the host’s temporary-file policy
-  (for example, a 30-day age policy that activity may defer). See
-  [code mode](code-mode-and-scheduling.md#background-and-launch-evidence).
+- Rows without a PID were left by the removed code-mode runtime. Listing,
+  supervision, recovery and retention all filter on `pid IS NOT NULL`, so they
+  stay inert; their rows and native files are not removed.
 - Background child calls use durable deferred supervision and later handoff
   delivery, not Bash process records. See [child agents](extensions-and-agents.md).
 

@@ -138,19 +138,6 @@ interface ToolRegistryInterface
     public function permanentGuidelinesByTool(?array $names = null): array;
 
     /**
-     * Return the code mode function declarations of the requested tools.
-     *
-     * Iterates permanent registration order. Only requested permanent tools that
-     * pass the visibility filter and carry a runtime definition contribute.
-     * Dynamic/MCP tools and unknown names are ignored.
-     *
-     * @param list<string> $names Requested tool names (the invocation's tool set)
-     *
-     * @return array<string, string> Map of tool name => declaration
-     */
-    public function runtimeDefinitions(array $names): array;
-
-    /**
      * Set the allowed tool names (allowlist).
      *
      * When non-empty, only tools whose name is in this set are visible

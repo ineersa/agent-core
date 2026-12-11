@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
+use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -207,11 +208,14 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
     {
         $this->assertNotNull(self::getContainer()->get(ToolRegistryInterface::class)->toolDefinition('session_store'));
         $token = $this->createStub(CancellationTokenInterface::class);
-        $context = new ToolContext($id, 1, 'script', 'code_mode', $token, null);
+        // As `hatfield tools session_store` runs it from a bash call.
+        $context = new ToolContext($id, 1, 'bash-call', 'bash', $token, null);
         $executor = self::getContainer()->get(NestedToolExecutor::class);
-
-        return self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
+        $result = self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context,
             static fn () => $executor->execute('nested', 'session_store', ['action' => $action] + $args, $context, $token));
+
+        // A load prints its stored value: the structured content of its typed result.
+        return $result instanceof ToolResult ? $result->structuredContent : $result;
     }
 
     /** @param array<string, mixed> $args */

@@ -20,15 +20,12 @@ use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
-use Ineersa\CodingAgent\Tool\Arguments\CodeModeArgumentsDTO;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BashTool;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Ineersa\CodingAgent\Tool\DTO\SubagentArgumentsDTO;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
-use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
@@ -79,7 +76,6 @@ use Symfony\Component\Validator\ValidatorBuilder;
 final class RegistryBackedToolboxTest extends TestCase
 {
     #[TestWith([BashTool::class, BashArgumentsDTO::class, ['command' => 'true']])]
-    #[TestWith([CodeModeTool::class, CodeModeArgumentsDTO::class, ['script' => 'return 1;']])]
     #[TestWith([SubagentToolHandler::class, SubagentArgumentsDTO::class, ['agent' => 'scout', 'task' => 'inspect']])]
     #[TestWith([AgentResumeToolHandler::class, AgentResumeArgumentsDTO::class, ['task' => 'inspect', 'artifact_id' => 'agent_test']])]
     /** @param class-string $handler @param class-string $dto @param array<string, mixed> $arguments */
@@ -156,19 +152,14 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertTrue($tools[0]->getMetadataValue('raw_arguments', false));
     }
 
-    public function testMcpProviderDescriptionAdvertisesEnvelopeWithAndWithoutSchema(): void
+    public function testMcpProviderDescriptionCarriesItsOutputSchemaOnly(): void
     {
         $invoker = new McpToolInvoker($this->createStub(McpConnectionManagerInterface::class), new StackToolExecutionContextAccessor(), McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), new TestLogger());
         foreach ([null, ['type' => 'string']] as $schema) {
             $registry = new ToolRegistry();
             $registry->addDynamicTool('fixture', 'Fixture', new McpToolHandler('server', 'fixture', $invoker, $schema), [], outputJsonSchema: $schema);
             $description = (new ToolNormalizer())->normalize($this->createToolbox($registry)->getTools()[0])['function']['description'];
-            $this->assertStringContainsString('mcp_tool() returns the complete MCP result envelope', $description);
-            $this->assertStringContainsString('isError', $description);
-            $this->assertStringNotContainsString('returns null', $description);
-            if (null !== $schema) {
-                $this->assertStringContainsString('Output schema (applies to the MCP structuredContent field): {"type":"string"}', $description);
-            }
+            $this->assertSame(null === $schema ? 'Fixture' : "Fixture\n\nOutput schema (applies to the MCP structuredContent field): {\"type\":\"string\"}", $description);
         }
     }
 
@@ -182,8 +173,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $original = $toolbox->getTools()[0];
         $description = $normalizer->normalize($original)['function']['description'];
         $this->assertStringStartsWith("Fixture\n\n", $description);
-        $this->assertStringContainsString("Output schema (applies only when structured content is supplied): {}\n", $description);
-        $this->assertStringContainsString('its function returns the structured content with JSON objects as associative PHP arrays; when a successful call supplies none, it returns null.', $description);
+        $this->assertSame("Fixture\n\nOutput schema (applies only when structured content is supplied): {}", $description);
 
         $schema = ['properties' => ['object' => ['const' => new \stdClass()], 'list' => ['const' => []]]];
         $registry->addDynamicTool('mcp_fixture', 'Fixture', $handler, [], outputJsonSchema: $schema);
@@ -212,7 +202,7 @@ final class RegistryBackedToolboxTest extends TestCase
         $tool = $toolbox->getTools()[0];
         $description = (new ToolNormalizer())->normalize($tool)['function']['description'];
 
-        $this->assertStringContainsString('Output schema (applies only when structured content is supplied): '.$json."\n", $description);
+        $this->assertStringEndsWith('Output schema (applies only when structured content is supplied): '.$json, $description);
         $this->assertSame($schema, $registry->toolDefinition('mcp_fixture')->outputJsonSchema);
         $this->assertSame($tool, $toolbox->getTools()[0]);
     }
@@ -848,37 +838,6 @@ final class RegistryBackedToolboxTest extends TestCase
     }
 
     /* ───────── Visibility filtering (excluded/allowlist) ───────── */
-
-    public function testSettingsDisabledToolIsHiddenAndNotCallableEvenWhenAllowlisted(): void
-    {
-        $registry = new ToolRegistry();
-        $handler = $this->countingHandler('should not run');
-        foreach (['bash', 'subagent', 'agent_resume', 'code_mode'] as $name) {
-            $registry->registerTool(
-                name: $name,
-                description: $name,
-                parametersJsonSchema: [],
-                handler: $handler,
-                promptLine: $name,
-                promptGuidelines: ['Guidance for '.$name],
-            );
-        }
-
-        $filters = new ToolFilterRuntimeConfig();
-        // Code mode is disabled by default settings, so the allowlist cannot reveal it.
-        $filters->applyFromCli('code_mode,subagent,agent_resume', '', $registry);
-
-        $this->assertSame(['subagent', 'agent_resume'], $registry->activeToolNames());
-        $this->assertSame(['subagent', 'agent_resume'], $registry->permanentToolLinesForNames($registry->activeToolNames()));
-        $this->assertSame(['subagent', 'agent_resume'], array_keys($registry->permanentGuidelinesByTool()));
-
-        try {
-            $this->createToolbox($registry)->execute(new ToolCall('call-code-mode', 'code_mode', []));
-            $this->fail('Expected ToolNotFoundException.');
-        } catch (ToolNotFoundException) {
-            $this->assertSame(0, $handler->calls);
-        }
-    }
 
     public function testExecuteThrowsToolNotFoundExceptionForExcludedTool(): void
     {

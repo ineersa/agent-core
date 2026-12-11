@@ -247,7 +247,7 @@ The controller launches the `extension_agent` consumer only when at least one jo
 handler is registered. Recurring jobs from `registerRecurringJobSource()` take a
 different route: `ExtensionRecurringJobRegistry` redispatches them to the `tool`
 transport, where the shared tool consumer runs the same `ExtensionAgentJobWorker`.
-See [scheduling](code-mode-and-scheduling.md#scheduling).
+See [scheduling](scheduling.md).
 
 Observational memory is one such package: an after-turn hook enqueues its observer
 job handler. Its jobs are not named subagents, and their results do not return as

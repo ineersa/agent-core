@@ -18,7 +18,6 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\DeferredToolCompletionMetadataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
@@ -38,26 +37,6 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
         private readonly ValidatorInterface $validator,
     ) {
         parent::__construct($registry, DeferredToolCompletion::class);
-    }
-
-    /** @return list<array<string, mixed>> */
-    public function pendingOwnedCodeMode(string $rootRunId): array
-    {
-        // Scope active invocations by their persisted run identity, not by
-        // traversing historical descendants or opening artifact registries.
-        // Reservations also cover children not yet operationally projected.
-        return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<'SQL'
-            SELECT invocation.deferred_id, invocation.run_id, invocation.tool_call_id,
-                invocation.ready_at, invocation.backgrounded_at, invocation.interruption_reason, invocation.created_at
-            FROM tool_deferred_completion invocation
-            LEFT JOIN run_operational_state state ON state.run_id = invocation.run_id
-            LEFT JOIN deferred_subagent_child child ON child.child_run_id = invocation.run_id
-            LEFT JOIN deferred_subagent_batch batch ON batch.lifecycle_id = child.batch_lifecycle_id
-            WHERE invocation.tool_name = :tool AND invocation.status = :pending
-                AND (invocation.backgrounded_at IS NOT NULL OR invocation.accepted_result_reference_json IS NULL)
-                AND (invocation.run_id = :root OR state.owner_session_id = :root OR batch.parent_run_id = :root)
-            ORDER BY invocation.created_at LIMIT 100
-            SQL, ['root' => $rootRunId, 'tool' => CodeModeTool::NAME, 'pending' => DeferredToolCompletionStatusEnum::Pending->value]);
     }
 
     public function registerPending(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
@@ -146,51 +125,9 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
         return new DeferredToolCompletionMetadataDTO($row['deferred_id'], $reference, $status, null !== $row['ready_at'] ? new \DateTimeImmutable($row['ready_at']) : null, null !== $row['backgrounded_at'] ? new \DateTimeImmutable($row['backgrounded_at']) : null, $accepted, null === $row['interruption_reason'] ? null : DeferredToolInterruptionReasonEnum::from($row['interruption_reason']), (bool) $row['continuation_required']);
     }
 
-    /** @return list<string> */
-    public function codeModeIdentities(string $runId): array
-    {
-        return $this->getEntityManager()->getConnection()->fetchFirstColumn('SELECT deferred_id FROM tool_deferred_completion WHERE run_id = ? AND tool_name = ?', [$runId, CodeModeTool::NAME]);
-    }
-
-    public function interrupt(string $deferredId, DeferredToolInterruptionReasonEnum $reason): void
-    {
-        $entity = $this->require($deferredId);
-        // Cancellation or discard supersedes recovery permission, but the
-        // non-null interruption still fences the old physical host.
-        if (null === $entity->interruptionReason || DeferredToolInterruptionReasonEnum::ControllerLost === $entity->interruptionReason) {
-            $entity->interruptionReason = $reason;
-        }
-        if (DeferredToolInterruptionReasonEnum::ControllerLost !== $entity->interruptionReason) {
-            $entity->continuationRequired = false;
-        }
-        $this->getEntityManager()->flush();
-    }
-
-    /** @return list<string> */
-    public function controllerLossIdentities(string $runId): array
-    {
-        // A completed source can still own a mailbox receipt or an unconsumed
-        // successor in its original turn. Historical completed turns cannot.
-        return $this->getEntityManager()->getConnection()->fetchFirstColumn("SELECT DISTINCT d.deferred_id FROM tool_deferred_completion d LEFT JOIN background_completion_receipt r ON r.deferred_id = d.deferred_id LEFT JOIN run_operational_state s ON s.run_id = d.run_id WHERE d.run_id = ? AND d.tool_name = ? AND (d.status = ? OR d.continuation_required = 1 OR r.disposition IN ('pending', 'forwarding') OR (s.status = 'running' AND s.turn_no = d.turn_no AND s.active_step_id = d.step_id))", [$runId, CodeModeTool::NAME, DeferredToolCompletionStatusEnum::Pending->value]);
-    }
-
     public function runRequiresContinuation(string $runId): bool
     {
         return false !== $this->getEntityManager()->getConnection()->fetchOne('SELECT 1 FROM tool_deferred_completion d LEFT JOIN background_completion_receipt r ON r.deferred_id = d.deferred_id WHERE d.continuation_required = 1 AND (d.run_id = ? OR r.destination_run_id = ?) LIMIT 1', [$runId, $runId]);
-    }
-
-    public function requireContinuation(string $id, bool $required): void
-    {
-        $this->require($id)->continuationRequired = $required;
-        $this->getEntityManager()->flush();
-    }
-
-    /** @return list<string> */
-    public function continuationRunIds(string $ownerRunId): array
-    {
-        // Pending rows may own a processed reference sealed before SQL acceptance.
-        // Repair checks that bounded reference before loading any terminal body.
-        return $this->getEntityManager()->getConnection()->fetchFirstColumn("SELECT DISTINCT d.run_id FROM tool_deferred_completion d LEFT JOIN run_operational_state s ON s.run_id = d.run_id LEFT JOIN background_completion_receipt r ON r.deferred_id = d.deferred_id WHERE (d.continuation_required = 1 OR d.status = ? OR r.disposition = 'pending') AND (d.run_id = ? OR s.owner_session_id = ? OR r.destination_run_id = ? OR r.root_run_id = ?)", [DeferredToolCompletionStatusEnum::Pending->value, ...array_fill(0, 4, $ownerRunId)]);
     }
 
     public function status(string $deferredId): ?DeferredToolCompletionStatusEnum
@@ -267,36 +204,6 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
             }
             $fresh->backgroundedAt = $acceptedAt;
             $this->getEntityManager()->flush();
-        });
-    }
-
-    public function acceptResultReference(string $deferredId, ToolPayloadReferenceDTO $reference): ToolPayloadReferenceDTO
-    {
-        $this->validateReference($reference);
-        if ('result' !== $reference->kind) {
-            throw new ToolPayloadException('Deferred accepted result must be a result reference.');
-        }
-        $entity = $this->require($deferredId);
-
-        return $this->locks->synchronized($entity->runId, function () use ($deferredId, $reference): ToolPayloadReferenceDTO {
-            $fresh = $this->require($deferredId);
-            if ([$reference->runId, $reference->turnNo, $reference->stepId, $reference->toolCallId, $reference->attempt, $reference->idempotencyKey, $reference->orderIndex]
-                !== [$fresh->runId, $fresh->turnNo, $fresh->stepId, $fresh->toolCallId, $fresh->attempt, $fresh->idempotencyKey, $fresh->orderIndex]) {
-                throw new ToolPayloadException('Deferred accepted result reference does not match its index.');
-            }
-            if (null !== $fresh->acceptedResultReferenceJson) {
-                $existing = $this->serializer->deserialize($fresh->acceptedResultReferenceJson, ToolPayloadReferenceDTO::class, 'json');
-                $this->validateReference($existing);
-                if ([$existing->sha256, $existing->bytes] !== [$reference->sha256, $reference->bytes]) {
-                    throw new ToolPayloadException('Deferred completion already accepted a different result.');
-                }
-
-                return $existing;
-            }
-            $fresh->acceptedResultReferenceJson = $this->serializer->serialize($reference, 'json');
-            $this->getEntityManager()->flush();
-
-            return $reference;
         });
     }
 

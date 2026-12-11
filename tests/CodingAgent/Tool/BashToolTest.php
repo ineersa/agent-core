@@ -44,7 +44,6 @@ use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
-use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessControllerSessionLifecycleListener;
 use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
@@ -53,7 +52,6 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
-use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
@@ -62,14 +60,11 @@ use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
-use Ineersa\CodingAgent\Tool\Arguments\BgStatusArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
-use Ineersa\CodingAgent\Tool\BgStatusTool;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldCliCommand;
-use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
@@ -91,7 +86,6 @@ use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\MonotonicClock;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -119,8 +113,6 @@ use Symfony\Component\Validator\ValidatorBuilder;
  */
 final class BashToolTest extends IsolatedKernelTestCase
 {
-    private const string SCRIPT_CALL_ID = 'code-mode-script-call';
-
     private const string COMPOSER_MARKER = 'COMPOSER_MARKER_PID_REUSE_REGRESSION';
     private const string DATETIME_MARKER = 'DATETIME_MARKER_PID_REUSE_REGRESSION';
 
@@ -994,168 +986,14 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertNotSame($byId[$staleId]->logPath, $current->logPath);
     }
 
-    /**
-     * A script's background Bash is owned by the script's run: the script's
-     * cancellation token turning true after acceptance does not stop it, it is
-     * visible to bg_status and notifies once. Script process exit is not run here.
-     */
-    public function testScriptBackgroundLaunchOutlivesScriptAndNotifiesOnce(): void
-    {
-        $this->createManager();
-        $fifo = $this->tmpDir.'/script-release';
-        $this->assertTrue(posix_mkfifo($fifo, 0600));
-        $endpoint = fopen($fifo, 'r+b');
-        $this->assertIsResource($endpoint);
-        $scriptCancelled = false;
-
-        try {
-            $command = 'printf "started\\n"; IFS= read -r release < '.escapeshellarg($fifo).'; printf "finished\\n"';
-            $outcome = $this->runInScript($command, 'script-step', $scriptCancelled);
-            $this->assertIsArray($outcome);
-            $this->assertSame('backgrounded', $outcome['state']);
-            $pid = $outcome['pid'];
-            $this->assertSame(['state' => 'backgrounded', 'pid' => $pid], $outcome);
-
-            $records = $this->recordsForSession($this->sessionId);
-            $this->assertCount(1, $records);
-            $this->assertSame(self::SCRIPT_CALL_ID, $records[0]->toolCallId);
-            $this->assertSame($pid, $records[0]->pid);
-            $this->assertNotNull($records[0]->backgroundedAt);
-            $this->assertNull($records[0]->finishedAt);
-
-            // The script's cancellation token reports cancellation after acceptance.
-            $scriptCancelled = true;
-            $this->assertTrue(posix_kill($pid, 0), 'Cancellation observed after acceptance must not stop the job.');
-
-            $bgStatus = new BgStatusTool($this->manager, $this->bgConfig, $this->contextAccessor);
-            $list = $this->withContext($this->sessionId, static fn (): string => $bgStatus(new BgStatusArgumentsDTO('list')));
-            $this->assertStringContainsString((string) $pid, $list);
-            $this->assertSame(8, fwrite($endpoint, "release\n"));
-
-            $deadline = hrtime(true) + 2_000_000_000;
-            do {
-                $record = $this->manager->findByRecordId($records[0]->id, $this->sessionId);
-                if (null !== $record?->finishedAt) {
-                    break;
-                }
-                usleep(10_000);
-            } while (hrtime(true) < $deadline);
-            $this->assertNotNull($record?->finishedAt);
-            $log = $this->withContext($this->sessionId, static fn (): string => $bgStatus(new BgStatusArgumentsDTO('log', $pid)));
-            $this->assertStringContainsString("started\nfinished", $log);
-
-            $session = $this->sessionId;
-            $bus = $this->createMock(MessageBusInterface::class);
-            $bus->expects($this->once())->method('dispatch')->with($this->callback(
-                static fn (DeliverBackgroundCompletionDTO $message): bool => $session === $message->runId()
-                    && str_starts_with($message->text, \sprintf('[BG_PROCESS_DONE] PID %d finished (exit 0)', $pid))
-                    && str_contains($message->text, 'finished'),
-            ))->willReturnCallback(static function (DeliverBackgroundCompletionDTO $message): Envelope {
-                // Model the owner's successful admission, not a broker enqueue.
-                static::getContainer()->get(ProcessStore::class)->markCompletionNotified($message->processRecordId, $message->runId());
-
-                return new Envelope($message);
-            });
-            $poller = new BackgroundProcessCompletionPoller(
-                static::getContainer()->get(ProcessStore::class),
-                $this->manager,
-                $bus,
-                new RuntimeEventEmitter(new NullLogger()),
-                new NullLogger(),
-                static::getContainer()->get(AgentArtifactRegistry::class),
-                static::getContainer()->get(BackgroundCompletionReceiptRepository::class),
-                $session,
-            );
-            $poll = new \ReflectionMethod($poller, 'poll');
-            $poll->invoke($poller);
-            $poll->invoke($poller);
-            $this->assertNotNull($this->manager->findByRecordId($records[0]->id)?->completionNotifiedAt);
-        } finally {
-            fclose($endpoint);
-        }
-    }
-
-    /** bg_status stop and session shutdown stop script-started jobs like top-level ones. */
-    public function testScriptBackgroundJobsStopThroughBgStatusAndSessionShutdown(): void
-    {
-        $this->createManager();
-        $fifo = $this->tmpDir.'/script-hold';
-        $this->assertTrue(posix_mkfifo($fifo, 0600));
-        $endpoint = fopen($fifo, 'r+b');
-        $this->assertIsResource($endpoint);
-        $cancelled = false;
-
-        try {
-            $command = 'IFS= read -r release < '.escapeshellarg($fifo);
-            $stopped = $this->runInScript($command, 'script-stop', $cancelled, 'stop');
-            $shutdown = $this->runInScript($command, 'script-stop', $cancelled, 'shutdown');
-            $this->assertNotSame($stopped['pid'], $shutdown['pid']);
-            $this->assertCount(2, $this->recordsForSession($this->sessionId));
-
-            $bgStatus = new BgStatusTool($this->manager, $this->bgConfig, $this->contextAccessor);
-            $this->withContext($this->sessionId, static fn (): string => $bgStatus(new BgStatusArgumentsDTO('stop', $stopped['pid'])));
-            $this->assertNotNull($this->manager->find($stopped['pid'], $this->sessionId)?->finishedAt);
-            $this->assertTrue(posix_kill($shutdown['pid'], 0));
-
-            $listener = new BackgroundProcessControllerSessionLifecycleListener(
-                self::getContainer()->get(BackgroundProcessCompletionPoller::class),
-                self::getContainer()->get(ProcessStore::class),
-                $this->manager,
-                new NullLogger(),
-            );
-            $listener->onSessionShutdown(new ControllerSessionShutdownEvent($this->sessionId));
-            $this->assertNotNull($this->manager->find($shutdown['pid'], $this->sessionId)?->finishedAt);
-            $this->assertFalse(@posix_kill($shutdown['pid'], 0), 'Session shutdown must stop a script-started job.');
-        } finally {
-            fclose($endpoint);
-        }
-    }
-
-    public function testScriptCancelledBeforeAcceptanceLeavesNoProcess(): void
-    {
-        $this->createManager();
-        $calls = 0;
-        $token = $this->createStub(CancellationTokenInterface::class);
-        // ToolRuntime's pre-check stays false so the command starts.
-        $token->method('isCancellationRequested')->willReturnCallback(static function () use (&$calls): bool {
-            return ++$calls >= 2;
-        });
-
-        try {
-            $this->runInScript('printf "started\\n"; exec sleep 30', 'script-cancel', token: $token);
-            $this->fail('Cancellation before acceptance must fail the nested call.');
-        } catch (ToolCallException $exception) {
-            $this->assertStringContainsString('Bash command cancelled', $exception->getMessage());
-        }
-        $records = $this->recordsForSession($this->sessionId);
-        $this->assertCount(1, $records);
-        $this->assertNull($records[0]->backgroundedAt, 'Cancel before acceptance must not detach.');
-        $this->assertNotNull($records[0]->pid);
-        $this->assertFalse(@posix_kill($records[0]->pid, 0), 'Cancel before acceptance must stop the native command.');
-    }
-
-    /** Scheduled and standalone scripts have no model turn to own a background job. */
-    public function testStandaloneScriptBackgroundLaunchIsRefusedBeforeStartingProcess(): void
-    {
-        $this->createManager();
-        $cancelled = false;
-        try {
-            $this->runInScript('echo must-not-run', null, $cancelled);
-            $this->fail('A standalone script cannot start a background job.');
-        } catch (ToolCallException $exception) {
-            $this->assertSame('Background Bash requires a model turn; scheduled or standalone code mode scripts cannot start background jobs.', $exception->getMessage());
-        }
-        $this->assertSame([], $this->recordsForSession($this->sessionId), 'Refusal must not launch a process.');
-    }
-
-    public function testNonScriptNestedBackgroundLaunchIsRefusedBeforeStartingProcess(): void
+    public function testNestedBackgroundLaunchIsRefusedBeforeStartingProcess(): void
     {
         $this->createManager();
         try {
             $this->withContext($this->sessionId, fn (): mixed => $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO('echo must-not-run', backgrounded: true))));
-            $this->fail('Only a code mode script may background a nested Bash call.');
+            $this->fail('A nested Bash call cannot background.');
         } catch (ToolCallException $exception) {
-            $this->assertSame('Background launch requires a top-level Bash tool invocation or a code mode script.', $exception->getMessage());
+            $this->assertSame('Background launch requires a top-level Bash tool invocation.', $exception->getMessage());
         }
         $this->assertSame([], $this->recordsForSession($this->sessionId), 'Nested refusal must not launch a process.');
     }
@@ -1294,7 +1132,7 @@ final class BashToolTest extends IsolatedKernelTestCase
     public function testNestedBashRemovesUnpersistedSidecarsAfterCompletion(int $outputBytes): void
     {
         $this->createManager();
-        $outer = new ToolContext($this->sessionId, 1, 'tc_code_mode', 'code_mode', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'outer-step');
+        $outer = new ToolContext($this->sessionId, 1, 'tc_outer', 'outer_tool', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'outer-step');
         $inner = new ToolContext($this->sessionId, 1, 'tc_nested_bash', 'bash', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'nested-step');
         $before = glob($this->tmpDir.'/*.{log,status,pid}', \GLOB_BRACE) ?: [];
         $command = 0 === $outputBytes ? 'printf nested-clean' : "head -c {$outputBytes} /dev/zero; printf end-of-output";
@@ -1319,41 +1157,12 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame([], $this->recordsForSession($this->sessionId));
     }
 
-    #[TestWith([0])]
-    #[TestWith([7])]
-    public function testProgrammaticBashPreservesOutputAboveModelLimitForKnownExit(int $exit): void
-    {
-        $this->createManager();
-        $context = new ToolContext($this->sessionId, 1, 'tc_programmatic_bash', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
-        $command = "printf '%030000d' 0; printf end-of-output; exit {$exit}";
-        $output = str_repeat('0', 30000).'end-of-output';
-        $result = $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
-        $this->assertSame(0 !== $exit, $result->isError);
-        $this->assertSame($exit, $result->structuredContent['exit_code']);
-        $this->assertSame($output, $result->structuredContent['output']);
-    }
-
-    public function testOversizeProgrammaticBashFailureKeepsExitAndLog(): void
-    {
-        $this->createManager();
-        $context = new ToolContext($this->sessionId, 1, 'large-failure', 'bash', $this->createStub(CancellationTokenInterface::class), 30, programmaticOutput: true);
-        $result = $this->contextAccessor->with($context, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: "printf '%08400000d' 0; printf end-of-output; exit 7")));
-        $map = $result->structuredContent;
-        $this->assertTrue($result->isError);
-        $this->assertSame(7, $map['exit_code']);
-        $this->assertTrue($map['output_truncated']);
-        $this->assertStringEndsWith('end-of-output', $map['output']);
-        $this->assertLessThan(4096, \strlen($map['output']));
-        $this->assertFileExists($map['output_path']);
-        $this->assertSame('end-of-output', file_get_contents($map['output_path'], offset: -13));
-    }
-
     /* ── Helpers ── */
 
     public function testInvalidUtf8OutputCleansUnpersistedNestedSidecars(): void
     {
         $this->createManager();
-        $outer = new ToolContext($this->sessionId, 1, 'tc_code_mode', 'code_mode', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'outer-step');
+        $outer = new ToolContext($this->sessionId, 1, 'tc_outer', 'outer_tool', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'outer-step');
         $inner = new ToolContext($this->sessionId, 1, 'tc_nested_bash', 'bash', $this->createStub(CancellationTokenInterface::class), 30, stepId: 'nested-step');
         $before = glob($this->tmpDir.'/*.{log,status,pid}', \GLOB_BRACE) ?: [];
         try {
@@ -1553,35 +1362,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         );
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $sessionId, 1, $stepId, [$call]);
-    }
-
-    /**
-     * Run a backgrounded Bash call the way CodeModeCallRequestHandler runs a
-     * script's bash() call: under the code_mode owner, through the nested executor.
-     *
-     * @return array<string, mixed>
-     */
-    private function runInScript(string $command, ?string $stepId, bool &$cancelled = false, string $callId = '1', ?CancellationTokenInterface $token = null): array
-    {
-        if (null === $token) {
-            $token = $this->createStub(CancellationTokenInterface::class);
-            $token->method('isCancellationRequested')->willReturnCallback(static function () use (&$cancelled): bool {
-                return $cancelled;
-            });
-        }
-        $registry = new ToolRegistry();
-        $registry->registerTool(name: 'bash', description: 'bash', handler: $this->makeBashTool(), promptLine: 'bash');
-        $toolbox = new RegistryBackedToolbox($registry, new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()), NativeToolSchemaProbe::schemaFactory());
-        $executor = new NestedToolExecutor($this->contextAccessor, new ServiceLocator([
-            'toolbox' => static fn () => $toolbox,
-            'registry' => static fn () => $registry,
-        ]));
-        $owner = new ToolContext($this->sessionId, 1, 'tc_code_mode', 'code_mode', $token, null, 0, stepId: $stepId);
-        $id = '1' === $callId ? self::SCRIPT_CALL_ID : 'code-mode-'.hash('sha256', 'invocation:'.$callId);
-        $value = $this->contextAccessor->with($owner, static fn (): mixed => $executor->execute($id, 'bash', ['command' => $command, 'backgrounded' => true], $owner, $token));
-        $this->assertIsArray($value);
-
-        return $value;
     }
 
     /**

@@ -127,12 +127,6 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         $row['backgroundedAt'] = $acceptedAt;
     }
 
-    // Native host state is exercised with the real repository, not this core fake.
-    public function acceptResultReference(string $deferredId, ToolPayloadReferenceDTO $reference): ToolPayloadReferenceDTO
-    {
-        throw new \LogicException('Native result retention requires the persistent repository.');
-    }
-
     private function store(DeferredToolCompletionCorrelation $correlation, bool $stampReadyAt): DeferredToolCompletionCorrelation
     {
         $key = $correlation->runId.'|'.$correlation->toolCallId;

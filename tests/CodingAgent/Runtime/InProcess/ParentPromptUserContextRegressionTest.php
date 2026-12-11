@@ -118,7 +118,6 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $withTools = '' === $allowed;
         $this->assertSame($withTools, 'hatfield_tools' === $canonical[\count($canonical) - 3]->metadata['source']);
         $offset = $withTools ? 4 : 3;
-        $this->assertSame([], array_filter($canonical, static fn (AgentMessage $message): bool => 'code_mode_runtime' === ($message->metadata['source'] ?? null)));
         $context = $canonical[\count($canonical) - $offset];
         $this->assertSame('mcp_servers', $context->metadata['source']);
         $this->assertSame('user-context', $context->role);
@@ -134,7 +133,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         PromptContractTestSupport::assertCanonicalMatchesRunStartedMessages($canonical, PromptContractTestSupport::messagesFromRunStartedPayload($started->payload));
 
         // A later attach must rebuild from current filters, not keep the launch grant.
-        $filters->applyFromCli('read,code_mode', '', $registry);
+        $filters->applyFromCli('read', '', $registry);
         $container->get(InProcessAgentSessionClient::class)->attach($run);
         $attachments = array_values(array_filter($bus->messages, static fn (object $message): bool => $message instanceof AttachRun));
         $this->assertCount(2, $attachments);
@@ -181,9 +180,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
     {
         yield 'unrestricted' => ['', '', true];
         yield 'native only' => ['read', '', false];
-        // Bash runs `hatfield mcp`, which reaches every server; no surface offers code mode.
-        yield 'code mode excluded' => ['', 'code_mode', true];
-        yield 'code mode alone' => ['read,code_mode', '', false];
+        // Bash runs `hatfield mcp`, which reaches every server.
         yield 'no bash' => ['', 'bash', false];
         yield 'permitted MCP allowlist' => ['bash,fixture_read', '', true];
         yield 'MCP denylist' => ['', 'fixture_read', false];
@@ -245,11 +242,11 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → code_mode_runtime → hatfield_tools → scratch_directory → user.',
+            'Frozen parent order without bare AGENTS.md: system → skills_context → agents_definitions_context → hatfield_tools → scratch_directory → user.',
         );
-        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[5]));
+        $this->assertStringContainsString(self::getContainer()->get(HatfieldSessionStore::class)->resolveScratchDirectory($sessionId), PromptContractTestSupport::messageText($canonical[4]));
 
         $skillsText = PromptContractTestSupport::messageText($canonical[1]);
         $this->assertStringContainsString('gf05-test-skill', $skillsText);
@@ -296,9 +293,9 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
 
         $keys = PromptContractTestSupport::roleSourceKeys(PromptContractTestSupport::summarizeMessages($canonical));
         $this->assertSame(
-            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:code_mode_runtime', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
+            ['system:', 'user-context:agents_context', 'user-context:skills_context', 'user-context:agents_definitions_context', 'user-context:hatfield_tools', 'user-context:scratch_directory', 'user:'],
             $keys,
-            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → code_mode_runtime → hatfield_tools → scratch_directory → user.',
+            'Parent with bare AGENTS.md: system → agents_context → skills_context → agents_definitions_context → hatfield_tools → scratch_directory → user.',
         );
 
         $capture = ProviderBoundaryCaptureSupport::create(self::getContainer()->get(ToolboxInterface::class));

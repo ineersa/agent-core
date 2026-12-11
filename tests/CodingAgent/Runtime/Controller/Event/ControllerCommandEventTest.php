@@ -48,8 +48,6 @@ final class ControllerCommandEventTest extends IsolatedKernelTestCase
         yield 'select_history_turn' => ['select_history_turn', SelectHistoryTurnHandler::class];
         yield 'background_bash' => ['background_bash', BackgroundBashHandler::class];
         yield 'background_child' => ['background_child', BackgroundBashHandler::class];
-        yield 'background_code_mode' => ['background_code_mode', BackgroundBashHandler::class];
-        yield 'stop_code_mode' => ['stop_code_mode', BackgroundBashHandler::class];
         yield 'stop_bash' => ['stop_bash', StopBashHandler::class];
         yield 'bootstrap.applied' => ['bootstrap.applied', BootstrapAppliedHandler::class];
         yield 'bootstrap.cancel' => ['bootstrap.cancel', BootstrapAppliedHandler::class];

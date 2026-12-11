@@ -22,7 +22,6 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -93,7 +92,6 @@ final class SubagentExecutionServiceFactory
                 $args['metadataReader'],
                 $args['modelResolver'],
                 $args['mcpContext'],
-                new CodeModeRuntimeContextBuilder($args['toolRegistry']),
                 $args['hatfieldToolsContext'],
                 $childToolSets,
                 new ToolSurfaceToolSetResolver($childToolSets, $args['toolFilters'] ?? new ToolFilterRuntimeConfig()),

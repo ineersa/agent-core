@@ -49,7 +49,7 @@ connection to `.hatfield/state.sqlite`.
 |---|---|
 | `run_control` | Serialized commands, results, canonical transitions and lifecycle metadata |
 | `llm` | `ExecuteLlmStep` and `ExecuteCompactionStep`; internal admission limit of **10** |
-| Shared `tool` | `tool`, `agent` and `code_mode_requests` queues: tools, direct shell, code-mode tool requests, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
+| Shared `tool` | `tool` and `agent` queues: tools, direct shell, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
 | `mcp` | MCP initialize/refresh/disconnect and MCP-backed tool calls; one consumer per session, serialized |
 | `extension_agent` | Ordinary extension-agent job dispatch; launched only if handlers are registered |
 | `scheduler_default` | Symfony Scheduler recurring messages, not a durable broker queue |
@@ -120,7 +120,7 @@ list` applies, over the launch tool set's `allowListNames`: the parent's in
 `InProcessAgentSessionClient`, rebuilt on every attach, and a child's in
 `SubagentChildLaunchInputFactory`. With bash on the `cli` surface,
 `McpContextBuilder` lists every configured server in scope and points at
-`hatfield mcp`; otherwise its code-mode listing applies.
+`hatfield mcp`; otherwise it lists nothing, as every MCP tool is declared.
 
 Direct shell (`ExecuteShellToolCall`) uses the ordinary tool route.
 `ToolPayloadMiddleware` replaces large bodies with validated immutable file
@@ -139,7 +139,7 @@ Other consumers run stock `messenger:consume <transport>`. All use
 ```mermaid
 flowchart TB
     Controller["Controller process"] -->|Starts and supervises| Consumer
-    Queue[("llm queue, or tool + agent + code_mode_requests queues")] --> Worker
+    Queue[("llm queue, or tool + agent queues")] --> Worker
     subgraph Consumer["One consumer OS process"]
         Worker["Messenger Worker"] --> Admission{"Capacity available?"}
         Admission -->|Yes| A["Handler Fiber A"]
@@ -157,8 +157,7 @@ flowchart TB
 - LLM capacity counts active handlers, not child runs or HTTP connections. The
   LLM fetch size equals that limit.
 - The shared tool consumer and parallel batches have no numeric admission cap.
-  Sequential and Interrupt calls retain exclusive ordering barriers. A tool
-  consumer also opens a per-slot code-mode reply receiver.
+  Sequential and Interrupt calls retain exclusive ordering barriers.
 - Deferred child launch returns before child completion. Later child LLM/tool
   work uses the same consumers.
 - Amp HTTP, retry delays and subprocess supervision yield. Synchronous CPU,
@@ -174,12 +173,11 @@ flowchart TB
 The shared tool consumer reads both `tool` and `agent` queues, including retained
 agent messages after a controller restart.
 
-The shared tool process sends Bash, code-mode and child lifecycle metadata writes to
+The shared tool process sends Bash and child lifecycle metadata writes to
 `run_control` and reads scalar snapshots. It is not recycled after a fixed number of
 messages. Metadata redelivery does not repeat an external launch or resume action; it
-does not guarantee exactly-once external tool effects. The code-mode handler registers
-deferred correlation when execution begins and marks readiness locally after accepting
-the script socket. Permission refusals do not allocate execution metadata.
+does not guarantee exactly-once external tool effects. Permission refusals do not
+allocate execution metadata.
 
 ## Shared services and persistence
 
@@ -197,9 +195,6 @@ Execution handlers own same-intent idempotency:
 - Agent handlers reserve/reuse the child locally; communication handlers create
   their submission locally. The worker registers returned deferred correlation,
   without a lifecycle-registration RPC handshake.
-- Code mode registers correlation after policy/budget checks and marks readiness
-  after accepting its socket. A ready row is not proof of host liveness and does
-  not recover a dead script host. See [code mode](code-mode-and-scheduling.md).
 
 A query is an observation, not permission to signal a process. Bash validates
 exact native evidence and process-group ownership before stopping anything.
@@ -238,7 +233,7 @@ sequenceDiagram
     Controller->>Controller: One 5-second deadline, drain terminal output
     Controller->>Consumers: SIGTERM all, wait, then SIGKILL survivors
     Controller->>Listeners: ControllerSessionShutdownEvent
-    Note over Listeners: Scoped background jobs, code-mode hosts, output-cap scopes, bootstrap spool
+    Note over Listeners: Scoped background jobs, output-cap scopes, bootstrap spool
     Controller->>Broker: Stop broker and helper
     Controller->>Controller: Release session-owner lock, stop event loop
 ```
@@ -246,9 +241,7 @@ sequenceDiagram
 The parent client's stop grace is 7 seconds, longer than the controller's shared
 deadline. On later startup a controller must acquire the same session-owner lock
 before reaping matching leftovers. Accepted background Bash survives worker
-recycling, not controller shutdown. Code-mode scripts also survive worker
-recycling. Shared workers deliver normal completion; the controller supervises
-the script and can recover a retained terminal report after confirmed exit.
+recycling, not controller shutdown.
 
 Sources: [HeadlessController](../src/CodingAgent/Runtime/Controller/HeadlessController.php),
 [ConsumerSupervisor](../src/CodingAgent/Runtime/Controller/ConsumerSupervisor.php),

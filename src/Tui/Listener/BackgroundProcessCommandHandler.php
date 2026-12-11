@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkDTO;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
@@ -62,14 +60,14 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
         try {
             $opening = $context->client->backgroundWork($runId);
             $context->state->subagentLiveCatalog->synchronizeOperationalStatus($opening->children);
-            $snapshot = array_values(array_filter($opening->work, static fn (BackgroundWorkDTO $work): bool => !$work->terminal && \in_array($work->kind, ['bash', 'code_mode'], true)));
+            $snapshot = array_values(array_filter($opening->work, static fn (BackgroundWorkDTO $work): bool => !$work->terminal && 'bash' === $work->kind));
         } catch (\Throwable $e) {
             $this->reportFailure($e, $runId);
 
             return new NoOp();
         }
         if ([] === $snapshot) {
-            return new TranscriptMessage('No background Bash or code-mode work running. Use Ctrl+\\ for agents.', 'system');
+            return new TranscriptMessage('No background Bash work running. Use Ctrl+\\ for agents.', 'system');
         }
 
         $items = [];
@@ -81,7 +79,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                 'label' => \sprintf('%s %s [%s]%s | %s', $process->id, $process->kind, $process->status, $elapsed, $text),
             ];
         }
-        $title = 'Background Bash/code mode: Enter asks to cancel, Esc closes';
+        $title = 'Background Bash: Enter asks to cancel, Esc closes';
         $header = new TextWidget(text: $title);
         $items = PickerListLabelFormatter::formatItems($items, $context->tui->getTerminal()->getColumns());
         $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE);
@@ -148,9 +146,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                 $this->requested = $target;
                 $this->requestedRoot = $runId;
                 if (!$target->terminal) {
-                    if ('code_mode' === $target->kind) {
-                        $context->client->send($target->runIds[0], new UserCommand(UserCommandTypeEnum::StopCodeMode, payload: ['deferred_id' => $target->id, 'tool_call_id' => $target->toolCallId]));
-                    } elseif (null !== $target->processId) {
+                    if (null !== $target->processId) {
                         $context->client->stopBackgroundProcess($target->runIds[0], $target->processId);
                     }
                 }
@@ -197,7 +193,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
             $context->state->subagentLiveCatalog->synchronizeOperationalStatus($snapshot->children);
             $rows = [];
             foreach ($snapshot->work as $work) {
-                if ($work->terminal || !\in_array($work->kind, ['bash', 'code_mode'], true)) {
+                if ($work->terminal || 'bash' !== $work->kind) {
                     continue;
                 }
                 $rows[] = ['kind' => $work->kind, 'label' => $this->label($work), 'status' => $work->status];

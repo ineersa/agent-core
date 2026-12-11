@@ -1,13 +1,13 @@
 ---
 builtin: true
-description: Read when starting, inspecting or stopping background Bash, PHP script or child-agent work, or enabling and using recurring schedules.
+description: Read when starting, inspecting or stopping background Bash or child-agent work, or enabling and using recurring schedules.
 ---
 
 # Background and recurring work
 
 ## Start background work
 
-Direct `bash`, `code_mode`, `subagent` and `agent_resume` calls accept
+Direct `bash`, `subagent` and `agent_resume` calls accept
 `backgrounded: true`. Default `false` waits for their result. Background launch
 returns an acknowledgement after startup; fast completion can win that race.
 There is no `bg_start` tool.
@@ -19,23 +19,18 @@ work Ctrl+B keeps its cursor-left behavior.
 
 Completion arrives automatically. Continue independent work, or end the turn;
 do not sleep or poll just to wait. Inspect output only for a concrete decision,
-diagnosis or requested progress check. For Bash and code mode, acceptance (including Ctrl+B) ends the foreground default
+diagnosis or requested progress check. For Bash, acceptance (including Ctrl+B) ends the foreground default
 and inherited launch budget. Only an explicitly supplied timeout continues,
 measured from the original launch. Without one there is no wall deadline after
-acceptance. Stop controls and session shutdown still apply.
-A code mode script can start background Bash with
-`bash($command, backgrounded: true)`; use it instead of `nohup` or `&`.
-The job belongs to the session, not the script: it keeps running after the
-script returns, is cancelled or times out, and is listed, stopped and reported
-like a direct background call. Scheduled scripts cannot start background Bash,
-and a script cannot background another script.
+acceptance. Stop controls and session shutdown still apply. Use `backgrounded: true`
+instead of `nohup` or `&`.
 
 ## Inspect and stop
 
 | Interface | Scope |
 |---|---|
-| `/bg` | Main-view picker for accepted Bash jobs and background PHP scripts, including owned children |
-| `bg_status list` | Accepted Bash jobs for the calling session only; background scripts are not listed |
+| `/bg` | Main-view picker for accepted Bash jobs, including those of owned children |
+| `bg_status list` | Accepted Bash jobs for the calling session only |
 | `bg_status log` with `pid` | Bounded Bash log tail and retained-log reference |
 | `bg_status stop` with `pid` | Stop that accepted Bash process group |
 | `/agents-live` or Ctrl+backslash | Child status/live view; agents are not `/bg` entries |
@@ -60,7 +55,6 @@ through `agent_retrieve`.
 
 - Only explicitly accepted Bash jobs are visible to `bg_status`.
 - Accepted Bash survives worker recycling, not a controller shutdown or restart. Shutdown stops owned jobs. A missing exit status does not mean an external action did not happen.
-- Background code mode runs as a session-owned PHP process. `/bg` can request stop. If the PHP process is lost, its stack is lost too; Hatfield does not rerun the script. Session shutdown stops the job.
 - Background child launch/resume releases the parent's wait; the same child keeps
   its deadline and later supplies a handoff. Retrieve its existing artifact rather
   than launching a duplicate. A child Bash completion can be forwarded to the root
@@ -75,7 +69,7 @@ remains configurable (default `5000`). See [settings](settings.md).
 
 Finished Bash jobs and their native files are removed about one day after
 completion. A job whose completion receipt has not been consumed is kept until the
-receipt is consumed. Finished code-mode jobs are removed after about seven days.
+receipt is consumed.
 Running work and ambiguous leftovers are kept. Removing a job also removes its
 raw logs and `/bg`/`bg_status` entries; completed-output attachments, session
 events and child-agent handoffs are not deleted.
@@ -99,7 +93,6 @@ Example tool arguments:
 Use `action: list` to inspect definitions and `action: cancel` with the returned
 `id` to cancel one. `/schedule` provides the terminal list/cancellation picker.
 `every` takes a human-readable duration such as `5 minutes`, or an ISO 8601 duration such as `PT1H`.
-`code_mode` is also a target when enabled; pass its ordinary `script` arguments.
 
 - First execution is immediately eligible. `next` describes the next recurring
   occurrence, not an initial delay.

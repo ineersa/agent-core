@@ -13,9 +13,8 @@ use Symfony\Component\Validator\ConstraintViolationInterface;
 use Symfony\Component\Validator\ConstraintViolationListInterface;
 
 /**
- * The error a model gets for a failed tool call, one shape for direct calls
- * and calls made inside code_mode scripts: a message, an optional hint, a
- * retryable flag and the error type.
+ * The error a model gets for a failed tool call, in one shape: a message, an
+ * optional hint, a retryable flag and the error type.
  */
 final class ToolCallFailure
 {

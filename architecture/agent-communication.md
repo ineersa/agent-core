@@ -6,7 +6,7 @@ The `agent_steer` and `notify_parent` built-ins accept short authored text for a
 
 ## Tool exposure
 
-Each invokable tool implements `HatfieldToolProviderInterface` and maps a data-only argument DTO with Symfony AI. Steering requires exactly one existing child handle; notices expose only text and derive their destination. Both reject nested tool contexts before resolving a source submission. The code-mode bootstrap also rejects their names before host invocation.
+Each invokable tool implements `HatfieldToolProviderInterface` and maps a data-only argument DTO with Symfony AI. Steering requires exactly one existing child handle; notices expose only text and derive their destination. Both reject nested tool contexts before resolving a source submission.
 
 The existing toolset resolver exposes steering to parents and notices to children whose canonical launch policy allows them. Explicit child allowlists and global exclusions still win. Child policy strips steering together with nested launch/resume tools; communication does not enable descendants. Inherit-all policies may inherit notices without modifying user-authored allowlists.
 

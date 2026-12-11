@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolCall as DomainToolCall;
@@ -291,32 +290,6 @@ final class ReadFileToolTest extends TestCase
 
         // Should include continuation hint
         $this->assertStringContainsString('more lines', $result);
-    }
-
-    public function testCodeModeReadReturnsFullSelectedTextWithoutPresentationLimits(): void
-    {
-        $fixture = $this->tmpDir.'/code-mode.txt';
-        $this->assertSame($this->tmpDir, realpath(\dirname($fixture)));
-        $this->assertFileDoesNotExist($fixture);
-        $line = str_repeat('read-data ', 12)."\n";
-        $content = str_repeat($line, 2100)."last\n";
-        file_put_contents($fixture, $content);
-
-        $context = new ToolContext('1', 1, 'call', 'read', $this->createToken(false), null, programmaticOutput: true);
-        $this->assertSame($content, $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $fixture))));
-        $this->assertSame($line."last\n", $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $fixture, offset: 2100, limit: 2))));
-        $this->assertSame($line, $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $fixture, limit: 1))));
-    }
-
-    public function testProgrammaticReadRejectsOversizedEscapedSingleLine(): void
-    {
-        $path = $this->tmpDir.'/long-line.txt';
-        $this->assertSame($this->tmpDir, realpath(\dirname($path)));
-        $this->assertFileDoesNotExist($path);
-        file_put_contents($path, str_repeat('"', 4_194_304));
-        $context = new ToolContext('1', 1, 'call', 'read', $this->createToken(false), null, programmaticOutput: true);
-        $this->expectExceptionMessage('8388608 bytes');
-        $this->contextAccessor->with($context, fn () => ($this->readFileTool)(new ReadFileArgumentsDTO(path: $path)));
     }
 
     public function testContinuationHintAppearsForLimitedRead(): void
@@ -695,7 +668,7 @@ final class ReadFileToolTest extends TestCase
         $raw = $this->contextAccessor->with($this->contextWithToken($this->createToken(false)), static fn () => $toolbox->execute(new ToolCall('read_call_1', 'read', ['path' => $path, 'offset' => 1, 'limit' => $limit]))->getResult());
         $this->assertIsArray($raw);
         $this->assertLessThan(1024, \strlen(json_encode($raw, \JSON_THROW_ON_ERROR)));
-        $processor = new OutputCapToolResultProcessor($cap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class), $this->createStub(DeferredToolCompletionRepositoryInterface::class));
+        $processor = new OutputCapToolResultProcessor($cap, AttributeSerializerValidatorTestFactory::denormalizer(), $this->createStub(ToolPayloadStoreInterface::class));
         $result = $processor->process(
             new ToolResult('read_call_1', 'read', [['type' => 'text', 'text' => json_encode($raw, \JSON_THROW_ON_ERROR)]], ['raw_result' => $raw]),
             new DomainToolCall('read_call_1', 'read', ['path' => $path], 0, 'read_test_run'),

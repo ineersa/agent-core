@@ -15,7 +15,6 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\ChildBackgroundCandidateDTO;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
@@ -100,7 +99,8 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         $candidates = array_map(static fn (int $id): ChildBackgroundCandidateDTO => new ChildBackgroundCandidateDTO('invocation-'.$id, 'call-'.$id, 'Tool '.$id.' '.str_repeat("界 long\n text\t", 60)), range(1, 12));
         foreach ([40, 80, 200] as $columns) {
             $client = $this->createStub(AgentSessionClient::class);
-            $harness = $this->mount($this->visibleRunId, $client, snapshot: new BackgroundWorkSnapshotDTO([], [], $candidates), columns: $columns);
+            $client->method('foregroundChildren')->willReturn($candidates);
+            $harness = $this->mount($this->visibleRunId, $client, columns: $columns);
             try {
                 $harness->sendInput("\x02");
                 $list = $harness->tui()->getFocus();
@@ -327,23 +327,6 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         $harness->stopInputLoop();
     }
 
-    public function testCodeModePickerRoutesTheCapturedInvocation(): void
-    {
-        $this->startForeground($this->visibleRunId, 'bash-call');
-        $client = $this->createMock(AgentSessionClient::class);
-        $client->expects($this->once())->method('send')->with($this->visibleRunId, $this->callback(
-            static fn (UserCommand $command): bool => UserCommandTypeEnum::BackgroundCodeMode === $command->type
-                && ['deferred_id' => 'invocation', 'tool_call_id' => 'host'] === $command->payload,
-        ));
-        $harness = $this->mount($this->visibleRunId, $client, snapshot: new BackgroundWorkSnapshotDTO([], [], [new ChildBackgroundCandidateDTO('invocation', 'host', 'code_mode host')]));
-        $harness->sendInput("\x02");
-        $this->assertTrue($harness->screen()->hasInputOverlay());
-        $harness->sendInput("\x1b[B");
-        $harness->sendInput("\x02");
-        $this->assertFalse($harness->screen()->hasInputOverlay());
-        $harness->stopInputLoop();
-    }
-
     private function startForeground(string $runId, string $toolCallId, ?int $deadline = null): BashProcessRecordDTO
     {
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
@@ -361,11 +344,11 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         return $record;
     }
 
-    private function mount(string $runId, AgentSessionClient $client, ?TuiSessionState $state = null, ?BackgroundWorkSnapshotDTO $snapshot = null, int $columns = 120): VirtualTuiHarness
+    private function mount(string $runId, AgentSessionClient $client, ?TuiSessionState $state = null, int $columns = 120): VirtualTuiHarness
     {
         $runtimeClient = self::getContainer()->get(JsonlProcessAgentSessionClient::class);
         $client->method('foregroundBash')->willReturnCallback($runtimeClient->foregroundBash(...));
-        $client->method('backgroundWork')->willReturn($snapshot ?? new BackgroundWorkSnapshotDTO([], []));
+        $client->method('backgroundWork')->willReturn(new BackgroundWorkSnapshotDTO([], []));
         $harness = new VirtualTuiHarness(columns: $columns, sessionId: $runId);
         $state ??= new TuiSessionState($runId);
         $context = $this->context = $this->buildTuiContext()

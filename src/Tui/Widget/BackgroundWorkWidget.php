@@ -91,7 +91,6 @@ final class BackgroundWorkWidget extends AbstractWidget
         foreach ($shown as $row) {
             $color = match ($row['kind']) {
                 'agent' => ThemeColorEnum::Accent,
-                'code_mode' => ThemeColorEnum::Success,
                 default => ThemeColorEnum::ThinkingLow,
             };
             $plain = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\r", "\n"], ' ', $row['label'])));

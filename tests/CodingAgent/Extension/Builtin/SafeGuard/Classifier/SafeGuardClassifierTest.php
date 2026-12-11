@@ -109,16 +109,6 @@ final class SafeGuardClassifierTest extends TestCase
         $this->assertSame(SafeGuardDecisionKind::WriteOutsideCwd, $decision->kind);
     }
 
-    public function testScriptOnlyReplaceToolsAreClassifiedAsWrites(): void
-    {
-        $policy = new SafeGuardPolicy();
-
-        foreach (['replace', 'replace_all'] as $tool) {
-            $this->assertSame(SafeGuardDecisionKind::WriteOutsideCwd, $this->classifier->classify($tool, ['path' => '/etc/hosts'], $this->cwd, $policy)->kind);
-            $this->assertSame(SafeGuardDecisionKind::Allow, $this->classifier->classify($tool, ['path' => 'src/test.php'], $this->cwd, $policy)->kind);
-        }
-    }
-
     public function testWriteOutsideCwdAllowlistedIsAllowed(): void
     {
         $policy = new SafeGuardPolicy(

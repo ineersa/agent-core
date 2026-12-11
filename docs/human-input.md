@@ -32,8 +32,8 @@ A confirmation returns a boolean; choices/free text return a string.
 Cancellation returns **`Cancelled by user`**. Treat it as an abort signal, not
 approval, and do not immediately retry the same question or invent an answer.
 
-`ask_human` is a direct tool. A `code_mode` script cannot call it; call it from the
-model directly. Scheduled runs are noninteractive: their questions are denied.
+`ask_human` is a direct tool: the model calls it directly, never through the `hatfield`
+CLI. Scheduled runs are noninteractive: their questions are denied.
 
 ## Answering in the terminal
 

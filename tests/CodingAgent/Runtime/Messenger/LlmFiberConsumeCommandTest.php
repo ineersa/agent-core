@@ -348,7 +348,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         };
         $receivers = [];
         $factories = [];
-        $names = 'tool' === $role ? ['tool', 'agent', 'code_mode_requests'] : ['llm'];
+        $names = 'tool' === $role ? ['tool', 'agent'] : ['llm'];
         foreach ($names as $index => $name) {
             $receiver = new class($name, intdiv($total, \count($names)) + ($index < $total % \count($names) ? 1 : 0), null !== $failure) implements KeepaliveReceiverInterface {
                 /** @var list<string> */
@@ -487,7 +487,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             {
             }
         };
-        $receivers = new ServiceLocator(['tool' => static fn () => $receiver, 'agent' => static fn () => $empty, 'code_mode_requests' => static fn () => $empty]);
+        $receivers = new ServiceLocator(['tool' => static fn () => $receiver, 'agent' => static fn () => $empty]);
         $buses = new ServiceLocator(['default' => static fn () => $bus]);
         $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), $receivers, $dispatcher);
         // PHPUnit's earlier kernels can already exceed the production limit.

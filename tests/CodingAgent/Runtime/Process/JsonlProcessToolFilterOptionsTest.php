@@ -101,12 +101,11 @@ PHP);
         $this->assertContains('--controller', $dump['argv']);
         foreach ($dump['argv'] as $arg) {
             $this->assertStringStartsNotWith('--tools=', $arg);
+            $this->assertStringStartsNotWith('--tools-excluded=', $arg);
         }
-        // The inherited 'read' and 'bash' must not reach the controller (proc_open drops the empty override);
-        // only code_mode, which no surface offers, is excluded.
-        $this->assertContains('--tools-excluded=code_mode', $dump['argv']);
+        // The inherited 'read' and 'bash' must not reach the controller (proc_open drops the empty override).
         $this->assertNull($dump['env']['HATFIELD_TOOLS']);
-        $this->assertSame('code_mode', $dump['env']['HATFIELD_TOOLS_EXCLUDED']);
+        $this->assertNull($dump['env']['HATFIELD_TOOLS_EXCLUDED']);
     }
 
     public function testConfiguredFiltersAppearInArgvAndEnvOnEverySpawn(): void
@@ -121,9 +120,9 @@ PHP);
         $first = $this->waitForDump($firstDumpFile);
 
         $this->assertContains('--tools=read,bash', $first['argv']);
-        $this->assertContains('--tools-excluded=bash,code_mode', $first['argv']);
+        $this->assertContains('--tools-excluded=bash', $first['argv']);
         $this->assertSame('read,bash', $first['env']['HATFIELD_TOOLS']);
-        $this->assertSame('bash,code_mode', $first['env']['HATFIELD_TOOLS_EXCLUDED']);
+        $this->assertSame('bash', $first['env']['HATFIELD_TOOLS_EXCLUDED']);
 
         // Second client shares the same ToolFilterRuntimeConfig and proves
         // immutable config reuse at the common spawnProcess() seam. This does

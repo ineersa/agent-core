@@ -9,21 +9,16 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolInterruptionReasonEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
-use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
-use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Tool\DTO\DeferredToolCompletionMetadataDTO;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
-use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Session\Exception\ToolPayloadException;
 use Ineersa\CodingAgent\Session\ToolPayloadAdmission;
-use Ineersa\CodingAgent\Tool\CodeModeTool;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Exception\EnvelopeAwareExceptionInterface;
@@ -34,15 +29,12 @@ use Symfony\Component\Messenger\Stamp\AckStamp;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Stamp\TransportNamesStamp;
-use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /** Seal before send_message; resolve only after owner initialization on consumption. */
 final class ToolPayloadMiddleware implements MiddlewareInterface
 {
-    private bool $remoteResultOwner = false;
-
     public function __construct(
         private readonly ToolPayloadStoreInterface $payloads,
         private readonly ToolPayloadAdmission $admission,
@@ -52,14 +44,8 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
         private readonly MessageBusInterface $commandBus,
         private readonly LoggerInterface $logger,
         private readonly CompleteDeferredToolCallHandler $deferredHandler,
-        private readonly DenormalizerInterface $serializer,
         private readonly MessengerDeliveryEnvelopeRestorer $envelopes = new MessengerDeliveryEnvelopeRestorer(),
     ) {
-    }
-
-    public function useRemoteResultOwner(): void
-    {
-        $this->remoteResultOwner = true;
     }
 
     public function handle(Envelope $envelope, StackInterface $stack): Envelope
@@ -77,16 +63,6 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
             }
             $this->validate($message);
             $body = $this->locks->synchronized($message->runId(), function () use ($message, $received): ExecuteToolCall|ExecuteShellToolCall|ToolCallResult|CompleteDeferredToolCall|null {
-                if ('run_control' === $received->getTransportName() && null === $message->deferredId && 'result' === $message->reference->kind && CodeModeTool::NAME === $message->reference->toolName) {
-                    $reference = $this->acceptCodeModeResult($message->reference);
-                    if (null === $reference) {
-                        return null;
-                    }
-                    $message = new ToolPayloadMessage($reference);
-                }
-                if ('result' === $message->reference->kind && CodeModeTool::NAME === $message->reference->toolName && $this->deferred->runRequiresContinuation($message->runId())) {
-                    return null;
-                }
                 if (null !== $message->deferredId) {
                     $metadata = $this->deferredMetadata($message->deferredId);
                     $this->assertDeferredReference($metadata, $message->reference);
@@ -262,83 +238,12 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
             if (DeferredToolCompletionStatusEnum::Completed === $status) {
                 return [null, null];
             }
-            $metadata = $this->findEarlyDeferredRegistration($message);
-            if (null !== $metadata) {
-                // Seal the first immutable result here, but leave SQL acceptance
-                // to the owner receiver in tool workers. Owner-local repair and
-                // serialized in-process execution use the same decision directly.
-                $reference = $this->payloads->publishFirstResult($message, $metadata->reference);
-
-                return [null, $this->remoteResultOwner ? $reference : $this->acceptCodeModeResult($reference, false)];
-            }
-
             if (!$this->admission->canPublish($message)) {
                 return [null, null];
             }
 
             return [null, $this->payloads->publish($message)];
         }));
-    }
-
-    private function acceptCodeModeResult(ToolPayloadReferenceDTO $incoming, bool $owner = true): ?ToolPayloadReferenceDTO
-    {
-        $metadata = $this->deferred->findMetadataByRunAndToolCall($incoming->runId, $incoming->toolCallId);
-        if (null === $metadata) {
-            return $incoming;
-        }
-        $this->assertDeferredReference($metadata, $incoming);
-        if (DeferredToolCompletionStatusEnum::Completed === $metadata->status) {
-            return null;
-        }
-        if (true === $metadata->interruptionReason?->preventsContinuation() && (null !== $metadata->backgroundedAt || DeferredToolInterruptionReasonEnum::HistoryDiscarded === $metadata->interruptionReason)) {
-            $this->deferred->markCompleted($metadata->deferredId);
-
-            return null;
-        }
-        if (null === $metadata->backgroundedAt && DeferredToolInterruptionReasonEnum::ControllerLost !== $metadata->interruptionReason && !$this->admission->accepts($incoming, $owner)) {
-            return null;
-        }
-        $reference = $this->deferred->acceptResultReference($metadata->deferredId, $metadata->acceptedResultReference ?? $incoming);
-        if ($metadata->continuationRequired) {
-            return null;
-        }
-        if (null !== $metadata->backgroundedAt) {
-            $accepted = $this->payloads->read($reference);
-            if (!$accepted instanceof ToolCallResult) {
-                throw new ToolPayloadException('Accepted deferred body is not a tool result.');
-            }
-            $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $accepted->result['details'] ?? null);
-            $delivery = new DeliverBackgroundCompletionDTO(
-                $metadata->reference->runId,
-                $metadata->deferredId,
-                (new AgentMessageNormalizer())->toolMessage($accepted, $notifications)->content[0]['text'],
-                $metadata->reference->runId,
-                $metadata->deferredId,
-                $metadata->reference,
-            );
-            $this->locks->afterRelease($incoming->runId, function () use ($delivery): void {
-                $this->commandBus->dispatch($delivery);
-            });
-
-            return null;
-        }
-
-        return $reference;
-    }
-
-    private function findEarlyDeferredRegistration(ToolCallResult $message): ?DeferredToolCompletionMetadataDTO
-    {
-        $metadata = $this->deferred->findMetadataByRunAndToolCall($message->runId(), $message->toolCallId);
-        if (null === $metadata || DeferredToolCompletionStatusEnum::Pending !== $metadata->status || CodeModeTool::NAME !== $metadata->reference->toolName) {
-            return null;
-        }
-        $stored = $metadata->reference;
-        if ([$stored->runId, $stored->turnNo, $stored->stepId, $stored->attempt, $stored->idempotencyKey, $stored->toolCallId, $stored->orderIndex]
-            !== [$message->runId(), $message->turnNo(), $message->stepId(), $message->attempt(), $message->idempotencyKey(), $message->toolCallId, $message->orderIndex]) {
-            throw new ToolPayloadException('Early deferred registration does not match the processed tool result.');
-        }
-
-        return $metadata;
     }
 
     private function deferredMetadata(string $deferredId): DeferredToolCompletionMetadataDTO

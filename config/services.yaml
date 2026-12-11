@@ -95,7 +95,6 @@ services:
   Ineersa\CodingAgent\:
     resource: '%kernel.project_dir%/src/CodingAgent/**/*.php'
     exclude:
-      - '%kernel.project_dir%/src/CodingAgent/Tool/CodeMode/Resources/'
       - '%kernel.project_dir%/src/CodingAgent/Extension/Builtin/Scheduling/'
 
   Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow:
@@ -406,13 +405,6 @@ services:
   Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig:
     arguments:
       $surface: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.surface'
-
-  # CodeModeConfig is derived from AppConfig and autowireable.
-  # Code mode stays off when no PHP CLI can run its scripts.
-  Ineersa\CodingAgent\Config\CodeModeConfig:
-    factory: ['@Ineersa\CodingAgent\Tool\CodeMode\CodeModePhpBinary', 'effectiveConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
 
   # BackgroundProcess store — uses Doctrine ORM EntityManager,
   # no custom normalizer. Schema is managed by Doctrine migrations.
@@ -925,12 +917,7 @@ services:
       $executionServiceLocator: !service_locator
         execution: '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
 
-  # code_mode: definition provider is tagged; toolbox resolves only at nested invoke time.
   Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService:
-    arguments:
-      $commandBus: '@agent.command.bus'
-
-  Ineersa\CodingAgent\Tool\CodeMode\CodeModeHostBridge:
     arguments:
       $commandBus: '@agent.command.bus'
 
@@ -1087,10 +1074,6 @@ services:
   # ─── TOOLS-00 Tool cancellation context bridge ───
 
   # Tool execution mode is registered by the tool author/provider.
-  Ineersa\CodingAgent\Tool\CodeMode\CodeModeDiagnosticsToolResultProcessor:
-    tags:
-      - { name: agent_core.tool_result_processor, priority: 100 }
-
   Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor:
     tags:
       - { name: agent_core.tool_result_processor, priority: 0 }
@@ -1175,12 +1158,6 @@ services:
   Ineersa\CodingAgent\Tool\Edit\PatchApplier:
     arguments:
       $clock: '@Symfony\Component\Clock\MonotonicClock'
-
-  # The autoloaded ReplaceTool is `replace`; the same class with $all is `replace_all`.
-  coding_agent.tool.replace_all:
-    class: Ineersa\CodingAgent\Tool\ReplaceTool
-    arguments:
-      $all: true
 
   # Only LLM retry backoff uses cooperative sleep; OAuth and other clock users
   # keep their existing framework clock binding.

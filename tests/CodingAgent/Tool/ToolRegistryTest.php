@@ -71,7 +71,7 @@ final class ToolRegistryTest extends TestCase
         $this->assertSame(['read'], $this->registry->activeToolNames());
     }
 
-    public function testRuntimeDefinitionsFollowRequestedVisibleToolsInRegistrationOrder(): void
+    public function testAScriptOnlyToolAddsNoAvailableToolsLine(): void
     {
         $this->registry->registerTool(name: 'write', description: 'w', handler: $this->dummyHandler(), promptLine: 'write', runtimeDefinition: 'function write(string $path, string $content)');
         $this->registry->registerTool(name: 'edit', description: 'e', handler: $this->dummyHandler(), promptLine: 'edit');
@@ -79,10 +79,6 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'read', description: 'r', handler: $this->dummyHandler(), promptLine: 'read', runtimeDefinition: 'function read(string $path)');
         $this->registry->setExcludedToolNames(['read']);
 
-        $this->assertSame(
-            ['write' => 'function write(string $path, string $content)', 'replace' => 'function replace(string $path, string $old, string $new)'],
-            $this->registry->runtimeDefinitions(['replace', 'read', 'edit', 'write', 'unknown']),
-        );
         // A tool without a prompt line (script-only) adds no empty available-tools line.
         $this->assertSame(['write', 'edit'], $this->registry->permanentToolLinesForNames($this->registry->activeToolNames()));
     }

@@ -285,7 +285,7 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
                 }
             }
             foreach ($deferredSettlements as [$runId, $turnNo, $stepId, $toolCallId]) {
-                // Early code_mode registrations stay pending until this
+                // Early deferred registrations stay pending until this
                 // verified batch-result admission commits.
                 $this->connection->executeStatement(
                     'UPDATE tool_deferred_completion SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE run_id = ? AND turn_no = ? AND step_id = ? AND tool_call_id = ? AND status = ? AND backgrounded_at IS NULL AND accepted_result_reference_json IS NOT NULL',

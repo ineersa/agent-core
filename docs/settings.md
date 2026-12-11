@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when changing Hatfield settings, checking which settings file or layer wins, or configuring core runtime, TUI, logging, compaction, tool, code-mode, Bash and output-cap limits, extension enablement, or environment settings.
+description: Read when changing Hatfield settings, checking which settings file or layer wins, or configuring core runtime, TUI, logging, compaction, tool, Bash and output-cap limits, extension enablement, or environment settings.
 ---
 
 # Hatfield Settings
@@ -154,8 +154,7 @@ See [tools.md](tools.md#tool-surfaces).
 ### Tool execution
 
 There is **no** global tool timeout. Each blocking tool sets its own deadline, such
-as `tools.bash.default_timeout_seconds`, or the `timeout_seconds` argument of a
-`code_mode` call.
+as `tools.bash.default_timeout_seconds`.
 
 ### Output cap
 
@@ -186,7 +185,8 @@ Resize and encoding limits are internal. The keys above set the input limits.
 | `tools.bash.log_tail_chars` | `20000` (maximum log characters returned as command output) |
 | `tools.background_process.log_tail_chars` | `5000` |
 
-Background logs use `.hatfield/tmp/bg` under the active project CWD.
+Background logs use `.hatfield/tmp/bg` under the active project CWD. See
+[background-processes.md](background-processes.md).
 
 ### Removed settings
 
@@ -194,28 +194,12 @@ These keys are no longer read: `tools.execution.*`, `runtime.llm_concurrency`,
 `ai.http.*`, the former image encoding, Bash polling, artifact and background
 stop-grace keys, `forks`, `context_budget_reminders.disable_for_forks`, provider
 `api`, `compatibility.supports_developer_role`, and
-`extensions.settings.observational_memory.{storage,model,observer,reflector,pools}`.
+`extensions.settings.observational_memory.{storage,model,observer,reflector,pools}`,
+and `tools.code_mode.*` (the `code_mode` tool was removed).
 Remove them from your overrides; Hatfield does not rewrite settings files. The `fork`
 tool no longer exists, so remove it from `--tools` and `--tools-excluded` too.
 
 Model `max_tokens` is descriptive catalog metadata, not an enforced output limit.
-
-### code_mode
-
-| Key | Meaning | Default |
-|---|---|---|
-| `tools.code_mode.enabled` | No effect: neither tool surface offers `code_mode`, which is being removed | `false` |
-
-`code_mode` runs arbitrary PHP in an owned subprocess. Keep it disabled until you
-want that capability. Direct PHP filesystem and process calls inside the script
-bypass toolbox hooks and approvals. Any launcher sandbox, such as `hatfield-safe`
-with bubblewrap, is inherited rather than created by the tool. Each call accepts optional `timeout_seconds` (default 1800, no tool-specific maximum) and `memory_limit_mb` (default 256 MiB, maximum 1024). These are per-call tool arguments, not settings. Nested handlers remain cooperative
-while blocked. Checkout and PHAR reuse the launching PHP CLI. Fused/static binaries
-still need `php` on `PATH`; without one, code mode stays off and the startup summary
-says so. When enabled, the model sees only the direct tools and reaches the others
-from scripts. See [tools.md](tools.md#tool-surface).
-
-See [background-processes.md](background-processes.md).
 
 ### Extensions
 

@@ -84,7 +84,7 @@ final class ProcessLifecycle
         //  5. Waits for the child on the normal path, stores child RC
         //     in a variable before echo so exit reflects child outcome
         // Bash uses a seekable log (not O_APPEND) and drains its pipe before
-        // publishing status. Code mode keeps its existing direct redirection.
+        // publishing status.
         $writer = implode(' ', array_map(escapeshellarg(...), [...$this->runtime->executableCommand(), BashLogWriter::FLAG]));
         // Bash 3.2 cannot wait for process substitution. Use an ordinary child
         // and hold both FIFO ends on FD 6 while opening the separate endpoints,
@@ -124,8 +124,7 @@ final class ProcessLifecycle
         // and the Bash wrapper closes it by redirecting before running work.
         // Keep the workload in its own bash -c so its exit cannot bypass status.
         // The session's internal variables stay out of user commands; the
-        // launcher, log writer and code-mode wakeup need none of them, and
-        // code mode passes its own variables inline in the command.
+        // launcher and log writer need none of them.
         $launcher = Process::start([...$this->runtime->executableCommand(), DetachedProcessLauncher::FLAG, $bash, $shellCode], environment: [...RuntimeProcessConfig::userProcessEnvironment(), ...$environment]);
         $launcher->getStdin()->close();
         // Reading launch-pipe EOF cooperatively preserves wrapper readiness.
@@ -334,19 +333,6 @@ final class ProcessLifecycle
             'exit' => new NativeProcessExitDTO((int) $matches[1], (int) $matches[2]),
             'finishedAt' => (new \DateTimeImmutable('@'.$marker['mtime']))->setTimezone($cutoff->getTimezone()),
         ];
-    }
-
-    /** Native status mtime, only when the wrapper proves its immediate PHP child exited. */
-    public function readCodeModeExitMtime(string $logPath, string $statusPath): ?int
-    {
-        $marker = $this->readRecoveryMarker($logPath, $statusPath, null);
-        // Code mode's wrapper waits for the immediate PHP process, not its
-        // descendants. Signal-range codes can also mean an interrupted wait.
-        if (null === $marker || 1 !== preg_match('/^(0|[1-9][0-9]{0,2})\n$/D', $marker['raw'], $matches) || (int) $matches[1] > 127) {
-            return null;
-        }
-
-        return $marker['mtime'];
     }
 
     public function readNativeExit(?string $statusPath): ?NativeProcessExitDTO
@@ -641,7 +627,7 @@ final class ProcessLifecycle
      *
      * @return bool false for invalid paths or a sidecar removal failure
      */
-    public function deleteLockedRecordSidecars(string $logPath, string $statusPath, bool $keepStatus = false): bool
+    public function deleteLockedRecordSidecars(string $logPath, string $statusPath): bool
     {
         $paths = $this->validatedRemovalPaths($logPath, $statusPath);
         if (null === $paths) {
@@ -649,27 +635,13 @@ final class ProcessLifecycle
         }
         // PID first: interrupted deletion leaves a row with incomplete identity,
         // so same-intent replay refuses instead of launching another command.
-        [$pid, $status, $log] = $paths;
-        foreach ($keepStatus ? [$pid, $log] : $paths as $path) {
+        foreach ($paths as $path) {
             if (!$this->removeRegularSidecar($path)) {
                 return false;
             }
         }
 
         return true;
-    }
-
-    /** Finish code-mode retirement after the other siblings and catalog row are gone. */
-    public function deleteLockedCodeModeStatus(string $logPath, string $statusPath): bool
-    {
-        $paths = $this->validatedRemovalPaths($logPath, $statusPath);
-        if (null === $paths) {
-            return false;
-        }
-        [$pid, $status, $log] = $paths;
-
-        return str_starts_with(basename($status), 'code-mode-') && !file_exists($pid) && !file_exists($log)
-            && $this->removeRegularSidecar($status);
     }
 
     /** Validate the exact native sidecar set without deleting or signaling it. */
@@ -780,15 +752,13 @@ final class ProcessLifecycle
     }
 
     /** @return array{raw: string, mtime: int}|null */
-    private function readRecoveryMarker(string $logPath, string $statusPath, ?int $bashCutoff): ?array
+    private function readRecoveryMarker(string $logPath, string $statusPath, int $cutoff): ?array
     {
         $directory = $this->config->storageDir;
-        $codeMode = null === $bashCutoff;
         clearstatcache(true, $directory);
         if (!is_dir($directory) || !is_readable($directory) || !is_executable($directory) || is_link($directory)
             || \dirname($statusPath) !== realpath($directory)
-            || ($codeMode && $directory !== realpath($directory))
-            || 1 !== preg_match($codeMode ? '/^code-mode-[a-f0-9]{64}-[a-f0-9]{64}\.status$/D' : '/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
+            || 1 !== preg_match('/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.status$/D', basename($statusPath))
             || !$this->ownsSidecarPaths($logPath, $statusPath)) {
             return null;
         }
@@ -798,7 +768,7 @@ final class ProcessLifecycle
             if (is_link($path) || (file_exists($path) && (!is_file($path) || !is_readable($path)))) {
                 return null;
             }
-            if (null !== $bashCutoff && is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $bashCutoff)) {
+            if (is_file($path) && (false === ($modified = filemtime($path)) || $modified >= $cutoff)) {
                 return null;
             }
         }
@@ -814,7 +784,7 @@ final class ProcessLifecycle
 
             return null;
         }
-        if (false === ($modified = filemtime($statusPath)) || (null !== $bashCutoff && $modified >= $bashCutoff)) {
+        if (false === ($modified = filemtime($statusPath)) || $modified >= $cutoff) {
             return null;
         }
 

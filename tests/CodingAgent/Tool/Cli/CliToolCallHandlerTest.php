@@ -180,7 +180,6 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
                     return json_encode([
                         'human' => $context->allowsHumanInput(),
-                        'programmatic' => $context->programmaticOutput(),
                         'count' => $arguments['count'] ?? null,
                         'tags' => $arguments['tags'] ?? null,
                         // Present only when given, so other calls print as they did.
@@ -217,7 +216,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             self::cli('tools '.self::PROBE.' --help'),
             // Refused: the direct tools, by name, whether or not this run registers them; the wrong group.
             self::cli('tools bash --command true'),
-            self::cli('tools code_mode --code x'),
+            self::cli('tools read --path x'),
             self::cli('tools ask_human --question x'),
             self::cli('tools subagent'),
             self::cli('mcp bg_status --action list'),
@@ -240,7 +239,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertSame(0, $sections[0]['exit'], $output);
         $this->assertStringContainsString('No background processes tracked', $sections[0]['text']);
         // The tool's own text, and the context of every CLI call: no human input, the direct call's output.
-        $this->assertSame([0, '{"human":false,"programmatic":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
+        $this->assertSame([0, '{"human":false,"count":3,"tags":["a"]}'], [$sections[1]['exit'], trim($sections[1]['text'])]);
         $this->assertSame(0, $sections[2]['exit']);
         $this->assertStringContainsString('hatfield tools '.self::PROBE.' --mode <context|wait|structured|failed> [--count <integer>] [--tags <string[]>] [--fields <{priority?: low|high}>]', $sections[2]['text']);
         $this->assertStringContainsString('Probe the CLI call context.', $sections[2]['text']);
@@ -382,7 +381,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             self::cli('tools '.self::PROBE.' --mode context --tags \'["a"]\' --tags \'["b"]\''),
         ])));
 
-        $this->assertSame([0, '{"human":false,"programmatic":false,"count":null,"tags":["ui"],"fields":{"priority":"high"}}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
+        $this->assertSame([0, '{"human":false,"count":null,"tags":["ui"],"fields":{"priority":"high"}}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
         foreach ([1, 2, 3] as $usage) {
             $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
         }

@@ -14,7 +14,6 @@ use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
-use Ineersa\CodingAgent\Application\Message\DTO\BackgroundCodeModeInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
@@ -49,7 +48,6 @@ use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\CodeMode\CodeModeRuntimeContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -98,7 +96,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly SessionBootstrapSpoolStore $bootstrapSpools,
         private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
-        private readonly CodeModeRuntimeContextBuilder $codeModeContext,
         private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $toolSets,
         private readonly ToolSurfaceToolSetResolver $toolSurface,
@@ -256,7 +253,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             UserCommandTypeEnum::ShellCommand => $this->handleShellCommandSend($runId, $command),
             UserCommandTypeEnum::BackgroundBash => $this->backgroundRequests->request($runId, $command->payload),
             UserCommandTypeEnum::BackgroundChild => $this->childBackground->request($runId, $command->payload),
-            UserCommandTypeEnum::BackgroundCodeMode, UserCommandTypeEnum::StopCodeMode => $this->commandBus->dispatch(new BackgroundCodeModeInvocationDTO($runId, $command->payload['deferred_id'] ?? '', $command->payload['tool_call_id'] ?? '', UserCommandTypeEnum::StopCodeMode === $command->type)),
             UserCommandTypeEnum::SelectHistoryTurn => $this->handleInProcessSelectHistoryTurn($runId, $command),
             UserCommandTypeEnum::Cancel => throw new \InvalidArgumentException(\sprintf('Unknown UserCommand type: "%s"', $command->type->value)),
         };
@@ -465,11 +461,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $mcpContext = $this->mcpContext->build();
         if ('' !== $mcpContext) {
             $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $mcpContext]], metadata: ['source' => 'mcp_servers']);
-        }
-
-        $codeModeContext = $this->codeModeContext->build();
-        if ('' !== $codeModeContext) {
-            $messages[] = new AgentMessage('user-context', [['type' => 'text', 'text' => $codeModeContext]], metadata: ['source' => CodeModeRuntimeContextBuilder::SOURCE]);
         }
 
         $hatfieldTools = $this->hatfieldToolsContext->build($launchTools->allowListNames);

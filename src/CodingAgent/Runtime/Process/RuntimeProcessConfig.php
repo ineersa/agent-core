@@ -26,7 +26,7 @@ final class RuntimeProcessConfig
      * (JsonlProcessAgentSessionClient, controller boot, ConsumerSupervisor,
      * Symfony Console).
      *
-     * Every user-facing launch (bash, code mode, MCP stdio servers, extension
+     * Every user-facing launch (bash, MCP stdio servers, extension
      * exec) removes them, so a command run from the session cannot reach its
      * queues or inherit its filters, stdout event mode or APP_ENV/APP_DEBUG.
      * The user's own APP_ENV/APP_DEBUG are not carried down the process chain:
@@ -42,7 +42,6 @@ final class RuntimeProcessConfig
         'HATFIELD_CWD',
         'HATFIELD_APPROVAL_CHANNEL',
         'HATFIELD_CONSUMER_STDOUT_EVENTS',
-        'HATFIELD_CODE_MODE_REPLY_SLOT',
         'HATFIELD_TOOLS',
         'HATFIELD_TOOLS_EXCLUDED',
         'HATFIELD_TOOL_SURFACE',
@@ -54,12 +53,11 @@ final class RuntimeProcessConfig
         'HATFIELD_SQLITE_QUEUE_ENDPOINT',
         'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',
         'HATFIELD_LLM_TRANSPORT_DSN',
-        'HATFIELD_CODE_MODE_REQUESTS_TRANSPORT_DSN',
         'HATFIELD_TOOL_TRANSPORT_DSN',
         'HATFIELD_AGENT_TRANSPORT_DSN',
         'HATFIELD_MCP_TRANSPORT_DSN',
         'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
-        // Set again by bash and code mode for their own session only, so a value
+        // Set again by bash for its own session only, so a value
         // inherited from an outer session never reaches commands of this one.
         'HATFIELD_SCRATCH_DIR',
         // Symfony Console's Application::run() exports these in the TUI,

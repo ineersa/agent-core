@@ -11,8 +11,6 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
@@ -82,7 +80,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
 
     public function testLongMultilineBackgroundWorkOccupiesOneRowAfterConfirmation(): void
     {
-        $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'code_mode', 'code_mode call-'.$id.' | run:visible | invocation:work-'.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01'), toolCallId: 'call-'.$id), range(1, 12));
+        $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'bash', 'bash call-'.$id.' | run:visible | PID '.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01')), range(1, 12));
         foreach ([40, 80, 200] as $columns) {
             $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], $work), columns: $columns);
             try {
@@ -261,28 +259,13 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         }
     }
 
-    public function testConfirmedCodeModeStopTargetsOnlyCapturedInvocation(): void
-    {
-        $snapshot = new BackgroundWorkSnapshotDTO([], [new BackgroundWorkDTO('invocation', 'code_mode', 'retained host', 'running', false, ['owner'], toolCallId: 'host')]);
-        $sent = [];
-        $this->mount(JsonlProcessAgentSessionClient::class, $snapshot, static function (string $run, UserCommand $command) use (&$sent): void { $sent[] = [$run, $command]; });
-        $this->open();
-        $this->assertSame([], $sent);
-        $this->confirm();
-        $this->assertCount(1, $sent);
-        $this->assertSame('owner', $sent[0][0]);
-        $this->assertSame(UserCommandTypeEnum::StopCodeMode, $sent[0][1]->type);
-        $this->assertSame(['deferred_id' => 'invocation', 'tool_call_id' => 'host'], $sent[0][1]->payload);
-        $this->assertFalse($this->harness->screen()->hasInputOverlay());
-    }
-
     public function testPickerExcludesChildrenButPersistentRowsKeepCanonicalOrderAndHideTerminalWork(): void
     {
         $snapshot = new BackgroundWorkSnapshotDTO(work: [
             new BackgroundWorkDTO('child-batch', 'agent', 'CHILD_INVOCATION', 'running', false, ['child']),
             new BackgroundWorkDTO('bash', 'bash', 'CHILD_OWNED_BASH', 'running', false, ['child']),
-            new BackgroundWorkDTO('code', 'code_mode', 'LIVE_CODE', 'running', false, ['visible']),
-            new BackgroundWorkDTO('failed-code', 'code_mode', 'FAILED_CODE', 'failed', true, ['visible']),
+            new BackgroundWorkDTO('live-bash', 'bash', 'LIVE_BASH', 'running', false, ['visible']),
+            new BackgroundWorkDTO('failed-bash', 'bash', 'FAILED_BASH', 'failed', true, ['visible']),
         ], children: [
             new BackgroundChildStatusDTO('12345678-1234-5678-9012-123456789012', 'agent_1234567890abcdef', 'scout', 'SCOUT_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'running', true, 10000, 272000),
             new BackgroundChildStatusDTO('87654321-1234-5678-9012-123456789012', 'agent_fedcba0987654321', 'fork', 'FORK_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'waiting_human', true, 23000, 272000),
@@ -305,15 +288,15 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('needs input', $text);
         $this->assertStringContainsString('23.0k/272.0k', $text);
         $this->assertStringNotContainsString('CANCELLED_TASK', $text);
-        $this->assertStringNotContainsString('FAILED_CODE', $text);
+        $this->assertStringNotContainsString('FAILED_BASH', $text);
         $this->open();
         $picker = implode("\n", $this->list()->render(new RenderContext(120, 80)));
         $this->assertStringContainsString('CHILD_OWNED_BASH', $picker);
-        $this->assertStringContainsString('LIVE_CODE', $picker);
+        $this->assertStringContainsString('LIVE_BASH', $picker);
         $this->assertStringNotContainsString('CHILD_INVOCATION', $picker);
         $this->assertStringNotContainsString('SCOUT_TASK', $picker);
         $this->assertStringNotContainsString('FORK_TASK', $picker);
-        $this->assertStringNotContainsString('FAILED_CODE', $picker);
+        $this->assertStringNotContainsString('FAILED_BASH', $picker);
     }
 
     public function testStatusPollStartsOnlyAfterDraftPromotion(): void

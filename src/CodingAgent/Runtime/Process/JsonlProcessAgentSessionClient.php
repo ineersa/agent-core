@@ -503,7 +503,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         };
 
         $payload = match ($command->type) {
-            UserCommandTypeEnum::BackgroundBash, UserCommandTypeEnum::BackgroundChild, UserCommandTypeEnum::BackgroundCodeMode, UserCommandTypeEnum::StopCodeMode => $command->payload,
+            UserCommandTypeEnum::BackgroundBash, UserCommandTypeEnum::BackgroundChild => $command->payload,
             UserCommandTypeEnum::ShellCommand => ['text' => $command->text],
             UserCommandTypeEnum::SelectHistoryTurn => array_filter([
                 'turn_no' => $command->payload['turn_no'] ?? null,

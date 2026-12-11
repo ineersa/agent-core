@@ -11,6 +11,8 @@ final class GeneratedContext
 {
     public static function isGeneratedUserContext(AgentMessage $message): bool
     {
+        // code_mode_runtime is no longer generated, but older sessions still hold it:
+        // listing it lets a context refresh or compaction drop it.
         return 'user-context' === $message->role && \in_array($message->metadata['source'] ?? null, ['agents_context', 'skills_context', 'agents_definitions_context', 'mcp_servers', 'code_mode_runtime', 'hatfield_tools', 'scratch_directory'], true);
     }
 

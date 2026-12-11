@@ -14,8 +14,6 @@ use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
  * and reapplied after extension loading in messenger worker processes, which
  * receive them only through the environment.
  *
- * Settings-disabled tools join the effective denylist even if explicitly allowlisted.
- *
  * @internal
  */
 final class ToolFilterRuntimeConfig
@@ -87,7 +85,7 @@ final class ToolFilterRuntimeConfig
         // process may have restricted or hidden tools that the current filters
         // no longer do. An empty allowlist clears it.
         $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
-        $toolRegistry->setExcludedToolNames($this->effectiveExcludedToolNames());
+        $toolRegistry->setExcludedToolNames(self::parseToolNameList($this->toolsExcluded));
     }
 
     /**
@@ -102,7 +100,7 @@ final class ToolFilterRuntimeConfig
             $args[] = '--tools='.$this->tools;
         }
 
-        $excluded = $this->effectiveExcludedToolNames();
+        $excluded = self::parseToolNameList($this->toolsExcluded);
         if ([] !== $excluded) {
             $args[] = '--tools-excluded='.implode(',', $excluded);
         }
@@ -123,7 +121,7 @@ final class ToolFilterRuntimeConfig
         // replaces the inherited one and proc_open then leaves it unset.
         return [
             'HATFIELD_TOOLS' => $this->tools,
-            'HATFIELD_TOOLS_EXCLUDED' => implode(',', $this->effectiveExcludedToolNames()),
+            'HATFIELD_TOOLS_EXCLUDED' => implode(',', self::parseToolNameList($this->toolsExcluded)),
             'HATFIELD_TOOL_SURFACE' => $this->surface->value,
         ];
     }
@@ -139,18 +137,5 @@ final class ToolFilterRuntimeConfig
     public static function parseToolNameList(string $raw): array
     {
         return array_values(array_unique(CommaSeparatedListParser::parse($raw)));
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function effectiveExcludedToolNames(): array
-    {
-        $excluded = self::parseToolNameList($this->toolsExcluded);
-        // Neither surface offers code mode, whatever the settings say; an exclusion
-        // wins over the allowlist, so --tools cannot bring it back.
-        $excluded[] = CodeModeTool::NAME;
-
-        return array_values(array_unique($excluded));
     }
 }

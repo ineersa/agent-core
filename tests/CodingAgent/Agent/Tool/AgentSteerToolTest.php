@@ -62,7 +62,7 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
         }
         Assert::assertNull($c->get(ToolRegistryInterface::class)->toolDefinition('messages'));
         $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('not supported inside code_mode');
+        $this->expectExceptionMessage('requires a top-level native tool call');
         $context->with($native, static fn () => $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', ['text' => 'x', 'artifact_id' => $f->artifact]))));
     }
 

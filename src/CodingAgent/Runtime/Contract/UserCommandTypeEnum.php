@@ -18,6 +18,4 @@ enum UserCommandTypeEnum: string
     case SelectHistoryTurn = 'select_history_turn';
     case BackgroundBash = 'background_bash';
     case BackgroundChild = 'background_child';
-    case BackgroundCodeMode = 'background_code_mode';
-    case StopCodeMode = 'stop_code_mode';
 }

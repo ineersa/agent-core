@@ -160,7 +160,7 @@ final readonly class SessionStoreTool implements HatfieldToolProviderInterface
                  */
                 function session_store(string $action, ?string $key = null, mixed $value = null)
                 PHP,
-            promptLine: 'session_store action=save|load|list|delete|clear — keep small JSON working values across turns and code_mode calls; use files for large data',
+            promptLine: 'session_store action=save|load|list|delete|clear — keep small JSON working values across turns; use files for large data',
             // Declared so that code mode loads a stored null as null, not as text.
             outputJsonSchema: ['description' => 'The JSON value returned by action=load; any JSON value, including null.'],
         );

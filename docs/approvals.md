@@ -15,7 +15,7 @@ The built-in SafeGuard extension (enabled by default; see [extensions](extension
 classifies these tools:
 
 - `bash`, by command text.
-- `write` and `edit`, and code mode's script-only `replace()` and `replace_all()`, by target path.
+- `write` and `edit`, by target path.
 - `read`, by path against protected patterns.
 
 Other tools, including MCP and extension tools, are not classified by SafeGuard.
@@ -38,7 +38,7 @@ Configure under `extensions.settings.safe_guard`:
 
 Protected secret-path defaults cannot be removed by YAML; patterns are additive.
 Keep exemptions narrow. Tool availability and approval policy are separate, and
-neither creates a sandbox. Raw PHP in `code_mode` bypasses tool hooks.
+neither creates a sandbox.
 
 ### Approval prompts
 
