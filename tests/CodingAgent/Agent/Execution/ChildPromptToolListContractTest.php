@@ -31,8 +31,16 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogEntryDTO;
+use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
+use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
+use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
+use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
@@ -63,8 +71,12 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     private const string PARENT = 'parent-tool-list';
     private const string EXTENSION_TOOL = 'fixture_extension_tool';
 
+    /**
+     * @param list<string> $tools
+     * @param list<string> $expectedMcp
+     */
     #[DataProvider('surfaces')]
-    public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(ToolSurfaceModeEnum $surface): void
+    public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(ToolSurfaceModeEnum $surface, array $tools, array $expectedMcp): void
     {
         $container = self::getContainer();
         $registry = $container->get(ToolRegistryInterface::class);
@@ -87,14 +99,21 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $filters = $container->get(ToolFilterRuntimeConfig::class);
         $filters->surface = $surface;
         $filters->applyToRegistry($registry);
-        $tools = ['read', 'bash', self::EXTENSION_TOOL];
+        $loader = TestMcpConfigLoaderFactory::loaderForServers([
+            'websearch' => new McpServerDefinitionDTO('websearch', url: 'https://example.test/search'),
+            'datadog' => new McpServerDefinitionDTO('datadog', url: 'https://example.test/logs', availability: McpServerAvailabilityEnum::Specific),
+        ]);
+        $store = $container->get(McpToolCatalogStoreInterface::class);
+        $store->write(self::PARENT, $this->catalog());
+        $registrar = $container->get(McpToolRegistrar::class);
+        $registrar->registerUsingCatalogFrom(self::PARENT, self::PARENT);
 
         $eventStore = new InMemoryEventStore();
         $runner = PipelineCapturingAgentRunner::create($eventStore);
         $metadata = new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer());
         $service = SubagentExecutionServiceFactory::build([
             'catalog' => new AgentDefinitionCatalog([new AgentDefinitionDTO(name: 'lister', description: 'Lister', tools: $tools, instructions: 'List.')]),
-            'policyResolver' => new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig()),
+            'policyResolver' => new AgentToolPolicyResolver($registry, new AgentMcpToolsResolver($store, $loader), new AgentsConfig()),
             'toolFilters' => $filters,
             'promptBuilder' => new AgentPromptBuilder($container->get(SystemPromptBuilder::class)),
             'skillsContextBuilder' => $container->get(SkillsContextBuilder::class),
@@ -111,7 +130,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => $container->get(AppConfig::class),
             'modelResolver' => $container->get(ModelResolver::class),
-            'mcpContext' => $container->get(McpContextBuilder::class),
+            'mcpContext' => new McpContextBuilder($loader, $container->get('logger'), $filters, $registry),
             'hatfieldToolsContext' => $container->get(HatfieldToolsContextBuilder::class),
             'scratch' => $container->get(SessionScratchDirectory::class),
             'batchRepository' => $container->get(DeferredSubagentBatchRepository::class),
@@ -129,15 +148,27 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $this->assertNotNull($child);
         $prompt = PromptContractTestSupport::messageText($runner->lastStartInput->messages[0]);
 
-        // The set the child's requests declare, now that its run_started exists.
-        $provider = (new ToolSurfaceToolSetResolver(new SubagentToolSetResolver(
+        // A raw name unknown at launch must not become a grant when the catalog changes.
+        $store->write(self::PARENT, $this->catalog(withLateTool: true));
+        $registrar->registerUsingCatalogFrom($child, self::PARENT);
+        $active = (new ToolSurfaceToolSetResolver(new SubagentToolSetResolver(
             $container->get(CodingAgentToolSetResolver::class),
             $metadata,
             $registry,
-        ), $filters))->resolve('registered', 1, $child)->toolNames;
-        $this->assertNotContains(self::EXTENSION_TOOL, $provider);
-        $this->assertContains('bash', $provider);
-        $this->assertSame(ToolSurfaceModeEnum::Direct === $surface, \in_array('read', $provider, true));
+        ), $filters))->resolve('registered', 1, $child);
+        $provider = $active->toolNames;
+        $cli = ToolSurfaceModeEnum::Cli === $surface;
+        $ordinary = array_intersect($cli ? ['bash'] : ['bash', 'read'], $tools);
+        $this->assertEqualsCanonicalizing([...$ordinary, ...$expectedMcp], $active->allowListNames);
+        $this->assertEqualsCanonicalizing($cli ? $ordinary : $active->allowListNames, $provider);
+
+        $discovery = $container->get(McpDiscoveryService::class);
+        $matches = $discovery->searchTools($active, $child, 'look')->matches;
+        $this->assertEqualsCanonicalizing($expectedMcp, array_column($matches, 'name'));
+        foreach (['datadog', 'websearch'] as $server) {
+            $selected = \in_array($server.'_lookup', $expectedMcp, true);
+            $this->assertSame($cli && $selected, str_contains($prompt, "\n".$server."\n"));
+        }
         $this->assertStringNotContainsString('FIXTURE_EXTENSION_GUIDE', $prompt);
         foreach ($registry->activeToolDefinitions() as $tool) {
             if ([] !== $tool->promptGuidelines) {
@@ -146,11 +177,15 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         }
     }
 
-    /** @return iterable<string, array{ToolSurfaceModeEnum}> */
+    /** @return iterable<string, array{ToolSurfaceModeEnum, list<string>, list<string>}> */
     public static function surfaces(): iterable
     {
-        yield 'cli' => [ToolSurfaceModeEnum::Cli];
-        yield 'direct' => [ToolSurfaceModeEnum::Direct];
+        $tools = ['read', 'bash', self::EXTENSION_TOOL, 'websearch_late', 'mcp:datadog_*'];
+        foreach (ToolSurfaceModeEnum::cases() as $surface) {
+            yield $surface->value.' specialist' => [$surface, $tools, ['datadog_lookup']];
+            yield $surface->value.' mixed' => [$surface, [...$tools, 'mcp:*'], ['datadog_lookup', 'websearch_lookup']];
+            yield $surface->value.' reasoning only' => [$surface, [], []];
+        }
     }
 
     private function parentState(): RunStateRebuilderInterface
@@ -164,11 +199,17 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         return $rebuilder;
     }
 
-    private function emptyMcpToolsResolver(): AgentMcpToolsResolver
+    private function catalog(bool $withLateTool = false): McpToolCatalogDTO
     {
-        $catalogStore = $this->createStub(McpToolCatalogStoreInterface::class);
-        $catalogStore->method('read')->willReturn(null);
+        $servers = [];
+        foreach (['websearch', 'datadog'] as $server) {
+            $tools = [new McpToolDefinitionDTO($server.'_lookup', $server, 'lookup', 'Lookup', ['type' => 'object'])];
+            if ($withLateTool && 'websearch' === $server) {
+                $tools[] = new McpToolDefinitionDTO('websearch_late', $server, 'late', 'Late tool', ['type' => 'object']);
+            }
+            $servers[$server] = new McpServerCatalogEntryDTO($server, 'http', McpServerCatalogStatusEnum::CONNECTED, tools: $tools);
+        }
 
-        return new AgentMcpToolsResolver($catalogStore, TestMcpConfigLoaderFactory::loaderForServers([]));
+        return new McpToolCatalogDTO(runId: self::PARENT, servers: $servers);
     }
 }

@@ -35,25 +35,25 @@ final class AgentMcpToolsResolverTest extends TestCase
         $this->assertSame('inherited_global', $result['mcp_policy']['mode']);
     }
 
-    public function testExplicitToolsInheritGlobalAvailabilityServers(): void
+    public function testOrdinaryToolsGrantNoMcpTools(): void
     {
         $resolver = $this->createResolver();
         $result = $resolver->resolve(['read', 'bash'], 'parent-run');
 
         $this->assertSame(['read', 'bash'], $result['non_mcp_tools']);
-        $this->assertSame(['context7_resolve'], $result['mcp_runtime_tools']);
-        $this->assertSame('inherited_global', $result['mcp_policy']['mode']);
-        $this->assertSame(['context7_resolve'], $result['mcp_policy']['tools']);
+        $this->assertSame([], $result['mcp_runtime_tools']);
+        $this->assertSame('none', $result['mcp_policy']['mode']);
+        $this->assertSame([], $result['mcp_policy']['tools']);
     }
 
-    public function testRawCatalogRuntimeNamesCannotBypassSpecificAvailability(): void
+    public function testRawCatalogRuntimeNamesCannotBypassSelectors(): void
     {
         $resolver = $this->createResolver();
-        $result = $resolver->resolve(['read', 'websearch_search', 'custom'], 'parent-run');
+        $result = $resolver->resolve(['read', 'context7_resolve', 'websearch_search', 'custom'], 'parent-run');
 
         $this->assertSame(['read', 'custom'], $result['non_mcp_tools']);
-        $this->assertSame(['context7_resolve'], $result['mcp_runtime_tools']);
-        $this->assertSame('inherited_global', $result['mcp_policy']['mode']);
+        $this->assertSame([], $result['mcp_runtime_tools']);
+        $this->assertSame('none', $result['mcp_policy']['mode']);
     }
 
     public function testMcpDenySelectorWinsOverAllOtherSelectors(): void
@@ -90,11 +90,11 @@ final class AgentMcpToolsResolverTest extends TestCase
         $this->assertSame('specific', $result['mcp_policy']['mode']);
     }
 
-    public function testConcreteAndTerminalStarPrefixSelectorsIncludeGlobalTools(): void
+    public function testConcreteAndTerminalStarPrefixSelectorsMatchOnlySelectedTools(): void
     {
-        $resolver = $this->createResolver();
+        $resolver = $this->createResolver(['context7' => ['context7_resolve', 'context7_docs']]);
         // Terminal-star is the only prefix wildcard; trailing `_` alone is no longer special.
-        $result = $resolver->resolve(['mcp:websearch_search', 'mcp:context7_*'], 'parent-run');
+        $result = $resolver->resolve(['mcp:context7_resolve', 'mcp:websearch_*'], 'parent-run');
 
         $this->assertSame(['context7_resolve', 'websearch_search'], $result['mcp_runtime_tools']);
         $this->assertSame('specific', $result['mcp_policy']['mode']);
@@ -110,7 +110,7 @@ final class AgentMcpToolsResolverTest extends TestCase
 
         $result = $resolver->resolve(['mcp:websearch_'], 'parent-run');
 
-        $this->assertSame(['context7_resolve', 'websearch_'], $result['mcp_runtime_tools']);
+        $this->assertSame(['websearch_'], $result['mcp_runtime_tools']);
         $this->assertNotContains('websearch_search', $result['mcp_runtime_tools']);
         $this->assertSame('specific', $result['mcp_policy']['mode']);
     }
@@ -120,11 +120,11 @@ final class AgentMcpToolsResolverTest extends TestCase
         $resolver = $this->createResolver();
 
         $embedded = $resolver->resolve(['mcp:web*search_search'], 'parent-run');
-        $this->assertSame(['context7_resolve'], $embedded['mcp_runtime_tools']);
+        $this->assertSame([], $embedded['mcp_runtime_tools']);
         $this->assertNotContains('websearch_search', $embedded['mcp_runtime_tools']);
 
         $multi = $resolver->resolve(['mcp:websearch**'], 'parent-run');
-        $this->assertSame(['context7_resolve'], $multi['mcp_runtime_tools']);
+        $this->assertSame([], $multi['mcp_runtime_tools']);
         $this->assertNotContains('websearch_search', $multi['mcp_runtime_tools']);
     }
 
@@ -139,13 +139,13 @@ final class AgentMcpToolsResolverTest extends TestCase
 
         $selected = $resolver->resolve(['bash', 'mcp:datadog_*'], 'parent-run');
         $this->assertSame(['bash'], $selected['non_mcp_tools']);
-        $this->assertSame(['context7_resolve', 'datadog_logs_search'], $selected['mcp_runtime_tools']);
+        $this->assertSame(['datadog_logs_search'], $selected['mcp_runtime_tools']);
         $this->assertSame('specific', $selected['mcp_policy']['mode']);
 
         $all = $resolver->resolve(['mcp:*'], 'parent-run');
         $this->assertSame(['context7_resolve', 'datadog_logs_search'], $all['mcp_runtime_tools']);
 
-        $inherited = $resolver->resolve(['bash'], 'parent-run');
+        $inherited = $resolver->resolve(null, 'parent-run');
         $this->assertSame(['context7_resolve', 'datadog_logs_search'], $inherited['mcp_runtime_tools']);
         $this->assertSame(
             ['context7_resolve', 'websearch_search', 'datadog_logs_search'],
@@ -162,7 +162,7 @@ final class AgentMcpToolsResolverTest extends TestCase
     {
         $resolver = $this->createResolver(['removed' => ['removed_lookup']], runId: '123');
 
-        foreach ([null, ['bash'], ['mcp:*']] as $tools) {
+        foreach ([null, ['mcp:*']] as $tools) {
             $result = $resolver->resolve($tools, '123');
             $this->assertSame(['context7_resolve'], $result['mcp_runtime_tools']);
         }

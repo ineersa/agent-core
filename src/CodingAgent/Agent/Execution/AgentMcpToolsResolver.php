@@ -85,35 +85,12 @@ final readonly class AgentMcpToolsResolver
             }
         }
 
-        if ([] === $selectors) {
-            return [
-                'non_mcp_tools' => $nonMcp,
-                'mcp_runtime_tools' => $globalExposed,
-                'catalog_mcp_runtime_tools' => $allExposed,
-                'mcp_policy' => [
-                    'mode' => 'inherited_global',
-                    'tools' => $globalExposed,
-                ],
-            ];
-        }
-
         $policyMode = $this->policyModeFromSelectors($selectors);
-        $mcpTools = match ($policyMode) {
-            'none' => [],
-            // `all` means all globally available MCP tools; specific tools require selectors.
-            'all' => $globalExposed,
-            'specific' => $globalExposed,
-        };
+        // An explicit list starts empty unless it opts into globals, even alongside specific selectors.
+        $mcpTools = 'none' !== $policyMode && \in_array('mcp:*', $selectors, true) ? $globalExposed : [];
         if ('specific' === $policyMode) {
-            $specificSelectors = array_values(array_filter(
-                $selectors,
-                static fn (string $selector): bool => 'mcp:*' !== $selector && 'mcp:-' !== $selector,
-            ));
-            foreach ($this->expandSelectors($specificSelectors, $allExposed) as $selectedTool) {
-                if (!\in_array($selectedTool, $mcpTools, true)) {
-                    $mcpTools[] = $selectedTool;
-                }
-            }
+            $specificSelectors = array_values(array_diff($selectors, ['mcp:*']));
+            $mcpTools = array_values(array_unique([...$mcpTools, ...$this->expandSelectors($specificSelectors, $allExposed)]));
         }
 
         return [
@@ -176,7 +153,7 @@ final readonly class AgentMcpToolsResolver
      */
     private function policyModeFromSelectors(array $selectors): string
     {
-        if (\in_array('mcp:-', $selectors, true)) {
+        if ([] === $selectors || \in_array('mcp:-', $selectors, true)) {
             return 'none';
         }
 

@@ -97,7 +97,7 @@ final class SubagentChildLaunchInputFactory
         $mcpTools = $mcp['tools'] ?? [];
         // The child's tool set as resolve() will give it once its run_started exists;
         // its prompt lists the tools its requests will declare.
-        $childTools = $this->toolSurface->narrow($this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions));
+        $childTools = $this->toolSurface->narrow($this->childToolSets->resolveForLaunch('registered', $allowedTools, $effectiveExtensions, $mcpTools));
         $messages = $this->promptBuilder->build(
             definition: $definition,
             task: $identity->taskSummary,

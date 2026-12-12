@@ -90,7 +90,7 @@ System prompt body for the child agent…
 |---|---|---|
 | `name` | Launch key (`^[a-z][a-z0-9-]{0,47}$`) | required |
 | `description` | Catalog description | required |
-| `tools` | Built-in/MCP allowlist; omit to inherit parent-available tools. An explicit list must not be empty. | omit = inherit |
+| `tools` | Omit to inherit eligible tools and global MCP tools. A list grants only the tools named; `tools: []` gives a reasoning-only agent no tools. | omit = inherit |
 | `model` | Optional child model override | parent/default |
 | `thinking` | `off\|minimal\|low\|medium\|high\|xhigh\|max` | parent/default |
 | `skills` | Skill name list (loads full bodies; names match case-insensitively; works for on-demand-only skills too — see [skills.md](skills.md)) | `[]` |
@@ -98,7 +98,7 @@ System prompt body for the child agent…
 | `inheritProjectContext` | Include project context for the child | `true` |
 | `systemPromptMode` | `replace`: child system prompt is the definition body plus the child-safe harness only. `append`: also adds the rendered `APPEND_SYSTEM.md` and extension prompt contributors. Neither mode includes the parent `SYSTEM.md`. | `replace` |
 
-MCP entries inside `tools` use `mcp:` selectors — see [mcp.md](mcp.md).
+Use `mcp:` selectors for MCP tools. For example, `tools: [bash]` grants no MCP access; `tools: [bash, "mcp:*"]` also grants global MCP tools. See [MCP availability](mcp.md#availability-and-child-inheritance).
 
 In setup, press Enter on **Model**, **Thinking**, **System prompt mode** or
 **Inherit project context** to open a picker. Model and thinking can inherit the parent/default value. The
