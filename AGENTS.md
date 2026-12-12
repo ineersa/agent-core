@@ -18,6 +18,7 @@
 - Delete dead code and unsupported fallback paths. Add compatibility only when requested or required by a published API.
 - Do not add HTTP controllers, routes, web sessions, or web-serving FrameworkBundle features.
 - Use Hatfield settings for themes. When adding core settings, update `.hatfield/settings.yaml` and `docs/settings.md` together. Document bundled extensions' user-facing tools, commands and settings in `docs/extensions.md`, which `hatfield_docs` serves; keep package internals in the package README.
+- Use snake_case for model-facing tool arguments in core and bundled extensions; preserve external schemas.
 - Keep `session_id === run_id`. Use canonical session `events.jsonl`; do not add `metadata.yaml`.
 
 ## Development rules

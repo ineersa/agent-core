@@ -31,13 +31,20 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
                 } else {
                     $this->assertArrayNotHasKey('project', $properties);
                 }
-                foreach (['forkRun', 'summary', 'validation', 'workLog', 'prStatus', 'task_root', 'include_archive', 'cleanupWorktree'] as $removed) {
+                foreach (array_keys($properties) as $argument) {
+                    $this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*$/D', $argument);
+                }
+                foreach (['perPage', 'acceptedHead', 'prTitle', 'prBody', 'forkRun', 'summary', 'validation', 'workLog', 'prStatus', 'task_root', 'include_archive', 'cleanupWorktree'] as $removed) {
                     $this->assertArrayNotHasKey($removed, $properties);
                 }
             }
+            $this->assertArrayHasKey('per_page', $api->tools[0]->parametersJsonSchema['properties']);
             $create = $api->tools[1]->parametersJsonSchema;
             $this->assertSame(['title', 'body'], $create['required']);
             $move = $api->tools[4]->parametersJsonSchema;
+            foreach (['accepted_head', 'pr_title', 'pr_body'] as $argument) {
+                $this->assertArrayHasKey($argument, $move['properties']);
+            }
             $this->assertNotContains('ARCHIVE', $move['properties']['to']['enum']);
             $this->assertContains('tasks-init', array_column($api->commands, 'name'));
             $prompt = $api->prompts[0]->contribute();

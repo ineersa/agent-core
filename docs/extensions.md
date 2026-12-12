@@ -195,6 +195,10 @@ It adds:
 - `list_peers` and `message_peer`, when the launcher supplies the mail connection. These are main-only.
 - `start_worker`, `read_worker`, `stop_worker`, `resume_worker` and `close_worker`, only in a session that the app reports as a lead. These are main-only.
 
+`read_worker` accepts `include_tool_output` (default false) for transcript tool
+output, beside `view`, `cursor` and `limit`. The app protocol still uses its own
+`includeToolOutput` field; callers use the snake_case tool argument.
+
 Hatfield also sends the app a completion notice once a response has been complete for
 five seconds with no active subagents or pending input. Delivery is best effort;
 events missed while the app is disconnected are not replayed.
@@ -228,6 +232,18 @@ It adds these tools: `task_list`, `create_task`, `read_task`, `update_task` and 
 `update_task` returns issue metadata without repeating the issue body. Use
 `read_task` for the full specification. In bash, `hatfield tools update_task
 --task 7 --body:stdin < issue.md` reads the replacement body from a file.
+
+Tool arguments use snake_case on both CLI and direct/ACP surfaces. Migrate
+`perPage` to `per_page` on `task_list`; on `move_task`, use `accepted_head`,
+`pr_title` and `pr_body` instead of `acceptedHead`, `prTitle` and `prBody`.
+Likewise `read_worker` uses `include_tool_output`, not `includeToolOutput`.
+Old argument spellings are rejected, not aliases. This does not rename PHP
+properties, result fields, arbitrary payload keys, public Extension API fields,
+third-party extension schemas or external MCP arguments.
+
+```bash
+hatfield tools task_list --per_page 10
+```
 
 It adds these commands: `/tasks [page]`, `/tasks-todo`, `/tasks-in-progress`,
 `/tasks-code-review`, `/tasks-done` and `/tasks-init`. `/tasks-init` checks the

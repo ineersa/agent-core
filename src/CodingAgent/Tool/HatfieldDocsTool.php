@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
@@ -43,17 +42,17 @@ final class HatfieldDocsTool implements HatfieldToolProviderInterface
     }
 
     /**
-     * @return string TOON-encoded list metadata, or raw Markdown body for read
+     * @return array{documents: list<array{id: string, title: string, description: string}>}|string Structured list metadata, or raw Markdown body for read
      */
     public function __invoke(
         #[MapToolArguments]
         HatfieldDocsArgumentsDTO $arguments,
-    ): string {
-        return $this->toolRuntime->run(function () use ($arguments): string {
+    ): array|string {
+        return $this->toolRuntime->run(function () use ($arguments): array|string {
             // operation is Choice-constrained on the DTO; id is required for
             // read via a When constraint, so no default branch is needed.
             return match ($arguments->operation) {
-                'list' => Toon::encode($this->listDocuments()),
+                'list' => $this->listDocuments(),
                 'read' => $this->readDocument($arguments),
                 default => throw new \LogicException('Unreachable: operation is Choice-constrained on HatfieldDocsArgumentsDTO and rejected before invocation.'),
             };

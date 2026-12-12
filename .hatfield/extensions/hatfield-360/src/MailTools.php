@@ -98,8 +98,8 @@ final class MailTools
             'view' => ['type' => 'string', 'enum' => ['status', 'reply', 'transcript'], 'description' => 'What to read; default status.'],
             'cursor' => ['type' => 'string', 'description' => 'Opaque nextCursor from the previous page.'],
             'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 4000, 'description' => 'Maximum characters per page; default 4000.'],
-            'includeToolOutput' => ['type' => 'boolean', 'description' => 'Include transcript tool output; default false.'],
-        ], ['name'], $this->workerHandler('read', ['name'], ['view', 'cursor', 'limit', 'includeToolOutput']));
+            'include_tool_output' => ['type' => 'boolean', 'description' => 'Include transcript tool output; default false.'],
+        ], ['name'], $this->workerHandler('read', ['name'], ['view', 'cursor', 'limit', 'include_tool_output']));
     }
 
     /**
@@ -280,7 +280,7 @@ final class MailTools
                     'view' => new Assert\Optional([new Assert\Choice(choices: ['status', 'reply', 'transcript']), new Assert\NotNull()]),
                     'cursor' => new Assert\Optional([new Assert\Type('string'), new Assert\NotBlank()]),
                     'limit' => new Assert\Optional([new Assert\Type('int'), new Assert\Range(min: 1, max: 4000), new Assert\NotNull()]),
-                    'includeToolOutput' => new Assert\Optional([new Assert\Type('bool'), new Assert\NotNull()]),
+                    'include_tool_output' => new Assert\Optional([new Assert\Type('bool'), new Assert\NotNull()]),
                 ] : []),
             ],
         ));
@@ -297,7 +297,7 @@ final class MailTools
         }
         foreach ($optional as $field) {
             if (\array_key_exists($field, $arguments)) {
-                $body[$field] = $arguments[$field];
+                $body['include_tool_output' === $field ? 'includeToolOutput' : $field] = $arguments[$field];
             }
         }
         $reply = $this->request($body, $cancellation);

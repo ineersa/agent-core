@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
-use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
@@ -120,15 +119,16 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
             $this->startAcceptedProcess('echo "bg process"');
         });
 
-        $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $result = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
 
-        $data = Toon::decode($result);
+        $data = $result;
         $this->assertIsArray($data);
         $this->assertArrayHasKey('processes', $data);
         $this->assertCount(1, $data['processes']);
-        $this->assertStringContainsString('bg process', $data['processes'][0]['command']);
+        $this->assertLessThanOrEqual(120, mb_strlen($data['processes'][0]['command'], 'UTF-8'));
         $this->assertArrayHasKey('pid', $data['processes'][0]);
-        $this->assertArrayHasKey('log_path', $data['processes'][0]);
+        $this->assertArrayNotHasKey('log_path', $data['processes'][0]);
+        $this->assertArrayNotHasKey('pgid', $data['processes'][0]);
         $this->assertArrayHasKey('hint', $data);
     }
 
@@ -137,8 +137,8 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $private = $this->manager->start('echo "private"', self::TEST_SESSION);
         $accepted = $this->startAcceptedProcess('echo "accepted"', toolCallId: 'accepted-call');
 
-        $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
-        $data = Toon::decode($result);
+        $result = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $data = $result;
 
         $this->assertCount(1, $data['processes']);
         $this->assertSame($accepted->pid, $data['processes'][0]['pid']);
@@ -154,19 +154,79 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         ]);
         self::getContainer()->get(Connection::class)->update('background_process', ['code_mode_id' => 'invocation'], ['id' => $id]);
 
-        $listed = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
-        $this->assertSame([], Toon::decode($listed)['processes']);
+        $listed = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $this->assertSame([], $listed['processes']);
     }
 
     public function testListEmpty(): void
     {
-        $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $result = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
 
-        $data = Toon::decode($result);
+        $data = $result;
         $this->assertIsArray($data);
         $this->assertArrayHasKey('processes', $data);
         $this->assertEmpty($data['processes']);
         $this->assertArrayHasKey('hint', $data);
+    }
+
+    public function testCompactPreviewAndVerboseOriginalsStayBoundedForSevenJobs(): void
+    {
+        $store = self::getContainer()->get(ProcessStore::class);
+        $connection = self::getContainer()->get(Connection::class);
+        $commands = [
+            'echo short',
+            str_repeat('界', 120),
+            str_repeat('界', 121),
+            "echo first\nsecret heredoc body",
+            "echo CRLF\r\nhidden",
+            "echo CR\rhidden",
+            "cat <<'SCRIPT'\n".str_repeat('long script body ', 1000)."\nSCRIPT",
+        ];
+        $ids = [];
+        foreach ($commands as $index => $command) {
+            $id = $store->insertRecord([
+                'session_id' => self::TEST_SESSION, 'pid' => 200000 + $index, 'pgid' => 300000 + $index,
+                'command' => $command, 'log_path' => $this->tmpDir.'/'.$index.'.log',
+                'status_path' => $this->tmpDir.'/'.$index.'.status', 'started_at' => new \DateTimeImmutable('2026-12-12T12:00:00Z'),
+            ]);
+            $connection->update('background_process', ['backgrounded_at' => '2026-12-12 12:00:00'], ['id' => $id]);
+            $store->applyFinishedByRecord($id, self::TEST_SESSION, 6 === $index ? null : (0 === $index ? 0 : 7), 6 === $index ? BackgroundProcessStatusEnum::FinishedUnclean : BackgroundProcessStatusEnum::Finished, false, new \DateTimeImmutable('2026-12-12T12:00:01Z'));
+            $ids[] = $id;
+        }
+        $compact = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $verbose = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list', verbose: true)));
+        $this->assertCount(7, $compact['processes']);
+        $previews = ['echo short', str_repeat('界', 120), str_repeat('界', 119).'…', 'echo first…', 'echo CRLF…', 'echo CR…', "cat <<'SCRIPT'…"];
+        foreach ($compact['processes'] as $row) {
+            $index = $row['pid'] - 200000;
+            $this->assertSame($previews[$index], $row['command']);
+            $this->assertLessThanOrEqual(120, mb_strlen($row['command'], 'UTF-8'));
+            $this->assertSame(6 === $index ? 'finished (unclean)' : 'finished', $row['status']);
+            $this->assertSame(6 === $index ? null : (0 === $index ? 0 : 7), $row['exit_code']);
+            $this->assertSame('2026-12-12T12:00:00+00:00', $row['started_at']);
+            $this->assertSame(['pid', 'status', 'exit_code', 'started_at', 'command'], array_keys($row));
+        }
+        foreach ($verbose['processes'] as $row) {
+            $index = $row['pid'] - 200000;
+            $this->assertSame($commands[$index], $row['command']);
+            $this->assertSame(300000 + $index, $row['pgid']);
+            $this->assertSame($this->tmpDir.'/'.$index.'.log', $row['log_path']);
+        }
+        // Compare the same seven retained jobs after every command becomes a long script.
+        foreach ($ids as $index => $id) {
+            $connection->update('background_process', ['command' => $commands[$index]."\n".str_repeat('long script body ', 1000)], ['id' => $id]);
+        }
+        $compact = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $verbose = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list', verbose: true)));
+        $compactBytes = \strlen(json_encode($compact, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+        $verboseBytes = \strlen(json_encode($verbose, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+        $this->assertLessThan(3000, $compactBytes);
+        $this->assertGreaterThan($compactBytes * 5, $verboseBytes);
+        foreach ($ids as $index => $id) {
+            $connection->update('background_process', ['command' => $commands[$index]."\n".str_repeat('more body ', 10000)], ['id' => $id]);
+        }
+        $grown = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $this->assertSame($compact, $grown);
     }
 
     public function testListDistinguishesStoppingFromStopped(): void
@@ -180,16 +240,19 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
             $store = self::getContainer()->get(ProcessStore::class);
             $entity = BackgroundProcessFixture::record(self::getContainer(), $process->id);
             $this->assertNotNull($entity);
+            $running = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+            $this->assertSame('running', $running['processes'][0]['status']);
+            $this->assertNull($running['processes'][0]['exit_code']);
             $entity->status = BackgroundProcessStatusEnum::Stopped;
             self::getContainer()->get(EntityManagerInterface::class)->flush();
 
-            $data = Toon::decode($this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list'))));
+            $data = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
             $this->assertSame('stopping', $data['processes'][0]['status']);
             $this->assertNull($entity->finishedAt);
             $this->assertSame(8, fwrite($release, "release\n"));
             $this->waitUntilFinished($process->pid);
 
-            $data = Toon::decode($this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list'))));
+            $data = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
             $this->assertSame('stopped', $data['processes'][0]['status']);
             $this->assertSame(0, $data['processes'][0]['exit_code']);
             $this->assertNotNull($store->snapshot($process->id)?->finishedAt);
@@ -267,6 +330,8 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $this->assertNull($definition->parametersJsonSchema);
 
         $schema = NativeToolSchemaProbe::for($this->tool);
+        $this->assertSame('boolean', $schema['properties']['verbose']['type']);
+        $this->assertNotContains('verbose', $schema['required']);
         $pid = $schema['properties']['pid'];
         // Assert\Range(min: 1) maps to modern minimum: 1 (provider-compatible).
         $this->assertSame(1, $pid['minimum']);
@@ -292,11 +357,11 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $a = $this->withContext('session-A', fn () => $this->startAcceptedProcess('echo "A-for-test-B"', 'session-A', 'a-call'));
         $b = $this->withContext('session-B', fn () => $this->startAcceptedProcess('echo "B-for-test-A"', 'session-B', 'b-call'));
 
-        $resultA = $this->withContext('session-A', fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
-        $resultB = $this->withContext('session-B', fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
+        $resultA = $this->withContext('session-A', fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list', verbose: true)));
+        $resultB = $this->withContext('session-B', fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list', verbose: true)));
 
-        $dataA = Toon::decode($resultA);
-        $dataB = Toon::decode($resultB);
+        $dataA = $resultA;
+        $dataB = $resultB;
 
         $commandsA = implode("\n", array_column($dataA['processes'], 'command'));
         $commandsB = implode("\n", array_column($dataB['processes'], 'command'));

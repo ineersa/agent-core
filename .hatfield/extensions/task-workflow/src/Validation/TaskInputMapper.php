@@ -10,6 +10,7 @@ use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Exception\ExceptionInterface;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
 use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
@@ -24,8 +25,8 @@ final class TaskInputMapper
             'create' => ['title', 'body', 'project'],
             'read' => ['task', 'artifact', 'project'],
             'update' => ['task', 'title', 'body', 'comment', 'artifact'],
-            'list' => ['status', 'page', 'perPage', 'project'],
-            'move' => ['task', 'to', 'from', 'adopt', 'pr', 'branch', 'acceptedHead', 'prTitle', 'prBody'],
+            'list' => ['status', 'page', 'per_page', 'project'],
+            'move' => ['task', 'to', 'from', 'adopt', 'pr', 'branch', 'accepted_head', 'pr_title', 'pr_body'],
             default => throw new TaskInputException([['path' => '', 'message' => 'Unknown task operation.']]),
         };
         $extra = array_diff(array_keys($arguments), $allowed);
@@ -36,8 +37,11 @@ final class TaskInputMapper
         if (\is_int($arguments['task'] ?? null)) {
             $arguments['task'] = (string) $arguments['task'];
         }
+        $metadata = new ClassMetadataFactory(new AttributeLoader());
+        $names = new MetadataAwareNameConverter($metadata);
         $serializer = new Serializer([new ObjectNormalizer(
-            classMetadataFactory: new ClassMetadataFactory(new AttributeLoader()),
+            classMetadataFactory: $metadata,
+            nameConverter: $names,
             propertyTypeExtractor: new ReflectionExtractor(),
         )]);
         try {
@@ -48,7 +52,7 @@ final class TaskInputMapper
         $errors = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator()->validate($input, null, [$operation]);
         $result = [];
         foreach ($errors as $error) {
-            $result[] = ['path' => $error->getPropertyPath(), 'message' => (string) $error->getMessage()];
+            $result[] = ['path' => $names->normalize($error->getPropertyPath(), TaskInputDTO::class), 'message' => (string) $error->getMessage()];
         }
         if ([] !== $result) {
             throw new TaskInputException($result);

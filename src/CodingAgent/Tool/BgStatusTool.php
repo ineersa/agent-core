@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
-use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
@@ -53,19 +52,19 @@ final class BgStatusTool implements HatfieldToolProviderInterface
      * @param BgStatusArgumentsDTO $arguments
      *                                        and optionally 'pid' (int)
      *
-     * @return string Human-readable result content
+     * @return array<string, mixed>|string Structured list, or log/stop text
      *
      * @throws ToolCallException on validation or execution failures
      */
     public function __invoke(
         #[MapToolArguments]
         BgStatusArgumentsDTO $arguments,
-    ): string {
+    ): array|string {
         // action is Choice-constrained and pid is conditionally required on
         // the DTO; the native ValidateToolCallArgumentsListener guarantees
         // both before the handler runs.
         return match ($arguments->action) {
-            'list' => $this->handleList(),
+            'list' => $this->handleList($arguments->verbose),
             'log' => $this->handleLog($arguments),
             'stop' => $this->handleStop($arguments),
             default => throw new \LogicException('Unreachable: action is Choice-constrained on BgStatusArgumentsDTO and rejected before invocation.'),
@@ -82,24 +81,24 @@ final class BgStatusTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            promptLine: 'bg_status action [pid] — list, view logs for, or stop background processes',
+            promptLine: 'bg_status action [pid] [verbose] — list, view logs for, or stop background processes',
         );
     }
 
     // ─── Action handlers ────────────────────────────────────────────
 
     /**
-     * @return string TOON-encoded list of background processes with metadata
+     * @return array<string, mixed> Background processes with compact previews or full details
      */
-    private function handleList(): string
+    private function handleList(bool $verbose): array
     {
         $entities = $this->manager->list($this->contextAccessor->requireCurrent()->runId());
 
         if ([] === $entities) {
-            return Toon::encode([
+            return [
                 'processes' => [],
                 'hint' => 'No background processes tracked. action=log and action=stop take a pid.',
-            ]);
+            ];
         }
 
         $processes = [];
@@ -107,28 +106,30 @@ final class BgStatusTool implements HatfieldToolProviderInterface
             $status = $entity->status->value;
             if (BackgroundProcessStatusEnum::Stopped === $entity->status && null === $entity->finishedAt) {
                 $status = 'stopping';
-            } elseif (BackgroundProcessStatusEnum::Finished === $entity->status
-                && null !== $entity->exitCode
-                && 0 !== $entity->exitCode
-            ) {
-                $status = \sprintf('finished (exit code %d)', $entity->exitCode);
+            }
+
+            $command = $entity->command;
+            if (!$verbose) {
+                $firstLine = substr($command, 0, strcspn($command, "\r\n"));
+                $command = $firstLine !== $command || mb_strlen($firstLine, 'UTF-8') > 120
+                    ? mb_substr($firstLine, 0, 119, 'UTF-8').'…'
+                    : $firstLine;
             }
 
             $processes[] = [
                 'pid' => $entity->pid,
-                'pgid' => $entity->pgid,
                 'status' => $status,
                 'exit_code' => $entity->exitCode,
                 'started_at' => $entity->startedAt->format(\DateTimeInterface::ATOM),
-                'command' => $entity->command,
-                'log_path' => $entity->logPath,
+                'command' => $command,
+                ...($verbose ? ['pgid' => $entity->pgid, 'log_path' => $entity->logPath] : []),
             ];
         }
 
-        return Toon::encode([
+        return [
             'processes' => $processes,
-            'hint' => 'action=log and action=stop take a pid.',
-        ]);
+            'hint' => 'Use verbose=true for full commands, PGIDs and log paths. action=log and action=stop take a pid.',
+        ];
     }
 
     /**

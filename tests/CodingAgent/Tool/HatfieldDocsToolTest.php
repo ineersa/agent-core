@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
-use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
@@ -21,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Thesis: hatfield_docs discovers only Markdown files with strict
  * builtin: true under the two approved roots, caches metadata+body on
- * first use, returns TOON list metadata and raw Markdown read bodies,
+ * first use, returns structured list metadata and raw Markdown read bodies,
  * excludes unmarked docs, rejects unknown IDs, and fails closed on
  * duplicate IDs.
  */
@@ -207,9 +206,7 @@ final class HatfieldDocsToolTest extends TestCase
      */
     private function invokeList(): array
     {
-        $encoded = ($this->tool)(new HatfieldDocsArgumentsDTO(operation: 'list'));
-        $this->assertIsString($encoded);
-        $decoded = Toon::decode($encoded);
+        $decoded = ($this->tool)(new HatfieldDocsArgumentsDTO(operation: 'list'));
         $this->assertIsArray($decoded);
         $this->assertArrayHasKey('documents', $decoded);
 

@@ -17,6 +17,15 @@ and consumes these contracts but must not depend on concrete extension implement
 Host adapters intentionally map public DTOs and handlers into internal models; this small cost
 keeps the separately published API stable and is not an internal boundary workaround.
 
+Hatfield core and bundled extensions use snake_case for model-facing tool
+argument names, in `parametersJsonSchema` and handler input alike. Third-party
+and external MCP schemas pass through unchanged: the host does not translate
+argument casing. Map tool arguments to downstream protocol names in the owning
+handler; do not rename public API DTO properties or external wire fields.
+Return data as native values or the `structuredContent` of `ToolResponseDTO`, not
+pre-encoded JSON or TOON text. The CLI prints structured results as JSON and
+leaves genuine text unchanged; direct/ACP tools retain readable structured data.
+
 ## Minimal extension
 
 A package needs a `composer.json` and an entry class. This example adds one tool.
