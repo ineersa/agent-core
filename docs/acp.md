@@ -23,7 +23,7 @@ and a default model first (`hatfield setup`, Providers tab; see [installation](i
 | Option | Meaning |
 |---|---|
 | `--cwd=DIR` | Project directory for sessions and storage (default: the current directory) |
-| `--tools=a,b` | Only these tools are visible to the model |
+| `--tools=a,b` | Only these tools are visible to the model. `--tools=none`: no tool at all |
 | `--tools-excluded=a,b` | These tools are hidden from the model |
 | `--model=PROVIDER/MODEL` | Model every new session starts with (default: your default model) |
 | `--reasoning=LEVEL` | Reasoning level every new session starts with (default: your default level) |
@@ -35,6 +35,12 @@ or `max`, kept as far as the model supports it. An invalid value fails the
 command on its error output before it speaks the protocol. A session, new or loaded,
 starts from the model and reasoning it is stored with, or from your defaults when
 that model is no longer offered; a client can change both for that session (see [Model and reasoning effort](#model-and-reasoning-effort)).
+
+`--tools=none` starts sessions in which the model sees no tool at all, built-in, MCP and
+`ask_human` included, so its requests carry no tool definitions. Use it for a prompt that
+needs none, such as a commit message written from a diff: text in the diff then has no tool
+to act with. `none` must be given alone: `--tools=none,read` fails the command, as an unknown
+tool name does. `--tools-excluded` given beside `--tools=none` changes nothing.
 
 Every session runs on the direct tool surface: the model is offered every tool directly, with
 its schema, so the client sees each tool call and asks for each approval, whatever `tools.surface`

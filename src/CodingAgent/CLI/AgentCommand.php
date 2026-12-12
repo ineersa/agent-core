@@ -94,7 +94,7 @@ final class AgentCommand
         #[Option(description: 'Preload a skill by name (repeatable)')]
         array $skills = [],
 
-        #[Option(description: 'Comma-separated allowlist of model-visible tool names (all tools visible when omitted)')]
+        #[Option(description: 'Comma-separated allowlist of model-visible tool names, or `none` for no tool at all (all tools visible when omitted)')]
         string $tools = '',
 
         #[Option(description: 'Comma-separated denylist of tool names to hide from the model')]

@@ -20,7 +20,8 @@ final class ToolFilterRuntimeConfig
 {
     /**
      * Canonical comma-separated allowlist. Empty means the allowlist option was omitted
-     * (all tools visible, subject to exclusions).
+     * (all tools visible, subject to exclusions). `none`, which must stand alone, means the
+     * model sees no tool; it travels like any other list, and the registry gives it its meaning.
      */
     public string $tools = '';
 
@@ -83,7 +84,7 @@ final class ToolFilterRuntimeConfig
     {
         // Always apply both lists, even when empty: an earlier pass in this
         // process may have restricted or hidden tools that the current filters
-        // no longer do. An empty allowlist clears it.
+        // no longer do. An empty allowlist clears it, `none` included.
         $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         $toolRegistry->setExcludedToolNames(self::parseToolNameList($this->toolsExcluded));
     }

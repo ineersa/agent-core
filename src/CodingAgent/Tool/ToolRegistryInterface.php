@@ -139,6 +139,9 @@ interface ToolRegistryInterface
      * When non-empty, only tools whose name is in this set are visible
      * through activeToolDefinitions(), activeToolNames(), and permanentToolLinesForNames(). When empty (default), all tools are visible.
      *
+     * `none` is reserved: given alone, no tool is visible, whatever gets registered; given with
+     * any other name, it is rejected.
+     *
      * Combined with setExcludedToolNames(), final visibility is:
      *   (empty allowlist OR name in allowlist) AND (name NOT in exclusions).
      *
@@ -146,7 +149,7 @@ interface ToolRegistryInterface
      *
      * @param list<string> $names
      *
-     * @throws \InvalidArgumentException if any name is not a registered permanent or dynamic tool
+     * @throws \InvalidArgumentException if any name is not a registered permanent or dynamic tool, or `none` is given with another name
      */
     public function setAllowedToolNames(array $names): void;
 

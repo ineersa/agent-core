@@ -83,6 +83,17 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
     }
 
     #[DataProvider('workerCommands')]
+    public function testAWorkerGivenNoneOffersNoTool(string $command): void
+    {
+        $this->inherit('none', '');
+
+        $this->dispatch($command);
+
+        $this->assertSame([], $this->registry->activeToolNames());
+        $this->assertSame('none', $this->filter->processEnv()['HATFIELD_TOOLS']);
+    }
+
+    #[DataProvider('workerCommands')]
     public function testAWorkerGivenAnUnknownToolNameFailsLoudly(string $command): void
     {
         $this->inherit('nonexistent', '');

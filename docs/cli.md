@@ -17,7 +17,7 @@ description: Read when choosing hatfield command-line flags or subcommands, such
 | `--resume=<session-id>` | Continue a saved session. Find IDs with `hatfield session:list` |
 | `--temporary` | Start a session that is deleted when it ends and cannot be resumed. Cannot be combined with `--resume` |
 | `--prompt=<text>` | Send this text as the first message of a new session |
-| `--tools=<a,b>` | Comma-separated allowlist of tool names the model can see. All tools when omitted |
+| `--tools=<a,b>` | Comma-separated allowlist of tool names the model can see, or `none` for no tool at all. All tools when omitted |
 | `--tools-excluded=<a,b>` | Comma-separated tool names hidden from the model |
 | `--skills-path=<path>` | Extra skill directory. Repeatable. Always scanned |
 | `--skills=<name>` | Load a skill's full body at start. Repeatable |
@@ -31,7 +31,10 @@ Examples:
 hatfield agent --cwd=/path/to/project --model=provider/model --reasoning=high
 hatfield agent --resume=<session-id>
 hatfield agent --prompt="Summarise the open TODOs in this repository"
+hatfield agent --prompt="Suggest a commit message for this diff: $(git diff --staged)" --tools=none
 ```
+
+`--tools=none` must be given alone; `--tools=none,read` fails the command. See [limit the tool set](tools.md#limit-the-tool-set).
 
 `--model` and `--reasoning` apply to that session. On `--resume`, they also save `ai.default_model` or `ai.default_reasoning` to your user settings, which changes the default for future sessions. See [model settings](settings-models.md#selection-keys).
 

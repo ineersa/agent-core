@@ -429,6 +429,62 @@ final class ToolRegistryTest extends TestCase
         $this->assertSame(['read'], $this->registry->activeToolNames());
     }
 
+    /* ───────── No tool at all: the reserved `none` ───────── */
+
+    public function testNoneAloneInTheAllowlistHidesEveryTool(): void
+    {
+        $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read', promptGuidelines: ['G1']);
+        $this->registry->addDynamicTool(name: 'dyn_tool', description: 'Dyn', parametersJsonSchema: [], handler: $this->dummyHandler());
+
+        $this->registry->setAllowedToolNames(['none']);
+
+        $this->assertSame([], $this->registry->activeToolNames());
+        $this->assertSame([], $this->registry->activeToolDefinitions());
+        $this->assertNull($this->registry->toolDefinition('read'));
+        $this->assertNull($this->registry->toolDefinition('dyn_tool'));
+        $this->assertSame([], $this->registry->permanentToolLinesForNames(['read']));
+        $this->assertSame([], $this->flattenGuidelines($this->registry->permanentGuidelinesByTool()));
+
+        // A tool registered afterwards, as an MCP one is, stays invisible too.
+        $this->registry->addDynamicTool(name: 'late_tool', description: 'Late', parametersJsonSchema: [], handler: $this->dummyHandler());
+        $this->assertSame([], $this->registry->activeToolNames());
+        $this->assertNull($this->registry->toolDefinition('late_tool'));
+
+        // An empty allowlist after it still means every tool.
+        $this->registry->setAllowedToolNames([]);
+        $this->assertSame(['read', 'dyn_tool', 'late_tool'], $this->registry->activeToolNames());
+    }
+
+    public function testNoneWithAnotherToolNameIsRefusedAndChangesNothing(): void
+    {
+        $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read');
+
+        foreach ([['none', 'read'], ['read', 'none'], ['none', 'unknown_tool']] as $names) {
+            try {
+                $this->registry->setAllowedToolNames($names);
+                $this->fail('The allowlist "'.implode(',', $names).'" was accepted.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame(
+                    '"none" must be given alone in the allowlist, with no other tool name; given: "'.implode('", "', $names).'".',
+                    $e->getMessage(),
+                );
+            }
+        }
+
+        $this->assertSame(['read'], $this->registry->activeToolNames());
+    }
+
+    public function testNoneWithExclusionsBesideItIsNotAnError(): void
+    {
+        $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read');
+        $this->registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'bash: Bash');
+
+        $this->registry->setAllowedToolNames(['none']);
+        $this->registry->setExcludedToolNames(['bash']);
+
+        $this->assertSame([], $this->registry->activeToolNames());
+    }
+
     /* ───────── Execution mode ───────── */
 
     public function testRegisterToolDefaultsToSequentialExecutionMode(): void
