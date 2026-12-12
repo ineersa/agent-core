@@ -225,7 +225,9 @@ extensions:
 | `hooks.setup`, `hooks.validate`, `hooks.cleanup` | none | Each hook you set needs `script` (inside the primary checkout) and `timeout_seconds` (at least 1) |
 
 It adds these tools: `task_list`, `create_task`, `read_task`, `update_task` and `move_task`.
-Their schemas are sent to the model, so use those for arguments.
+`update_task` returns issue metadata without repeating the issue body. Use
+`read_task` for the full specification. In bash, `hatfield tools update_task
+--task 7 --body:stdin < issue.md` reads the replacement body from a file.
 
 It adds these commands: `/tasks [page]`, `/tasks-todo`, `/tasks-in-progress`,
 `/tasks-code-review`, `/tasks-done` and `/tasks-init`. `/tasks-init` checks the

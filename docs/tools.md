@@ -109,6 +109,20 @@ the others. A name `hatfield tools` does not list, such as bash, the file tools,
 `ask_human`, `view_image` or the agent tools, is an unknown tool:
 `Unknown tool "<name>". List them with: hatfield tools.`, exit `2`.
 
+For a long or multiline argument, replace `--name value` with `--name:stdin`.
+The CLI reads one nonempty UTF-8 value (up to 256 KiB) before sending the call.
+Newlines, including a final newline, are preserved. The same schema typing applies,
+so use JSON for a list or object. A quoted heredoc keeps the shell from expanding
+`$variables` or backticks:
+
+```bash
+hatfield tools update_task --task 7 --body:stdin < issue.md
+hatfield mcp create_issue --title "Bug" --body:stdin <<'EOF'
+## Reproduction
+Run `example` with $HOME unset.
+EOF
+```
+
 `hatfield mcp servers` lists every MCP server in the run's scope with its state:
 `connected`, `connecting` while it starts, `needs_auth`, or `failed` with the
 server's own error, and the number of its tools the run may call. A server with no

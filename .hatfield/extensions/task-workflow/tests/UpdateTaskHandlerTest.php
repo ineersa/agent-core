@@ -17,7 +17,11 @@ final class UpdateTaskHandlerTest extends TestCase
         try {
             $body = "## Test plan\nRegression\n\n## QA results\nFocused checks passed; manual check unrun.\n";
             $result = (new UpdateTaskHandler($fixture->store, $fixture->states, $fixture->settings))(['task' => '7', 'body' => $body, 'comment' => 'Clarify remaining acceptance check.'], new ToolInvocationContextDTO(runId: 'test'));
-            $this->assertSame($body, $result->structuredContent['task']['body']);
+            $this->assertArrayNotHasKey('body', $result->structuredContent['task']);
+            $this->assertSame(7, $result->structuredContent['task']['number']);
+            $this->assertSame('TODO', $result->structuredContent['task']['status']);
+            $this->assertSame('Title', $result->structuredContent['task']['title']);
+            $this->assertArrayHasKey('updatedAt', $result->structuredContent['task']);
             $this->assertSame($body, $fixture->taskBody);
             $this->assertSame('TODO', $fixture->status);
             $this->assertSame('Clarify remaining acceptance check.', $fixture->comment);
