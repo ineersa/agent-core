@@ -89,12 +89,18 @@ final class SystemPromptBuilderTest extends TestCase
 
         $this->assertStringContainsString('<background_coordination>', $main);
         $this->assertStringNotContainsString('{background_coordination}', $main);
-        $this->assertStringContainsString('Background work survives turn end; completion resumes the conversation.', $main);
+        $this->assertStringContainsString('Otherwise, end your turn', $main);
+        $this->assertStringContainsString('completion resumes the conversation', $main);
+        $this->assertStringContainsString('Do not claim completion', $main);
+        $this->assertStringContainsString('Do not wait by polling', $main);
+        $this->assertStringContainsString('diagnose a problem', $main);
         // Child lifecycle appears only when the run can launch or resume children.
         $this->assertStringNotContainsString('Subagents share files', $main);
-        $this->assertStringContainsString('Subagents share files and cannot launch or resume children.', $builder->build(['agent_resume']));
+        $withChildren = $builder->build(['agent_resume']);
+        $this->assertStringContainsString('Subagents share files and cannot launch or resume children.', $withChildren);
+        $this->assertStringContainsString('Act on child notices that need a decision or correction', $withChildren);
         $this->assertStringNotContainsString('<background_coordination>', $child);
-        $this->assertStringNotContainsString('Background work survives', $child);
+        $this->assertStringNotContainsString('Do not wait by polling', $child);
         $this->assertStringContainsString('You are operating as a child agent', $child);
     }
 
@@ -104,7 +110,8 @@ final class SystemPromptBuilderTest extends TestCase
 
         $result = $this->createBuilder()->build([]);
 
-        $this->assertSame('Custom prompt: Background work survives turn end; completion resumes the conversation.', $result);
+        $this->assertStringStartsWith('Custom prompt: After starting background work', $result);
+        $this->assertStringContainsString('Do not wait by polling', $result);
         $this->assertStringNotContainsString('{background_coordination}', $result);
     }
 

@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Tool;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -31,6 +36,24 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
         $this->assertSame([], $def->promptGuidelines);
         $this->assertSame(AgentRetrieveTool::DESCRIPTION, $def->description);
         $this->assertSame(ToolExecutionMode::Sequential, $def->executionMode);
+    }
+
+    public function testRunningChildWithNoHandoffExplainsAutomaticDeliveryWithoutReplacingArchivedContent(): void
+    {
+        $c = self::getContainer();
+        $registry = $c->get(AgentArtifactRegistry::class);
+        $registry->create('retrieve-parent', 'agent_busy', 'retrieve-child', 'scout');
+        $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Running);
+        $context = new ToolContext('retrieve-parent', 1, 'retrieve', AgentRetrieveTool::NAME, new NullCancellationToken(), null);
+        $tool = $c->get(AgentRetrieveTool::class);
+        $retrieve = static fn () => $c->get(StackToolExecutionContextAccessor::class)->with($context, static fn () => $tool(new AgentRetrieveArgumentsDTO(artifact_id: 'agent_busy')));
+        $pending = $retrieve();
+        $this->assertSame('', $pending->structuredContent['handoff']);
+        $this->assertStringContainsString('Do not poll', $pending->content[0]['text']);
+        $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Completed);
+        $this->assertStringNotContainsString('Do not poll', $retrieve()->content[0]['text']);
+        $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Running, handoffContent: 'Previous result');
+        $this->assertStringContainsString('Previous result', $retrieve()->content[0]['text']);
     }
 
     public function testInvokeRejectsWithoutToolContext(): void

@@ -1341,6 +1341,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertNotNull($end);
         $result = $container->get(ToolExecutionEndPayloadCodec::class)->fromEventPayload($end->payload)->result;
         $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
+        $this->assertStringContainsString('Do not poll', $result['content'][0]['text']);
         $this->assertSame(['artifact_id', 'agent_run_id', 'status', 'message'], array_keys($result['structuredContent']));
         $this->assertSame('backgrounded', $result['structuredContent']['status']);
         $this->assertSame($child['artifactId'], $result['structuredContent']['artifact_id']);

@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Tool\HatfieldToolProviderInterface;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
@@ -23,7 +24,7 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'agent_retrieve';
 
-    public const string DESCRIPTION = 'Retrieve this parent session\'s child artifacts. Requires artifact_id and/or agent_run_id; both must identify the same child.';
+    public const string DESCRIPTION = 'Retrieve this parent session\'s child artifacts. Background handoffs arrive automatically; do not poll for completion. Requires artifact_id and/or agent_run_id; both must identify the same child.';
 
     public function __construct(
         private readonly AgentArtifactRetrievalService $retrievalService,
@@ -49,7 +50,12 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
 
             $retrieval = $this->retrievalService->retrieve($parentRunId, $arguments);
 
-            return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => Toon::encode($retrieval)]], structuredContent: $retrieval);
+            $text = Toon::encode($retrieval);
+            if ('' === ($retrieval['handoff'] ?? null) && \in_array($retrieval['status'], [AgentArtifactStatusEnum::Pending->value, AgentArtifactStatusEnum::Running->value], true)) {
+                $text .= "\nNo handoff yet. Background results arrive automatically. Do not poll; use mode=history only if you need a progress summary now.";
+            }
+
+            return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => $text]], structuredContent: $retrieval);
         });
     }
 

@@ -66,7 +66,7 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
             // Natural completion won the race; let the existing lifecycle deliver it.
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId)]);
         }
-        $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive as a follow-up.';
+        $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive automatically. Do not poll; end your turn if no independent work remains.';
         $identity = \sprintf('%s (agent_id: %s, run_id: %s)', $child->agentName, $child->artifactId, $child->childRunId);
         $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => $message."\n".$identity]], ['backgrounded' => true], structuredContent: [
             'artifact_id' => $child->artifactId,

@@ -102,7 +102,7 @@ final readonly class SubmissionRunHandler implements RunMessageHandler
 
     private function completion(SubmissionReceiptDTO $receipt): CompleteSubmissionDTO
     {
-        $message = 'Submission persisted at source. This does not confirm receiver delivery or attention.';
+        $message = 'Message queued. This does not confirm receiver delivery or attention. Do not resend just to check.';
 
         return new CompleteSubmissionDTO($receipt->sourceRunId, new CompleteDeferredToolCall($receipt->identity, [['type' => 'text', 'text' => $message]], structuredContent: [
             'submission_id' => $receipt->identity,
