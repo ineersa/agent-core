@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller\CommandHandler;
 
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
@@ -25,6 +26,7 @@ final readonly class StartRunHandler
     public function __construct(
         private readonly InProcessAgentSessionClient $client,
         private readonly HatfieldSessionStore $sessionMetaStore,
+        private readonly ModelSelectionService $modelSelection,
     ) {
     }
 
@@ -32,9 +34,12 @@ final readonly class StartRunHandler
     {
         $command = $event->command;
         $prompt = (string) ($command->payload['prompt'] ?? '');
-        $model = isset($command->payload['model']) ? (string) $command->payload['model'] : null;
-        $reasoning = isset($command->payload['reasoning']) ? (string) $command->payload['reasoning'] : null;
+        $model = (string) ($command->payload['model'] ?? '');
+        $reasoning = (string) ($command->payload['reasoning'] ?? '');
+        $model = '' !== $model ? $model : null;
+        $reasoning = '' !== $reasoning ? $reasoning : null;
         $cwd = isset($command->payload['cwd']) ? (string) $command->payload['cwd'] : '';
+        $this->modelSelection->validateExplicitSelection($model, $reasoning);
         $commandRunId = trim($command->runId ?? '');
         $sessionRunId = 'unknown' !== $event->sessionId ? trim($event->sessionId) : '';
         $runId = $this->resolveRequestedRunId($commandRunId, $sessionRunId);
@@ -52,8 +57,8 @@ final readonly class StartRunHandler
             prompt: $prompt,
             runId: $runId,
             cwd: $cwd,
-            model: '' !== $model ? $model : null,
-            reasoning: '' !== $reasoning ? $reasoning : null,
+            model: $model,
+            reasoning: $reasoning,
             // The MCP servers a front-end gave the session, in the shape of configured ones.
             mcpServers: \is_array($command->payload['mcp_servers'] ?? null) ? array_values($command->payload['mcp_servers']) : [],
         ));

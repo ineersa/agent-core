@@ -74,6 +74,7 @@ final readonly class SessionInitializer
         }
 
         if (!$resuming) {
+            $this->modelSelection->validateExplicitSelection($request?->model, $request?->reasoning);
             $promptText = null !== $request ? $request->prompt : '';
             $sessionId = $this->sessionStore->createSession($promptText, temporary: $temporary);
         } else {
