@@ -473,17 +473,18 @@ final class BashTool implements HatfieldToolProviderInterface
             $readBound,
             $path,
         );
-        if (str_contains($tail->content, "\0")) {
+        $sample = mb_strcut($tail->content, -768, null, 'UTF-8');
+        if (str_contains($sample, "\0")) {
             return $notice.'The tail contains NUL bytes. Inspect a small hex sample: od -An -tx1 -N64 '.escapeshellarg($path);
         }
 
-        return $notice."Read a line range: sed -n '1,80p' ".escapeshellarg($path)."\n\nTail:\n".mb_strcut($tail->content, -768, null, 'UTF-8');
+        return $notice."Read a line range: sed -n '1,80p' ".escapeshellarg($path)."\n\nTail:\n".$sample;
     }
 
     private function backgroundAcknowledgment(int $pid): ToolResult
     {
         return $this->outcome(['state' => 'backgrounded', 'pid' => $pid], \sprintf(
-            "Command moved to background.\nPID: %d\n\nCompletion arrives automatically. Do not poll. Use bg_status log pid=%d for diagnosis or bg_status stop pid=%d to stop it.",
+            "Command moved to background.\nPID: %d\n\nCompletion is reported automatically. If a child finishes first, its parent gets the notice instead. Do not poll. Use bg_status log pid=%d for diagnosis or bg_status stop pid=%d to stop it.",
             $pid,
             $pid,
             $pid,

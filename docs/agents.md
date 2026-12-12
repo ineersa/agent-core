@@ -236,7 +236,9 @@ Provide at least one identifier. Cross-parent retrieval is rejected. Use when a 
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 
 Retrieval results are native structured maps with identity, status, and
-mode-specific fields; the model reads the same map as TOON text. History contains
+mode-specific fields; the model reads the same map as TOON text. When no handoff
+is available yet for a pending or running child, the text reminds the model that
+background results arrive automatically. History contains
 bounded message records, not Markdown rows to parse; debug paths remain relative
 and parent-scoped.
 
@@ -249,9 +251,9 @@ the returned `mode: handoff_history` and `handoff_id` with `agent_retrieve` to
 retrieve the original archived body, even after a later resume; the TUI shows retrieval guidance instead
 of retaining a hidden body. Inline handoffs support Ctrl+O expansion.
 
-`agent_steer` and `notify_parent` tell the model the submission was persisted
-at source, and return a structured `submission_id` and `status: source_accepted`
-receipt, not confirmation of delivery or attention.
+`agent_steer` and `notify_parent` confirm that the message was queued at the
+source (`submission_id`, `status: source_accepted`), not that the recipient saw
+or acted on it. Do not resend a message just to check.
 
 ## Subagent live view (parent TUI)
 

@@ -565,7 +565,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertTrue($result->details['backgrounded']);
             $pid = $result->structuredContent['pid'];
             $this->assertSame(['state' => 'backgrounded', 'pid' => $pid], $result->structuredContent);
-            $this->assertSame("Command moved to background.\nPID: {$pid}\n\nCompletion arrives automatically. Do not poll. Use bg_status log pid={$pid} for diagnosis or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
+            $this->assertSame("Command moved to background.\nPID: {$pid}\n\nCompletion is reported automatically. If a child finishes first, its parent gets the notice instead. Do not poll. Use bg_status log pid={$pid} for diagnosis or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
 
             $records = $this->recordsForSession($this->sessionId);
             $this->assertCount(1, $records);
@@ -810,7 +810,8 @@ final class BashToolTest extends IsolatedKernelTestCase
     {
         $this->bashConfig = new BashToolConfig(logTailChars: 1024);
         $this->createManager();
-        $command = \sprintf('php -r \'echo str_repeat("%s", 2048), "END";\'', $unit);
+        // A NUL inside the read window but outside the displayed sample must not hide a readable suffix.
+        $command = \sprintf('php -r \'echo str_repeat("x", 1024), "\0", str_repeat("%s", 300), "END";\'', $unit);
         $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
         $text = $result->content[0]['text'];
         $this->assertStringContainsString($result->structuredContent['output_path'], $text);

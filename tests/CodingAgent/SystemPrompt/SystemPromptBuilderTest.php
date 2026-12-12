@@ -96,7 +96,9 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertStringContainsString('diagnose a problem', $main);
         // Child lifecycle appears only when the run can launch or resume children.
         $this->assertStringNotContainsString('Subagents share files', $main);
-        $this->assertStringContainsString('Subagents share files and cannot launch or resume children.', $builder->build(['agent_resume']));
+        $withChildren = $builder->build(['agent_resume']);
+        $this->assertStringContainsString('Subagents share files and cannot launch or resume children.', $withChildren);
+        $this->assertStringContainsString('Act on child notices that need a decision or correction', $withChildren);
         $this->assertStringNotContainsString('<background_coordination>', $child);
         $this->assertStringNotContainsString('Do not wait by polling', $child);
         $this->assertStringContainsString('You are operating as a child agent', $child);

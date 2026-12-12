@@ -50,7 +50,9 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
         $pending = $retrieve();
         $this->assertSame('', $pending->structuredContent['handoff']);
         $this->assertStringContainsString('Do not poll', $pending->content[0]['text']);
-        $registry->update('retrieve-parent', 'agent_busy', handoffContent: 'Previous result');
+        $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Completed);
+        $this->assertStringNotContainsString('Do not poll', $retrieve()->content[0]['text']);
+        $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Running, handoffContent: 'Previous result');
         $this->assertStringContainsString('Previous result', $retrieve()->content[0]['text']);
     }
 
