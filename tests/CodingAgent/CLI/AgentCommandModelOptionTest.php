@@ -117,6 +117,18 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     }
 
     #[Test]
+    public function promptStartsWithTheRequestedNonDefaultModel(): void
+    {
+        $request = $this->buildInitialRequest('hello', 'llama_cpp_test/alt', 'high');
+        $state = self::getContainer()->get(SessionInitializer::class)->initialize(request: $request);
+
+        $this->assertSame($state->sessionId, $state->request?->runId);
+        $this->assertSame('llama_cpp_test/alt', $state->request?->model);
+        $this->assertSame('high', $state->request?->reasoning);
+        $this->assertSame('hello', $state->request?->prompt);
+    }
+
+    #[Test]
     public function promptWithoutOptionsBuildsPlainRequest(): void
     {
         $request = $this->buildInitialRequest('hello', '', '');

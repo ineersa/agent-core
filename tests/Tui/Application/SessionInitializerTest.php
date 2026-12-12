@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
+use PHPUnit\Framework\Attributes\TestWith;
 
 final class SessionInitializerTest extends IsolatedKernelTestCase
 {
@@ -54,6 +55,22 @@ final class SessionInitializerTest extends IsolatedKernelTestCase
         $this->assertFalse($state->resuming);
         $this->assertNull($state->request);
         $this->assertNull($state->handle);
+    }
+
+    /** @param class-string<\Throwable> $exception */
+    #[TestWith(['llama_cpp_test/missing', null, \RuntimeException::class, 'Model "llama_cpp_test/missing" is not available.'])]
+    #[TestWith([null, 'invalid', \InvalidArgumentException::class, 'Invalid reasoning level "invalid". Valid levels: '])]
+    public function testInvalidPromptSelectionFailsBeforeAllocatingASession(?string $model, ?string $reasoning, string $exception, string $message): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $before = $store->listSessions();
+        $this->expectException($exception);
+        $this->expectExceptionMessage($message);
+        try {
+            $this->sessionInit->initialize(request: new StartRunRequest('hello', model: $model, reasoning: $reasoning));
+        } finally {
+            $this->assertSame($before, $store->listSessions());
+        }
     }
 
     public function testVanishedResumeTargetDoesNotAllocateAnotherSession(): void

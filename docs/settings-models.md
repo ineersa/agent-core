@@ -31,7 +31,7 @@ Core settings overview: [settings.md](settings.md).
 
 Every selectable model must be listed under its provider. Unknown model names are rejected even if a backend could load arbitrary models.
 
-A session's model is the first of these that is available: the explicit `--model` (or request), the model saved with a resumed session, `ai.default_model`, then the first available model.
+An unavailable `--model` or an invalid `--reasoning` stops startup, including when `--prompt` is given. Without an explicit model, Hatfield uses the saved session model if available, then `ai.default_model`, then the first available model.
 
 If `ai.default_model` names a model that is not available, Hatfield starts with the first available model and lists the stale default under **Default model** in the loaded-resources block (Ctrl+R). A value without a `/` stops startup with `Configured ai.default_model "…" is invalid. Expected format: provider/model.` In the `/model` picker, Ctrl+F toggles a favorite.
 

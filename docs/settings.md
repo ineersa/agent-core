@@ -215,7 +215,7 @@ Extension settings are under `extensions.settings.<key>`, and enabled classes ar
 - Lists (`extensions.enabled`, `prompts`, `agents.paths`, `tui.theme_paths`) and a provider's `models:` map replace the lower layer instead of merging. To add extensions to the inherited list, use `extensions.project_extensions` in project settings.
 - Settings are read at startup. Run `/reload` or restart Hatfield after editing a file.
 - A misspelled key usually has no effect and no error, so check the spelling against this guide. The exception is `agents.*`: an unknown key there is rejected.
-- The model is chosen in this order: `--model`, the model saved with a resumed session, `ai.default_model`, then the first available model. Each step applies only when its model is available. See [model settings](settings-models.md#selection-keys).
+- An explicit `--model` must be available. Without it, Hatfield tries the saved session model, `ai.default_model`, then the first available model. See [model settings](settings-models.md#selection-keys).
 
 ## Environment variables
 
