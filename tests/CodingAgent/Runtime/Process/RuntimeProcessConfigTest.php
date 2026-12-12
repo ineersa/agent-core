@@ -219,7 +219,7 @@ foreach ($argv as $arg) {
 $name = in_array($name, ['tool', 'llm'], true) ? $name : $argv[2];
 file_put_contents(__DIR__.'/consumer-'.$name.'.json', json_encode(getenv()));
 PHP);
-        $supervisor = new ConsumerSupervisor(new TestLogger(), new RuntimeProcessConfig(self::locator([\PHP_BINARY, $script], $script), $this->tmpDir));
+        $supervisor = new ConsumerSupervisor(new TestLogger(), new RuntimeProcessConfig(self::locator([\PHP_BINARY, $script], $script), $this->tmpDir), new ToolFilterRuntimeConfig());
         $consumers = new \ReflectionProperty($supervisor, 'consumers');
         // The supervisor passes getenv() on, and Symfony Process fills in keys
         // only $_ENV holds (Dotenv, phpunit.xml): neither is a supervisor addition.

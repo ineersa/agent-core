@@ -116,6 +116,7 @@ final class AgentCommand
                 $promptTemplate,
                 $tools,
                 $toolsExcluded,
+                $controller,
             );
 
             // Run pending database migrations once on agent startup.

@@ -10,7 +10,9 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -94,6 +96,49 @@ final class AgentStartupTest extends TestCase
             $this->assertContains('bash', $excluded ?? [], 'The excluded tools did not reach the registry.');
             $this->assertContains('edit', $excluded ?? [], 'The excluded tools did not reach the registry.');
         } finally {
+            TestDirectoryIsolation::removeDirectory($project);
+        }
+    }
+
+    #[TestWith([true, 'read', '', '', 'bash', 'read', 'bash'])]
+    #[TestWith([true, '', '', 'read', 'bash', 'read', 'bash'])]
+    #[TestWith([true, 'read', 'bash', 'bash', 'read', 'read', 'bash'])]
+    #[TestWith([true, '', '', '', '', '', ''])]
+    #[TestWith([false, '', '', 'read', 'bash', '', ''])]
+    public function testOnlyControllersUseEnvironmentFiltersWhenCliValuesAreEmpty(bool $controller, string $cliAllowed, string $cliExcluded, string $envAllowed, string $envExcluded, string $expectedAllowed, string $expectedExcluded): void
+    {
+        $project = TestDirectoryIsolation::createProjectTempDir('controller-startup-filters');
+        $saved = [];
+        foreach (['HATFIELD_TOOLS' => $envAllowed, 'HATFIELD_TOOLS_EXCLUDED' => $envExcluded] as $key => $value) {
+            $saved[$key] = [getenv($key), $_ENV[$key] ?? null, $_SERVER[$key] ?? null];
+            putenv($key.'='.$value);
+            $_ENV[$key] = $_SERVER[$key] = $value;
+        }
+        $registry = new ToolRegistry();
+        foreach (['bash', 'read'] as $name) {
+            $registry->registerTool($name, $name, new class {}, $name);
+        }
+        $filters = new ToolFilterRuntimeConfig();
+        $startup = new AgentStartup(new SkillsConfig(), new PromptTemplatesRuntimeConfig(), $filters, new ProjectGitignoreInitializer(), $registry);
+        try {
+            $startup($project, false, [], [], false, [], $cliAllowed, $cliExcluded, $controller);
+            $this->assertSame($expectedAllowed, $filters->tools);
+            $this->assertSame($expectedExcluded, $filters->toolsExcluded);
+            $this->assertSame('' === $expectedAllowed && '' === $expectedExcluded ? ['bash', 'read'] : ['read'], $registry->activeToolNames());
+            $this->assertSame($expectedAllowed, $filters->processEnv()['HATFIELD_TOOLS']);
+            $this->assertSame($expectedExcluded, $filters->processEnv()['HATFIELD_TOOLS_EXCLUDED']);
+        } finally {
+            foreach ($saved as $key => [$env, $arrayEnv, $server]) {
+                false === $env ? putenv($key) : putenv($key.'='.$env);
+                unset($_ENV[$key], $_SERVER[$key]);
+                if (null !== $arrayEnv) {
+                    $_ENV[$key] = $arrayEnv;
+                }
+                if (null !== $server) {
+                    $_SERVER[$key] = $server;
+                }
+            }
+            chdir($this->cwd);
             TestDirectoryIsolation::removeDirectory($project);
         }
     }

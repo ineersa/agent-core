@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Runtime\Controller;
 use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Runtime\Process\ProcessDiagnosticTailBuffer;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
 use Symfony\Component\Process\Process;
@@ -122,6 +123,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     public function __construct(
         private readonly LoggerInterface $logger,
         private readonly RuntimeProcessConfig $runtimeConfig,
+        private readonly ToolFilterRuntimeConfig $toolFilterConfig,
     ) {
     }
 
@@ -144,8 +146,10 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             // PHP's default variables_order=GPCS leaves $_ENV empty. Inherit the
             // real process environment so consumers keep HOME and the controller's
             // HATFIELD_* sqlite-queue DSNs.
+            // CLI filters live in the runtime config, not getenv(). Reapply them
+            // on every launch so direct controllers and recycled workers agree.
             $currentEnv = getenv();
-            $env = \is_array($currentEnv) ? $currentEnv : $_ENV;
+            $env = array_merge(\is_array($currentEnv) ? $currentEnv : $_ENV, $this->toolFilterConfig->processEnv());
             $env['HATFIELD_CONSUMER_STDOUT_EVENTS'] = '1';
 
             if (\in_array($transportName, ['llm', 'tool'], true)) {
