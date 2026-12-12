@@ -93,9 +93,9 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         $api->registerTool(new ToolRegistrationDTO(
             name: 'task_list',
             description: 'List bounded GitHub Workflow pages including closed active issues and unfinished local workspaces. Listing never runs hooks.',
-            parametersJsonSchema: $schema(['project' => $project, 'status' => ['type' => 'string', 'enum' => $statuses], 'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000], 'perPage' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]),
+            parametersJsonSchema: $schema(['project' => $project, 'status' => ['type' => 'string', 'enum' => $statuses], 'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000], 'per_page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]),
             handler: new ListTasksHandler($store, $states, $settings, $projects),
-            promptSummary: 'task_list [status] [page] [perPage] — list GitHub tasks and local pending work',
+            promptSummary: 'task_list [status] [page] [per_page] — list GitHub tasks and local pending work',
             promptGuidelines: ['List tasks only when choosing work or resolving its identity. Read a selected issue directly.'],
             // The task functions' shared argument facts and result type, declared once with
             // the first of them in the generated function context.
@@ -136,8 +136,8 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                 'adopt' => ['type' => 'boolean', 'description' => 'Explicitly adopt an unmanaged issue as TODO, including historical closed issues.'],
                 'pr' => ['type' => 'string', 'description' => 'Select an ambiguous native task PR by number or URL.'],
                 'branch' => ['type' => 'string', 'description' => 'Select an ambiguous native linked branch.'],
-                'acceptedHead' => ['type' => 'string', 'description' => 'Explicit inspected/reviewed PR SHA for DONE, required without a local submitted SHA.'],
-                'prTitle' => $text, 'prBody' => $text,
+                'accepted_head' => ['type' => 'string', 'description' => 'Explicit inspected/reviewed PR SHA for DONE, required without a local submitted SHA.'],
+                'pr_title' => $text, 'pr_body' => $text,
             ], ['task', 'to']),
             handler: new MoveTaskHandler($store, $git, $worktrees, $pr, new HookRunner($exec), $states, $primary, $settings),
             promptSummary: 'move_task task to [from] — run a recoverable GitHub task transition',

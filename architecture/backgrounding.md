@@ -38,9 +38,9 @@ stateDiagram-v2
     Stopped --> Stopped: Exit observed, finished_at set
 ```
 
-`stopped` without `finished_at` is shown as `stopping` by `bg_status`, and
-`finished` with a non-zero exit code as `finished (exit code N)`; neither is a
-stored value.
+`stopped` without `finished_at` is shown as `stopping` by `bg_status`; it is not
+a stored value. Nonzero exit codes remain in the separate `exit_code` field,
+while the status stays `finished`.
 
 A direct model call can set `backgrounded: true`; the user can request backgrounding
 of an eligible foreground call with Ctrl+B. Ctrl+B also offers eligible child-agent

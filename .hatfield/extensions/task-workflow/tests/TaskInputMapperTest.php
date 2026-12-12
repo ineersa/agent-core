@@ -58,13 +58,42 @@ final class TaskInputMapperTest extends TestCase
         $body = "# Free Markdown\n\n$(not shell)\n";
         $create = TaskInputMapper::map(['title' => 'Task', 'body' => $body], 'create');
         $this->assertSame($body, $create->body);
-        $move = TaskInputMapper::map(['task' => 'https://github.com/acme/project/issues/7', 'to' => 'DONE', 'pr' => '9', 'acceptedHead' => 'abc', 'adopt' => true], 'move');
+        $move = TaskInputMapper::map(['task' => 'https://github.com/acme/project/issues/7', 'to' => 'DONE', 'pr' => '9', 'accepted_head' => 'abc', 'pr_title' => 'PR title', 'pr_body' => $body, 'adopt' => true], 'move');
+        $this->assertSame('abc', $move->acceptedHead);
+        $this->assertSame('PR title', $move->prTitle);
+        $this->assertSame($body, $move->prBody);
         $this->assertSame('9', $move->pr);
         $this->assertTrue($move->adopt);
         $this->assertSame('DONE', $move->to);
-        $list = TaskInputMapper::map(['page' => 2, 'perPage' => 5], 'list');
+        $list = TaskInputMapper::map(['page' => 2, 'per_page' => 5], 'list');
         $this->assertSame(2, $list->page);
         $this->assertSame(5, $list->perPage);
+    }
+
+    public function testRejectsObsoleteCamelCaseArguments(): void
+    {
+        foreach (['perPage' => 'list', 'acceptedHead' => 'move', 'prTitle' => 'move', 'prBody' => 'move'] as $key => $operation) {
+            try {
+                TaskInputMapper::map([...('move' === $operation ? ['task' => '7', 'to' => 'DONE'] : []), $key => 'value'], $operation);
+                $this->fail('Expected unsupported argument refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertContains(['path' => $key, 'message' => 'Unsupported task argument.'], $exception->errors);
+            }
+        }
+    }
+
+    public function testTypeErrorsIdentifySnakeCaseArgumentsAndPreserveOriginalMessages(): void
+    {
+        foreach (['per_page' => ['list', 'perPage'], 'accepted_head' => ['move', 'acceptedHead'], 'pr_title' => ['move', 'prTitle'], 'pr_body' => ['move', 'prBody']] as $argument => [$operation, $property]) {
+            try {
+                TaskInputMapper::map([...('move' === $operation ? ['task' => '7', 'to' => 'DONE'] : []), $argument => []], $operation);
+                $this->fail('Expected typed argument refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertSame($argument, $exception->errors[0]['path']);
+                $this->assertStringContainsString('"'.$property.'"', $exception->errors[0]['message']);
+                $this->assertStringContainsString($argument, $exception->getMessage());
+            }
+        }
     }
 
     public function testRejectsLegacyAndRuntimeArgumentsWithTypedPaths(): void
@@ -82,12 +111,15 @@ final class TaskInputMapperTest extends TestCase
 
     public function testRejectsMissingRequiredValuesAndInvalidPaginationOrStatus(): void
     {
-        foreach ([['create', ['title' => '', 'body' => '']], ['move', ['task' => '', 'to' => 'bogus']], ['list', ['page' => 0]], ['list', ['perPage' => 101]], ['read', ['task' => []]]] as [$operation, $arguments]) {
+        foreach ([['create', ['title' => '', 'body' => '']], ['move', ['task' => '', 'to' => 'bogus']], ['list', ['page' => 0]], ['list', ['per_page' => 101]], ['read', ['task' => []]]] as [$operation, $arguments]) {
             try {
                 TaskInputMapper::map($arguments, $operation);
                 $this->fail('Expected typed validation refusal');
             } catch (TaskInputException $exception) {
                 $this->assertNotEmpty($exception->errors);
+                if (isset($arguments['per_page'])) {
+                    $this->assertSame('per_page', $exception->errors[0]['path']);
+                }
                 $this->assertArrayHasKey('path', $exception->errors[0]);
                 $this->assertNotSame('', $exception->errors[0]['message']);
             }

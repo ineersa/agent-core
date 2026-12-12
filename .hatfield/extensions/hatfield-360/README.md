@@ -108,7 +108,7 @@ written to logs.
 
 Leads also have `read_worker`: choose `status` (default), `reply`, or `transcript`,
 with `limit` 1–4000 characters and the opaque `nextCursor` returned by the prior
-page as `cursor`. Transcript pages are newest first. `includeToolOutput` defaults
+page as `cursor`. Transcript pages are newest first. `include_tool_output` defaults
 to false; unavailable content is marked `incomplete`. The app enforces worker
 ownership and supplies the content; the extension does not read worker files.
 

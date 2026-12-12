@@ -50,6 +50,8 @@ appear only when their extension is enabled and configured; see [extensions](ext
 Hatfield 360 adds `list_peers` and `message_peer` in a launched session. In a lead
 session it also adds `start_worker`, `read_worker`, `stop_worker`, `resume_worker` and
 `close_worker`. These tools are main-only. Use the schema of each tool for its arguments.
+Hatfield-owned model-facing arguments use snake_case on CLI and direct/ACP
+surfaces. External MCP and third-party extension schemas are used unchanged.
 MCP tools use server-advertised runtime names and schemas. See [agents](agents.md),
 [MCP](mcp.md) and [background/scheduled work](background-processes.md).
 
@@ -147,7 +149,11 @@ On success a call prints the tool's result on stdout: its data as JSON, for `jq`
 when the tool returns text. A native or extension tool's data is its structured
 content, always JSON, so a stored string prints quoted (`"abc"`), or its raw value;
 an MCP tool's is the server's `structuredContent`, and without one the call prints
-the result's text, with resource text and saved-image references. Lists, descriptions and help are TOON.
+the result's text, with resource text and saved-image references. CLI discovery lists,
+descriptions and help remain TOON; data returned by tools does not. For example,
+`hatfield tools bg_status --action list | jq '.processes'` and
+`hatfield tools hatfield_docs --operation list | jq '.documents[].id'` both read JSON.
+`hatfield_docs --operation read` still returns Markdown text.
 Errors, refusals and usage errors are TOON on stderr, so stdout carries only a
 success; the model still sees them, since bash merges both. The exit code tells
 the cases apart: `0` the tool returned, `1` the call failed (`error`, `hint`,

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Tool\Cli;
 
 use Amp\NullCancellation;
+use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
@@ -23,6 +24,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
@@ -35,9 +37,11 @@ use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Extension\Support\RecordingExtensionToolHandler;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler;
@@ -49,6 +53,9 @@ use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension;
+use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TestExtensionApi;
+use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\WorkspaceFixture;
 use Ineersa\SqliteQueue\Messenger\Transport;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\NullLogger;
@@ -268,7 +275,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
         }
         $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[10]['text']);
-        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>].', $sections[10]['text']);
+        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>] [--verbose].', $sections[10]['text']);
         $this->assertStringContainsString('Unknown flag --nope.', $sections[11]['text']);
         $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[12]['text']);
         $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[13]['text']);
@@ -300,7 +307,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     {
         $sections = self::sections($this->runBash(implode('; ', [
             self::cli('tools '.self::PROBE.' --mode structured'),
-            // The tool's own text, unchanged.
+            // Native arrays become JSON, including an empty processes array.
             self::cli('tools bg_status --action list'),
             // Failures, with stderr dropped: nothing reaches stdout.
             'echo "<<<"; "$HATFIELD_CLI" tools '.self::PROBE.' --mode failed 2>/dev/null; echo ">>> $?"',
@@ -313,7 +320,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
         $this->assertSame([0, '{"items":[{"id":1,"title":"first"}],"exit":0}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
         $this->assertSame(0, $sections[1]['exit']);
-        $this->assertStringStartsWith('processes[0]:', $sections[1]['text']);
+        $this->assertSame([], json_decode($sections[1]['text'], true, flags: \JSON_THROW_ON_ERROR)['processes']);
         foreach ([2 => 1, 3 => 1, 4 => 2, 5 => 3] as $index => $exit) {
             $this->assertSame([$exit, ''], [$sections[$index]['exit'], $sections[$index]['text']]);
         }
@@ -321,12 +328,101 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('error: probe failed', $sections[6]['text']);
     }
 
+    public function testNativeCatalogAndProcessListsPrintJsonAndTextRemainsText(): void
+    {
+        $store = self::getContainer()->get(ProcessStore::class);
+        $id = $store->insertRecord([
+            'session_id' => $this->runId, 'pid' => 200000, 'pgid' => 300000,
+            'command' => "echo first\noriginal body", 'log_path' => $this->tmpDir.'/fixture.log',
+            'status_path' => $this->tmpDir.'/fixture.status', 'started_at' => new \DateTimeImmutable('2026-12-12T12:00:00Z'),
+        ]);
+        self::getContainer()->get(Connection::class)->update('background_process', ['backgrounded_at' => '2026-12-12 12:00:00'], ['id' => $id]);
+        $store->applyFinishedByRecord($id, $this->runId, 7, BackgroundProcessStatusEnum::Finished, false, new \DateTimeImmutable('2026-12-12T12:00:01Z'));
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools bg_status --action list'),
+            self::cli('tools bg_status --action list --verbose'),
+            self::cli('tools bg_status --help'),
+            self::cli('tools hatfield_docs --operation list'),
+            self::cli("tools hatfield_docs --operation read --id tools | sed -n '1p'"),
+        ])));
+        foreach ($sections as $section) {
+            $this->assertSame(0, $section['exit'], $section['text']);
+        }
+        $compact = json_decode($sections[0]['text'], true, flags: \JSON_THROW_ON_ERROR)['processes'];
+        $this->assertCount(1, $compact);
+        $this->assertSame('echo first…', $compact[0]['command']);
+        $this->assertSame('finished', $compact[0]['status']);
+        $this->assertSame(7, $compact[0]['exit_code']);
+        $this->assertArrayNotHasKey('log_path', $compact[0]);
+        $verbose = json_decode($sections[1]['text'], true, flags: \JSON_THROW_ON_ERROR)['processes'];
+        $this->assertSame("echo first\noriginal body", $verbose[0]['command']);
+        $this->assertSame(300000, $verbose[0]['pgid']);
+        $this->assertSame($this->tmpDir.'/fixture.log', $verbose[0]['log_path']);
+        $this->assertStringContainsString('[--verbose]', $sections[2]['text']);
+        $documents = json_decode($sections[3]['text'], true, flags: \JSON_THROW_ON_ERROR)['documents'];
+        $this->assertContains('tools', array_column($documents, 'id'));
+        $this->assertStringStartsWith('# Tools', $sections[4]['text']);
+    }
+
+    public function testBundledTaskSchemasExposeSnakeCaseFlagsWithoutCamelCaseAliases(): void
+    {
+        $workspace = new WorkspaceFixture();
+        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        try {
+            // The installer must not resolve through symlinks to real settings/skills.
+            $this->assertSame($workspace->directory, realpath($workspace->directory));
+            $this->assertSame($workspace->root, realpath($workspace->root));
+            $this->assertStringStartsWith($workspace->directory.'/', $workspace->root);
+            $this->assertFalse(file_exists($workspace->root.'/.hatfield'));
+            $this->assertFalse(is_link($workspace->root.'/.hatfield'));
+            $api = new TestExtensionApi($workspace->root, ['task_workflow' => ['repository' => 'acme/project']], $workspace);
+            (new TaskWorkflowExtension())->register($api);
+            $handlers = [];
+            foreach ($api->tools as $tool) {
+                if (!\in_array($tool->name, ['task_list', 'move_task'], true)) {
+                    continue;
+                }
+                // Exercise the real bundled schemas through the CLI without GitHub actions.
+                $handlers[$tool->name] = new RecordingExtensionToolHandler();
+                $registry->addDynamicTool('contract_'.$tool->name, $tool->description, $handlers[$tool->name], $tool->parametersJsonSchema);
+            }
+            $toolSets = $this->createStub(ToolSetResolverInterface::class);
+            $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'contract_task_list', 'contract_move_task']));
+            $sections = self::sections($this->runBash(implode('; ', [
+                self::cli('tools contract_task_list --help'),
+                self::cli('tools contract_move_task --help'),
+                self::cli('tools contract_task_list --per_page 5'),
+                self::cli('tools contract_move_task --task 7 --to DONE --accepted_head abc --pr_title Title --pr_body Body'),
+                self::cli('tools contract_task_list --perPage 5'),
+                self::cli('tools contract_move_task --task 7 --to DONE --acceptedHead abc'),
+                self::cli('tools contract_move_task --task 7 --to DONE --prTitle Title'),
+                self::cli('tools contract_move_task --task 7 --to DONE --prBody Body'),
+            ]), toolSets: $toolSets));
+            $this->assertStringContainsString('--per_page', $sections[0]['text']);
+            foreach (['accepted_head', 'pr_title', 'pr_body'] as $argument) {
+                $this->assertStringContainsString('--'.$argument, $sections[1]['text']);
+            }
+            $this->assertSame(0, $sections[2]['exit'], $sections[2]['text']);
+            $this->assertSame(0, $sections[3]['exit'], $sections[3]['text']);
+            $this->assertSame([['per_page' => 5]], $handlers['task_list']->invocations);
+            $this->assertSame([['task' => '7', 'to' => 'DONE', 'accepted_head' => 'abc', 'pr_title' => 'Title', 'pr_body' => 'Body']], $handlers['move_task']->invocations);
+            foreach ([4 => 'perPage', 5 => 'acceptedHead', 6 => 'prTitle', 7 => 'prBody'] as $index => $argument) {
+                $this->assertSame(2, $sections[$index]['exit']);
+                $this->assertStringContainsString('Unknown flag --'.$argument, $sections[$index]['text']);
+            }
+        } finally {
+            $registry->removeDynamicTool('contract_task_list');
+            $registry->removeDynamicTool('contract_move_task');
+            $workspace->close();
+        }
+    }
+
     /** An MCP call prints the server's structured content as JSON, else its text parts; a server-reported error is a failed call. */
     public function testAnMcpCallPrintsTheServersStructuredContentOrItsText(): void
     {
         $container = self::getContainer();
         $servers = $this->createStub(McpConnectionManagerInterface::class);
-        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => match ($arguments['q'] ?? null) {
+        $servers->method('callTool')->willReturnCallback(static fn (string $runId, string $server, string $tool, array $arguments): array => match ($arguments['queryText'] ?? null) {
             'structured' => ['content' => [['type' => 'text', 'text' => '{"total":2}']], 'isError' => false, 'structuredContent' => ['total' => 2, 'ids' => ['a', 'b']]],
             'error' => ['content' => [['type' => 'text', 'text' => 'Server says: quota exceeded']], 'isError' => true, 'structuredContent' => ['code' => 429]],
             'resource' => ['content' => [['type' => 'resource', 'resource' => ['uri' => 'file:///notes.txt', 'mimeType' => 'text/plain', 'text' => 'resource body']], ['type' => 'resource_link', 'uri' => 'https://example.com/doc']], 'isError' => false],
@@ -334,19 +430,19 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             default => ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false],
         });
         $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
-        $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
+        $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['queryText' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
         $toolSets = $this->createStub(ToolSetResolverInterface::class);
         $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
         try {
             $sections = self::sections($this->runBash(implode('; ', [
-                self::cli('mcp fixture_lookup --q:stdin < <(printf structured)'),
-                self::cli('mcp fixture_lookup --q text'),
+                self::cli('mcp fixture_lookup --queryText:stdin < <(printf structured)'),
+                self::cli('mcp fixture_lookup --queryText text'),
                 // Without structured content, the mapped text: a resource's text and links, an image's saved ref.
-                self::cli('mcp fixture_lookup --q resource'),
-                self::cli('mcp fixture_lookup --q image'),
+                self::cli('mcp fixture_lookup --queryText resource'),
+                self::cli('mcp fixture_lookup --queryText image'),
                 // The server's error: nothing on stdout, then all of it on stderr.
-                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>/dev/null; echo ">>> $?"',
-                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --q error 2>&1 >/dev/null; echo ">>> $?"',
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --queryText error 2>/dev/null; echo ">>> $?"',
+                'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --queryText error 2>&1 >/dev/null; echo ">>> $?"',
             ]), toolSets: $toolSets));
         } finally {
             $container->get(ToolRegistryInterface::class)->removeDynamicTool('fixture_lookup');

@@ -208,7 +208,7 @@ QA-report object or permanent task-level validation-passed flag.
   Failed publication identifies the issue for recovery.
 - `read_task(task, artifact?, project?)`: current issue, development links and local
   recovery by issue number/URL; `artifact` adds that document.
-- `task_list(status?, page?, perPage?, project?)`: defaults to active Workflow,
+- `task_list(status?, page?, per_page?, project?)`: defaults to active Workflow,
   including closed issues. Server-side field-ID filters paginate each status
   independently (100 rows/page, 20 pages max), without history scans.
   Local workspaces are separately bounded, regardless of remote status edits.
@@ -216,11 +216,11 @@ QA-report object or permanent task-level validation-passed flag.
   explicitly selected artifact; optionally add intentional discussion. Does not
   change Workflow. No agent metadata, PR mirrors, summary/validation appenders
   or work-log arguments exist.
-- `move_task(task, to, from?, adopt?, pr?, branch?, acceptedHead?, prTitle?, prBody?)`:
+- `move_task(task, to, from?, adopt?, pr?, branch?, accepted_head?, pr_title?, pr_body?)`:
   transitions own hooks, Git/PR operations and recovery. `from` guards expected
   source Workflow. `to: "TODO", adopt: true` tracks an issue without starting work
   or reopening it. On TODO it is a no-op.
-  Select ambiguous native PR/branch relationships explicitly. `acceptedHead`
+  Select ambiguous native PR/branch relationships explicitly. `accepted_head`
   identifies the inspected/reviewed completion revision, required without a local
   submitted-SHA checkpoint. It is not merge authorization or a review bypass.
 

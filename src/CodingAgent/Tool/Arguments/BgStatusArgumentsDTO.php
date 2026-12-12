@@ -35,6 +35,8 @@ final class BgStatusArgumentsDTO
             ],
         )]
         public readonly ?int $pid = null,
+        #[Schema(description: 'list only: include full commands, process group IDs and log paths instead of first-line previews capped at 120 Unicode characters (including … when content is omitted).')]
+        public readonly bool $verbose = false,
     ) {
     }
 }

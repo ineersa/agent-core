@@ -52,7 +52,9 @@ final class ProviderToolSurfaceSubscriberTest extends PerMethodIsolatedKernelTes
         $result = $container->get(StackToolExecutionContextAccessor::class)->with($owner,
             static fn () => $nested->execute('nested-bg', 'bg_status', ['action' => 'list'], $owner, $token));
 
-        $this->assertStringContainsString('No background processes tracked', (string) $result);
+        $this->assertIsArray($result);
+        $this->assertSame([], $result['processes']);
+        $this->assertStringContainsString('No background processes tracked', $result['hint']);
     }
 
     public function testAModelCallToAnExtensionToolIsRefusedOnTheCliSurface(): void

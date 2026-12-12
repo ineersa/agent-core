@@ -265,7 +265,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
         if ($done) {
             $accepted = $input->acceptedHead ?? $state['submitted_sha'] ?? null;
             if (null === $accepted) {
-                throw new TaskTransitionException('No local submitted revision. Inspect actual PR head/review state and provide acceptedHead explicitly.');
+                throw new TaskTransitionException('No local submitted revision. Inspect actual PR head/review state and provide accepted_head explicitly.');
             }
             if ($accepted !== $pr->headSha) {
                 throw new TaskTransitionException('Accepted/submitted SHA differs from the current PR head. Review before retrying.');

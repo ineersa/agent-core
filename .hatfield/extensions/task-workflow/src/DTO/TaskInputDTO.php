@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\DTO;
 
+use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Validator\Constraints as Assert;
 
 final readonly class TaskInputDTO
@@ -22,8 +23,11 @@ final readonly class TaskInputDTO
         public bool $adopt = false,
         public ?string $pr = null,
         public ?string $branch = null,
+        #[SerializedName('accepted_head')]
         public ?string $acceptedHead = null,
+        #[SerializedName('pr_title')]
         public ?string $prTitle = null,
+        #[SerializedName('pr_body')]
         public ?string $prBody = null,
         public ?string $comment = null,
         public ?string $artifact = null,
@@ -34,6 +38,7 @@ final readonly class TaskInputDTO
         #[Assert\Range(min: 1, max: 10000, groups: ['list'])]
         public int $page = 1,
         #[Assert\Range(min: 1, max: 100, groups: ['list'])]
+        #[SerializedName('per_page')]
         public int $perPage = 30,
     ) {
     }

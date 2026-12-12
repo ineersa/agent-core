@@ -35,6 +35,21 @@ instead of `nohup` or `&`.
 | `bg_status stop` with `pid` | Stop that accepted Bash process group |
 | `/agents-live` or Ctrl+backslash | Child status/live view; agents are not `/bg` entries |
 
+`bg_status` with `action: list` returns structured data with a `processes` array
+(even when empty) and a hint. Each row contains `pid`, `status`, `started_at`,
+`exit_code` (null until known), and `command`. Status is `running`, `stopping`,
+`stopped`, `finished`, or `finished (unclean)` (no reliable exit status); a
+nonzero exit remains in `exit_code`, not the status.
+By default `command` is only the first line, capped at **120 Unicode characters**,
+including a trailing `…` whenever content is omitted. Set `verbose: true` to get
+the original command plus `pgid` and `log_path`. This affects only listing;
+`log` and `stop` are unchanged.
+
+```bash
+hatfield tools bg_status --action list | jq '.processes'
+hatfield tools bg_status --action list --verbose | jq '.processes[] | {pid, command, pgid, log_path}'
+```
+
 Bash retains at most **100 MiB** of combined stdout and stderr per command.
 When output exceeds the retention budget, the log keeps the beginning and the
 latest tail and reports how many bytes were discarded. Hatfield continues

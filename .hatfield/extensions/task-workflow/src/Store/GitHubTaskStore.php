@@ -514,7 +514,7 @@ final class GitHubTaskStore
     private function bounds(int $page, int $perPage): void
     {
         if ($page < 1 || $page > 1000 || $perPage < 1 || $perPage > 100) {
-            throw new GitHubTaskException('Page must be 1..1000 and perPage 1..100.');
+            throw new GitHubTaskException('Page must be 1..1000 and per_page 1..100.');
         }
     }
 

@@ -10,6 +10,7 @@ use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\Cli\CliToolCallHandler;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\Exception\SessionInputUnavailableException;
 use Ineersa\Hatfield\ExtensionApi\Tool\DTO\ToolResponseDTO;
@@ -168,17 +169,17 @@ final class MailToolsTest extends TestCase
     {
         $this->listen();
         $deadline = new TimeoutCancellation(5);
-        $arguments = ['name' => 'heron', 'view' => 'transcript', 'cursor' => 'opaque', 'limit' => 1200, 'includeToolOutput' => true];
+        $arguments = ['name' => 'heron', 'view' => 'transcript', 'cursor' => 'opaque', 'limit' => 1200, 'include_tool_output' => true];
         $reading = ['view' => 'transcript', 'content' => 'original content', 'nextCursor' => 'next', 'totalLength' => null, 'incomplete' => true];
-        $peer = async(function () use ($deadline, $arguments, $reading): void {
+        $peer = async(function () use ($deadline, $reading): void {
             $this->replyToRoleProbe($deadline);
             $socket = $this->accept($deadline, receive: false);
             $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
-            self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($socket, $deadline));
+            self::assertSame(['type' => 'read', 'name' => 'heron', 'view' => 'transcript', 'cursor' => 'opaque', 'limit' => 1200, 'includeToolOutput' => true, 'id' => 1], $this->nextRequest($socket, $deadline));
             $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => true, 'worker' => 'heron', 'reading' => $reading], \JSON_THROW_ON_ERROR)."\n");
             $missing = $this->accept($deadline, receive: false);
             $missing->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
-            self::assertSame(['type' => 'read', ...$arguments, 'id' => 1], $this->nextRequest($missing, $deadline));
+            self::assertSame(['type' => 'read', 'name' => 'heron', 'view' => 'transcript', 'cursor' => 'opaque', 'limit' => 1200, 'includeToolOutput' => true, 'id' => 1], $this->nextRequest($missing, $deadline));
             $missing->write("{\"type\":\"result\",\"id\":1,\"ok\":true,\"worker\":\"heron\"}\n");
             foreach (['invalid', 'rate-limited', 'ownership-conflict'] as $error) {
                 $socket = $this->accept($deadline, receive: false);
@@ -189,9 +190,16 @@ final class MailToolsTest extends TestCase
         });
         $api = new InMemoryExtensionApiBridge();
         (new MailTools($api, new NullLogger()))->register();
+        $registrations = array_column($api->getRegistrations(), null, 'name');
+        $properties = $registrations['read_worker']->parametersJsonSchema['properties'];
+        $this->assertArrayHasKey('include_tool_output', $properties);
+        $this->assertArrayNotHasKey('includeToolOutput', $properties);
+        $usage = CliToolCallHandler::usage('tools', 'read_worker', $registrations['read_worker']->parametersJsonSchema);
+        $this->assertStringContainsString('[--include_tool_output]', $usage);
+        $this->assertStringNotContainsString('includeToolOutput', $usage);
         $tools = array_column($api->getRegistrations(), 'handler', 'name');
         $context = new ToolInvocationContextDTO('1');
-        foreach ([['limit' => 4001], ['view' => 'other'], ['includeToolOutput' => 'true']] as $invalid) {
+        foreach ([['limit' => 4001], ['view' => 'other'], ['include_tool_output' => 'true'], ['includeToolOutput' => true]] as $invalid) {
             try {
                 $tools['read_worker'](array_replace($arguments, $invalid), $context);
                 $this->fail('Invalid read options must not reach the socket.');
