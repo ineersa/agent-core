@@ -1,7 +1,7 @@
 {
   "name": "task-workflow",
   "displayName": "Task Workflow",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "GitHub issue task workflow with project hooks, PR delivery and recoverable worktrees.",
   "author": {
     "name": "ineersa"

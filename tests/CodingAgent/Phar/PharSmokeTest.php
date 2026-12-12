@@ -385,7 +385,6 @@ final class PharSmokeTest extends TestCase
         $this->assertFileExists($locator->getBuiltinSkillsPath().'/subagents/SKILL.md');
         $this->assertFileExists($locator->getBuiltinSkillsPath().'/subagents/references/frontmatter.md');
         $this->assertFileExists($locator->getBuiltinSkillsPath().'/code-review/SKILL.md');
-        $this->assertFileExists($locator->getBuiltinSkillsPath().'/code-review/references/LICENSE.txt');
         $skillBody = (string) file_get_contents('phar://'.$pharPath.'/'.$skillMd);
         $this->assertStringContainsString('name: subagents', $skillBody);
         $this->assertStringContainsString('agent_retrieve', $skillBody);
@@ -394,7 +393,7 @@ final class PharSmokeTest extends TestCase
             'phar://'.$pharPath.'/src/CodingAgent/Resources/agents',
             $locator->getBuiltinAgentsPath(),
         );
-        foreach (['scout', 'reviewer', 'auditor', 'verifier', 'researcher', 'general-purpose', 'browser'] as $name) {
+        foreach (['scout', 'auditor', 'researcher', 'general-purpose', 'browser'] as $name) {
             $agentEntry = 'src/CodingAgent/Resources/agents/'.$name.'.md';
             $this->assertTrue(isset($phar[$agentEntry]), 'Missing PHAR entry '.$agentEntry);
             $this->assertFileExists($locator->getBuiltinAgentsPath().'/'.$name.'.md');
@@ -413,8 +412,8 @@ final class PharSmokeTest extends TestCase
         );
         $init->mustRun();
         $initOut = $init->getOutput().$init->getErrorOutput();
-        $this->assertStringContainsString('Installed 7 bundled agent definition(s)', $initOut);
-        foreach (['scout', 'reviewer', 'auditor', 'verifier', 'researcher', 'general-purpose', 'browser'] as $name) {
+        $this->assertStringContainsString('Installed 5 bundled agent definition(s)', $initOut);
+        foreach (['scout', 'auditor', 'researcher', 'general-purpose', 'browser'] as $name) {
             $installed = $home.'/.hatfield/agents/'.$name.'.md';
             $this->assertFileExists($installed);
             $this->assertFileEquals(

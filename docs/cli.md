@@ -50,7 +50,7 @@ The global `--no-interaction` option skips extension update checks. See [extensi
 | `hatfield completion:file-index:refresh` | Rebuild the index used by `@` file mentions now |
 | `hatfield cache:installed:cleanup [--install-dir=<dir>] [--dry-run]` | Remove unused installed-version caches. `--install-dir` also removes inactive version files in that directory. `--dry-run` lists removals without deleting. Run it with `--dry-run` first |
 
-`agents:init --force` overwrites only the bundled filenames, such as `reviewer.md`. Your other agent files are kept.
+`agents:init --force` overwrites only the bundled filenames, such as `auditor.md`. Your other agent files are kept.
 
 ## Sign in to providers
 

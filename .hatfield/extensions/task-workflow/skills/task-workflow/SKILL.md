@@ -1,7 +1,7 @@
 ---
 name: task-workflow
 description: Set up task workflow for this project, or plan, implement, validate, and deliver work tracked in GitHub issues.
-version: 2.6.0
+version: 2.6.1
 ---
 
 # Task workflow
@@ -75,6 +75,12 @@ Inspect the resulting changes and run useful focused checks.
 Update the plan when scope or a consequential decision changes.
 
 ## Verify and deliver
+
+When automated code review is requested or required, main loads and follows the
+`code-review` skill on the committed change before submission. Honor manual or
+skipped review. If the skill is unavailable or review needs escalation, report
+that to the user and stop. A task transition is not a review cycle and does not
+reset the skill's limit.
 
 Inspect the full change and document actual QA results and remaining gaps.
 Use `move_task` for review, completion, and cancellation. These transitions own

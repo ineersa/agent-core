@@ -15,7 +15,7 @@ The **Agents** tab in `hatfield setup` lists definitions with their source path.
 
 ## Set up the bundled agents
 
-Hatfield ships seven starter agents: `scout`, `reviewer`, `auditor`, `verifier`, `researcher`, `general-purpose` and `browser`. Hatfield does not load them from its install directory. Copy them into `~/.hatfield/agents/` first:
+Hatfield ships five starter agents: `scout`, `auditor`, `researcher`, `general-purpose` and `browser`. Hatfield does not load them from its install directory. Copy them into `~/.hatfield/agents/` first:
 
 ```bash
 hatfield agents:init
@@ -23,7 +23,7 @@ hatfield agents:init
 
 `agents:init` refuses to run when a bundled filename already exists there. `hatfield agents:init --force` overwrites only those bundled filenames, so it discards your edits to them. Discovery does not recreate a bundled file you delete; run `agents:init` again to restore it. The bundled agents do not pin a model or reasoning level.
 
-The [code review](code-review.md) workflow needs `reviewer`, `auditor` and `verifier`, so run this command before using `/code-review`.
+The [code review](code-review.md) workflow needs `auditor`, so run this command before using `/code-review`.
 
 ## Create a custom agent
 
@@ -122,8 +122,7 @@ Load order (low → high precedence), non-recursive `*.md`:
 4. `<cwd>/.hatfield/agents/`
 5. `agents.paths`
 
-The bundled reviewer and auditor produce candidate findings; the verifier
-independently checks them. Use [code review](code-review.md) for the
+Main reviews the code alongside the bundled auditor and verifies all findings. Use [code review](code-review.md) for the
 main-orchestrated workflow and starter-update instructions.
 
 ## `subagent` tool

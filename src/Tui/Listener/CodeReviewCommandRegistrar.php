@@ -30,7 +30,7 @@ final readonly class CodeReviewCommandRegistrar implements SlashCommandCatalogRe
 
         $catalog->register(new CommandMetadata(
             name: 'code-review',
-            description: 'Review a committed change with independent reviewer, auditor and verifier agents',
+            description: 'Review a committed change with a background auditor',
             usage: '/code-review [request]',
             acceptsArguments: true,
         ), $this);

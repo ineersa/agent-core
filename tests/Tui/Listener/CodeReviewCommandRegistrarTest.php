@@ -54,6 +54,7 @@ final class CodeReviewCommandRegistrarTest extends TestCase
         $metadata = $catalog->getMetadata('code-review');
         $this->assertNotNull($metadata);
         $this->assertTrue($metadata->acceptsArguments);
+        $this->assertSame('Review a committed change with a background auditor', $metadata->description);
         $this->assertFileExists($this->tmpDir.'/home/.hatfield/skills/code-review/SKILL.md');
 
         $request = 'validate PR 657; focus on "cancellation" and $ARGUMENTS';
@@ -63,7 +64,8 @@ final class CodeReviewCommandRegistrarTest extends TestCase
 
         $this->assertInstanceOf(DispatchRuntime::class, $result);
         $this->assertStringContainsString('<skill name="code-review"', $result->payload);
-        $this->assertStringContainsString('## Fresh verifier', $result->payload);
+        $this->assertStringContainsString('## Review while the auditor works', $result->payload);
+        $this->assertStringContainsString('Stop and escalate', $result->payload);
         $this->assertStringEndsWith($request, $result->payload);
     }
 

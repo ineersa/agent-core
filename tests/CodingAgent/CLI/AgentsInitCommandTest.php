@@ -30,7 +30,7 @@ final class AgentsInitCommandTest extends TestCase
 {
     /** Names of every bundled agent definition. */
     private const BUNDLED_AGENTS = [
-        'scout', 'reviewer', 'auditor', 'verifier', 'researcher', 'general-purpose', 'browser',
+        'scout', 'auditor', 'researcher', 'general-purpose', 'browser',
     ];
 
     private string $tmpDir;
@@ -48,6 +48,7 @@ final class AgentsInitCommandTest extends TestCase
         TestDirectoryIsolation::ensureDirectory($this->homeDir);
 
         $repoAgents = \dirname(__DIR__, 3).'/src/CodingAgent/Resources/agents';
+        $this->assertCount(\count(self::BUNDLED_AGENTS), glob($repoAgents.'/*.md') ?: []);
         foreach (self::BUNDLED_AGENTS as $name) {
             $source = $repoAgents.'/'.$name.'.md';
             $this->assertFileExists($source, 'Bundled agent source missing: '.$source);
@@ -100,9 +101,7 @@ final class AgentsInitCommandTest extends TestCase
         $this->assertStringContainsString($withoutConsoleWhitespace($destination.'/scout.md'), $withoutConsoleWhitespace($display));
         $this->assertStringContainsString('--force', $display);
         $this->assertSame($staleBefore, (string) file_get_contents($destination.'/scout.md'));
-        $this->assertFileDoesNotExist($destination.'/reviewer.md');
         $this->assertFileDoesNotExist($destination.'/auditor.md');
-        $this->assertFileDoesNotExist($destination.'/verifier.md');
         $this->assertFileDoesNotExist($destination.'/researcher.md');
         $this->assertFileDoesNotExist($destination.'/general-purpose.md');
         $this->assertFileDoesNotExist($destination.'/browser.md');
@@ -112,9 +111,7 @@ final class AgentsInitCommandTest extends TestCase
         $forceExit = $forceTester->execute(['--force' => true]);
         $this->assertSame(Command::SUCCESS, $forceExit, $forceTester->getDisplay());
         $this->assertFileEquals($this->sourceDir.'/scout.md', $destination.'/scout.md');
-        $this->assertFileEquals($this->sourceDir.'/reviewer.md', $destination.'/reviewer.md');
         $this->assertFileEquals($this->sourceDir.'/auditor.md', $destination.'/auditor.md');
-        $this->assertFileEquals($this->sourceDir.'/verifier.md', $destination.'/verifier.md');
         $this->assertFileEquals($this->sourceDir.'/researcher.md', $destination.'/researcher.md');
         $this->assertFileEquals($this->sourceDir.'/general-purpose.md', $destination.'/general-purpose.md');
         $this->assertFileEquals($this->sourceDir.'/browser.md', $destination.'/browser.md');
@@ -137,23 +134,12 @@ final class AgentsInitCommandTest extends TestCase
     }
 
     #[Test]
-    public function reviewAgentsUseExplicitInspectionTools(): void
+    public function auditorUsesExplicitInspectionTools(): void
     {
-        // Only the verifier stays offline: it checks candidates against the checkout and needs no fetched content.
-        $offline = ['read', 'bash', 'mcp:-'];
-        $web = ['read', 'bash', 'mcp:websearch_search', 'mcp:websearch_open', 'mcp:websearch_find'];
-        $expected = [
-            'reviewer' => $web,
-            'auditor' => $web,
-            'verifier' => $offline,
-        ];
+        $agent = $this->createParser()->parseFile($this->sourceDir.'/auditor.md');
 
-        foreach ($expected as $name => $tools) {
-            $agent = $this->createParser()->parseFile($this->sourceDir.'/'.$name.'.md');
-
-            $this->assertSame($tools, $agent->tools, $name);
-            $this->assertTrue($agent->inheritProjectContext, $name);
-        }
+        $this->assertSame(['read', 'bash', 'mcp:websearch_search', 'mcp:websearch_open', 'mcp:websearch_find'], $agent->tools);
+        $this->assertTrue($agent->inheritProjectContext);
     }
 
     #[Test]

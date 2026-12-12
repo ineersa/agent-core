@@ -3,6 +3,32 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.0 (2026-12-12)
+
+### Breaking changes
+
+- **Explicit subagent tool lists no longer inherit global MCP tools.** If a
+  custom agent needs them, add `"mcp:*"` to its `tools` list or use narrower
+  selectors. For example, `tools: [bash]` grants only Bash; `tools: [bash, "mcp:*"]`
+  also grants global MCP tools. Omit `tools` to inherit the eligible tool set.
+  See [MCP availability](docs/mcp.md#availability-and-child-inheritance).
+- **`reviewer` and `verifier` are no longer bundled.** Change workflows that
+  name those agents to use the `code-review` skill. Existing installed agent
+  files are not deleted.
+
+### Upgrade notes
+
+- [Code review](docs/code-review.md) now runs in the main conversation alongside
+  one background `auditor`. Main checks and reports all findings. A second cycle
+  is optional; if it leaves actionable or unresolved issues, main stops and asks
+  for direction. Update custom review instructions and the installed auditor to
+  match. Back up customizations before using `hatfield agents:init --force`,
+  which replaces all five bundled agent files.
+
+### Added
+
+- Set `tools: []` in an agent definition to give that child no tools.
+
 ## 0.2.2 (2026-12-12)
 
 Hatfield no longer silently runs a prompt on another model when the one you
