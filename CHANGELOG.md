@@ -3,6 +3,33 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.1 (2026-12-12)
+
+### Breaking changes
+
+- **Hatfield tool arguments now use snake_case.** Update scripts and agent
+  instructions for these tools on both CLI and direct/ACP surfaces. The old
+  spellings are rejected, not aliases:
+  - `task_list`: `perPage` → `per_page`.
+  - `move_task`: `acceptedHead` → `accepted_head`, `prTitle` → `pr_title`,
+    `prBody` → `pr_body`.
+  - `read_worker`: `includeToolOutput` → `include_tool_output`.
+  Third-party extensions, MCP schemas and the Hatfield 360 wire protocol are
+  unchanged. See [extensions](docs/extensions.md).
+- **Process and documentation lists now print JSON instead of TOON in the CLI.**
+  Use `hatfield tools bg_status --action list | jq '.processes'` or
+  `hatfield tools hatfield_docs --operation list | jq '.documents'`.
+  CLI discovery and help remain TOON. Reading a document still returns Markdown.
+- **Background process listings are compact by default.** `command` shows the
+  first line, up to 120 characters including `…` when shortened. Add `--verbose`
+  for the full command, `pgid` and `log_path`. Check `exit_code` for failures:
+  `status` stays `finished` even for nonzero exits.
+
+### Upgrade notes
+
+- If you use Task Workflow, update `ineersa/hatfield-ext-task-workflow` as well
+  as Hatfield. Restart Hatfield to load the new tool schemas.
+
 ## 0.3.0 (2026-12-12)
 
 ### Breaking changes
