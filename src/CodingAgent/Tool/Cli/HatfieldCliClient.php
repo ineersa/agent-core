@@ -47,6 +47,7 @@ final readonly class HatfieldCliClient
         '`hatfield` in bash runs the tools listed below and MCP tools: `hatfield tools` lists the tools, `hatfield tools <tool> --help` shows a tool\'s arguments, `hatfield tools <tool> --<arg> <value> …` calls it.',
         'MCP tools: `hatfield mcp servers` lists the servers with their state, `hatfield mcp search <query>` and `hatfield mcp describe <server>[/<tool>]` find tools; `hatfield mcp <tool> --<arg> <value> …` calls one.',
         'A list or object argument is JSON on its own flag: `--labels \'["ui"]\' --fields \'{"priority": "high"}\'`; the usage line shows its shape.',
+        'For one long or multiline argument, use `--<arg>:stdin` with a file or quoted heredoc, e.g. `--body:stdin < issue.md` (UTF-8, up to 256 KiB).',
         'A call prints its result as JSON when the tool returns data, so you can pipe it to `jq`: `hatfield mcp list_issues --state open | jq \'.[].title\'`; errors go to stderr with a nonzero exit.',
         'hatfield exit codes: 0 the tool\'s output; 1 the call failed (error, hint, retryable); 2 usage, fix the command; 3 refused, such as a hook stopping the call.',
     ];
@@ -61,9 +62,14 @@ final readonly class HatfieldCliClient
         hatfield tools <tool> --help             a tool's arguments
         hatfield tools <tool> --<arg> <value> …  call a tool
         Lists and objects take JSON on their own flag: --labels '["ui"]' --fields '{"priority": "high"}'.
+        One argument can read stdin: --body:stdin < issue.md or --body:stdin <<'EOF' (nonempty UTF-8, up to 256 KiB).
         Exit 0: the tool's output, JSON data or its text. On stderr: 1 the call failed, 2 usage, 3 refused.
         In a session's bash, hatfield passes a tool's flags through. Run by hand, put -- before them: hatfield tools -- bg_status --action list.
         TEXT;
+
+    // Leave headroom for the other flags and Messenger envelope in the session broker.
+    private const int STDIN_LIMIT = 262_144;
+    private const string STDIN_SUFFIX = ':stdin';
 
     public function __construct(
         private TransportFactory $transports,
@@ -191,6 +197,14 @@ final readonly class HatfieldCliClient
         if (!\is_string($runId) || '' === $runId || !\is_string($owner) || '' === $owner || '' === $this->endpoint) {
             return $this->print($output, 3, self::toon(['error' => 'No bash call owns this command: hatfield runs inside a bash tool call of a Hatfield session.', 'hint' => null]));
         }
+        // Resolve stdin only for an owned call, never for help or discovery. Keep
+        // the value out of argv and let the host type it like any other flag.
+        if ('call' === $operation) {
+            [$flags, $error] = self::readStdinFlag($flags);
+            if (null !== $error) {
+                return $this->print($output, 2, self::toon(['error' => $error, 'hint' => \sprintf('See: hatfield %s --help', $group)]));
+            }
+        }
         $id = bin2hex(random_bytes(16));
         $replies = $this->transports->createTransport('sqlite-queue://'.CliToolCallHandler::REPLY_QUEUE_PREFIX.$id, ['endpoint' => $this->endpoint], $this->serializer);
         $requests = $this->transports->createTransport('sqlite-queue://tool', ['endpoint' => $this->endpoint], $this->serializer);
@@ -243,6 +257,57 @@ final readonly class HatfieldCliClient
             }
             $flags[$flag] = $value;
         }
+
+        return [$flags, null];
+    }
+
+    /**
+     * @param array<string, string|true|list<string>> $flags
+     *
+     * @return array{array<string, string|true|list<string>>, ?string}
+     */
+    private static function readStdinFlag(array $flags): array
+    {
+        $name = null;
+        foreach ($flags as $flag => $value) {
+            if (!str_ends_with((string) $flag, self::STDIN_SUFFIX)) {
+                continue;
+            }
+            if (null !== $name || \is_array($value)) {
+                return [[], 'Only one flag can read stdin.'];
+            }
+            $name = substr($flag, 0, -\strlen(self::STDIN_SUFFIX));
+            if ('' === $name || true !== $value) {
+                return [[], 'Use --<arg>:stdin without a value.'];
+            }
+            if (\array_key_exists($name, $flags)) {
+                return [[], \sprintf('Flag --%s is given more than once.', $name)];
+            }
+            unset($flags[$flag]);
+        }
+        if (null === $name) {
+            return [$flags, null];
+        }
+        if (stream_isatty(\STDIN)) {
+            return [[], 'Redirect stdin from a file, pipe or heredoc.'];
+        }
+        $input = stream_get_contents(\STDIN, self::STDIN_LIMIT + 1);
+        if (false === $input) {
+            return [[], 'Failed to read stdin.'];
+        }
+        if ('' === $input) {
+            return [[], 'Stdin is empty. Redirect a file, pipe or heredoc.'];
+        }
+        if (\strlen($input) > self::STDIN_LIMIT) {
+            return [[], \sprintf('Stdin exceeds %d bytes.', self::STDIN_LIMIT)];
+        }
+        if (!feof(\STDIN)) {
+            return [[], 'Failed to read stdin to completion.'];
+        }
+        if (!mb_check_encoding($input, 'UTF-8')) {
+            return [[], 'Stdin must be valid UTF-8.'];
+        }
+        $flags[$name] = $input;
 
         return [$flags, null];
     }

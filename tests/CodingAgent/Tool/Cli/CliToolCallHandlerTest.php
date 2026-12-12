@@ -339,7 +339,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
         try {
             $sections = self::sections($this->runBash(implode('; ', [
-                self::cli('mcp fixture_lookup --q structured'),
+                self::cli('mcp fixture_lookup --q:stdin < <(printf structured)'),
                 self::cli('mcp fixture_lookup --q text'),
                 // Without structured content, the mapped text: a resource's text and links, an image's saved ref.
                 self::cli('mcp fixture_lookup --q resource'),
@@ -391,6 +391,39 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertSame(['{"n":1}', '123', '"abc"', '"123"', '"true"'], array_map(static fn (array $section): string => trim($section['text']), \array_slice($sections, 5, 5)));
         $this->assertStringContainsString('[--value <json>]', $sections[10]['text']);
         $this->assertStringContainsString('Any JSON value, or a plain string.', $sections[10]['text']);
+    }
+
+    public function testStdinIsOneArgumentWithNormalSchemaTypingAndLiteralValuesUnchanged(): void
+    {
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli('tools '.self::PROBE.' --mode context --tags:stdin <<< \'["first", "second"]\''),
+            self::cli("tools session_store --action save --key note --value:stdin <<< '--first\n\$HOME'"),
+            self::cli('tools session_store --action load --key note'),
+            self::cli('tools session_store --action save --key literal --value @-'),
+            self::cli('tools session_store --action load --key literal'),
+        ])));
+        $this->assertSame([0, 0, 0, 0, 0], array_column($sections, 'exit'));
+        $this->assertSame(['first', 'second'], json_decode($sections[0]['text'], true, flags: \JSON_THROW_ON_ERROR)['tags']);
+        $this->assertSame("--first\n\$HOME\n", json_decode($sections[2]['text'], true, flags: \JSON_THROW_ON_ERROR));
+        $this->assertSame('"@-"', trim($sections[4]['text']));
+    }
+
+    public function testStdinUsageErrorsDoNotInvokeTheTool(): void
+    {
+        $call = 'tools '.self::PROBE.' --mode context --tags:stdin';
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli($call.' --fields:stdin </dev/null'),
+            self::cli($call.' --tags \'[]\' </dev/null'),
+            self::cli($call.' </dev/null'),
+            self::cli($call.' < <(printf "\\377")'),
+            self::cli($call.' < <(head -c 262145 /dev/zero)'),
+            self::cli($call.' --help </dev/null'),
+        ])));
+        $this->assertSame([2, 2, 2, 2, 2, 0], array_column($sections, 'exit'));
+        foreach (['one flag', 'more than once', 'empty', 'UTF-8', '262144 bytes'] as $index => $reason) {
+            $this->assertStringContainsString($reason, $sections[$index]['text']);
+        }
+        $this->assertStringContainsString('How many.', $sections[5]['text']);
     }
 
     /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */

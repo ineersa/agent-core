@@ -43,7 +43,10 @@ final readonly class UpdateTaskHandler implements ContextualExtensionToolHandler
                 $result['comment'] = $this->store->comment($task->number, $input->comment, $control);
             }
 
-            return ToolResult::text('Updated current task content; Workflow unchanged.', ['task' => $task, ...$result]);
+            $receipt = get_object_vars($task);
+            unset($receipt['body']);
+
+            return ToolResult::text('Updated current task content; Workflow unchanged.', ['task' => $receipt, ...$result]);
         }, $control->cancellationToken, $control->deadlineNs, $control->timeoutSeconds);
 
         return \is_array($result) ? ToolResult::structured($result) : $result;
