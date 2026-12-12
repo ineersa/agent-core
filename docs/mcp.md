@@ -86,17 +86,22 @@ Agent frontmatter `tools` entries select MCP tools by runtime name:
 | `all` | Server tools participate in **global** MCP inheritance |
 | `specific` | Tools are **not** in the global set; only explicit child selectors can add them |
 
-When an agent definition **omits** `tools`, or lists tools **without** any `mcp:` selector, the child inherits the **global** MCP set (`availability: all` servers only).
+The main agent and children that **omit** `tools` get the global set. This applies
+both to CLI discovery and to direct declarations (including ACP). Servers supplied
+by an [ACP client](acp.md#mcp-servers) count as global.
 
-A server the client of an [ACP](acp.md#mcp-servers) session gave is in that global set: it declares no availability of its own, and its tools reach a child as an `all` server's do.
+An explicit `tools` list grants only what it names. **Upgrading:** if a custom agent
+relied on implicit access to global MCP tools, add `mcp:*` to its list. Use a
+narrower selector if the agent only needs part of a server.
 
-When the definition includes one or more `mcp:` selectors:
-
-| Selector | Policy |
+| Child frontmatter | MCP access |
 |---|---|
-| `mcp:-` | No MCP tools (`none`) — wins over other selectors |
-| only `mcp:*` | All globally available MCP tools (`all`) |
-| any other `mcp:…` | `specific` mode: start from global tools, then add matches |
+| `tools: []` | None; no ordinary tools either |
+| `tools: [bash]` | None |
+| `tools: [bash, "mcp:*"]` | Global servers only |
+| `tools: [bash, "mcp:datadog_*"]` | Matching Datadog tools only, even if other servers are global |
+| `tools: [bash, "mcp:*", "mcp:datadog_*"]` | Global tools plus matching Datadog tools |
+| `tools: [bash, "mcp:-"]` | None; `mcp:-` overrides all other MCP selectors |
 
 Specific selector grammar (after the `mcp:` prefix):
 

@@ -201,7 +201,7 @@ accepted launch is not a completed child turn.
 ```mermaid
 flowchart LR
     Role[Agent definition] --> Tools[Non-MCP tool allowlist]
-    Global["MCP servers with availability: all"] --> MCP[Child MCP selection]
+    Global["Global MCP tools"] -->|"tools omitted or mcp:*"| MCP[Child MCP selection]
     Selectors["mcp selectors; mcp:- denies"] --> MCP
     Tools --> Merge[Merged candidate toolset]
     MCP --> Merge
@@ -214,6 +214,12 @@ flowchart LR
     Rebuild --> Live[Poll selected child; route input and questions to child ID]
     Live --> Return["/agents-main or Ctrl+backslash"]
 ```
+
+An omitted `tools` field inherits eligible tools. An explicit list, including `[]`,
+starts with no grants. The launch records both the merged allowlist and the MCP
+selection in `tools_scope`. A registered MCP handler must appear in both sets:
+a raw tool name recorded before discovery cannot become an MCP grant later.
+The CLI and direct surfaces narrow this same child scope.
 
 Optional parent extensions do not automatically propagate. Child answers must target
 the child run, never whichever parent question happens to be latest. Artifacts cannot

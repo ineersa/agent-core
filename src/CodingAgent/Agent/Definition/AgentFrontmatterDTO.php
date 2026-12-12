@@ -41,20 +41,14 @@ final class AgentFrontmatterDTO
         #[Assert\NotBlank(normalizer: 'trim', message: '"description" is required and must not be empty.')]
         public readonly string $description,
 
-        #[Assert\When(
-            expression: 'this.tools !== null',
-            constraints: [
-                new Assert\Count(min: 1, minMessage: '"tools" must be a non-empty list of strings.'),
-                new Assert\All([
-                    new Assert\Type('string', '"tools[{{ index }}]" must be a string.'),
-                    new Assert\NotBlank(message: '"tools[{{ index }}]" must not be empty.'),
-                    new Assert\Regex(
-                        pattern: '/^\\S+(\\s+\\S+)*$/',
-                        message: '"tools[{{ index }}]" must not have leading or trailing whitespace.',
-                    ),
-                ]),
-            ],
-        )]
+        #[Assert\All([
+            new Assert\Type('string', '"tools[{{ index }}]" must be a string.'),
+            new Assert\NotBlank(message: '"tools[{{ index }}]" must not be empty.'),
+            new Assert\Regex(
+                pattern: '/^\\S+(\\s+\\S+)*$/',
+                message: '"tools[{{ index }}]" must not have leading or trailing whitespace.',
+            ),
+        ])]
         public readonly ?array $tools = null,
 
         // --- Optional fields with defaults ---

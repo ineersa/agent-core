@@ -66,19 +66,18 @@ final class AgentToolPolicyResolverTest extends TestCase
         $this->assertNotContains('subagent', $policy['tools']);
     }
 
-    public function testExplicitToolsMergeGlobalAndSelectedSpecificMcpTools(): void
+    public function testExplicitToolsGrantOnlySelectedMcpTools(): void
     {
-        // Explicit mcp: selectors include inherited globals and selected availability-specific
-        // tools even when the active registry snapshot already lists both MCP names.
+        // The active registry already lists both MCP names, but only one is selected.
         $resolver = new AgentToolPolicyResolver(
             $this->registry(['read', 'context7_resolve', 'websearch_search']),
             $this->mcpResolver(['context7_resolve', 'websearch_search']),
             new AgentsConfig(),
         );
         $policy = $resolver->resolve($this->definition(['read', 'mcp:websearch_search']), 'run-1');
-        $this->assertSame(['read', 'context7_resolve', 'websearch_search'], $policy['tools']);
+        $this->assertSame(['read', 'websearch_search'], $policy['tools']);
         $this->assertSame('specific', $policy['mcp']['mode']);
-        $this->assertSame(['context7_resolve', 'websearch_search'], $policy['mcp']['tools']);
+        $this->assertSame(['websearch_search'], $policy['mcp']['tools']);
     }
 
     public function testExplicitRawCatalogRuntimeNameCannotExposeSpecificMcpTool(): void
@@ -90,9 +89,9 @@ final class AgentToolPolicyResolverTest extends TestCase
         );
         $policy = $resolver->resolve($this->definition(['read', 'websearch_search']), 'run-1');
 
-        $this->assertSame(['read', 'context7_resolve'], $policy['tools']);
-        $this->assertSame('inherited_global', $policy['mcp']['mode']);
-        $this->assertSame(['context7_resolve'], $policy['mcp']['tools']);
+        $this->assertSame(['read'], $policy['tools']);
+        $this->assertSame('none', $policy['mcp']['mode']);
+        $this->assertSame([], $policy['mcp']['tools']);
     }
 
     public function testExplicitMcpStarCannotExposeSpecificMcpTool(): void

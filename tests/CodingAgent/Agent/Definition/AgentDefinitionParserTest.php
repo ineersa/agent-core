@@ -316,7 +316,7 @@ Body
         $this->assertContains('bash', $reviewer->tools);
     }
 
-    public function testToolsEmptyListThrows(): void
+    public function testEmptyToolListIsDistinctFromInheritance(): void
     {
         $content = $this->wrapContent([
             'name' => 'empty-tools',
@@ -324,10 +324,18 @@ Body
             'tools' => [],
         ]);
 
-        $this->expectException(AgentDefinitionValidationException::class);
-        $this->expectExceptionMessageMatches('/non-empty/');
+        $this->assertSame([], $this->parser->parseContent($content, '/test/empty-tools.md')->tools);
+    }
 
-        $this->parser->parseContent($content, '/test/empty-tools.md');
+    public function testBlankToolsStringIsNotAnEmptyList(): void
+    {
+        $this->expectException(AgentDefinitionValidationException::class);
+        $this->expectExceptionMessageMatches('/tools/');
+        $this->parser->parseContent($this->wrapContent([
+            'name' => 'blank-tools',
+            'description' => 'Blank tools',
+            'tools' => '  ',
+        ]), '/test/blank-tools.md');
     }
 
     public function testToolsContainsNonStringThrows(): void

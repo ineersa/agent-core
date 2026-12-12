@@ -99,7 +99,11 @@ final class AgentDefinitionParser
     private function normalizeFrontmatterFields(array $frontmatter): array
     {
         if (\array_key_exists('tools', $frontmatter) && \is_string($frontmatter['tools'])) {
-            $frontmatter['tools'] = CommaSeparatedListParser::parse($frontmatter['tools']);
+            // Only an explicit list may be empty. Leave a blank scalar for the serializer to reject.
+            $tools = CommaSeparatedListParser::parse($frontmatter['tools']);
+            if ([] !== $tools) {
+                $frontmatter['tools'] = $tools;
+            }
         }
         // Omitted tools stays absent: child inherits parent-available tools at launch (pi parity).
 
