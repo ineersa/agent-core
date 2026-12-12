@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 
 final class HatfieldToolsContextBuilderTest extends IsolatedKernelTestCase
 {
-    private const string BG_STATUS = "hatfield tools bg_status --action <list|log|stop> [--pid <integer>] — Inspect or stop this session's tracked background Bash jobs.";
+    private const string BG_STATUS = "hatfield tools bg_status --action <list|log|stop> [--pid <integer>] [--verbose] — Inspect or stop this session's tracked background Bash jobs.";
 
     protected function tearDown(): void
     {

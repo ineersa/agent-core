@@ -82,6 +82,20 @@ final class TaskInputMapperTest extends TestCase
         }
     }
 
+    public function testTypeErrorsIdentifySnakeCaseArgumentsAndPreserveOriginalMessages(): void
+    {
+        foreach (['per_page' => ['list', 'perPage'], 'accepted_head' => ['move', 'acceptedHead'], 'pr_title' => ['move', 'prTitle'], 'pr_body' => ['move', 'prBody']] as $argument => [$operation, $property]) {
+            try {
+                TaskInputMapper::map([...('move' === $operation ? ['task' => '7', 'to' => 'DONE'] : []), $argument => []], $operation);
+                $this->fail('Expected typed argument refusal');
+            } catch (TaskInputException $exception) {
+                $this->assertSame($argument, $exception->errors[0]['path']);
+                $this->assertStringContainsString('"'.$property.'"', $exception->errors[0]['message']);
+                $this->assertStringContainsString($argument, $exception->getMessage());
+            }
+        }
+    }
+
     public function testRejectsLegacyAndRuntimeArgumentsWithTypedPaths(): void
     {
         foreach (['file', 'run_id', 'timeout', 'validationCommand', 'deleteBranch', 'requireCleanMain'] as $key) {

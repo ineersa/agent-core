@@ -8,6 +8,7 @@ use Ineersa\HatfieldExt\TaskWorkflow\DTO\TaskInputDTO;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\TaskInputException;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Exception\ExceptionInterface;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
@@ -47,7 +48,10 @@ final class TaskInputMapper
         try {
             $input = $serializer->denormalize($arguments, TaskInputDTO::class, null, [AbstractNormalizer::ALLOW_EXTRA_ATTRIBUTES => false]);
         } catch (ExceptionInterface $exception) {
-            throw new TaskInputException([['path' => '', 'message' => $exception->getMessage()]]);
+            $path = $exception instanceof NotNormalizableValueException
+                ? $names->normalize($exception->getPath() ?? '', TaskInputDTO::class)
+                : '';
+            throw new TaskInputException([['path' => $path, 'message' => $exception->getMessage()]]);
         }
         $errors = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator()->validate($input, null, [$operation]);
         $result = [];
