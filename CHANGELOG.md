@@ -3,6 +3,18 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.2.2 (2026-12-12)
+
+Hatfield no longer silently runs a prompt on another model when the one you
+requested is unavailable. Choose an available model or omit `--model`.
+
+### Fixed
+
+- When you start a new session with `--prompt`, an unavailable `--model` or an
+  invalid `--reasoning` now stops startup with an error before Hatfield creates
+  the session. If a front-end sends either value in a `start_run` request, the
+  controller returns `command.rejected` with the same error.
+
 ## 0.2.1 (2026-12-12)
 
 A session can start with no tool for the model to see, a long tool argument can come
