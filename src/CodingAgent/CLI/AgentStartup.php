@@ -41,6 +41,7 @@ final class AgentStartup
         array $promptTemplate,
         string $tools,
         string $toolsExcluded,
+        bool $controller = false,
     ): void {
         // Override CWD before any service access when --cwd is provided.
         // This ensures app.cwd reflects the requested directory, not the
@@ -83,5 +84,11 @@ final class AgentStartup
         // Canonical state is also stored for process-transport controller/worker
         // propagation (argv + dedicated internal env).
         $this->toolFilterConfig->applyFromCli($tools, $toolsExcluded, $this->toolRegistry);
+        if ($controller) {
+            // Direct controller launches also accept the internal environment.
+            // Non-empty CLI values win; ordinary agents ignore enclosing filters.
+            $this->toolFilterConfig->hydrateFromEnvironment();
+            $this->toolFilterConfig->applyToRegistry($this->toolRegistry);
+        }
     }
 }

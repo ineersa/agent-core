@@ -8,6 +8,11 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -28,7 +33,7 @@ final class ConsumerSupervisorTest extends TestCase
         $this->logger = new TestLogger();
         $locator = $this->createStub(AppExecutableLocator::class);
         $config = new RuntimeProcessConfig($locator, __DIR__);
-        $supervisor = new ConsumerSupervisor($this->logger, $config);
+        $supervisor = new ConsumerSupervisor($this->logger, $config, new ToolFilterRuntimeConfig());
         $calls = new ShutdownProcessCallLog();
         $hang = new RecordingShutdownProcess('hang', $calls, exitsOnTerm: false);
         $exit = new RecordingShutdownProcess('exit', $calls, exitsOnTerm: true);
@@ -63,7 +68,7 @@ final class ConsumerSupervisorTest extends TestCase
         $this->logger = new TestLogger();
         $locator = $this->createStub(AppExecutableLocator::class);
         $config = new RuntimeProcessConfig($locator, __DIR__);
-        $supervisor = new ConsumerSupervisor($this->logger, $config);
+        $supervisor = new ConsumerSupervisor($this->logger, $config, new ToolFilterRuntimeConfig());
         $calls = new ShutdownProcessCallLog();
         $hang = new RecordingShutdownProcess('hang', $calls, exitsOnTerm: false);
 
@@ -96,7 +101,7 @@ final class ConsumerSupervisorTest extends TestCase
         $this->logger = new TestLogger();
         $locator = $this->createStub(AppExecutableLocator::class);
         $config = new RuntimeProcessConfig($locator, __DIR__);
-        $supervisor = new ConsumerSupervisor($this->logger, $config);
+        $supervisor = new ConsumerSupervisor($this->logger, $config, new ToolFilterRuntimeConfig());
 
         $method = new \ReflectionMethod(ConsumerSupervisor::class, 'appendStderrTail');
         $maxBytes = 16_384;
@@ -339,6 +344,75 @@ final class ConsumerSupervisorTest extends TestCase
         }
     }
 
+    /**
+     * A direct controller stores CLI filters in memory, not getenv(). Every fresh
+     * consumer (including replacements and the agent worker that owns child runs)
+     * must get that configuration before building provider metadata or executing calls.
+     */
+    #[TestWith(['', 'bash'])]
+    #[TestWith(['read', ''])]
+    public function testCliFiltersReachProviderMetadataAndExecutionInEveryConsumer(string $allowed, string $excluded): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('consumer-tool-filters');
+        $script = $directory.'/consumer.php';
+        $this->assertSame($directory, realpath($directory));
+        $this->assertFileDoesNotExist($script);
+        $source = <<<'PHP'
+<?php
+require %s;
+$filters = new \Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig();
+$filters->hydrateFromEnvironment();
+$registry = new \Ineersa\CodingAgent\Tool\ToolRegistry();
+foreach (['bash', 'read'] as $name) {
+    $registry->registerTool($name, $name, new class {
+        public function __invoke(): string { return 'executed'; }
+    }, $name, ['type' => 'object', 'properties' => []]);
+}
+$filters->applyToRegistry($registry);
+$toolbox = new \Ineersa\CodingAgent\Tool\RegistryBackedToolbox(
+    $registry,
+    new \Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver(),
+    \Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe::schemaFactory(),
+);
+try {
+    $result = $toolbox->execute(new \Symfony\AI\Platform\Result\ToolCall('excluded-call', 'bash', []));
+    $execution = $result->getResult();
+} catch (\Symfony\AI\Agent\Toolbox\Exception\ToolNotFoundException $e) {
+    $execution = $e->getMessage();
+}
+echo json_encode([
+    'tools' => array_map(static fn ($tool) => $tool->getName(), $toolbox->getTools()),
+    'execution' => $execution,
+    'env' => $filters->processEnv(),
+], JSON_THROW_ON_ERROR);
+PHP;
+        file_put_contents($script, \sprintf($source, var_export(ProjectDir::get().'/vendor/autoload.php', true)));
+        $locator = $this->createStub(AppExecutableLocator::class);
+        $locator->method('command')->willReturn([\PHP_BINARY, $script]);
+        $filters = new ToolFilterRuntimeConfig(ToolSurfaceModeEnum::Direct);
+        $filters->tools = $allowed;
+        $filters->toolsExcluded = $excluded;
+        $supervisor = new ConsumerSupervisor(new TestLogger(), new RuntimeProcessConfig($locator, $directory), $filters);
+        try {
+            foreach (['run_control', 'llm', 'tool', 'scheduler_default', 'agent', 'mcp', 'extension_agent'] as $transport) {
+                // Relaunch deterministically after exit: no backoff clock or polling.
+                for ($launch = 0; $launch < 2; ++$launch) {
+                    $supervisor->launch($transport);
+                    $process = $this->getConsumerProcess($supervisor, $transport.'#0');
+                    $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+                    $result = json_decode($process->getOutput(), true, flags: \JSON_THROW_ON_ERROR);
+                    $this->assertSame(['read'], $result['tools'], $transport);
+                    $this->assertStringContainsString('bash', $result['execution']);
+                    $this->assertNotSame('executed', $result['execution']);
+                    $this->assertSame($filters->processEnv(), $result['env']);
+                }
+            }
+        } finally {
+            $supervisor->shutdownUntil(microtime(true));
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
     private function createSupervisor(string $argvCaptureFile, int $exitCode = 0): ConsumerSupervisor
     {
         $this->logger = new TestLogger();
@@ -348,7 +422,7 @@ final class ConsumerSupervisorTest extends TestCase
         $locator->method('command')->willReturn(['php', $script]);
         $config = new RuntimeProcessConfig($locator, sys_get_temp_dir());
 
-        return new ConsumerSupervisor($this->logger, $config);
+        return new ConsumerSupervisor($this->logger, $config, new ToolFilterRuntimeConfig());
     }
 
     private function createArgvCaptureScript(string $argvCaptureFile, int $exitCode): string
