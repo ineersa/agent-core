@@ -3,6 +3,49 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.2.1 (2026-12-12)
+
+A session can start with no tool for the model to see, a long tool argument can come
+from stdin, and the model gets a next step instead of polling.
+
+### Added
+
+- **`--tools=none` starts a session whose model sees no tool.** No built-in,
+  extension or MCP tool is offered, `ask_human` included, and the request to the
+  provider carries no tool definition. `none` is valid only alone: `--tools=none,read`
+  is refused. An empty `--tools` still means every tool. See
+  [Limit the tool set](docs/tools.md#limit-the-tool-set).
+- **A tool argument read from stdin, in `hatfield tools` and `hatfield mcp`.** For a
+  long or multiline value, write `--<argument>:stdin` in place of
+  `--<argument> value`: `hatfield tools update_task --task 7 --body:stdin < issue.md`.
+  - The value is one nonempty UTF-8 text of up to 256 KiB, read from a file, a pipe
+    or a heredoc. Newlines are kept. A quoted heredoc keeps the shell from expanding
+    `$variables` or backticks.
+  - One argument of a call can read stdin. The usual schema typing applies, so a
+    list or an object is JSON.
+  - `update_task` returns the issue's metadata without repeating its body; use
+    `read_task` for the full text. See
+    [The hatfield CLI in bash](docs/tools.md#the-hatfield-cli-in-bash).
+- **A readable tail when Bash output is cut at the log read bound.** The notice
+  ends with a short text tail of the output and a `sed` command that reads lines
+  from the saved file. A tail with NUL bytes gets a hex command instead. See
+  [Bash results and timeouts](docs/tools.md#bash-results-and-timeouts).
+- **Guidance against polling.** After starting background work, the system prompt
+  tells the model to continue other work or end its turn, and to inspect status or
+  logs only to decide, diagnose or answer a progress request. The receipts of a
+  background Bash call and of a child moved to the background say the result
+  arrives by itself. An `agent_retrieve` that finds no handoff yet says not to
+  poll. `agent_steer` and `notify_parent` confirm that a message was queued, not
+  that it was read.
+
+### Fixed
+
+- `--tools` and `--tools-excluded` now hold in every process of a directly launched
+  controller, as `hatfield agent --controller` starts one. The processes that build
+  provider requests and run tools used to offer and run an excluded tool while the
+  controller's own prompt honored the filter. A filter given on the command line
+  wins; an omitted one falls back to `HATFIELD_TOOLS` or `HATFIELD_TOOLS_EXCLUDED`.
+
 ## 0.2.0 (2026-12-11)
 
 The model now reaches most tools and MCP servers through a `hatfield` command in bash,
