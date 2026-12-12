@@ -565,7 +565,7 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertTrue($result->details['backgrounded']);
             $pid = $result->structuredContent['pid'];
             $this->assertSame(['state' => 'backgrounded', 'pid' => $pid], $result->structuredContent);
-            $this->assertSame("Command moved to background.\nPID: {$pid}\n\nYou will be notified when the process finishes. Use bg_status log pid={$pid} to inspect output or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
+            $this->assertSame("Command moved to background.\nPID: {$pid}\n\nCompletion arrives automatically. Do not poll. Use bg_status log pid={$pid} for diagnosis or bg_status stop pid={$pid} to stop it.", $result->content[0]['text']);
 
             $records = $this->recordsForSession($this->sessionId);
             $this->assertCount(1, $records);
@@ -801,6 +801,29 @@ final class BashToolTest extends IsolatedKernelTestCase
         if (is_dir($outputCapDir)) {
             $capFiles = glob($outputCapDir.'/*.txt') ?: [];
             $this->assertSame([], $capFiles, 'Bash must not duplicate oversized logs into output-cap storage');
+        }
+    }
+
+    #[TestWith(['界', false])]
+    #[TestWith(['\0', true])]
+    public function testReadBoundNoticeShowsOnlyReadableTails(string $unit, bool $binary): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 1024);
+        $this->createManager();
+        $command = \sprintf('php -r \'echo str_repeat("%s", 2048), "END";\'', $unit);
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+        $text = $result->content[0]['text'];
+        $this->assertStringContainsString($result->structuredContent['output_path'], $text);
+        $this->assertStringNotContainsString("\0", $text);
+        if ($binary) {
+            $this->assertStringContainsString('od -An -tx1 -N64', $text);
+            $this->assertStringNotContainsString('END', $text);
+        } else {
+            $this->assertStringContainsString("sed -n '1,80p'", $text);
+            $this->assertStringNotContainsString('hex', $text);
+            $this->assertTrue(mb_check_encoding($text, 'UTF-8'));
+            $this->assertStringEndsWith('界END', $text);
+            $this->assertLessThan(1024, \strlen(explode("Tail:\n", $text)[1]));
         }
     }
 

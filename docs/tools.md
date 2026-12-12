@@ -191,7 +191,9 @@ The same result carries a structured outcome for the TUI and the CLI:
 `output_truncated` plus `output_path`. When output is capped, `output` is a
 bounded preview and `output_path` points to the retained command log; otherwise
 `output_truncated` is false and `output_path` is null. The output cap bounds both
-the model text and the `output` field.
+the model text and the `output` field. When Bash hits its log read bound, the notice
+includes a short text tail and a command to read lines from the saved file. If the
+sample contains NUL bytes, it suggests inspecting a small hex sample instead.
 
 An accepted background call tells the model the PID and how to inspect or stop
 the process with `bg_status`, and reports `state: backgrounded` and `pid` as its

@@ -467,22 +467,23 @@ final class BashTool implements HatfieldToolProviderInterface
             return $this->outputCap->cappedNotice($tail->content, $path);
         }
 
-        return \sprintf(
-            "[Bash output truncated: %d bytes > %d-byte read bound]\n".
-            "Full output saved for inspection:\n%s\n".
-            "\n".
-            "Next: inspect a bounded byte window of it as hexadecimal, such as its first 64 bytes,\n".
-            'or an explicit character window with a text encoding if you need readable text.',
+        $notice = \sprintf(
+            "[Bash output truncated: %d bytes > %d-byte read bound]\nFull output saved for inspection:\n%s\n\n",
             $tail->totalBytes,
             $readBound,
             $path,
         );
+        if (str_contains($tail->content, "\0")) {
+            return $notice.'The tail contains NUL bytes. Inspect a small hex sample: od -An -tx1 -N64 '.escapeshellarg($path);
+        }
+
+        return $notice."Read a line range: sed -n '1,80p' ".escapeshellarg($path)."\n\nTail:\n".mb_strcut($tail->content, -768, null, 'UTF-8');
     }
 
     private function backgroundAcknowledgment(int $pid): ToolResult
     {
         return $this->outcome(['state' => 'backgrounded', 'pid' => $pid], \sprintf(
-            "Command moved to background.\nPID: %d\n\nYou will be notified when the process finishes. Use bg_status log pid=%d to inspect output or bg_status stop pid=%d to stop it.",
+            "Command moved to background.\nPID: %d\n\nCompletion arrives automatically. Do not poll. Use bg_status log pid=%d for diagnosis or bg_status stop pid=%d to stop it.",
             $pid,
             $pid,
             $pid,

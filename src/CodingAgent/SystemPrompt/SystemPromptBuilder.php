@@ -58,9 +58,12 @@ final readonly class SystemPromptBuilder
      * servers in scope and the scratch directory. A caller passes them by these names.
      */
     public const array SECTIONS = ['hatfield_cli', 'mcp_servers', 'scratch_directory'];
-    private const string BACKGROUND_COORDINATION = 'Background work survives turn end; completion resumes the conversation.';
+    private const string BACKGROUND_COORDINATION = <<<'TEXT'
+After starting background work, continue independent work if any remains. Otherwise, end your turn. Tracked work continues and completion resumes the conversation automatically. Do not claim completion while required results are pending.
+Do not wait by polling, sleeping, running dummy commands or repeatedly reporting progress. Inspect status or logs only to make a decision, diagnose a problem or answer a progress request.
+TEXT;
 
-    private const string CHILD_COORDINATION = 'Subagents share files and cannot launch or resume children. Separate launch/resume calls can run concurrently. Their results contain the latest handoff, or artifact references above 50,000 characters.';
+    private const string CHILD_COORDINATION = 'Subagents share files and cannot launch or resume children. Separate launch/resume calls can run concurrently. Act on child notices that need a decision or correction; do not retrieve results just to check for completion. Their results contain the latest handoff, or artifact references above 50,000 characters.';
 
     private string $projectDir;
 
