@@ -84,7 +84,8 @@ final class ToolFilterRuntimeConfig
     {
         // Always apply both lists, even when empty: an earlier pass in this
         // process may have restricted or hidden tools that the current filters
-        // no longer do. An empty allowlist clears it, `none` included.
+        // no longer do. `none` is passed on like any other name: only the
+        // registry knows what it means.
         $toolRegistry->setAllowedToolNames(self::parseToolNameList($this->tools));
         $toolRegistry->setExcludedToolNames(self::parseToolNameList($this->toolsExcluded));
     }

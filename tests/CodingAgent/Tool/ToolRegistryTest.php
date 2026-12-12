@@ -457,7 +457,12 @@ final class ToolRegistryTest extends TestCase
 
     public function testNoneWithAnotherToolNameIsRefusedAndChangesNothing(): void
     {
-        $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read');
+        foreach (['read', 'bash', 'edit'] as $name) {
+            $this->registry->registerTool(name: $name, description: $name, parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: $name);
+        }
+        // Without an allowlist, an unchanged registry, one that kept the names it was asked for and one
+        // that cleared its allowlist all show the same tools. This state is only kept by an unchanged one.
+        $this->registry->setAllowedToolNames(['read', 'bash']);
 
         foreach ([['none', 'read'], ['read', 'none'], ['none', 'unknown_tool']] as $names) {
             try {
@@ -469,9 +474,9 @@ final class ToolRegistryTest extends TestCase
                     $e->getMessage(),
                 );
             }
-        }
 
-        $this->assertSame(['read'], $this->registry->activeToolNames());
+            $this->assertSame(['read', 'bash'], $this->registry->activeToolNames());
+        }
     }
 
     public function testNoneWithExclusionsBesideItIsNotAnError(): void
