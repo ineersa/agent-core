@@ -62,6 +62,11 @@ MCP tools use server-advertised runtime names and schemas. See [agents](agents.m
 hides the listed tools. `hatfield acp` accepts the same flags. These filters restrict
 what the model sees; they do not sandbox anything.
 
+`hatfield --tools=none` shows the model no tool at all: not the built-in, extension and
+MCP tools, not `ask_human`, and none to its subagents. The requests of the model carry no
+tool definitions. `none` must be given alone (`--tools=none,read` is refused), and
+`--tools-excluded` given beside it changes nothing.
+
 ## Tool surfaces
 
 `tools.surface` in [settings](settings.md#tool-surface) chooses how the model reaches

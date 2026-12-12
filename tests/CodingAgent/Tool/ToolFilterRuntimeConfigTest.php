@@ -87,4 +87,59 @@ final class ToolFilterRuntimeConfigTest extends TestCase
         $this->assertSame(ToolSurfaceModeEnum::Direct, $worker->surface);
         $this->assertSame(['edit', 'bash'], $registry->activeToolNames());
     }
+
+    /**
+     * `--tools=none` reaches the controller of a session and a consumer the way an allowlist does, and means no
+     * tool in either: an allowlist no tool is in, not an omitted one. An empty filter still means every tool, and
+     * still reaches them as no option and no value.
+     */
+    public function testNoneReachesEveryProcessAndMeansNoToolThere(): void
+    {
+        $launch = new ToolFilterRuntimeConfig();
+        $launchRegistry = new ToolRegistry();
+        $this->registerTools($launchRegistry, 'read', 'bash');
+
+        $launch->applyFromCli('none', 'bash', $launchRegistry);
+
+        $this->assertSame('none', $launch->tools);
+        $this->assertSame([], $launchRegistry->activeToolNames());
+        // What the controller of every session is started with.
+        $this->assertSame(['--tools=none', '--tools-excluded=bash'], $launch->controllerArgs());
+        $env = $launch->processEnv();
+        $this->assertSame('none', $env['HATFIELD_TOOLS']);
+
+        $previous = $_SERVER['HATFIELD_TOOLS'] ?? null;
+        $_SERVER['HATFIELD_TOOLS'] = $env['HATFIELD_TOOLS'];
+        try {
+            // A consumer gets the filters only through the environment.
+            $worker = new ToolFilterRuntimeConfig();
+            $worker->hydrateFromEnvironment();
+        } finally {
+            if (null === $previous) {
+                unset($_SERVER['HATFIELD_TOOLS']);
+            } else {
+                $_SERVER['HATFIELD_TOOLS'] = $previous;
+            }
+        }
+        $workerRegistry = new ToolRegistry();
+        $this->registerTools($workerRegistry, 'edit', 'bash');
+        $worker->applyToRegistry($workerRegistry);
+        $this->assertSame('none', $worker->tools);
+        $this->assertSame([], $workerRegistry->activeToolNames());
+        $this->assertSame(['--tools=none'], $worker->controllerArgs());
+        $this->assertSame('none', $worker->processEnv()['HATFIELD_TOOLS']);
+
+        // An empty filter still means every tool, and reaches no process as an option or a value.
+        $launch->applyFromCli('', '', $launchRegistry);
+        $this->assertSame([], $launch->controllerArgs());
+        $this->assertSame(['HATFIELD_TOOLS' => '', 'HATFIELD_TOOLS_EXCLUDED' => '', 'HATFIELD_TOOL_SURFACE' => 'cli'], $launch->processEnv());
+        $this->assertSame(['read', 'bash'], $launchRegistry->activeToolNames());
+    }
+
+    private function registerTools(ToolRegistry $registry, string ...$names): void
+    {
+        foreach ($names as $name) {
+            $registry->registerTool(name: $name, description: $name, handler: new class {}, promptLine: $name);
+        }
+    }
 }

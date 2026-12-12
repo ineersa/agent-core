@@ -56,7 +56,9 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
     #[TestWith([['--model' => 'nope'], 'Invalid --model value "nope".'])]
     #[TestWith([['--model' => 'llama_cpp_test/missing'], 'Model "llama_cpp_test/missing" is not available.'])]
     #[TestWith([['--reasoning' => 'sideways'], 'Invalid reasoning level "sideways".'])]
-    public function testAnInvalidModelOrReasoningValueFailsTheCommandBeforeTheAgentSpeaksTheProtocol(array $arguments, string $message): void
+    #[TestWith([['--tools' => 'none,read'], '"none" must be given alone in the allowlist, with no other tool name; given: "none", "read".'])]
+    #[TestWith([['--tools' => 'nope'], 'Unknown tool name in allowlist: "nope".'])]
+    public function testAnInvalidOptionValueFailsTheCommandBeforeTheAgentSpeaksTheProtocol(array $arguments, string $message): void
     {
         $application = new Application(self::$kernel);
         $tester = new CommandTester($application->find('acp'));
@@ -135,6 +137,24 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
             $edit,
             null !== $container->get(ToolRegistryInterface::class)->toolDefinition(EditFileTool::NAME),
             $edit ? 'The edit tool is not offered directly.' : 'The edit tool is offered although the allowlist leaves it out.',
+        );
+    }
+
+    /**
+     * `--tools=none`: the process of the agent offers no tool at all, built-in, extension, MCP or ask_human, and
+     * the controller of every session and the consumers of it are given the same value as an allowlist.
+     */
+    public function testTheAgentGivenNoneOffersNoToolAtAll(): void
+    {
+        $this->runTheAgentUpToItsStartup(['--tools' => 'none']);
+
+        $filter = self::getContainer()->get(ToolFilterRuntimeConfig::class);
+        $this->assertSame(['--tools=none'], $filter->controllerArgs(), 'The controller of a session would be started with other tool options.');
+        $this->assertSame('none', $filter->processEnv()['HATFIELD_TOOLS'], 'The processes of a session would inherit other tools.');
+        $this->assertSame(
+            [],
+            self::getContainer()->get(ToolRegistryInterface::class)->activeToolNames(),
+            'A tool is offered although the agent was started with none.',
         );
     }
 

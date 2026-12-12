@@ -53,7 +53,7 @@ final class AcpCommand
         #[Option(description: 'Working directory for session/storage resolution (defaults to current CWD)')]
         string $cwd = '',
 
-        #[Option(description: 'Comma-separated allowlist of model-visible tool names (all tools visible when omitted)')]
+        #[Option(description: 'Comma-separated allowlist of model-visible tool names, or `none` for no tool at all (all tools visible when omitted)')]
         string $tools = '',
 
         #[Option(description: 'Comma-separated denylist of tool names to hide from the model')]

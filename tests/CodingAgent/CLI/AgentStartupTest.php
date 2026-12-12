@@ -105,6 +105,8 @@ final class AgentStartupTest extends TestCase
     #[TestWith([true, 'read', 'bash', 'bash', 'read', 'read', 'bash'])]
     #[TestWith([true, '', '', '', '', '', ''])]
     #[TestWith([false, '', '', 'read', 'bash', '', ''])]
+    #[TestWith([true, '', '', 'none', '', 'none', ''])]
+    #[TestWith([false, '', '', 'none', '', '', ''])]
     public function testOnlyControllersUseEnvironmentFiltersWhenCliValuesAreEmpty(bool $controller, string $cliAllowed, string $cliExcluded, string $envAllowed, string $envExcluded, string $expectedAllowed, string $expectedExcluded): void
     {
         $project = TestDirectoryIsolation::createProjectTempDir('controller-startup-filters');
@@ -124,7 +126,12 @@ final class AgentStartupTest extends TestCase
             $startup($project, false, [], [], false, [], $cliAllowed, $cliExcluded, $controller);
             $this->assertSame($expectedAllowed, $filters->tools);
             $this->assertSame($expectedExcluded, $filters->toolsExcluded);
-            $this->assertSame('' === $expectedAllowed && '' === $expectedExcluded ? ['bash', 'read'] : ['read'], $registry->activeToolNames());
+            $expectedVisible = match (true) {
+                '' === $expectedAllowed && '' === $expectedExcluded => ['bash', 'read'],
+                'none' === $expectedAllowed => [],
+                default => ['read'],
+            };
+            $this->assertSame($expectedVisible, $registry->activeToolNames());
             $this->assertSame($expectedAllowed, $filters->processEnv()['HATFIELD_TOOLS']);
             $this->assertSame($expectedExcluded, $filters->processEnv()['HATFIELD_TOOLS_EXCLUDED']);
         } finally {

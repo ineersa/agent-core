@@ -28,6 +28,11 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 final class ToolRegistry implements ToolRegistryInterface
 {
     /**
+     * The reserved allowlist entry of a session whose model sees no tool at all: alone in the
+     * allowlist, it lets no tool be visible, whatever gets registered.
+     */
+    private const string NONE = 'none';
+    /**
      * @var array<string, ToolDefinitionDTO>
      */
     private array $permanentTools = [];
@@ -54,7 +59,8 @@ final class ToolRegistry implements ToolRegistryInterface
 
     /**
      * @var array<string, true>|null Allowed tool names (allowlist).
-     *                               null means no allowlist (all tools visible).
+     *                               null means no allowlist (all tools visible); an empty array
+     *                               is {@see self::NONE}, an allowlist no tool is in.
      */
     private ?array $allowedNames = null;
 
@@ -252,20 +258,31 @@ final class ToolRegistry implements ToolRegistryInterface
 
     public function setAllowedToolNames(array $names): void
     {
-        $allowed = [];
+        $requested = [];
         foreach ($names as $name) {
             $name = trim($name);
-            if ('' === $name) {
-                continue;
+            if ('' !== $name) {
+                $requested[$name] = true;
             }
-            if (!$this->isKnownToolName($name)) {
-                throw new \InvalidArgumentException(\sprintf('Unknown tool name in allowlist: "%s".', $name));
-            }
-            $allowed[$name] = true;
         }
 
-        // Empty or whitespace-only input clears the allowlist.
-        $effective = [] === $allowed ? null : $allowed;
+        if (isset($requested[self::NONE]) && 1 !== \count($requested)) {
+            throw new \InvalidArgumentException(\sprintf('"%s" must be given alone in the allowlist, with no other tool name; given: "%s".', self::NONE, implode('", "', array_keys($requested))));
+        }
+
+        foreach (array_keys($requested) as $name) {
+            if (self::NONE !== $name && !$this->isKnownToolName($name)) {
+                throw new \InvalidArgumentException(\sprintf('Unknown tool name in allowlist: "%s".', $name));
+            }
+        }
+
+        // Empty or whitespace-only input clears the allowlist: every tool is visible again. `none` alone
+        // is not an omitted allowlist but one no tool is in, whatever gets registered.
+        $effective = match (true) {
+            [] === $requested => null,
+            isset($requested[self::NONE]) => [],
+            default => $requested,
+        };
 
         // No-op detection: re-applying the same visibility must not churn
         // the definition set (order-insensitive).
