@@ -426,6 +426,25 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('How many.', $sections[5]['text']);
     }
 
+    public function testStdinSyntaxAndOwnershipAreCheckedBeforeReadingAndTheLimitIsInclusive(): void
+    {
+        $call = 'tools '.self::PROBE.' --mode context';
+        $sections = self::sections($this->runBash(implode('; ', [
+            self::cli($call.' --tags:stdin --tags:stdin </dev/null'),
+            self::cli($call.' --:stdin </dev/null'),
+            self::cli($call.' --tags:stdin=oops </dev/null'),
+            'echo "<<<"; env -u HATFIELD_CLI_RUN "$HATFIELD_CLI" '.$call.' --tags:stdin </dev/null; echo ">>> $?"',
+            // Whitespace-padded JSON keeps the actual result small.
+            self::cli($call.' --tags:stdin < <(printf "%262144s" "[]")'),
+        ])));
+        $this->assertSame([2, 2, 2, 3, 0], array_column($sections, 'exit'));
+        $this->assertStringContainsString('Flag --tags is given more than once', $sections[0]['text']);
+        $this->assertStringContainsString('Missing argument name', $sections[1]['text']);
+        $this->assertStringContainsString('without a value', $sections[2]['text']);
+        $this->assertStringContainsString('No bash call owns this command', $sections[3]['text']);
+        $this->assertSame([], json_decode($sections[4]['text'], true, flags: \JSON_THROW_ON_ERROR)['tags']);
+    }
+
     /** A list or object is JSON on its own flag; only invalid JSON is the CLI's usage error. */
     public function testListAndObjectFlagsTakeJson(): void
     {

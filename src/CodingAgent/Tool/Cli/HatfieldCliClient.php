@@ -273,15 +273,18 @@ final readonly class HatfieldCliClient
             if (!str_ends_with((string) $flag, self::STDIN_SUFFIX)) {
                 continue;
             }
-            if (null !== $name || \is_array($value)) {
+            if (null !== $name) {
                 return [[], 'Only one flag can read stdin.'];
             }
             $name = substr($flag, 0, -\strlen(self::STDIN_SUFFIX));
-            if ('' === $name || true !== $value) {
-                return [[], 'Use --<arg>:stdin without a value.'];
+            if ('' === $name) {
+                return [[], 'Missing argument name before :stdin.'];
             }
-            if (\array_key_exists($name, $flags)) {
+            if (\is_array($value) || \array_key_exists($name, $flags)) {
                 return [[], \sprintf('Flag --%s is given more than once.', $name)];
+            }
+            if (true !== $value) {
+                return [[], 'Use --<arg>:stdin without a value.'];
             }
             unset($flags[$flag]);
         }
