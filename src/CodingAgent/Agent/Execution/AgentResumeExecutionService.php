@@ -30,6 +30,7 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
@@ -69,6 +70,7 @@ final class AgentResumeExecutionService
         private readonly DenormalizerInterface $denormalizer,
         private readonly ValidatorInterface $validator,
         private readonly AgentResumeCommandReader $resumeCommands,
+        private readonly SessionAgentArtifactPathResolver $artifactPaths,
     ) {
     }
 
@@ -246,6 +248,11 @@ final class AgentResumeExecutionService
      * Same-child duplicates are refused from the registered tool batch order.
      * The earliest call targeting a resolved child may resume; later aliases of
      * that child stay refused even after the winner finishes.
+     *
+     * One pass reads sibling invocations together and the parent registry once.
+     * Only identities are compared here, and no cooperative wait follows the
+     * registry read, so one read is consistent for this decision. Eligibility
+     * is re-read fresh in resolveAndValidateTarget() before reservation.
      */
     private function assertCanonicalSameChildBatchPermission(
         string $runId,
@@ -266,10 +273,14 @@ final class AgentResumeExecutionService
             throw new ToolCallException('agent_resume is not a member of the registered tool batch.', retryable: false);
         }
 
+        // Every stored invocation is decoded with its integrity checks, but the
+        // schedule stays authoritative for membership and order.
+        $calls = $this->toolBatches->loadCalls($runId, $turnNo, $stepId);
+        $registry = $this->artifactRegistry->list($runId);
         $winnerToolCallId = null;
         $winnerOrder = null;
         foreach ($schedule->expectedOrder as $candidateToolCallId => $orderIndex) {
-            $call = $this->toolBatches->loadCall($runId, $turnNo, $stepId, $candidateToolCallId);
+            $call = $calls[$candidateToolCallId] ?? null;
             if (null === $call || AgentResumeToolHandler::NAME !== $call->toolName) {
                 continue;
             }
@@ -291,7 +302,7 @@ final class AgentResumeExecutionService
                 continue;
             }
             try {
-                $candidate = $this->resolveTargetIdentity($runId, $arguments);
+                $candidate = $this->resolveTargetIdentity($runId, $arguments, $registry);
             } catch (ToolCallException $error) {
                 // Unresolvable siblings stay out of the canonical winner set.
                 $this->logger->debug('agent_resume.batch_sibling_identity_unresolved', [
@@ -352,7 +363,8 @@ final class AgentResumeExecutionService
         return $projection->children[0];
     }
 
-    private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO
+    /** @param list<AgentArtifactEntryDTO>|null $registry one read for a winner-selection pass; null reads the registry */
+    private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task, ?array $registry = null): AgentArtifactEntryDTO
     {
         $artifactId = null === $task->artifact_id ? null : trim($task->artifact_id);
         $agentRunId = null === $task->agent_run_id ? null : trim($task->agent_run_id);
@@ -361,7 +373,9 @@ final class AgentResumeExecutionService
         $byRun = null;
         if (null !== $artifactId && '' !== $artifactId) {
             try {
-                $byArtifact = $this->artifactRegistry->get($parentRunId, $artifactId);
+                $byArtifact = null === $registry
+                    ? $this->artifactRegistry->get($parentRunId, $artifactId)
+                    : $this->findRegistryEntry($registry, 'artifactId', $artifactId);
             } catch (\InvalidArgumentException $e) {
                 throw new ToolCallException($e->getMessage(), retryable: false);
             }
@@ -371,7 +385,9 @@ final class AgentResumeExecutionService
         }
         if (null !== $agentRunId && '' !== $agentRunId) {
             try {
-                $byRun = $this->artifactRegistry->findByAgentRunId($parentRunId, $agentRunId);
+                $byRun = null === $registry
+                    ? $this->artifactRegistry->findByAgentRunId($parentRunId, $agentRunId)
+                    : $this->findRegistryEntry($registry, 'agentRunId', $agentRunId);
             } catch (\InvalidArgumentException $e) {
                 throw new ToolCallException($e->getMessage(), retryable: false);
             }
@@ -390,6 +406,24 @@ final class AgentResumeExecutionService
         }
 
         return $entry;
+    }
+
+    /**
+     * Mirrors AgentArtifactRegistry::get()/findByAgentRunId() on an existing read.
+     *
+     * @param list<AgentArtifactEntryDTO> $registry
+     * @param 'artifactId'|'agentRunId'   $field
+     */
+    private function findRegistryEntry(array $registry, string $field, string $value): ?AgentArtifactEntryDTO
+    {
+        $this->artifactPaths->validatePathComponent($value, $field);
+        foreach ($registry as $entry) {
+            if (('artifactId' === $field ? $entry->artifactId : $entry->agentRunId) === $value) {
+                return $entry;
+            }
+        }
+
+        return null;
     }
 
     private function resolveAndValidateTarget(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO

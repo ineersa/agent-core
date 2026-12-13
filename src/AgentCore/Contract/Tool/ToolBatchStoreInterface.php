@@ -23,6 +23,13 @@ interface ToolBatchStoreInterface
 
     public function loadCall(string $runId, int $turnNo, string $stepId, string $toolCallId): ?ExecuteToolCall;
 
+    /**
+     * Read every registered invocation in one bounded pass without result bodies.
+     *
+     * @return array<string, ExecuteToolCall> keyed by tool call ID; use the schedule for order
+     */
+    public function loadCalls(string $runId, int $turnNo, string $stepId): array;
+
     /** Current invocation identity without opening its data file. */
     public function loadCallReference(string $runId, int $turnNo, string $stepId, string $toolCallId): ?ToolPayloadReferenceDTO;
 

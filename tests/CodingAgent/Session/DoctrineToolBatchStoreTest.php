@@ -113,6 +113,45 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $this->assertSame(['foreign'], $store->findUnresolvedToolCallIds($otherRun, ['foreign', 'human']));
     }
 
+    public function testLoadCallsDecodesEveryInvocationInOneSelectWithoutResultBodies(): void
+    {
+        $container = self::getContainer();
+        $store = $container->get(ToolBatchStoreInterface::class);
+        $connection = $container->get(Connection::class);
+        $run = $container->get(HatfieldSessionStore::class)->createSession('bulk calls');
+        $this->register($store, $run, 1, 'tools', ['a', 'b', 'c']);
+        $this->apply($store, $run, 'collect-a', [new FinalizeToolBatchDTO($run, 1, 'tools', [], ['b' => true, 'c' => true], [], false, new ToolCallResult($run, 1, 'tools', 1, 'a', 'a', 0, 'result body'))]);
+        $expected = $store->load($run, 1, 'tools')?->calls;
+        $this->assertNotNull($expected);
+
+        $sql = $container->get('test.sql_logger');
+        $sql->records = [];
+        $calls = $store->loadCalls($run, 1, 'tools');
+
+        $this->assertEquals($expected, $calls);
+        $this->assertSame(['a' => 0, 'b' => 1, 'c' => 2], array_map(static fn (ExecuteToolCall $call): int => $call->orderIndex, $calls));
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        $this->assertCount(1, $queries);
+        $this->assertMatchesRegularExpression('/^SELECT \* FROM tool_batch_call WHERE run_id = \? AND turn_no = \? AND step_id = \?/', $queries[0]);
+        $this->assertSame([], $store->loadCalls($run, 1, 'missing'));
+
+        try {
+            $store->loadCalls('bad/run', 1, 'tools');
+            $this->fail('Unsafe run IDs must be refused before reading invocations.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Invalid tool batch run ID.', $exception->getMessage());
+        }
+
+        // Every decoded row keeps its payload mode and identity checks.
+        $connection->update('tool_batch_call', ['mode' => 'parallel'], ['run_id' => $run, 'tool_call_id' => 'c']);
+        try {
+            $store->loadCalls($run, 1, 'tools');
+            $this->fail('A corrupt invocation row must fail the bulk read.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Stored tool batch call type or mode is invalid.', $exception->getMessage());
+        }
+    }
+
     public function testPreparationPreservesRetainedReferencesAndOriginalOrder(): void
     {
         $connection = self::getContainer()->get(Connection::class);
