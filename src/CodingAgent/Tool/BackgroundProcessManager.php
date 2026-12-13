@@ -74,6 +74,12 @@ use function Amp\delay;
  *
  * Schema is managed by Doctrine migrations — no runtime DDL.
  * Migrations run once at AgentCommand startup before any manager call.
+ *
+ * @phpstan-type RetentionOutcomes array{
+ *     removed_count: int, invalid_path_count: int, lock_unavailable_count: int,
+ *     changed_or_ineligible_count: int, ambiguous_reference_count: int,
+ *     sidecar_refused_count: int, sidecar_failed_count: int, row_retained_count: int
+ * }
  */
 final class BackgroundProcessManager
 {
@@ -790,7 +796,7 @@ final class BackgroundProcessManager
             return false;
         }
         if (null !== $retentionCutoff) {
-            return 1 === $this->cleanupExpiredRecords([$record], $retentionCutoff);
+            return 1 === $this->cleanupExpiredRecords([$record], $retentionCutoff)['removed_count'];
         }
 
         $statusPath = ProcessLifecycle::canonicalSidecarPath($record->statusPath);
@@ -813,15 +819,26 @@ final class BackgroundProcessManager
         });
     }
 
-    /** @param list<BashProcessRecordDTO> $records */
-    public function cleanupExpiredRecords(array $records, \DateTimeImmutable $cutoff): int
+    /**
+     * Each candidate lands in exactly one outcome, so the counts sum to the
+     * number of records. Reasons existing checks cannot tell apart stay grouped.
+     *
+     * @param list<BashProcessRecordDTO> $records
+     *
+     * @return RetentionOutcomes
+     */
+    public function cleanupExpiredRecords(array $records, \DateTimeImmutable $cutoff): array
     {
-        $removed = 0;
+        $outcomes = [
+            'removed_count' => 0, 'invalid_path_count' => 0, 'lock_unavailable_count' => 0,
+            'changed_or_ineligible_count' => 0, 'ambiguous_reference_count' => 0,
+            'sidecar_refused_count' => 0, 'sidecar_failed_count' => 0, 'row_retained_count' => 0,
+        ];
         foreach (array_chunk($records, ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
-            $removed += $this->cleanupExpiredChunk($chunk, $cutoff);
+            $this->cleanupExpiredChunk($chunk, $cutoff, $outcomes);
         }
 
-        return $removed;
+        return $outcomes;
     }
 
     /**
@@ -872,14 +889,19 @@ final class BackgroundProcessManager
         return $this->lifecycle->ensureStorageDir().'/'.('' !== $runId ? hash('sha256', $runId).'-'.$suffix : $suffix);
     }
 
-    /** @param list<BashProcessRecordDTO> $records */
-    private function cleanupExpiredChunk(array $records, \DateTimeImmutable $cutoff): int
+    /**
+     * @param list<BashProcessRecordDTO> $records
+     * @param RetentionOutcomes          $outcomes
+     */
+    private function cleanupExpiredChunk(array $records, \DateTimeImmutable $cutoff, array &$outcomes): void
     {
         $candidates = [];
         $paths = [];
         foreach ($records as $record) {
             $statusPath = ProcessLifecycle::canonicalSidecarPath($record->statusPath);
-            if (null !== $statusPath) {
+            if (null === $statusPath) {
+                ++$outcomes['invalid_path_count'];
+            } else {
                 $candidates[$record->id] = $record;
                 $paths[$record->id] = $statusPath;
             }
@@ -887,24 +909,35 @@ final class BackgroundProcessManager
         $locks = $this->lifecycle->trySidecarLocks(array_values($paths));
         try {
             $ids = array_keys(array_filter($paths, static fn (string $path): bool => isset($locks[$path])));
+            $outcomes['lock_unavailable_count'] += \count($paths) - \count($ids);
             if ([] === $ids) {
-                return 0;
+                return;
             }
             $current = $this->store->expiredSnapshotsForIds($ids, $cutoff);
+            // Locked candidates the recheck no longer returns are absent or no longer eligible.
+            $outcomes['changed_or_ineligible_count'] += \count($ids) - \count($current);
             $references = $this->store->sidecarReferences(array_keys($locks));
             $removed = [];
             foreach ($current as $record) {
                 $candidate = $candidates[$record->id];
                 $statusPath = $paths[$record->id];
                 if ($record->sessionId !== $candidate->sessionId || $record->statusPath !== $candidate->statusPath
-                    || $record->logPath !== $candidate->logPath || ($references[$statusPath] ?? []) !== [$record->id]) {
+                    || $record->logPath !== $candidate->logPath) {
+                    ++$outcomes['changed_or_ineligible_count'];
+                    continue;
+                }
+                if (($references[$statusPath] ?? []) !== [$record->id]) {
+                    ++$outcomes['ambiguous_reference_count'];
                     continue;
                 }
                 try {
                     if ($this->deleteExpiredSidecars($record, $statusPath)) {
                         $removed[] = $record->id;
+                    } else {
+                        ++$outcomes['sidecar_refused_count'];
                     }
                 } catch (\Throwable $exception) {
+                    ++$outcomes['sidecar_failed_count'];
                     // A local failure must not block unrelated finished records.
                     $this->logger->warning('background_process.retention_failed', [
                         'component' => 'tool.background_process', 'event_type' => 'background_process.retention_failed',
@@ -913,8 +946,12 @@ final class BackgroundProcessManager
                     ]);
                 }
             }
-
-            return [] === $removed ? 0 : $this->store->deleteExpiredRecords($removed, $cutoff);
+            if ([] !== $removed) {
+                $deleted = $this->store->deleteExpiredRecords($removed, $cutoff);
+                $outcomes['removed_count'] += $deleted;
+                // Sidecars are gone, but the row stopped being eligible before the guarded delete.
+                $outcomes['row_retained_count'] += \count($removed) - $deleted;
+            }
         } finally {
             foreach ($locks as $lock) {
                 $lock->release();

@@ -41,10 +41,11 @@ final class BackgroundProcessCleanupTask
             $this->afterFinishedAt = null;
             $this->afterId = 0;
         }
-        $removed = $this->manager->cleanupExpiredRecords($records, $cutoff);
+        $outcomes = $this->manager->cleanupExpiredRecords($records, $cutoff);
+        // Aggregate skip reasons explain passes that remove nothing, without per-record logs.
         $this->logger->info('background_process.retention_completed', [
             'component' => 'tool.background_process', 'event_type' => 'background_process.retention_completed',
-            'run_id' => null, 'session_id' => null, 'candidate_count' => \count($records), 'removed_count' => $removed,
-        ]);
+            'run_id' => null, 'session_id' => null, 'candidate_count' => \count($records),
+        ] + $outcomes);
     }
 }
