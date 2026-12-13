@@ -217,6 +217,11 @@ final class ToolBatchCollectorDurableTest extends TestCase
                 return $this->inner->loadCall($runId, $turnNo, $stepId, $toolCallId);
             }
 
+            public function loadCalls(string $runId, int $turnNo, string $stepId): array
+            {
+                return $this->inner->loadCalls($runId, $turnNo, $stepId);
+            }
+
             public function loadCallReference(string $runId, int $turnNo, string $stepId, string $toolCallId): ?ToolPayloadReferenceDTO
             {
                 return $this->inner->loadCallReference($runId, $turnNo, $stepId, $toolCallId);

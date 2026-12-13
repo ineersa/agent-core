@@ -52,6 +52,11 @@ final class TestToolBatchStore implements ToolBatchStoreInterface
         return $this->load($runId, $turnNo, $stepId)?->calls[$toolCallId] ?? null;
     }
 
+    public function loadCalls(string $runId, int $turnNo, string $stepId): array
+    {
+        return $this->load($runId, $turnNo, $stepId)?->calls ?? [];
+    }
+
     public function loadCallReference(string $runId, int $turnNo, string $stepId, string $toolCallId): ?ToolPayloadReferenceDTO
     {
         $call = $this->loadCall($runId, $turnNo, $stepId, $toolCallId);

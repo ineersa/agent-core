@@ -21,12 +21,14 @@ use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
@@ -56,6 +58,7 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
@@ -66,13 +69,17 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Ineersa\Tui\Tests\Support\AgentTaskPresentationAssertionsTrait;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LoggerAwareInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Messenger\Handler\HandlersLocator;
 use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -922,6 +929,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($events, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
+            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
         $step = 'stable-resume-step';
         $call = new ExecuteToolCall($parent, 1, $step, 1, hash('sha256', 'stable'), 'resume-stable', 'agent_resume', ['artifact_id' => $artifact, 'task' => 'continue'], 0, parentModel: 'test/model');
@@ -978,6 +986,263 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertNotSame($original->idempotencyKey(), $commands->messages[2]->idempotencyKey());
     }
 
+    public function testWinnerSelectionReadsMixedSiblingCallsInOneBoundedPass(): void
+    {
+        $runner = $this->createStub(AgentRunnerInterface::class);
+        $followUps = [];
+        $runner->method('followUp')->willReturnCallback(static function (string $runId, AgentMessage $message) use (&$followUps): void {
+            $followUps[] = $runId;
+        });
+
+        $soloParent = $this->parentSession('solo-batch');
+        $this->seedTerminalChild($soloParent, 'agent_solo', 'child-solo', latestInputTokens: 10, contextWindow: 200_000);
+        $soloWinner = $this->batchCall($soloParent, 'solo-step', 'solo-winner', 0, ['artifact_id' => 'agent_solo', 'task' => 'continue']);
+        $this->registerBatch($soloParent, 'solo-step', [$soloWinner]);
+
+        $parent = $this->parentSession('mixed-batch');
+        $this->seedTerminalChild($parent, 'agent_mixed', 'child-mixed', latestInputTokens: 10, contextWindow: 200_000);
+        $this->seedTerminalChild($parent, 'agent_other', 'child-other', latestInputTokens: 10, contextWindow: 200_000);
+        $step = 'mixed-step';
+        $read = $this->batchCall($parent, $step, 'mixed-read', 0, ['path' => 'README.md'], toolName: 'read');
+        $winner = $this->batchCall($parent, $step, 'mixed-winner', 9, ['agent_run_id' => 'child-mixed', 'task' => 'continue']);
+        $alias = $this->batchCall($parent, $step, 'mixed-alias', 10, ['artifact_id' => 'agent_mixed', 'agent_run_id' => 'child-mixed', 'task' => 'again']);
+        $other = $this->batchCall($parent, $step, 'mixed-other', 11, ['artifact_id' => 'agent_other', 'task' => 'other child']);
+        $this->registerBatch($parent, $step, [
+            $read,
+            // Malformed arguments: missing and blank task.
+            $this->batchCall($parent, $step, 'mixed-missing-task', 1, ['artifact_id' => 'agent_mixed']),
+            $this->batchCall($parent, $step, 'mixed-blank-task', 2, ['artifact_id' => 'agent_mixed', 'task' => '  ']),
+            // Unresolvable targets: unknown or unsafe identifiers of either kind,
+            // a blank run identifier and conflicting aliases.
+            $this->batchCall($parent, $step, 'mixed-unknown', 3, ['artifact_id' => 'agent_missing', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-conflict', 4, ['artifact_id' => 'agent_mixed', 'agent_run_id' => 'child-other', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-unsafe', 5, ['artifact_id' => '../agent_mixed', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-unknown-run', 6, ['agent_run_id' => 'child-missing', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-unsafe-run', 7, ['agent_run_id' => 'child/mixed', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-blank-run', 8, ['agent_run_id' => '  ', 'task' => 'continue']),
+            $winner,
+            $alias,
+            $other,
+        ]);
+        // A completed sibling result body must stay out of winner selection.
+        $this->collectResult(new ToolCallResult($parent, 1, $step, 1, 'mixed-read', 'mixed-read', 0, str_repeat('result body ', 64)));
+
+        $context = new StackToolExecutionContextAccessor();
+        $service = $this->service($runner, $parent, $context);
+        $sql = self::getContainer()->get('test.sql_logger');
+
+        // Each parent registry read acquires the registry lock once. For this
+        // refusal only, hand out real locks that log their acquisitions.
+        $realLocks = self::getContainer()->get(LockFactory::class);
+        $lockLog = new TestLogger();
+        $locks = $this->createMock(LockFactory::class);
+        $locks->expects($this->exactly(3))->method('createLock')->with('hatfield-agent-artifacts-'.$parent)
+            ->willReturnCallback(static function (string $resource) use ($realLocks, $lockLog): SharedLockInterface {
+                $lock = $realLocks->createLock($resource);
+                \assert($lock instanceof LoggerAwareInterface);
+                $lock->setLogger($lockLog);
+
+                return $lock;
+            });
+        $refusalRegistry = new AgentArtifactRegistry(
+            self::getContainer()->get(SessionAgentArtifactPathResolver::class),
+            self::getContainer()->get(SerializerInterface::class),
+            self::getContainer()->get(ValidatorInterface::class),
+            $locks,
+        );
+        $logger = new TestLogger();
+        $refusalService = $this->service($runner, $parent, $context, $logger, $refusalRegistry);
+
+        $sql->records = [];
+        $refused = $this->invokeBatchCall($refusalService, $context, $alias);
+        $refusalReads = $this->selects($sql);
+        $this->assertInstanceOf(ToolCallException::class, $refused);
+        $this->assertStringContainsString('Duplicate agent_resume for child "agent_mixed"', $refused->getMessage());
+        $this->assertSame([], $followUps);
+        $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'mixed-alias'));
+        // Two reads resolve the call's own artifact and run aliases; winner
+        // selection adds one for all siblings, not one per candidate.
+        $acquired = array_filter($lockLog->records, static fn (array $record): bool => str_starts_with($record['message'], 'Successfully acquired'));
+        $this->assertCount(3, $acquired);
+        // One schedule read plus one bulk invocation read, never one per sibling.
+        $this->assertCount(1, preg_grep('/^SELECT \* FROM tool_batch_call /', $refusalReads), implode("\n", $refusalReads));
+        $this->assertSame([], preg_grep('/FROM tool_batch_call .* AND tool_call_id = \?/', $refusalReads));
+        $this->assertSame([], preg_grep('/SELECT \*[^;]*FROM tool_batch_result|body_reference_json[^;]*FROM tool_batch_result/', $refusalReads));
+        $skipped = array_count_values(array_column(array_column($logger->records, 'context'), 'event_type'));
+        $this->assertSame(['agent_resume.batch_sibling_args_unreadable' => 2, 'agent_resume.batch_sibling_identity_unresolved' => 6], $skipped);
+
+        $soloContext = new StackToolExecutionContextAccessor();
+        $soloService = $this->service($runner, $soloParent, $soloContext);
+        $sql->records = [];
+        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $this->invokeBatchCall($soloService, $soloContext, $soloWinner));
+        $soloReads = $this->selects($sql);
+
+        $sql->records = [];
+        $launched = $this->invokeBatchCall($service, $context, $winner);
+        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $launched);
+        $mixedReads = $this->selects($sql);
+        $this->assertCount(\count($soloReads), $mixedReads, "One sibling:\n".implode("\n", $soloReads)."\n\nMixed siblings:\n".implode("\n", $mixedReads));
+        $this->assertSame([], preg_grep('/SELECT \*[^;]*FROM tool_batch_result|body_reference_json[^;]*FROM tool_batch_result/', $mixedReads));
+        $this->assertSame(['child-solo', 'child-mixed'], $followUps);
+        $this->assertSame($launched->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId('child-mixed')?->batchLifecycleId);
+
+        // The alias stays refused after the winner launched, and redelivery never relaunches.
+        $replayed = $this->invokeBatchCall($service, $context, $alias);
+        $this->assertInstanceOf(ToolCallException::class, $replayed);
+        $this->assertStringContainsString('Duplicate agent_resume', $replayed->getMessage());
+        $redelivered = $this->invokeBatchCall($service, $context, $winner);
+        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $redelivered);
+        $this->assertSame($launched->deferredId, $redelivered->deferredId);
+        $this->assertSame(['child-solo', 'child-mixed'], $followUps);
+
+        $otherOutcome = $this->invokeBatchCall($service, $context, $other);
+        $this->assertInstanceOf(DeferredToolCompletionOutcome::class, $otherOutcome);
+        $this->assertSame(['child-solo', 'child-mixed', 'child-other'], $followUps);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function corruptSiblingRows(): iterable
+    {
+        yield 'mode differs from payload' => ['mode', 'Stored tool batch call type or mode is invalid.'];
+        yield 'reference identity differs from row' => ['reference', 'Stored tool batch data reference identity is invalid.'];
+        yield 'reference points at a missing body' => ['body', 'Active tool data is missing.'];
+    }
+
+    #[DataProvider('corruptSiblingRows')]
+    public function testCorruptLaterSiblingFailsWinnerSelectionBeforeReservation(string $corruption, string $message): void
+    {
+        $parent = $this->parentSession('corrupt-sibling-'.$corruption);
+        $this->seedTerminalChild($parent, 'agent_corrupt', 'child-corrupt', latestInputTokens: 10, contextWindow: 200_000);
+        $step = 'corrupt-step';
+        $winner = $this->batchCall($parent, $step, 'corrupt-winner', 0, ['artifact_id' => 'agent_corrupt', 'task' => 'continue']);
+        $this->registerBatch($parent, $step, [
+            $winner,
+            $this->batchCall($parent, $step, 'corrupt-later', 1, ['path' => 'README.md'], toolName: 'read'),
+        ]);
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $where = ['run_id' => $parent, 'tool_call_id' => 'corrupt-later'];
+        $reference = json_decode((string) $connection->fetchOne('SELECT body_reference_json FROM tool_batch_call WHERE run_id = ? AND tool_call_id = ?', [$parent, 'corrupt-later']), true, 512, \JSON_THROW_ON_ERROR);
+        match ($corruption) {
+            'mode' => $connection->update('tool_batch_call', ['mode' => 'parallel'], $where),
+            'reference' => $connection->update('tool_batch_call', ['body_reference_json' => json_encode(['order_index' => 7] + $reference, \JSON_THROW_ON_ERROR)], $where),
+            'body' => $connection->update('tool_batch_call', ['body_reference_json' => json_encode(['sha256' => hash('sha256', 'missing')] + $reference, \JSON_THROW_ON_ERROR)], $where),
+        };
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+        $context = new StackToolExecutionContextAccessor();
+
+        $error = $this->invokeBatchCall($this->service($runner, $parent, $context), $context, $winner);
+
+        $this->assertInstanceOf(\RuntimeException::class, $error);
+        $this->assertNotInstanceOf(ToolCallException::class, $error);
+        $this->assertSame($message, $error->getMessage());
+        $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'corrupt-winner'));
+    }
+
+    /** @return iterable<string, array{?string, bool, string}> */
+    public static function missingBatchMembership(): iterable
+    {
+        yield 'no active step' => [null, false, 'agent_resume requires an active tool batch step.'];
+        yield 'unregistered batch' => ['missing-step', false, 'agent_resume requires a registered tool batch.'];
+        yield 'not a batch member' => ['member-step', true, 'agent_resume is not a member of the registered tool batch.'];
+    }
+
+    public function testStoredInvocationForAnotherChildLeavesNoCanonicalWinner(): void
+    {
+        $parent = $this->parentSession('no-winner');
+        $this->seedTerminalChild($parent, 'agent_requested', 'child-requested', latestInputTokens: 10, contextWindow: 200_000);
+        $this->seedTerminalChild($parent, 'agent_stored', 'child-stored', latestInputTokens: 10, contextWindow: 200_000);
+        $this->registerBatch($parent, 'no-winner-step', [$this->batchCall($parent, 'no-winner-step', 'resume-call', 0, ['artifact_id' => 'agent_stored', 'task' => 'continue'])]);
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+        $context = new StackToolExecutionContextAccessor();
+        $service = $this->service($runner, $parent, $context);
+
+        try {
+            $context->with(
+                new ToolContext($parent, 1, 'resume-call', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'no-winner-step', parentModel: 'test/model'),
+                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_requested', task: 'continue')),
+            );
+            $this->fail('A call whose stored invocation targets another child cannot win.');
+        } catch (ToolCallException $error) {
+            $this->assertSame('agent_resume could not resolve a canonical batch winner for this child.', $error->getMessage());
+        }
+        $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'resume-call'));
+    }
+
+    #[DataProvider('missingBatchMembership')]
+    public function testWinnerSelectionRequiresRegisteredBatchMembership(?string $step, bool $registerSibling, string $message): void
+    {
+        $parent = $this->parentSession('membership');
+        $this->seedTerminalChild($parent, 'agent_member', 'child-member', latestInputTokens: 10, contextWindow: 200_000);
+        if ($registerSibling) {
+            $this->registerBatch($parent, (string) $step, [$this->batchCall($parent, (string) $step, 'registered-sibling', 0, ['artifact_id' => 'agent_member', 'task' => 'continue'])]);
+        }
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+        $context = new StackToolExecutionContextAccessor();
+        $service = $this->service($runner, $parent, $context);
+
+        try {
+            $context->with(
+                new ToolContext($parent, 1, 'unregistered-call', 'agent_resume', new NullCancellationToken(), 30, 1, stepId: $step, parentModel: 'test/model'),
+                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_member', task: 'continue')),
+            );
+            $this->fail('Resume outside its registered batch must be refused.');
+        } catch (ToolCallException $error) {
+            $this->assertSame($message, $error->getMessage());
+        }
+        $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'unregistered-call'));
+    }
+
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
+    }
+
+    /** @param array<string, mixed> $args */
+    private function batchCall(string $parent, string $step, string $toolCallId, int $orderIndex, array $args, string $toolName = 'agent_resume'): ExecuteToolCall
+    {
+        return new ExecuteToolCall($parent, 1, $step, 1, hash('sha256', $step.'|'.$toolCallId), $toolCallId, $toolName, $args, $orderIndex, parentModel: 'test/model');
+    }
+
+    /** @param list<ExecuteToolCall> $calls */
+    private function registerBatch(string $parent, string $step, array $calls): void
+    {
+        $store = self::getContainer()->get(ToolBatchStoreInterface::class);
+        TestToolBatchRegistration::register(new ToolBatchCollector($store), $store, $parent, 1, $step, $calls);
+    }
+
+    private function collectResult(ToolCallResult $result): void
+    {
+        $store = self::getContainer()->get(ToolBatchStoreInterface::class);
+        $action = (new ToolBatchCollector($store))->prepareCollect($result)->action;
+        $this->assertNotNull($action);
+        $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO('collect-'.$result->toolCallId, ['run_id' => $result->runId(), 'actions' => [$action]]));
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()->transactional($apply);
+    }
+
+    private function invokeBatchCall(AgentResumeExecutionService $service, StackToolExecutionContextAccessor $context, ExecuteToolCall $call): DeferredToolCompletionOutcome|\Throwable
+    {
+        try {
+            return $context->with(
+                new ToolContext($call->runId(), 1, $call->toolCallId, 'agent_resume', new NullCancellationToken(), 30, $call->orderIndex, stepId: $call->stepId(), parentModel: 'test/model'),
+                static fn (): DeferredToolCompletionOutcome => $service->resume($call->runId(), self::getContainer()->get(SerializerInterface::class)->denormalize($call->args, AgentResumeArgumentsDTO::class)),
+            );
+        } catch (\Throwable $error) {
+            return $error;
+        }
+    }
+
+    /** @return list<string> */
+    private function selects(TestLogger $sql): array
+    {
+        return array_values(array_filter(
+            array_map(static fn (array $record): string => (string) ($record['context']['sql'] ?? ''), $sql->records),
+            static fn (string $query): bool => str_starts_with($query, 'SELECT'),
+        ));
+    }
+
     private function resumeCommandBus(AgentRunnerInterface $runner): MessageBusInterface
     {
         $serializer = self::getContainer()->get(SerializerInterface::class);
@@ -1000,11 +1265,13 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         AgentRunnerInterface $agentRunner,
         string $parentRunId,
         ?StackToolExecutionContextAccessor $contextAccessor = null,
+        ?TestLogger $logger = null,
+        ?AgentArtifactRegistry $registry = null,
     ): AgentResumeExecutionService {
         $eventStore = $this->createConfiguredStub(EventStoreInterface::class, ['latestSequenceFor' => 1]);
 
         return new AgentResumeExecutionService(
-            artifactRegistry: $this->registry(),
+            artifactRegistry: $registry ?? $this->registry(),
             batchRepository: self::getContainer()->get(DeferredSubagentBatchRepository::class),
             childRepository: self::getContainer()->get(DeferredSubagentChildRepository::class),
             identityFactory: new DeferredSubagentBatchIdentityFactory(),
@@ -1019,11 +1286,12 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             depthGuard: new AgentDepthGuard(),
             contextAccessor: $contextAccessor ?? new StackToolExecutionContextAccessor(),
             agentsConfig: new AgentsConfig(),
-            logger: new NullLogger(),
+            logger: $logger ?? new NullLogger(),
             toolBatches: self::getContainer()->get(ToolBatchStoreInterface::class),
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($eventStore, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
+            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
     }
 
@@ -1073,6 +1341,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($eventStore, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
+            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
 
         $stepId = 'resume-step-'.$toolCallId;

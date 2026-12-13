@@ -69,6 +69,19 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
         return false === $row ? null : $this->decodeCall($row);
     }
 
+    public function loadCalls(string $runId, int $turnNo, string $stepId): array
+    {
+        $this->sanitizeRunId($runId);
+        $store = $this->withRunPayloads($runId);
+        $calls = [];
+        foreach ($this->connection->iterateAssociative('SELECT * FROM tool_batch_call WHERE run_id = ? AND turn_no = ? AND step_id = ? ORDER BY rowid', [$runId, $turnNo, $stepId]) as $row) {
+            $call = $store->decodeCall($row);
+            $calls[$call->toolCallId] = $call;
+        }
+
+        return $calls;
+    }
+
     public function loadCallReference(string $runId, int $turnNo, string $stepId, string $toolCallId): ?ToolPayloadReferenceDTO
     {
         $this->sanitizeRunId($runId);
@@ -338,19 +351,6 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
                 $this->logger->warning('tool_payload.cleanup_failed', ['run_id' => $runId, 'session_id' => $runId, 'tool_call_id' => $id, 'component' => 'tool_batch', 'event_type' => 'tool_payload.cleanup_failed', 'exception_class' => $exception::class]);
             }
         }
-    }
-
-    /** @return array<string, ExecuteToolCall> */
-    private function loadCalls(string $runId, int $turnNo, string $stepId): array
-    {
-        $store = $this->withRunPayloads($runId);
-        $calls = [];
-        foreach ($this->connection->iterateAssociative('SELECT * FROM tool_batch_call WHERE run_id = ? AND turn_no = ? AND step_id = ? ORDER BY rowid', [$runId, $turnNo, $stepId]) as $row) {
-            $call = $store->decodeCall($row);
-            $calls[$call->toolCallId] = $call;
-        }
-
-        return $calls;
     }
 
     private function withRunPayloads(string $runId): self
