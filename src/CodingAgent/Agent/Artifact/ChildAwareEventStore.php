@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 
@@ -20,17 +21,22 @@ use Ineersa\CodingAgent\Session\SessionRunEventStore;
  * For child agent run IDs, creates per-instance AgentChildRunEventStore
  * and delegates to it.
  *
- * Child run location uses AgentChildRunDirectory.
+ * Child run location uses AgentChildRunDirectory. Existing canonical sessions
+ * are remembered as parents, so each commit phase does not repeat discovery.
  */
 final class ChildAwareEventStore implements PreparedTransitionEventStoreInterface, RunHistorySourceProviderInterface
 {
     /** @var array<string, AgentChildRunEventStore> agentRunId → store */
     private array $childStores = [];
 
+    /** @var array<string, true> canonical session IDs confirmed in the session table */
+    private array $parentRuns = [];
+
     public function __construct(
         private readonly EventStoreInterface $parentStore,
         private readonly AgentChildRunEventStoreFactory $childStoreFactory,
         private readonly AgentChildRunDirectory $childRunDirectory,
+        private readonly HatfieldSessionStore $sessions,
     ) {
     }
 
@@ -162,6 +168,19 @@ final class ChildAwareEventStore implements PreparedTransitionEventStoreInterfac
     {
         if (isset($this->childStores[$runId])) {
             return $this->childStores[$runId];
+        }
+        if (isset($this->parentRuns[$runId])) {
+            return null;
+        }
+
+        // Child run IDs are UUIDs, so an existing session row is never a child.
+        // Only the canonical numeric spelling names that row ("01" may be a
+        // child ID). Unknown runs are not remembered: another process may
+        // reserve them as children later.
+        if ((string) (int) $runId === $runId && $this->sessions->exists($runId)) {
+            $this->parentRuns[$runId] = true;
+
+            return null;
         }
 
         $entry = $this->childRunDirectory->locate($runId);
