@@ -128,9 +128,11 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
      * SELECTs of one streamed invocation, by caller. The container's adapter,
      * generic completions bridge, EventSource framing, cancel-aware HTTP client,
      * RunCancellationToken and this repository run unchanged; MockHttpClient
-     * replaces only the network. A pass-through probe token attributes each poll
-     * and writes the simulated cross-process cancel at an exact adapter poll.
-     * Counts go to the Castor QA report directory and are not asserted.
+     * replaces the Amp transport, so progress-callback counts follow the mock's
+     * per-chunk cadence, not Amp's per-tick one. A pass-through probe token
+     * attributes each poll and writes the simulated cross-process cancel at an
+     * exact adapter poll. Counts go to the Castor QA report directory and are
+     * not asserted.
      */
     public function testStreamingCancellationPollMeasurement(): void
     {
@@ -248,11 +250,12 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
             $this->assertSame($text, $result->assistantMessage?->asText());
             $adapterPolls = $report[$cancellation]['not cancelled']['by_source']['LlmPlatformAdapter::consumeStream']['polls'];
             $setStatus(RunStatus::Cancelling);
-            [$result, $report[$cancellation]['before first delta']] = $measure(16, 16);
+            [$result, $report[$cancellation]['before request']] = $measure(16, 16);
             $this->assertSame('aborted', $result->stopReason);
             $this->assertNull($result->assistantMessage?->asText());
-            // Poll 1 precedes the stream; the last in-loop poll is the one before the post-stream check.
-            foreach (['midstream' => intdiv($adapterPolls, 2), 'after final delta' => $adapterPolls - 1] as $name => $poll) {
+            // Poll 1 is the adapter's pre-stream check on the open response; the
+            // last in-loop poll is the one before the post-stream check.
+            foreach (['before first delta' => 1, 'midstream' => intdiv($adapterPolls, 2), 'after final delta' => $adapterPolls - 1] as $name => $poll) {
                 $setStatus(RunStatus::Running);
                 [$result, $report[$cancellation][$name]] = $measure(16, 16, $poll);
                 $this->assertSame('aborted', $result->stopReason, $name);
