@@ -102,6 +102,27 @@ final class TuiModelInteractionVirtualTest extends TestCase
         $this->assertSame(ThemeColorEnum::ThinkingLow, $footer->getSegments()[0]->color);
     }
 
+    public function testDelayedStartDuringToolExecutionCannotReopenTheCompletedStep(): void
+    {
+        $state = new TuiSessionState(self::SESSION_ID);
+        $state->footerModel = 'one/sol';
+        $state->footerReasoning = 'high';
+        $footer = new FooterStateSegmentProvider($state);
+        $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer(), null);
+        $identity = ['model' => 'one/sol', 'reasoning' => 'high'];
+        $applier->apply($state, new RuntimeEvent('assistant.message_completed', self::SESSION_ID, 1, ['message_id' => 's1'] + $identity));
+        $applier->apply($state, new RuntimeEvent('tool_execution.started', self::SESSION_ID, 2, ['tool_call_id' => 'call-1', 'tool_name' => 'bash']));
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, ['step_id' => 's1'] + $identity));
+
+        $this->assertSame('last: sol', $footer->getSegments()[1]->text);
+        $this->assertTrue($state->footerInvocation?->completed);
+
+        // Reusing the same model is normal; only the step identity distinguishes it.
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, ['step_id' => 's2'] + $identity));
+        $this->assertSame('sol', $footer->getSegments()[1]->text);
+        $this->assertFalse($state->footerInvocation?->completed);
+    }
+
     private function createTranscriptProjector(): TranscriptProjector
     {
         $dispatcher = new EventDispatcher();

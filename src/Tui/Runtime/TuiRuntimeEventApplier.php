@@ -133,6 +133,15 @@ final readonly class TuiRuntimeEventApplier
      */
     public function apply(TuiSessionState $state, RuntimeEvent $event, bool $replayMode = false): void
     {
+        // The run-control pipe can deliver a completion before the LLM pipe
+        // delivers its start. Tool execution keeps the run nonterminal meanwhile.
+        if (RuntimeEventTypeEnum::AssistantMessageStarted->value === $event->type
+            && $event->runId === $state->sessionId
+            && null !== $state->lastCompletedAssistantStepId
+            && $state->lastCompletedAssistantStepId === ($event->payload['step_id'] ?? null)) {
+            return;
+        }
+
         if (RuntimeEventTypeEnum::TurnStarted->value === $event->type) {
             if ($replayMode) {
                 $state->usage->resetTurnForReplay();
@@ -173,6 +182,7 @@ final readonly class TuiRuntimeEventApplier
             $this->projector->reset();
 
             $state->footerInvocation = null;
+            $state->lastCompletedAssistantStepId = null;
             $state->activity = RunActivityStateEnum::Idle;
             $state->queuedFollowUps = [];
             $state->pendingEditorRestoreText = null;
@@ -234,6 +244,11 @@ final readonly class TuiRuntimeEventApplier
         // buffer coalesces transient stream events behind that durable checkpoint.
         if (!$replayMode && $state->sessionReady && $event->runId === $state->sessionId
             && \in_array($event->type, [RuntimeEventTypeEnum::AssistantMessageStarted->value, RuntimeEventTypeEnum::AssistantMessageCompleted->value], true)) {
+            $completed = RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type;
+            if ($completed) {
+                $messageId = $event->payload['message_id'] ?? null;
+                $state->lastCompletedAssistantStepId = \is_string($messageId) && '' !== $messageId ? $messageId : null;
+            }
             $model = $event->payload['model'] ?? null;
             $reasoning = $event->payload['reasoning'] ?? null;
             $state->footerInvocation = null;
@@ -244,7 +259,7 @@ final readonly class TuiRuntimeEventApplier
                 $state->footerInvocation = new FooterInvocationDTO(
                     $model,
                     $this->modelSelection?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
-                    RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type,
+                    $completed,
                 );
             }
         }

@@ -135,6 +135,7 @@ final class TuiSessionState
     // ── Footer/runtime projection state ──
     // The qualified selection can change independently of the request already in flight.
     public ?FooterInvocationDTO $footerInvocation = null;
+    public ?string $lastCompletedAssistantStepId = null;
     public string $footerModel = '';
     public string $footerReasoning = '';
     /** Context window size of the current model, or 0 when unknown. */
@@ -227,6 +228,7 @@ final class TuiSessionState
     public function beginBootstrapAttach(): void
     {
         $this->footerInvocation = null;
+        $this->lastCompletedAssistantStepId = null;
         $this->sessionReady = false;
         $this->bootstrapMounted = false;
         $this->bootstrapError = null;
