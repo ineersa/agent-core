@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Logging;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\CLI\FileMentionIndexBuilder;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Logging\LogContextProcessor;
 use Ineersa\CodingAgent\Logging\SessionResourceSampleMessage;
@@ -20,7 +21,6 @@ use Monolog\Level;
 use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Scheduler\Generator\MessageContext;
@@ -276,20 +276,21 @@ final class SessionResourceSamplerTaskTest extends TestCase
                     if ($messages[0] instanceof SessionResourceSampleMessage) {
                         $this->assertSame('every 60 seconds', (string) $job->getTrigger());
                     } elseif ($messages[0] instanceof ServiceCallMessage) {
-                        $maintenance[$messages[0]->getServiceId()] = (string) $job->getTrigger();
+                        $maintenance[$messages[0]->getServiceId()] = $messages[0]->getMethod().' '.$job->getTrigger();
                     }
                 }
                 sort($payloadTypes);
                 ksort($maintenance);
                 $this->assertSame([
-                    TemporarySessionCleanupTask::class => 'every 1800 seconds',
-                    BackgroundProcessCleanupTask::class => 'every 300 seconds',
-                    BackgroundProcessRecoveryTask::class => 'every 300 seconds',
-                    NativeSidecarLockPruneTask::class => 'every 300 seconds',
+                    FileMentionIndexBuilder::class => 'refreshScheduled every 30 seconds',
+                    TemporarySessionCleanupTask::class => '__invoke every 1800 seconds',
+                    BackgroundProcessCleanupTask::class => '__invoke every 300 seconds',
+                    BackgroundProcessRecoveryTask::class => '__invoke every 300 seconds',
+                    NativeSidecarLockPruneTask::class => '__invoke every 300 seconds',
                 ], $maintenance);
                 $this->assertSame([
                     SessionResourceSampleMessage::class,
-                    RunCommandMessage::class,
+                    ServiceCallMessage::class,
                     ServiceCallMessage::class,
                     ServiceCallMessage::class,
                     ServiceCallMessage::class,
