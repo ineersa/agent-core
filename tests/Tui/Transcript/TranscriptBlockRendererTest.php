@@ -167,7 +167,7 @@ final class TranscriptBlockRendererTest extends TestCase
         $streamDispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
         $streamDispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
         $observer = new LlmStreamDispatchObserver($streamDispatcher);
-        $observer->onStreamStart('run', 'step');
+        $observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $observer->onDelta('run', 'step', new ThinkingStart());
         $observer->onDelta('run', 'step', new ThinkingDelta('Hidden reasoning'));
         $observer->onDelta('run', 'step', new ThinkingComplete('Hidden reasoning'));

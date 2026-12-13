@@ -23,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscrib
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
@@ -335,6 +336,7 @@ final class RuntimeEventPollerTest extends TestCase
 
     public function testPollHandlesFatalTypedTransportErrorWithErrorBlock(): void
     {
+        $this->state->footerInvocation = new FooterInvocationDTO('one/sol', 'high', false);
         $this->client->expects($this->once())
             ->method('events')
             ->with('test-run', $this->anything())
@@ -346,6 +348,7 @@ final class RuntimeEventPollerTest extends TestCase
         $result = $this->poller->poll($this->state, $this->client);
 
         // Typed transport failures are fatal on first hit (skip retry).
+        $this->assertNull($this->state->footerInvocation);
         $this->assertInstanceOf(TranscriptChangeSet::class, $result);
         $this->assertCount(1, $result->upserts);
         $this->assertSame(RunActivityStateEnum::Failed, $this->state->activity);

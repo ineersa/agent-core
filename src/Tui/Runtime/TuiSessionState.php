@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\Tui\ImagePaste\PastedImagePendingDTO;
 use Ineersa\Tui\Listener\PreviewExpansionInputListener;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 
 /**
@@ -57,7 +58,15 @@ final class TuiSessionState
      * RuntimeEventPoller (on each poll from runtime events).
      * Replaces the prior getWorkingMessage() heuristic.
      */
-    public RunActivityStateEnum $activity = RunActivityStateEnum::Idle;
+    public RunActivityStateEnum $activity = RunActivityStateEnum::Idle {
+        set {
+            // Local transport failures also terminate activity, without a final runtime event.
+            if ($value->isTerminal() && !$this->footerInvocation?->completed) {
+                $this->footerInvocation = null;
+            }
+            $this->activity = $value;
+        }
+    }
 
     /**
      * Whether the current run was created by a shell-only ! command
@@ -124,7 +133,8 @@ final class TuiSessionState
     public ?string $llmRetryWorkingMessage = null;
 
     // ── Footer/runtime projection state ──
-    // Updated by FooterStateListener on each poll.
+    // The qualified selection can change independently of the request already in flight.
+    public ?FooterInvocationDTO $footerInvocation = null;
     public string $footerModel = '';
     public string $footerReasoning = '';
     /** Context window size of the current model, or 0 when unknown. */
@@ -216,6 +226,7 @@ final class TuiSessionState
     /** Mark the start of an attach/bootstrap window and clear prior draft tracking. */
     public function beginBootstrapAttach(): void
     {
+        $this->footerInvocation = null;
         $this->sessionReady = false;
         $this->bootstrapMounted = false;
         $this->bootstrapError = null;

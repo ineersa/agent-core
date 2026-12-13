@@ -434,7 +434,7 @@ final class LlmPlatformAdapterTest extends TestCase
             /** @var array<string, true> */
             public array $reached = [];
 
-            public function onStreamStart(string $runId, ?string $stepId): void
+            public function onStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void
             {
                 $this->reached['start'] = true;
             }
@@ -482,7 +482,7 @@ final class LlmPlatformAdapterTest extends TestCase
 
         // Throwing observers must not propagate out of the wrappers — if they
         // did, the test would error here before reaching the assertions.
-        $invoke('notifyStreamStart', 'run-obs', 'step-1');
+        $invoke('notifyStreamStart', 'run-obs', 'step-1', 'provider/model', 'high');
         $invoke('notifyDelta', 'run-obs', 'step-1', new TextDelta('x'));
         $invoke('notifyStreamEnd', 'run-obs', 'step-1');
         $invoke('notifyStreamError', 'run-obs', 'step-1', new \RuntimeException('original-stream-error'));
@@ -515,7 +515,7 @@ final class LlmPlatformAdapterTest extends TestCase
         // Empty run ids are suppressed: no callback, no log record.
         $reachedCount = \count($observer->reached);
         $recordCount = \count($logger->records);
-        $invoke('notifyStreamStart', '', 'step-1');
+        $invoke('notifyStreamStart', '', 'step-1', 'provider/model', 'high');
         $this->assertCount($reachedCount, $observer->reached, 'Empty run id must not forward to the observer.');
         $this->assertCount($recordCount, $logger->records, 'Empty run id must not produce log records.');
     }

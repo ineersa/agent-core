@@ -124,7 +124,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $harness->startInputLoop();
         $harness->sendInput($sequence);
 
-        $this->assertSame('flash', $state->footerModel);
+        $this->assertSame('llama_cpp/flash', $state->footerModel);
         $harness->stopInputLoop();
     }
 
@@ -160,7 +160,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $harness->startInputLoop();
         $harness->sendInput("\x10");
 
-        $this->assertSame('flash', $state->footerModel);
+        $this->assertSame('llama_cpp/flash', $state->footerModel);
         $this->assertSame('llama_cpp/flash', $this->sessionStore->findSession($id)?->model);
         $this->assertTrue($this->sessionStore->findSession($id)?->draft);
         $this->assertSame('off', $this->sessionStore->findSession($id)?->reasoning);

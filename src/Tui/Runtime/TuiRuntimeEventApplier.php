@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
@@ -135,6 +136,7 @@ final readonly class TuiRuntimeEventApplier
                 $state->usage->resetTurn();
             }
         } elseif (RuntimeEventTypeEnum::LlmRequestRetrying->value === $event->type) {
+            $state->footerInvocation = null;
             $attempt = \is_int($event->payload['attempt'] ?? null) ? $event->payload['attempt'] : 0;
             $maxAttempts = \is_int($event->payload['max_attempts'] ?? null) ? $event->payload['max_attempts'] : 0;
             $delayMs = \is_int($event->payload['delay_ms'] ?? null) ? $event->payload['delay_ms'] : 0;
@@ -166,6 +168,7 @@ final readonly class TuiRuntimeEventApplier
             // from SessionTranscriptProvider (isolated projector).
             $this->projector->reset();
 
+            $state->footerInvocation = null;
             $state->activity = RunActivityStateEnum::Idle;
             $state->queuedFollowUps = [];
             $state->pendingEditorRestoreText = null;
@@ -221,6 +224,17 @@ final readonly class TuiRuntimeEventApplier
                 || str_starts_with($event->type, 'tool_execution.')
             )) {
             return;
+        }
+
+        // A fast response can reach the TUI as a completion alone: the process
+        // buffer coalesces transient stream events behind that durable checkpoint.
+        if (!$replayMode && $state->sessionReady && $event->runId === $state->sessionId
+            && \in_array($event->type, [RuntimeEventTypeEnum::AssistantMessageStarted->value, RuntimeEventTypeEnum::AssistantMessageCompleted->value], true)) {
+            $model = $event->payload['model'] ?? null;
+            $reasoning = $event->payload['reasoning'] ?? null;
+            $state->footerInvocation = \is_string($model) && '' !== $model
+                ? new FooterInvocationDTO($model, \is_string($reasoning) ? $reasoning : '', RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type)
+                : null;
         }
 
         $state->applyQueuedUserMessageEvent($event);

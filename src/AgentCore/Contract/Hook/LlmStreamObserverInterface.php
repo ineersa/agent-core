@@ -26,7 +26,7 @@ interface LlmStreamObserverInterface
      * @param string      $runId  the active run identifier (nullable in parent context but guaranteed non-empty at stream time)
      * @param string|null $stepId the active step identifier; null when not available
      */
-    public function onStreamStart(string $runId, ?string $stepId): void;
+    public function onStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void;
 
     /**
      * Called for every streaming delta returned by the platform.

@@ -65,7 +65,7 @@ final class AssistantTextStreamSubscriber implements EventSubscriberInterface
         $this->emit(
             $event->runId, $event->stepId,
             RuntimeEventTypeEnum::AssistantMessageStarted,
-            [],
+            ['model' => $event->model, 'reasoning' => $event->reasoning],
         );
     }
 
