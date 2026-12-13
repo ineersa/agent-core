@@ -1078,7 +1078,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     {
         yield 'mode differs from payload' => ['mode', 'Stored tool batch call type or mode is invalid.'];
         yield 'reference identity differs from row' => ['reference', 'Stored tool batch data reference identity is invalid.'];
-        yield 'reference points at a missing body' => ['body', ''];
+        yield 'reference points at a missing body' => ['body', 'Active tool data is missing.'];
     }
 
     #[DataProvider('corruptSiblingRows')]
@@ -1108,9 +1108,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->assertInstanceOf(\RuntimeException::class, $error);
         $this->assertNotInstanceOf(ToolCallException::class, $error);
-        if ('' !== $message) {
-            $this->assertSame($message, $error->getMessage());
-        }
+        $this->assertSame($message, $error->getMessage());
         $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'corrupt-winner'));
     }
 
