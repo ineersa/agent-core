@@ -105,7 +105,7 @@ final class TuiSessionCompositionFactory
         /** @var TranscriptProjectorInterface $childProjector */
         $childProjector = $this->projectors->get('child');
 
-        $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer);
+        $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer, $this->modelService);
         $parentPoller = new RuntimeEventPoller(
             $parentEventApplier,
             $this->logger,

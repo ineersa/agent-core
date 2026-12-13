@@ -8,6 +8,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Tui\Extension\TuiSessionContextDecorator;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use PHPUnit\Framework\TestCase;
 
@@ -54,6 +55,9 @@ final class TuiSessionContextDecoratorTest extends TestCase
         $this->assertNull($usage?->contextWindow);
         $state->contextWindow = 200000;
         $this->assertSame(200000, $context->getContextUsage()?->contextWindow);
+        $state->footerInvocation = new FooterInvocationDTO('other/answering', 'low', false);
+        $this->assertSame('answering', $context->getContextUsage()?->model);
+        $this->assertNull($context->getContextUsage()?->contextWindow);
         $context->bindState(null);
         $this->assertNull($context->getContextUsage());
     }

@@ -116,10 +116,11 @@ prompts or commands). A zero count means none; `null` counts or schedules mean
 inventory is unavailable. Each call reads storage, so do not call it in a loop.
 Other processes have no selected session.
 
-`getContextUsage(): ?SessionContextUsageDTO` reads the same live state as the
-footer and `/usage`: nullable `model` (footer name), `contextTokens` (latest-turn
-input tokens, not cumulative totals), and `contextWindow`. Unknown values are
-null. The DTO is in `Session\DTO`. No provider calls or transcript reads occur;
+`getContextUsage(): ?SessionContextUsageDTO` reports the answering model’s short
+name during a live stream, otherwise the selected model’s short name (`model`).
+`contextTokens` counts input tokens from the latest measured turn, not a live
+estimate or cumulative total. `contextWindow` is null while a different model
+answers. Unknown values are null. The DTO is in `Session\DTO`. No provider calls or transcript reads occur;
 the result is null outside a matching selected interactive session.
 
 `sendMessage(SessionMessageDTO)` delivers a model-visible message to the

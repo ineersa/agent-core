@@ -9,6 +9,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Listener\FooterStateSegmentProvider;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
+use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -103,6 +105,25 @@ class FooterStateSegmentProviderTest extends TestCase
         foreach ($segments as $segment) {
             $this->assertStringNotContainsString('reasoning:', $segment->text);
         }
+    }
+
+    #[Test]
+    public function testUnconfirmedSelectionAndSameNameSwitchesAreDistinct(): void
+    {
+        $state = $this->state;
+        $state->activity = RunActivityStateEnum::Running;
+        $state->footerModel = 'local/flash';
+        $state->footerReasoning = 'low';
+        $footer = new FooterStateSegmentProvider($state);
+        $this->assertSame('selected: flash', $footer->getSegments()[1]->text);
+        $state->footerInvocation = new FooterInvocationDTO('local/flash', 'low', true);
+        $this->assertSame('last: flash', $footer->getSegments()[1]->text);
+        $state->footerInvocation = new FooterInvocationDTO('other/flash', 'low', false);
+        $this->assertSame('other/flash', $footer->getSegments()[1]->text);
+        $this->assertSame('→ local/flash', $footer->getSegments()[2]->text);
+        $state->footerInvocation = new FooterInvocationDTO('local/flash', 'high', false);
+        $this->assertSame(ThemeColorEnum::ThinkingHigh, $footer->getSegments()[1]->color);
+        $this->assertSame(ThemeColorEnum::ThinkingLow, $footer->getSegments()[2]->color);
     }
 
     #[Test]

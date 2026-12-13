@@ -64,6 +64,47 @@ final class TuiRuntimeEventApplierTest extends TestCase
         }
     }
 
+    public function testOnlyLiveSessionEvidenceSuppliesTheLastModel(): void
+    {
+        $applier = $this->buildApplier();
+        $state = new TuiSessionState('1', true);
+        $state->footerModel = 'one/chosen';
+        $completed = new RuntimeEvent('assistant.message_completed', '1', 1, ['model' => 'two/chosen', 'reasoning' => 'medium']);
+        $applier->apply($state, $completed, replayMode: true);
+        $this->assertNull($state->footerInvocation);
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', 'child', 0, ['model' => 'child/model']));
+        $this->assertNull($state->footerInvocation);
+        $applier->apply($state, $completed);
+        $this->assertSame('two/chosen', $state->footerInvocation?->model);
+        $this->assertSame('medium', $state->footerInvocation->reasoning);
+        $this->assertTrue($state->footerInvocation->completed);
+        $this->assertSame('one/chosen', $state->footerModel);
+        $applier->apply($state, new RuntimeEvent(RuntimeEventTypeEnum::RunHistoryPositionChanged->value, '1', 2));
+        $this->assertNull($state->footerInvocation);
+        $applier->apply($state, $completed);
+        $state->beginBootstrapAttach();
+        $this->assertNull($state->footerInvocation);
+        $applier->apply($state, $completed);
+        $this->assertNull($state->footerInvocation);
+    }
+
+    public function testAnInterruptedRequestDoesNotRemainActive(): void
+    {
+        foreach ([RuntimeEventTypeEnum::LlmRequestRetrying, RuntimeEventTypeEnum::RunCancelled, RuntimeEventTypeEnum::AssistantMessageFailed] as $end) {
+            $applier = $this->buildApplier();
+            $state = new TuiSessionState('1');
+            $start = new RuntimeEvent('assistant.message_started', '1', 0, ['model' => 'one/active']);
+            $applier->apply($state, $start);
+            $this->assertSame('one/active', $state->footerInvocation?->model);
+            $applier->apply($state, new RuntimeEvent($end->value, '1', 1));
+            $this->assertNull($state->footerInvocation);
+            if ($state->activity->isTerminal()) {
+                $applier->apply($state, $start);
+                $this->assertNull($state->footerInvocation);
+            }
+        }
+    }
+
     public function testRunHistoryPositionChangedClearsStaleQueuedUserMessages(): void
     {
         // Thesis: without clearing queuedUserMessages on RunHistoryPositionChanged, history select/resume
@@ -255,7 +296,7 @@ final class TuiRuntimeEventApplierTest extends TestCase
 
     private function buildApplier(): TuiRuntimeEventApplier
     {
-        return new TuiRuntimeEventApplier($this->buildProjector(), SubagentProgressSerializerTestSupport::denormalizer());
+        return new TuiRuntimeEventApplier($this->buildProjector(), SubagentProgressSerializerTestSupport::denormalizer(), null);
     }
 
     private function buildProjector(): TranscriptProjector

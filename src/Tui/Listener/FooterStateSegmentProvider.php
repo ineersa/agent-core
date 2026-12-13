@@ -15,7 +15,7 @@ use Ineersa\Tui\Theme\ThemeColorEnum;
  * formatted segments matching the Pi reference footer composition.
  *
  * Segment order:
- *   ◆ model (priority 0-1) — both coloured by reasoning level
+ *   ◆ model [→ selection] (priority 0-2) — coloured by reasoning level
  *     token block: input/output(10)  $cost(11)  ↻cache%(12, opt)  pct% used/ctx(13)
  *     ⚡ t/s (15, optional)
  *     ⏱ elapsed (20)
@@ -43,10 +43,17 @@ final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
 
         $segments = [];
 
-        // ── Group 1: ◆ model (priorities 0-1) ──
-        // Both diamond and model name reflect the current reasoning level.
-        $modelName = '' !== $s->footerModel ? $s->footerModel : 'no-model';
-        $thinkColor = self::thinkingColor($s->footerReasoning);
+        // ── Group 1: ◆ model (priorities 0-2) ──
+        $invocation = $s->footerInvocation;
+        $selected = '' !== $s->footerModel ? $s->footerModel : 'no-model';
+        $different = null !== $invocation && ($invocation->model !== $selected || $invocation->reasoning !== $s->footerReasoning);
+        $modelName = FooterStateInitializer::shortModelName($selected);
+        if ($different) {
+            $modelName = ($invocation->completed ? 'last: ' : '').$invocation->model;
+        } elseif ($s->activity->isActive() && (null === $invocation || $invocation->completed)) {
+            $modelName = (null === $invocation ? 'selected: ' : 'last: ').$modelName;
+        }
+        $thinkColor = self::thinkingColor($invocation->reasoning ?? $s->footerReasoning);
 
         $segments[] = new FooterSegment(
             text: '◆',
@@ -58,6 +65,14 @@ final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
             priority: 1,
             color: $thinkColor,
         );
+
+        if ($different) {
+            $segments[] = new FooterSegment(
+                text: '→ '.$selected,
+                priority: 2,
+                color: self::thinkingColor($s->footerReasoning),
+            );
+        }
 
         // ── Group 2: Token stats block (priorities 10-13) ──
         $in = self::fmt($s->usage->inputTokens);

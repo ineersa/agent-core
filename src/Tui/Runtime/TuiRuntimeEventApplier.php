@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Runtime;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -13,6 +15,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
@@ -32,6 +35,8 @@ final readonly class TuiRuntimeEventApplier
     public function __construct(
         private TranscriptProjectorInterface $projector,
         private DenormalizerInterface $denormalizer,
+        // Only the main view projects the session footer; live children have their own model display.
+        private ?ModelSelectionService $modelSelection,
     ) {
         $this->bootstrap = new TuiBootstrapAssembler($denormalizer);
     }
@@ -128,6 +133,15 @@ final readonly class TuiRuntimeEventApplier
      */
     public function apply(TuiSessionState $state, RuntimeEvent $event, bool $replayMode = false): void
     {
+        // The run-control pipe can deliver a completion before the LLM pipe
+        // delivers its start. Tool execution keeps the run nonterminal meanwhile.
+        if (RuntimeEventTypeEnum::AssistantMessageStarted->value === $event->type
+            && $event->runId === $state->sessionId
+            && null !== $state->lastCompletedAssistantStepId
+            && $state->lastCompletedAssistantStepId === ($event->payload['step_id'] ?? null)) {
+            return;
+        }
+
         if (RuntimeEventTypeEnum::TurnStarted->value === $event->type) {
             if ($replayMode) {
                 $state->usage->resetTurnForReplay();
@@ -135,6 +149,7 @@ final readonly class TuiRuntimeEventApplier
                 $state->usage->resetTurn();
             }
         } elseif (RuntimeEventTypeEnum::LlmRequestRetrying->value === $event->type) {
+            $state->footerInvocation = null;
             $attempt = \is_int($event->payload['attempt'] ?? null) ? $event->payload['attempt'] : 0;
             $maxAttempts = \is_int($event->payload['max_attempts'] ?? null) ? $event->payload['max_attempts'] : 0;
             $delayMs = \is_int($event->payload['delay_ms'] ?? null) ? $event->payload['delay_ms'] : 0;
@@ -166,6 +181,8 @@ final readonly class TuiRuntimeEventApplier
             // from SessionTranscriptProvider (isolated projector).
             $this->projector->reset();
 
+            $state->footerInvocation = null;
+            $state->lastCompletedAssistantStepId = null;
             $state->activity = RunActivityStateEnum::Idle;
             $state->queuedFollowUps = [];
             $state->pendingEditorRestoreText = null;
@@ -221,6 +238,30 @@ final readonly class TuiRuntimeEventApplier
                 || str_starts_with($event->type, 'tool_execution.')
             )) {
             return;
+        }
+
+        // A fast response can reach the TUI as a completion alone: the process
+        // buffer coalesces transient stream events behind that durable checkpoint.
+        if (!$replayMode && $state->sessionReady && $event->runId === $state->sessionId
+            && \in_array($event->type, [RuntimeEventTypeEnum::AssistantMessageStarted->value, RuntimeEventTypeEnum::AssistantMessageCompleted->value], true)) {
+            $completed = RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type;
+            if ($completed) {
+                $messageId = $event->payload['message_id'] ?? null;
+                $state->lastCompletedAssistantStepId = \is_string($messageId) && '' !== $messageId ? $messageId : null;
+            }
+            $model = $event->payload['model'] ?? null;
+            $reasoning = $event->payload['reasoning'] ?? null;
+            $state->footerInvocation = null;
+            if (\is_string($model) && '' !== $model) {
+                // Match selection colours on models without effort controls. Never
+                // resolve the selection here: it may have changed during the call.
+                $level = \is_string($reasoning) ? $reasoning : '';
+                $state->footerInvocation = new FooterInvocationDTO(
+                    $model,
+                    $this->modelSelection?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
+                    $completed,
+                );
+            }
         }
 
         $state->applyQueuedUserMessageEvent($event);

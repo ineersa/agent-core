@@ -68,12 +68,14 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function onStreamStartEmitsMessageStarted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/actual', 'high');
 
         $this->assertCount(1, $this->captured);
         $this->assertSame(RuntimeEventTypeEnum::AssistantMessageStarted->value, $this->captured[0]->type);
         $this->assertSame('run-1', $this->captured[0]->runId);
         $this->assertSame('step-1', $this->captured[0]->payload['step_id']);
+        $this->assertSame('provider/actual', $this->captured[0]->payload['model']);
+        $this->assertSame('high', $this->captured[0]->payload['reasoning']);
         $this->assertSame(0, $this->captured[0]->seq);
     }
 
@@ -82,7 +84,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function firstTextDeltaEmitsTextStarted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new TextDelta('Hello'));
@@ -96,7 +98,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function subsequentTextDeltaEmitsTextDelta(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->observer->onDelta('run-1', 'step-1', new TextDelta('Hello'));
         $this->observer->onDelta('run-1', 'step-1', new TextDelta(' World'));
 
@@ -114,7 +116,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function thinkingStartEmitsThinkingStarted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ThinkingStart());
@@ -127,7 +129,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function thinkingDeltaEmitsThinkingDelta(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->observer->onDelta('run-1', 'step-1', new ThinkingStart());
         $this->observer->onDelta('run-1', 'step-1', new ThinkingDelta('ponder...'));
 
@@ -143,7 +145,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function thinkingDeltaWithoutStartEmitsImplicitStart(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ThinkingDelta('lonely thought'));
@@ -157,7 +159,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function thinkingCompleteEmitsThinkingCompleted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ThinkingComplete('full thought', 'sig-42'));
@@ -173,7 +175,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolCallStartEmitsToolCallStarted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ToolCallStart('tc-1', 'search_file'));
@@ -188,7 +190,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolInputDeltaEmitsToolCallArgumentsDelta(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ToolInputDelta('tc-1', 'search_file', '{"pattern"'));
@@ -201,7 +203,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolCallCompleteEmitsToolCallArgumentsCompleted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $toolCall = new ToolCall('tc-1', 'search_file', ['pattern' => '*.php']);
@@ -218,7 +220,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolCallStartWithEmptyIdIsSuppressed(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ToolCallStart('', 'phantom'));
@@ -229,7 +231,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolInputDeltaWithEmptyIdIsSuppressed(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ToolInputDelta('', 'phantom', '{"x":1}'));
@@ -240,7 +242,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function toolCallStartWithValidIdStillEmits(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new ToolCallStart('tc-42', 'bash'));
@@ -255,7 +257,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function allTransientEventsHaveSeqZero(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->observer->onDelta('run-1', 'step-1', new TextDelta('Hello'));
         $this->observer->onDelta('run-1', 'step-1', new ThinkingStart());
         $this->observer->onDelta('run-1', 'step-1', new ToolCallStart('tc-1', 'bash'));
@@ -268,7 +270,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function stepIdPropagatesToPayload(): void
     {
-        $this->observer->onStreamStart('run-1', 's-42');
+        $this->observer->onStreamStart('run-1', 's-42', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 's-42', new TextDelta('x'));
@@ -279,7 +281,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function nullStepIdDoesNotAppearInPayload(): void
     {
-        $this->observer->onStreamStart('run-1', null);
+        $this->observer->onStreamStart('run-1', null, 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', null, new TextDelta('x'));
@@ -293,13 +295,13 @@ final class StreamDeltaSubscriberTest extends TestCase
     public function stateResetsBetweenStreams(): void
     {
         // First stream
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->observer->onDelta('run-1', 'step-1', new TextDelta('First'));
         $this->observer->onDelta('run-1', 'step-1', new TextDelta(' stream'));
         $this->captured = [];
 
         // Second stream — textStarted should reset
-        $this->observer->onStreamStart('run-2', 'step-2');
+        $this->observer->onStreamStart('run-2', 'step-2', 'provider/model', 'high');
         $this->observer->onDelta('run-2', 'step-2', new TextDelta('Second'));
 
         $this->assertCount(2, $this->captured); // message_started + text_started
@@ -312,7 +314,7 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function textEmptyDeltaProducesTextStarted(): void
     {
-        $this->observer->onStreamStart('run-1', 'step-1');
+        $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->captured = [];
 
         $this->observer->onDelta('run-1', 'step-1', new TextDelta(''));

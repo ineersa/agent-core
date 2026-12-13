@@ -122,7 +122,7 @@ class ModelCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('Model changed to zai/glm-5.1', $result->text);
-        $this->assertSame('glm-5.1', $this->state->footerModel);
+        $this->assertSame('zai/glm-5.1', $this->state->footerModel);
     }
 
     #[Test]

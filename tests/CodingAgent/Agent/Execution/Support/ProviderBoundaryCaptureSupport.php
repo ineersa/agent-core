@@ -75,7 +75,7 @@ final class ProviderBoundaryCaptureSupport
             transformContextHooks: [],
             convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())),
             streamObserver: new class implements LlmStreamObserverInterface {
-                public function onStreamStart(string $runId, ?string $stepId): void
+                public function onStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void
                 {
                 }
 

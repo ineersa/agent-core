@@ -110,10 +110,14 @@ final class UsageCommandHandler implements SlashCommandHandler
         $usage = $this->state->usage;
         $lines = ['### Session totals'];
 
+        $invocation = $this->state->footerInvocation;
+        if (null !== $invocation) {
+            $lines[] = \sprintf('- **%s:** `%s` (reasoning: %s)', $invocation->completed ? 'Last response' : 'Answering', $invocation->model, $invocation->reasoning);
+        }
         $model = trim($this->state->footerModel);
         if ('' !== $model) {
             $reasoning = trim($this->state->footerReasoning);
-            $modelLine = '- **Model:** `'.$model.'`';
+            $modelLine = '- **Selected model:** `'.$model.'`';
             if ('' !== $reasoning) {
                 $modelLine .= ' (reasoning: '.$reasoning.')';
             }

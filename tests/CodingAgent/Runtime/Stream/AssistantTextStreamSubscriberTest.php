@@ -41,7 +41,7 @@ final class AssistantTextStreamSubscriberTest extends TestCase
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
         $this->observer = new LlmStreamDispatchObserver($dispatcher);
-        $this->observer->onStreamStart('run', 'step');
+        $this->observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $this->events = [];
     }
 
@@ -91,7 +91,7 @@ final class AssistantTextStreamSubscriberTest extends TestCase
         $this->assertSame('commentary', $this->events[1]->payload['phase']);
         $this->assertSame('Checking', $this->events[1]->payload['text']);
 
-        $this->observer->onStreamStart('run', 'step');
+        $this->observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $this->events = [];
         $this->observer->onDelta('run', 'step', new TextDelta('Unphased retry'));
         $this->assertCount(1, $this->events);
@@ -105,7 +105,7 @@ final class AssistantTextStreamSubscriberTest extends TestCase
         $a = self::item('item-a', 'commentary', 'A');
         $b = self::item('item-b', 'final_answer', 'B');
         $this->observer->onDelta('run', 'step', new MessageStart($a, 3));
-        $this->observer->onStreamStart('run', 'sibling');
+        $this->observer->onStreamStart('run', 'sibling', 'provider/model', 'high');
         $this->observer->onDelta('run', 'sibling', new MessageStart($b, 8));
         $this->observer->onDelta('run', 'step', new TextDelta('A'));
         $this->observer->onDelta('run', 'sibling', new TextDelta('B'));
@@ -115,7 +115,7 @@ final class AssistantTextStreamSubscriberTest extends TestCase
         $this->assertSame('commentary', $started[0]->payload['phase']);
         $this->assertSame('run_step_text_item-a', $started[0]->payload['block_id']);
         $this->assertNotSame($started[0]->payload['block_id'], $started[1]->payload['block_id']);
-        $this->observer->onStreamStart('run', 'step');
+        $this->observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $this->observer->onDelta('run', 'sibling', new TextDelta('B2'));
         $delta = $this->ofType(RuntimeEventTypeEnum::AssistantTextDelta)[0];
         $this->assertSame($started[1]->payload['block_id'], $delta->payload['block_id']);
@@ -139,8 +139,8 @@ final class AssistantTextStreamSubscriberTest extends TestCase
         $observer = new LlmStreamDispatchObserver($dispatcher);
         $a = self::item('item-a', 'commentary', 'A');
         $b = self::item('item-b', 'final_answer', 'B');
-        $observer->onStreamStart('a', null);
-        $observer->onStreamStart('b', null);
+        $observer->onStreamStart('a', null, 'provider/model', 'high');
+        $observer->onStreamStart('b', null, 'provider/model', 'high');
         $observer->onDelta('a', null, new MessageStart($a, 1));
         $observer->onDelta('b', null, new MessageStart($b, 2));
         $observer->onStreamEnd('a', null);
@@ -153,14 +153,14 @@ final class AssistantTextStreamSubscriberTest extends TestCase
 
     public function testGenericTextStartsIndependentlyAndRetryDoesNotRestartSibling(): void
     {
-        $this->observer->onStreamStart('other', 'step');
+        $this->observer->onStreamStart('other', 'step', 'provider/model', 'high');
         $this->observer->onDelta('run', 'step', new TextDelta('A'));
         $this->observer->onDelta('other', 'step', new TextDelta('B'));
         $started = $this->ofType(RuntimeEventTypeEnum::AssistantTextStarted);
         $this->assertCount(2, $started);
         $this->assertSame('run_step_text', $started[0]->payload['block_id']);
         $this->assertSame('other_step_text', $started[1]->payload['block_id']);
-        $this->observer->onStreamStart('run', 'step');
+        $this->observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $this->observer->onDelta('other', 'step', new TextDelta('B2'));
         $delta = $this->ofType(RuntimeEventTypeEnum::AssistantTextDelta);
         $this->assertCount(1, $delta);

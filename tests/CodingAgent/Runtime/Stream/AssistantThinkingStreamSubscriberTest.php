@@ -23,8 +23,8 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber($subscriber);
         $observer = new LlmStreamDispatchObserver($dispatcher);
-        $observer->onStreamStart('run', 'a');
-        $observer->onStreamStart('run', 'b');
+        $observer->onStreamStart('run', 'a', 'provider/model', 'high');
+        $observer->onStreamStart('run', 'b', 'provider/model', 'high');
         $observer->onDelta('run', 'a', new ThinkingDelta('A'));
         $observer->onDelta('run', 'b', new ThinkingDelta('B'));
         $events = iterator_to_array($sink->drain('run'));
@@ -33,7 +33,7 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
         $this->assertSame('run_a_thinking', $events[0]->payload['block_id']);
         $this->assertSame(RuntimeEventTypeEnum::AssistantThinkingStarted->value, $events[2]->type);
         $this->assertSame('run_b_thinking', $events[2]->payload['block_id']);
-        $observer->onStreamStart('run', 'a');
+        $observer->onStreamStart('run', 'a', 'provider/model', 'high');
         $observer->onDelta('run', 'b', new ThinkingDelta('B2'));
         $events = iterator_to_array($sink->drain('run'));
         $this->assertCount(1, $events);
@@ -54,7 +54,7 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber($subscriber);
         $observer = new LlmStreamDispatchObserver($dispatcher);
-        $observer->onStreamStart('run', null);
+        $observer->onStreamStart('run', null, 'provider/model', 'high');
         $observer->onDelta('run', null, new ThinkingStart());
         $observer->onDelta('run', null, new ThinkingDelta('reason'));
         $observer->onDelta('run', null, new ThinkingComplete('reason', 'signature'));

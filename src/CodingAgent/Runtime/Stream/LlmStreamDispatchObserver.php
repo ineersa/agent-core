@@ -31,10 +31,10 @@ final class LlmStreamDispatchObserver implements LlmStreamObserverInterface
     ) {
     }
 
-    public function onStreamStart(string $runId, ?string $stepId): void
+    public function onStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void
     {
         $this->dispatcher->dispatch(
-            new RuntimeStreamLifecycleEvent($runId, $stepId),
+            new RuntimeStreamLifecycleEvent($runId, $stepId, $model, $reasoning),
             self::EVENT_START,
         );
     }

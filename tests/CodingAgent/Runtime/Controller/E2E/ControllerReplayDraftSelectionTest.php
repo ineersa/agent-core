@@ -63,6 +63,14 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
         $body = \is_string($request['body']) ? json_decode($request['body'], true, 64, \JSON_THROW_ON_ERROR) : $request['body'];
         $this->assertSame('chosen', $body['model']);
         $this->assertArrayNotHasKey('reasoning_effort', $body);
+
+        $byType = $this->indexByType($events);
+        foreach (['assistant.message_started', 'assistant.message_completed'] as $type) {
+            $this->assertArrayHasKey($type, $byType);
+            $identity = $byType[$type][0]['payload'];
+            $this->assertSame('selected_provider/'.$body['model'], $identity['model']);
+            $this->assertSame($draft['reasoning'], $identity['reasoning']);
+        }
     }
 
     #[TestWith(['SIGTERM'])]

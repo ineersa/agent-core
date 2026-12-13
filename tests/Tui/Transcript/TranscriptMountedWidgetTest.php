@@ -234,7 +234,7 @@ final class TranscriptMountedWidgetTest extends TestCase
             $this->assertStringNotContainsString("\x1b[3J", $delta);
             $buffer->write($delta);
         };
-        $observer->onStreamStart('run', 'step');
+        $observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $thinkingText = $mixed ? "Plan first.\n\n1.     alpha()\n2.     beta()\n3.     gamma()\n\n***\n\nHeading\n---\n\n```text\ncode\n```\n\nThen answer.\n" : "Plan first.\n\nThen answer.";
         if ($thinking) {
             // Actual model traces included this order even with reasoning set off.

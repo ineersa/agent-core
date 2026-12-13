@@ -20,8 +20,10 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Listener\FooterStateSegmentProvider;
+use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
+use Ineersa\Tui\Theme\ThemeColorEnum;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -71,6 +73,54 @@ final class TuiModelInteractionVirtualTest extends TestCase
         $this->assertStringContainsString('session '.self::SESSION_ID, $screen, 'Session label missing in footer');
         $this->assertStringContainsString('↻ 78%', $screen, 'Cache-hit footer segment missing');
         $this->assertStringNotContainsString('◐ Working...', $screen, 'Working spinner should be hidden after completion');
+    }
+
+    public function testSwitchDoesNotRelabelTheRunningOrCompletedRequest(): void
+    {
+        $state = new TuiSessionState(self::SESSION_ID);
+        $state->footerModel = 'one/sol';
+        $state->footerReasoning = 'high';
+        $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer(), null);
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
+        $footer = new FooterStateSegmentProvider($state);
+        $harness->screen()->addFooterProvider($footer);
+        $first = ['model' => 'one/sol', 'reasoning' => 'high'];
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, $first));
+        $state->footerModel = 'two/astra';
+        $state->footerReasoning = 'low';
+        $this->assertStringContainsString('◆ one/sol → two/astra', $harness->plainScreenText());
+        $this->assertSame(ThemeColorEnum::ThinkingHigh, $footer->getSegments()[1]->color);
+        $this->assertSame(ThemeColorEnum::ThinkingLow, $footer->getSegments()[2]->color);
+
+        $applier->apply($state, new RuntimeEvent('assistant.message_completed', self::SESSION_ID, 1, $first));
+        $harness->screen()->refreshFooter();
+        $this->assertStringContainsString('◆ last: one/sol → two/astra', $harness->plainScreenText());
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, ['model' => 'two/astra', 'reasoning' => 'low']));
+        $harness->screen()->refreshFooter();
+        $this->assertStringContainsString('◆ astra', $harness->plainScreenText());
+        $this->assertStringNotContainsString('sol', $harness->plainScreenText());
+        $this->assertSame(ThemeColorEnum::ThinkingLow, $footer->getSegments()[0]->color);
+    }
+
+    public function testDelayedStartDuringToolExecutionCannotReopenTheCompletedStep(): void
+    {
+        $state = new TuiSessionState(self::SESSION_ID);
+        $state->footerModel = 'one/sol';
+        $state->footerReasoning = 'high';
+        $footer = new FooterStateSegmentProvider($state);
+        $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer(), null);
+        $identity = ['model' => 'one/sol', 'reasoning' => 'high'];
+        $applier->apply($state, new RuntimeEvent('assistant.message_completed', self::SESSION_ID, 1, ['message_id' => 's1'] + $identity));
+        $applier->apply($state, new RuntimeEvent('tool_execution.started', self::SESSION_ID, 2, ['tool_call_id' => 'call-1', 'tool_name' => 'bash']));
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, ['step_id' => 's1'] + $identity));
+
+        $this->assertSame('last: sol', $footer->getSegments()[1]->text);
+        $this->assertTrue($state->footerInvocation?->completed);
+
+        // Reusing the same model is normal; only the step identity distinguishes it.
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, ['step_id' => 's2'] + $identity));
+        $this->assertSame('sol', $footer->getSegments()[1]->text);
+        $this->assertFalse($state->footerInvocation?->completed);
     }
 
     private function createTranscriptProjector(): TranscriptProjector

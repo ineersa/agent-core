@@ -44,7 +44,7 @@ final readonly class FooterStateInitializer
                 $explicitReasoning,
                 $state->sessionId,
             );
-            $state->footerModel = self::shortModelName($fullModel);
+            $state->footerModel = $fullModel;
             $state->footerReasoning = $this->modelSelectionService->effectiveDisplayReasoning(
                 $rawReasoning,
                 $resolvedModel,
@@ -68,7 +68,7 @@ final readonly class FooterStateInitializer
     /**
      * Apply the three model-derived footer/state values for a selected model.
      *
-     * Sets footerModel (short name), footerReasoning (display reasoning,
+     * Sets footerModel (qualified name), footerReasoning (display reasoning,
      * 'off' for non-thinking models), and contextWindow (catalog lookup).
      * Shared by ModelControlListener, ModelPickerController, and
      * ModelCommandHandler so every model change lands on the same values.
@@ -81,7 +81,7 @@ final readonly class FooterStateInitializer
         ModelSelectionService $modelService,
         AppConfig $appConfig,
     ): void {
-        $state->footerModel = self::shortModelName($ref->toString());
+        $state->footerModel = $ref->toString();
         $state->footerReasoning = $modelService->getDisplayReasoning($state->sessionId);
         $state->contextWindow = self::resolveContextWindowForRef($appConfig, $ref);
     }
