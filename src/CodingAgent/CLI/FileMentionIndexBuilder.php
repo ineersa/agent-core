@@ -131,21 +131,29 @@ final class FileMentionIndexBuilder
 
     /**
      * Scheduler entry point: refresh unless another scheduler just published.
+     *
+     * @throws \RuntimeException the original build failure, after logging it,
+     *                           so the Scheduler records the failed run
      */
     public function refreshScheduled(): void
     {
-        $this->refresh(reuseRecentPublication: true);
+        $this->refresh(scheduled: true);
     }
 
     /**
      * Build the index and log the outcome.
      *
+     * @param bool $scheduled reuse a publication from the coalescing window
+     *                        and rethrow build failures after logging them
+     *
      * @return bool false when the scan or atomic write failed
+     *
+     * @throws \RuntimeException the original build failure when $scheduled
      */
-    public function refresh(bool $reuseRecentPublication = false): bool
+    public function refresh(bool $scheduled = false): bool
     {
         try {
-            $count = $this->build($reuseRecentPublication);
+            $count = $this->build(reuseRecentPublication: $scheduled);
         } catch (FileMentionIndexLockHeldException) {
             // Lock held by another instance — no-op, not an error.
             $this->logger->info(
@@ -166,6 +174,10 @@ final class FileMentionIndexBuilder
                     'message' => $e->getMessage(),
                 ],
             );
+
+            if ($scheduled) {
+                throw $e;
+            }
 
             return false;
         }

@@ -515,7 +515,7 @@ final class FileMentionIndexBuilderTest extends TestCase
         $published = $this->indexStat($indexPath);
 
         // Scheduler B (another controller on the same checkout) ticks four
-        // seconds later; a newly created file proves no enumeration ran.
+        // seconds later; the newly created file must not be published.
         touch($this->tmpDir.'/b.php');
         $clockB = new MockClock(new \DateTimeImmutable('@'.($published['mtime'] + 4)));
         $loggerB = new TestLogger();
@@ -537,6 +537,22 @@ final class FileMentionIndexBuilderTest extends TestCase
     }
 
     #[Test]
+    public function scheduledRefreshSkipsBeforeScanningWhenIndexIsRecent(): void
+    {
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"sentinel.php","dir":false}'."\n");
+        $now = time();
+        touch($indexPath, $now);
+
+        // A scan of the nonexistent cwd would fail; the skip must come first.
+        $logger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir.'/nonexistent', $indexPath, $this->createLockFactory(), new MockClock(new \DateTimeImmutable('@'.($now + 4))), $logger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_coalesced'], $this->eventTypes($logger));
+        $this->assertSame(['sentinel.php'], $this->indexPaths($indexPath));
+    }
+
+    #[Test]
     public function scheduledRefreshObservesIndexReplacedByAnotherProcess(): void
     {
         touch($this->tmpDir.'/a.php');
@@ -555,7 +571,7 @@ final class FileMentionIndexBuilderTest extends TestCase
         // scheduler must read the new modification time. (Process and
         // FlockStore also stat other paths in between, so this does not
         // isolate the builder's explicit stat-cache clear.)
-        $touch = new Process(['touch', '-d', '@'.($now - 60), $indexPath]);
+        $touch = new Process([\PHP_BINARY, '-r', 'exit(touch($argv[1], (int) $argv[2]) ? 0 : 1);', $indexPath, (string) ($now - 60)]);
         $touch->mustRun();
 
         $scheduler->refreshScheduled();
@@ -606,9 +622,18 @@ final class FileMentionIndexBuilderTest extends TestCase
         $lockFactory = $this->createLockFactory();
 
         $failedLogger = new TestLogger();
-        $this->createScheduledBuilder($this->tmpDir.'/nonexistent', $indexPath, $lockFactory, new MockClock(new \DateTimeImmutable('@'.$now)), $failedLogger)->refreshScheduled();
+        try {
+            $this->createScheduledBuilder($this->tmpDir.'/nonexistent', $indexPath, $lockFactory, new MockClock(new \DateTimeImmutable('@'.$now)), $failedLogger)->refreshScheduled();
+            $this->fail('A failed scheduled refresh must propagate so the Scheduler records the failure.');
+        } catch (FileMentionIndexLockHeldException $e) {
+            $this->fail('Unexpected lock contention: '.$e->getMessage());
+        } catch (\RuntimeException $e) {
+            $failure = $e;
+        }
 
         $this->assertSame(['file_mention_index.refresh_failed'], $this->eventTypes($failedLogger));
+        $failedRecords = array_values(array_filter($failedLogger->records, static fn (array $record): bool => 'file_mention_index.refresh_failed' === ($record['context']['event_type'] ?? null)));
+        $this->assertSame($failure->getMessage(), $failedRecords[0]['context']['message'], 'The logged error must carry the original message.');
         $this->assertSame(['old.php'], $this->indexPaths($indexPath));
         $this->assertSame([], glob($indexPath.'.tmp.*'));
 
