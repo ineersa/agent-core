@@ -18,6 +18,7 @@ use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Listener\UsageCommandRegistrar;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -86,6 +87,7 @@ final class TuiUsageCommandVirtualTest extends TestCase
         $state = new TuiSessionState('usage-virtual');
         $state->footerModel = 'openai-codex/gpt-5.6-luna';
         $state->footerReasoning = 'high';
+        $state->footerInvocation = new FooterInvocationDTO('local/flash', 'off', false);
         $state->contextWindow = 272000;
         $state->usage->inputTokens = 12345;
         $state->usage->outputTokens = 2100;
@@ -126,7 +128,8 @@ final class TuiUsageCommandVirtualTest extends TestCase
         $this->assertStringContainsString('Tokens (250/1,000): 75% left', $result->text);
         $this->assertStringNotContainsString('Models visible', $result->text);
         $this->assertStringContainsString('### Session totals', $result->text);
-        $this->assertStringContainsString('openai-codex/gpt-5.6-luna', $result->text);
+        $this->assertStringContainsString('**Selected model:** `openai-codex/gpt-5.6-luna`', $result->text);
+        $this->assertStringContainsString('**Answering:** `local/flash`', $result->text);
         $this->assertStringContainsString('**Tokens (session cumulative):** 12,345 in / 2,100 out', $result->text);
         $this->assertStringContainsString('**Estimated cost:** $0.123', $result->text);
         $this->assertStringContainsString('**Context (latest turn):**', $result->text);

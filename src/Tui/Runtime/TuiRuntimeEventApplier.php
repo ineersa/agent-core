@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Runtime;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -33,6 +35,8 @@ final readonly class TuiRuntimeEventApplier
     public function __construct(
         private TranscriptProjectorInterface $projector,
         private DenormalizerInterface $denormalizer,
+        // Only the main view projects the session footer; live children have their own model display.
+        private ?ModelSelectionService $modelSelection,
     ) {
         $this->bootstrap = new TuiBootstrapAssembler($denormalizer);
     }
@@ -232,9 +236,17 @@ final readonly class TuiRuntimeEventApplier
             && \in_array($event->type, [RuntimeEventTypeEnum::AssistantMessageStarted->value, RuntimeEventTypeEnum::AssistantMessageCompleted->value], true)) {
             $model = $event->payload['model'] ?? null;
             $reasoning = $event->payload['reasoning'] ?? null;
-            $state->footerInvocation = \is_string($model) && '' !== $model
-                ? new FooterInvocationDTO($model, \is_string($reasoning) ? $reasoning : '', RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type)
-                : null;
+            $state->footerInvocation = null;
+            if (\is_string($model) && '' !== $model) {
+                // Match selection colours on models without effort controls. Never
+                // resolve the selection here: it may have changed during the call.
+                $level = \is_string($reasoning) ? $reasoning : '';
+                $state->footerInvocation = new FooterInvocationDTO(
+                    $model,
+                    $this->modelSelection?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
+                    RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type,
+                );
+            }
         }
 
         $state->applyQueuedUserMessageEvent($event);

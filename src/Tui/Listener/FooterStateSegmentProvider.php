@@ -50,8 +50,8 @@ final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
         $modelName = FooterStateInitializer::shortModelName($selected);
         if ($different) {
             $modelName = ($invocation->completed ? 'last: ' : '').$invocation->model;
-        } elseif (null === $invocation && $s->activity->isActive()) {
-            $modelName = 'selected: '.$modelName;
+        } elseif ($s->activity->isActive() && (null === $invocation || $invocation->completed)) {
+            $modelName = (null === $invocation ? 'selected: ' : 'last: ').$modelName;
         }
         $thinkColor = self::thinkingColor($invocation->reasoning ?? $s->footerReasoning);
 

@@ -317,7 +317,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $projector = $this->createStub(TranscriptProjectorInterface::class);
         $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
             $this->createStub(SessionTranscriptProviderInterface::class),
@@ -357,7 +357,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $projector = $this->createStub(TranscriptProjectorInterface::class);
         $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
             $this->createStub(SessionTranscriptProviderInterface::class),

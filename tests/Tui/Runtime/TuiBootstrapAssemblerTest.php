@@ -1008,7 +1008,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $projector = static::getContainer()->get('tui.session.parent_transcript_projector');
         $logger = new TestLogger();
         $this->logger = $logger;
-        $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier($projector, static::getContainer()->get('serializer')), $logger,
+        $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier($projector, static::getContainer()->get('serializer'), null), $logger,
             static::getContainer()->get(RuntimeExceptionBoundary::class), $this->createStub(SessionTranscriptProviderInterface::class));
 
         return [$state, $harness, $poller];

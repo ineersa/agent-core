@@ -96,7 +96,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
         $state = new TuiSessionState(self::SESSION_ID);
         $state->handle = new RunHandle(self::SESSION_ID);
-        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer());
+        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), AttributeSerializerValidatorTestFactory::serializer());
         $harness = new VirtualTuiHarness(columns: 120, rows: 30, sessionId: self::SESSION_ID);
         $harness->screen()->setWorkingVisible(false);
@@ -173,7 +173,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
         $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
         $state = new TuiSessionState(self::SESSION_ID);
-        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer());
+        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $harness = new VirtualTuiHarness(columns: 120, rows: 30, sessionId: self::SESSION_ID);
         $harness->screen()->addFooterProvider(new FooterStateSegmentProvider($state));
         $harness->screen()->setWorkingVisible(false);
@@ -243,7 +243,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
         $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
         $state = new TuiSessionState(self::SESSION_ID);
-        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer());
+        $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $harness = new VirtualTuiHarness(columns: $columns, rows: 50, sessionId: self::SESSION_ID);
         $harness->screen()->setWorkingVisible(false);
         $child = static fn (int $index, int $latest, int $window): array => [

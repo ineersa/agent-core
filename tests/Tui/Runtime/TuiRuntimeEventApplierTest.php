@@ -296,7 +296,7 @@ final class TuiRuntimeEventApplierTest extends TestCase
 
     private function buildApplier(): TuiRuntimeEventApplier
     {
-        return new TuiRuntimeEventApplier($this->buildProjector(), SubagentProgressSerializerTestSupport::denormalizer());
+        return new TuiRuntimeEventApplier($this->buildProjector(), SubagentProgressSerializerTestSupport::denormalizer(), null);
     }
 
     private function buildProjector(): TranscriptProjector

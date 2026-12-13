@@ -41,7 +41,7 @@ final class SubagentLiveChildViewPoller
         private readonly LoggerInterface $logger,
         DenormalizerInterface $denormalizer,
     ) {
-        $this->eventApplier = new TuiRuntimeEventApplier($this->projector, $denormalizer);
+        $this->eventApplier = new TuiRuntimeEventApplier($this->projector, $denormalizer, null);
     }
 
     public function resetProjection(): void

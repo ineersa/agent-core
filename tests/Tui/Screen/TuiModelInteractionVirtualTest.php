@@ -80,7 +80,7 @@ final class TuiModelInteractionVirtualTest extends TestCase
         $state = new TuiSessionState(self::SESSION_ID);
         $state->footerModel = 'one/sol';
         $state->footerReasoning = 'high';
-        $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer());
+        $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer(), null);
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $footer = new FooterStateSegmentProvider($state);
         $harness->screen()->addFooterProvider($footer);

@@ -17,11 +17,16 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Command\SlashCommandCatalog;
+use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Listener\ModelControlListener;
+use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -166,6 +171,15 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $this->assertSame('off', $this->sessionStore->findSession($id)?->reasoning);
         $this->assertSame('off', $state->footerReasoning);
         $harness->stopInputLoop();
+
+        // A resolved effort is not a usable thinking level on this provider.
+        $applier = new TuiRuntimeEventApplier($this->createStub(TranscriptProjectorInterface::class), SubagentProgressSerializerTestSupport::denormalizer(), $modelService);
+        $footer = new FooterStateSegmentProvider($state);
+        foreach (['assistant.message_started', 'assistant.message_completed'] as $seq => $type) {
+            $applier->apply($state, new RuntimeEvent($type, $id, $seq, ['model' => 'llama_cpp/flash', 'reasoning' => 'medium']));
+            $this->assertSame('off', $state->footerInvocation?->reasoning);
+            $this->assertStringNotContainsString('→', $footer->footerFingerprint());
+        }
     }
 
     #[Test]
