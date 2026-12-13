@@ -112,6 +112,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
                 $this->assertSame("ready\n", fgets($writer));
                 // An aliased start has launched, but has not registered its new row.
                 ($this->task)();
+                $this->assertSame(['candidate_count' => 1] + $this->outcomes(['lock_unavailable_count' => 1]), $this->counts());
                 $this->assertFileExists($record->logPath, 'An in-progress aliased launch must exclude canonical retention.');
             } finally {
                 if (\is_resource($writer)) {
