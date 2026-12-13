@@ -36,9 +36,13 @@ use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\PendingTransitionWorkDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Monolog\Handler\TestHandler;
+use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\HandlerArgumentsStamp;
@@ -87,6 +91,172 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $this->assertSame(1, Support\JournalWorkDecodeCounter::$decodes);
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertSame(1, $store->latestSequenceFor($run));
+    }
+
+    /**
+     * Descriptive comparison, not a performance threshold: current-context size
+     * versus canonical archive size for one configured RunCommit carrying an
+     * ExecuteLlmStep. Assertions cover only deterministic bytes, decodes and
+     * index reads. Phase timings come from the existing latency probes and are
+     * written as JSON to the Castor QA report directory, never to test output.
+     */
+    public function testCommitCostFollowsCapturedContextNotArchiveSize(): void
+    {
+        $container = self::getContainer();
+        $sessions = $container->get(HatfieldSessionStore::class);
+        $this->assertStringStartsWith(getcwd().'/', $sessions->resolveSessionsBasePath(), 'Fixtures stay inside the isolated test directory.');
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        $runs = $container->get(ActiveRunContextInterface::class);
+        $commit = $container->get(RunCommit::class);
+        $llm = $container->get('messenger.transport.llm');
+        /** @var SerializerInterface $transportSerializer */
+        $transportSerializer = $container->get('messenger.transport.native_php_serializer');
+        $logger = $container->get('monolog.logger');
+        $records = new class extends TestHandler {
+            public function handle(LogRecord $record): bool
+            {
+                $span = $record->context['span_name'] ?? '';
+
+                return ('history_index.physical_read' === $record->message
+                    || ('agent_loop.trace.finish' === $record->message && ('persistence.commit' === $span || str_starts_with($span, 'latency_probe.')))
+                    || ('agent_loop.trace.start' === $record->message && 'latency_probe.finalize.canonical_finalize' === $span))
+                    && parent::handle($record);
+            }
+        };
+        // Synthetic tool output with quotes, backslashes and newlines, so both
+        // serialization layers of the captured work escape realistic bytes.
+        $text = substr(str_repeat("src/Example/Path.php:42: \$value = \"quoted\\\\path\"; // tool output\n", 64), 0, 4096);
+        $scenarios = [
+            'context 16 KiB, archive 64 KiB' => ['messages' => 4, 'archive_events' => 16],
+            'context 1 MiB, archive 64 KiB' => ['messages' => 256, 'archive_events' => 16],
+            'context 16 KiB, archive 8 MiB' => ['messages' => 4, 'archive_events' => 2048],
+            'context 1 MiB, archive 8 MiB' => ['messages' => 256, 'archive_events' => 2048],
+        ];
+        $repetitions = 5;
+        $state = [];
+        $report = [];
+        foreach ($scenarios as $name => $scenario) {
+            // Setup: seed and index the archive, then observe the exact journal
+            // files for the commit shape below. Nothing here is timed.
+            $run = $sessions->createSession('context measurement');
+            $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
+            $seeded = PreparedEventStoreSeeder::appendMany($store, [
+                new RunEvent($run, 0, 0, 'run_started', []),
+                ...array_map(static fn (int $turn): RunEvent => new RunEvent($run, 0, $turn, 'llm_step_completed', [
+                    'step_id' => 'archive-'.$turn,
+                    'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $text]]],
+                ]), range(1, $scenario['archive_events'])),
+            ]);
+            $messages = array_map(static fn (int $index): AgentMessage => 0 === $index % 2
+                ? new AgentMessage('assistant', [['type' => 'text', 'text' => $text]])
+                : new AgentMessage('tool', [['type' => 'text', 'text' => $text]], toolCallId: 'call-'.$index, toolName: 'bash'), range(1, $scenario['messages']));
+            $messages[0] = new AgentMessage('user', [['type' => 'text', 'text' => $text]], metadata: ['probe' => new Support\JournalWorkDecodeCounter()]);
+            $turn = $scenario['archive_events'] + 1;
+            $probe = new ExecuteLlmStep($run, $turn, 'probe', 1, 'probe-key', 'tools', $messages);
+            $store->appendTransition([new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn])], [
+                'run_id' => $run, 'predecessor_seq' => $seeded[array_key_last($seeded)]->seq, 'effects' => [$probe], 'post_commit_effects' => [], 'actions' => [], 'after_turn_actions' => [],
+            ]);
+            clearstatcache();
+            $observed = [
+                'context_text_bytes' => $scenario['messages'] * \strlen($text),
+                'archive_bytes' => filesize($path),
+                'work_bytes' => filesize($path.'.append.work'),
+                'staged_bytes' => filesize($path.'.append.staged'),
+                'manifest_bytes' => filesize($path.'.append.pending.json'),
+            ];
+            $pending = $store->verifiedPendingTransition($run);
+            $this->assertNotNull($pending);
+            $store->finalizeVerifiedTransition($run, $pending);
+            $runs->loadRecovered(RunState::queued($run)->with(['lastSeq' => $store->latestSequenceFor($run), 'turnNo' => $turn]));
+            $state[$name] = ['run' => $run, 'path' => $path, 'messages' => $messages];
+            $report[$name] = ['observed' => $observed, 'decodes' => 0, 'index_archive_bytes_read' => [], 'phases_ms' => [], 'finalize_marks_ms' => [], 'handoff_ms' => []];
+        }
+
+        // The class-scoped kernel keeps earlier methods' messages on this transport.
+        $alreadySent = \count($llm->getSent());
+        $logger->pushHandler($records);
+        try {
+            // Interleave scenarios so drift and cache warmth affect each equally.
+            for ($repetition = 0; $repetition < $repetitions; ++$repetition) {
+                foreach ($scenarios as $name => $scenario) {
+                    $run = $state[$name]['run'];
+                    $previous = $runs->requireLoaded($run);
+                    $turn = $previous->turnNo + 1;
+                    $effect = new ExecuteLlmStep($run, $turn, 'step-'.$turn, 1, 'key-'.$turn, 'tools', $state[$name]['messages']);
+                    $records->clear();
+                    Support\JournalWorkDecodeCounter::$decodes = 0;
+                    $commit->commit($previous, $previous->with(['status' => RunStatus::Running, 'turnNo' => $turn]), [
+                        new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'step-'.$turn, 'turn_no' => $turn]),
+                    ], [$effect], false);
+                    $report[$name]['decodes'] += Support\JournalWorkDecodeCounter::$decodes;
+                    $indexBytes = 0;
+                    $finalizeStarted = null;
+                    foreach ($records->getRecords() as $record) {
+                        if ('agent_loop.trace.start' === $record->message) {
+                            $finalizeStarted = $record->datetime;
+                        } elseif ('history_index.physical_read' === $record->message) {
+                            $indexBytes += $record->context['archive_bytes_read'];
+                            // Log-record clock marks inside canonical finalization; no span exists there.
+                            $this->assertNotNull($finalizeStarted);
+                            $report[$name]['finalize_marks_ms'][$record->context['read_reason']][] = round(((float) $record->datetime->format('U.u') - (float) $finalizeStarted->format('U.u')) * 1000, 3);
+                        } elseif ($run === ($record->context['run_id'] ?? null)) {
+                            $report[$name]['phases_ms'][$record->context['span_name']][] = $record->context['duration_ms'];
+                        }
+                    }
+                    $report[$name]['index_archive_bytes_read'][] = $indexBytes;
+                    $this->assertFileDoesNotExist($state[$name]['path'].'.append.pending.json');
+
+                    // Simulated handoff: the llm transport's configured serializer
+                    // without the broker, worker admission or a second process.
+                    $envelope = new Envelope($effect);
+                    $started = hrtime(true);
+                    $encoded = $transportSerializer->encode($envelope);
+                    $decoded = $transportSerializer->decode($encoded);
+                    $report[$name]['handoff_ms'][] = round((hrtime(true) - $started) / 1_000_000, 3);
+                    $report[$name]['handoff_bytes'] = \strlen($encoded['body']);
+                    $this->assertCount(\count($state[$name]['messages']), $decoded->getMessage()->messages);
+                }
+            }
+        } finally {
+            $logger->popHandler();
+            Support\JournalWorkDecodeCounter::$decodes = 0;
+        }
+
+        $sent = array_map(static fn (Envelope $envelope): object => $envelope->getMessage(), \array_slice($llm->getSent(), $alreadySent));
+        $this->assertCount($repetitions * \count($scenarios), $sent);
+        $summarize = static function (array $durations): array {
+            sort($durations);
+
+            return ['median' => $durations[intdiv(\count($durations), 2)], 'min' => $durations[0], 'max' => $durations[array_key_last($durations)]];
+        };
+        foreach ($report as $name => $measured) {
+            $this->assertSame($repetitions, $measured['decodes'], $name.': captured work is decoded once per commit.');
+            $this->assertCount($repetitions, $measured['phases_ms']['latency_probe.finalize.canonical_finalize'] ?? [], $name.': existing probes observed every commit.');
+            foreach (['index_boundary_validation', 'index_suffix_catch_up'] as $reason) {
+                $this->assertCount($repetitions, $measured['finalize_marks_ms'][$reason] ?? [], $name.': every commit reported warm-index '.$reason.' reads.');
+            }
+            $this->assertCount(\count($state[$name]['messages']), $sent[array_key_last(array_filter($sent, static fn (object $message): bool => $message->runId() === $state[$name]['run']))]->messages);
+            $report[$name]['phases_ms'] = array_map($summarize, $measured['phases_ms']);
+            $report[$name]['finalize_marks_ms'] = array_map($summarize, $measured['finalize_marks_ms']);
+            $report[$name]['handoff_ms'] = $summarize($measured['handoff_ms']);
+        }
+        $small = $report['context 16 KiB, archive 64 KiB'];
+        $context = $report['context 1 MiB, archive 64 KiB'];
+        $archive = $report['context 16 KiB, archive 8 MiB'];
+        $this->assertGreaterThan(8 * 1024 * 1024, $archive['observed']['archive_bytes']);
+        $this->assertGreaterThan($context['observed']['context_text_bytes'], $context['observed']['work_bytes'], 'Captured work holds the escaped current context.');
+        $this->assertLessThan(64, abs($archive['observed']['work_bytes'] - $small['observed']['work_bytes']), 'Archive size does not enter captured work.');
+        $this->assertLessThan(64, abs($context['observed']['staged_bytes'] - $archive['observed']['staged_bytes']), 'The staged event suffix stays fixed.');
+        foreach ($report as $name => $measured) {
+            // Boundary validation plus suffix catch-up: two short records, not the archive.
+            $this->assertLessThan(1024, max($measured['index_archive_bytes_read']), $name.': a warm index reads only the commit boundary.');
+        }
+
+        $reports = getenv('HATFIELD_QA_REPORTS_DIR');
+        if (\is_string($reports) && '' !== $reports) {
+            $reports = str_starts_with($reports, '/') ? $reports : ProjectDir::get().'/'.$reports;
+            (new Filesystem())->dumpFile($reports.'/context-size-commit-measurement.json', json_encode(['repetitions' => $repetitions, 'scenarios' => $report], \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
+        }
     }
 
     public static function changedEvidence(): iterable
