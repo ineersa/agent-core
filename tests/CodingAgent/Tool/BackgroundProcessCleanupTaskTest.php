@@ -9,6 +9,7 @@ use Amp\Process\Process;
 use Amp\TimeoutCancellation;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Tests\Support\CountingLockStore;
@@ -42,6 +43,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
     private LockFactory $locks;
     private CountingLockStore $lockStore;
     private ClockInterface $previousClock;
+    private TestLogger $logger;
 
     protected function setUp(): void
     {
@@ -54,10 +56,11 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->connection = self::getContainer()->get(Connection::class);
         $this->lockStore = new CountingLockStore(new FlockStore($this->directory));
         $this->locks = new LockFactory($this->lockStore);
+        $this->logger = new TestLogger();
         $config = new BackgroundProcessConfig(storageDir: $this->directory);
         $lifecycle = new ProcessLifecycle($config, new NullLogger(), $this->locks, TestProcessRuntime::source());
-        $this->manager = new BackgroundProcessManager($this->store, $lifecycle, $config, new NullLogger());
-        $this->task = new BackgroundProcessCleanupTask($this->store, $this->manager, new NullLogger());
+        $this->manager = new BackgroundProcessManager($this->store, $lifecycle, $config, $this->logger);
+        $this->task = new BackgroundProcessCleanupTask($this->store, $this->manager, $this->logger);
     }
 
     protected function tearDown(): void
@@ -67,12 +70,22 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
+    public function testEmptyPassReportsStableZeroCounts(): void
+    {
+        ($this->task)();
+        $this->assertSame([
+            'component' => 'tool.background_process', 'event_type' => 'background_process.retention_completed',
+            'run_id' => null, 'session_id' => null, 'candidate_count' => 0,
+        ] + $this->outcomes([]), $this->completed());
+    }
+
     public function testRetentionKeepsEvidenceReferencedByAnotherRow(): void
     {
         $id = $this->job();
         $record = $this->store->snapshot($id);
         $this->store->insertRecord(['session_id' => 'other-owner', 'log_path' => $this->directory.'/./'.basename($record->logPath)]);
         ($this->task)();
+        $this->assertSame(['candidate_count' => 1] + $this->outcomes(['ambiguous_reference_count' => 1]), $this->counts());
         $this->assertNotNull($this->store->snapshot($id));
         $this->assertFileExists($record->logPath);
     }
@@ -99,6 +112,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
                 $this->assertSame("ready\n", fgets($writer));
                 // An aliased start has launched, but has not registered its new row.
                 ($this->task)();
+                $this->assertSame(['candidate_count' => 1] + $this->outcomes(['lock_unavailable_count' => 1]), $this->counts());
                 $this->assertFileExists($record->logPath, 'An in-progress aliased launch must exclude canonical retention.');
             } finally {
                 if (\is_resource($writer)) {
@@ -198,6 +212,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->assertSame('Bash execution has incomplete native identity; workload outcome is unknown.', $exception->getMessage());
         }
         ($this->task)();
+        $this->assertSame(['candidate_count' => 7] + $this->outcomes(['removed_count' => 1, 'lock_unavailable_count' => 1, 'sidecar_refused_count' => 5]), $this->counts());
         $this->assertSidecars($locked, true);
         foreach ($unsafe as $id) {
             $this->assertNotNull($this->store->snapshot($id));
@@ -207,6 +222,7 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertSidecars($partial, false);
         $lock->release();
         ($this->task)();
+        $this->assertSame(['candidate_count' => 6] + $this->outcomes(['removed_count' => 1, 'sidecar_refused_count' => 5]), $this->counts());
         $this->assertNull($this->store->snapshot($locked));
     }
 
@@ -267,8 +283,11 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         }
         $later = $this->job();
         ($this->task)();
+        // One shared status path is ambiguous evidence in every lock chunk.
+        $this->assertSame(['candidate_count' => 500] + $this->outcomes(['ambiguous_reference_count' => 500]), $this->counts());
         $this->assertNotNull($this->store->snapshot($later));
         ($this->task)();
+        $this->assertSame(['candidate_count' => 1] + $this->outcomes(['removed_count' => 1]), $this->counts());
         $this->assertNull($this->store->snapshot($later));
         $this->assertSame(500, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM background_process'));
         $attribute = (new \ReflectionClass(BackgroundProcessCleanupTask::class))->getAttributes(AsPeriodicTask::class)[0]->getArguments();
@@ -290,6 +309,71 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
         $this->assertTrue($this->manager->cleanupFinishedRecord($id, 'retention-owner'));
         $this->assertNull($this->store->snapshot($id));
         $this->assertSidecars($id, false);
+    }
+
+    public function testMixedChunksCountEveryCandidateOnceWithoutExtraReads(): void
+    {
+        $cutoff = Clock::get()->now()->modify('-1 day');
+        $ids = [];
+        for ($i = 0; $i < ProcessLifecycle::LOCK_BATCH_SIZE + 6; ++$i) {
+            $ids[] = $this->job();
+        }
+        [$invalid, $locked, $absent, $ineligible, $changed, $ambiguous, $refused] = $ids;
+        $failed = $ids[ProcessLifecycle::LOCK_BATCH_SIZE];
+        $retained = $ids[ProcessLifecycle::LOCK_BATCH_SIZE + 1];
+        $this->connection->update('background_process', ['status_path' => $this->directory.'/missing/invalid.status'], ['id' => $invalid]);
+        // The pass works from this selection; later row changes model concurrent writers.
+        $records = $this->store->expiredSnapshots($cutoff, null, 0, BackgroundProcessCleanupTask::BATCH_SIZE);
+        $this->assertSame($ids, array_column($records, 'id'));
+        $lock = $this->locks->createLock('bash.sidecars.'.hash('sha256', $this->prefix($locked).'.status'));
+        $this->assertTrue($lock->acquire());
+        $this->connection->delete('background_process', ['id' => $absent]);
+        $this->connection->update('background_process', ['finished_at' => null, 'status' => 'running'], ['id' => $ineligible]);
+        $this->connection->update('background_process', ['log_path' => $this->directory.'/./'.basename($this->prefix($changed)).'.log'], ['id' => $changed]);
+        $this->store->insertRecord(['session_id' => 'other-owner', 'log_path' => $this->prefix($ambiguous).'.log']);
+        unlink($this->prefix($refused).'.log');
+        mkdir($this->prefix($refused).'.log');
+        // A corrupt persisted path makes the filesystem layer throw while validating sidecars.
+        $corrupt = $this->directory."/\0/".basename($this->prefix($failed)).'.log';
+        $this->connection->update('background_process', ['log_path' => $corrupt], ['id' => $failed]);
+        $records[ProcessLifecycle::LOCK_BATCH_SIZE] = $this->store->snapshot($failed);
+        $this->assertSame($corrupt, $records[ProcessLifecycle::LOCK_BATCH_SIZE]->logPath);
+        // A row that stops being eligible after its sidecars were removed survives the guarded delete.
+        $this->connection->executeStatement("CREATE TEMP TRIGGER retention_row_retained BEFORE DELETE ON background_process WHEN OLD.id = {$retained} BEGIN SELECT RAISE(IGNORE); END");
+        $sql = self::getContainer()->get('test.sql_logger');
+        $sql->records = [];
+        try {
+            $outcomes = $this->manager->cleanupExpiredRecords($records, $cutoff);
+            $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        } finally {
+            $lock->release();
+            $this->connection->executeStatement('DROP TRIGGER retention_row_retained');
+        }
+        $this->assertCount(6, $queries, 'Three statements for each of two locked chunks.');
+        $removed = \count($ids) - 9;
+        $this->assertSame($this->outcomes([
+            'removed_count' => $removed, 'invalid_path_count' => 1, 'lock_unavailable_count' => 1,
+            'changed_or_ineligible_count' => 3, 'ambiguous_reference_count' => 1,
+            'sidecar_refused_count' => 1, 'sidecar_failed_count' => 1, 'row_retained_count' => 1,
+        ]), $outcomes);
+        $this->assertSame(\count($records), array_sum($outcomes));
+        $warnings = array_values(array_filter($this->logger->records, static fn (array $record): bool => 'background_process.retention_failed' === $record['message']));
+        $this->assertCount(1, $warnings);
+        $this->assertSame($failed, $warnings[0]['context']['record_id']);
+        $this->assertInstanceOf(\ValueError::class, $warnings[0]['context']['exception']);
+        foreach ([$invalid, $locked, $ineligible, $changed, $ambiguous, $refused, $failed] as $id) {
+            $this->assertNotNull($this->store->snapshot($id));
+            $this->assertFileExists($this->prefix($id).'.pid');
+            $this->assertFileExists($this->prefix($id).'.status');
+        }
+        $this->assertNotNull($this->store->snapshot($retained));
+        $this->assertSidecars($retained, false);
+        $this->assertNull($this->store->snapshot($absent));
+        foreach (\array_slice($ids, 7, ProcessLifecycle::LOCK_BATCH_SIZE - 7) as $id) {
+            $this->assertNull($this->store->snapshot($id));
+            $this->assertSidecars($id, false);
+        }
+        $this->assertSame($removed, \count(array_filter(\array_slice($ids, 7), fn (int $id): bool => null === $this->store->snapshot($id))));
     }
 
     public function testLargeBacklogDeletesOnlyOneBoundedBatch(): void
@@ -405,6 +489,39 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
     protected static function createKernel(array $options = []): Kernel
     {
         return new SqlLoggingKernel('test', false);
+    }
+
+    /** @return array<string, mixed> the last retention_completed context */
+    private function completed(): array
+    {
+        $completed = array_values(array_filter($this->logger->records, static fn (array $record): bool => 'background_process.retention_completed' === $record['message']));
+        $this->assertNotSame([], $completed);
+        $this->assertSame('info', end($completed)['level']);
+
+        return end($completed)['context'];
+    }
+
+    /** @return array<string, int> the last pass's candidate and outcome counts */
+    private function counts(): array
+    {
+        $context = $this->completed();
+        $this->assertSame($context['candidate_count'], array_sum(array_intersect_key($context, $this->outcomes([]))));
+
+        return array_intersect_key($context, ['candidate_count' => 0] + $this->outcomes([]));
+    }
+
+    /**
+     * @param array<string, int> $counts
+     *
+     * @return array<string, int>
+     */
+    private function outcomes(array $counts): array
+    {
+        return array_replace([
+            'removed_count' => 0, 'invalid_path_count' => 0, 'lock_unavailable_count' => 0,
+            'changed_or_ineligible_count' => 0, 'ambiguous_reference_count' => 0,
+            'sidecar_refused_count' => 0, 'sidecar_failed_count' => 0, 'row_retained_count' => 0,
+        ], $counts);
     }
 
     /** @param array<string, mixed> $changes */
