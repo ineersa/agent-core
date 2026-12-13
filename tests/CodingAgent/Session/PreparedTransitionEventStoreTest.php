@@ -36,6 +36,7 @@ use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\PendingTransitionWorkDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Monolog\Handler\TestHandler;
 use Monolog\LogRecord;
@@ -231,6 +232,9 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         foreach ($report as $name => $measured) {
             $this->assertSame($repetitions, $measured['decodes'], $name.': captured work is decoded once per commit.');
             $this->assertCount($repetitions, $measured['phases_ms']['latency_probe.finalize.canonical_finalize'] ?? [], $name.': existing probes observed every commit.');
+            foreach (['index_boundary_validation', 'index_suffix_catch_up'] as $reason) {
+                $this->assertCount($repetitions, $measured['finalize_marks_ms'][$reason] ?? [], $name.': every commit reported warm-index '.$reason.' reads.');
+            }
             $this->assertCount(\count($state[$name]['messages']), $sent[array_key_last(array_filter($sent, static fn (object $message): bool => $message->runId() === $state[$name]['run']))]->messages);
             $report[$name]['phases_ms'] = array_map($summarize, $measured['phases_ms']);
             $report[$name]['finalize_marks_ms'] = array_map($summarize, $measured['finalize_marks_ms']);
@@ -250,7 +254,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
 
         $reports = getenv('HATFIELD_QA_REPORTS_DIR');
         if (\is_string($reports) && '' !== $reports) {
-            $reports = str_starts_with($reports, '/') ? $reports : \dirname(__DIR__, 3).'/'.$reports;
+            $reports = str_starts_with($reports, '/') ? $reports : ProjectDir::get().'/'.$reports;
             (new Filesystem())->dumpFile($reports.'/context-size-commit-measurement.json', json_encode(['repetitions' => $repetitions, 'scenarios' => $report], \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
         }
     }
