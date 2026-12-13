@@ -19,10 +19,12 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -51,6 +53,8 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $run = $sessions->createSession('reserved parent');
         $this->assertNull($container->get(RunOperationalProjectionRepository::class)->find($run));
         $store = $this->router();
+        $sql = $container->get('test.sql_logger');
+        $sql->records = [];
         $store->assertTransitionReady($run);
         $store->appendTransition([RunEvent::forAppend($run, 0, 'run_started', [])], [
             'run_id' => $run, 'predecessor_seq' => 0, 'effects' => [], 'actions' => [], 'post_commit_effects' => [],
@@ -58,8 +62,15 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
         $this->assertCount(1, $store->verifiedPendingBatch($run, $pending));
+        $store->assertVerifiedTransition($run, $pending);
         $store->finalizeVerifiedTransition($run, $pending);
         $store->assertTransitionReady($run);
+        // One commit resolves its established parent once, not once per phase.
+        $queries = array_column(array_column($sql->records, 'context'), 'sql');
+        $this->assertSame(['child' => 0, 'session' => 1], [
+            'child' => \count(preg_grep('/FROM deferred_subagent_child\b/', $queries)),
+            'session' => \count(preg_grep('/^SELECT 1 FROM hatfield_session WHERE id = \?$/', $queries)),
+        ]);
         $this->assertSame(1, $store->latestSequenceFor($run));
         $this->assertSame($run, $store->firstFor($run)?->runId);
         $this->assertCount(1, iterator_to_array($store->rangeFor($run, 1, 1)));
@@ -102,6 +113,11 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         yield 'opaque child' => ['late-child'];
         yield 'numeric unknown is not a known parent' => ['99999999'];
         yield 'leading-zero alias is not a canonical parent' => ['', true];
+    }
+
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
     }
 
     private function runThreeReadyReads(): void
@@ -166,6 +182,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
             $container->get(SessionRunEventStore::class),
             $container->get(AgentChildRunEventStoreFactory::class),
             new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class), $container->get(AgentArtifactRegistry::class)),
+            $container->get(HatfieldSessionStore::class),
         );
     }
 }
