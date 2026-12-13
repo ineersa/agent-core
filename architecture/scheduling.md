@@ -46,9 +46,12 @@ instead uses `extension_agent`.
 
 ## Other clocks are separate
 
-- File-completion index refresh (`CompletionFileIndexRefreshCommand`, every 30
-  seconds) and the session resource sampler are built-in tasks on the same
-  `default` schedule, not user `schedule` definitions. The background-process
+- File-completion index refresh (`FileMentionIndexBuilder::refreshScheduled()`,
+  every 30 seconds) and the session resource sampler are built-in tasks on the
+  same `default` schedule, not user `schedule` definitions. Every open controller
+  runs that schedule, so a scheduled index refresh skips its scan when another
+  scheduler published the same index less than five seconds earlier;
+  `completion:file-index:refresh` always rebuilds. The background-process
   cleanup, recovery and sidecar-lock prune tasks (every 300 seconds) and temporary
   session cleanup (every 1800 seconds) use the same schedule; see
   [backgrounding](backgrounding.md).

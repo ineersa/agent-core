@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\CLI;
 
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\CLI\FileMentionIndexBuilder;
 use Ineersa\CodingAgent\CLI\FileMentionIndexLockHeldException;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -14,9 +15,11 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
 
 #[CoversClass(FileMentionIndexBuilder::class)]
 final class FileMentionIndexBuilderTest extends TestCase
@@ -486,6 +489,194 @@ final class FileMentionIndexBuilderTest extends TestCase
         }
     }
 
+    #[Test]
+    public function scheduledRefreshRunsEveryThirtySecondsOnTheDefaultSchedule(): void
+    {
+        $attributes = (new \ReflectionClass(FileMentionIndexBuilder::class))->getAttributes(AsPeriodicTask::class);
+
+        $this->assertCount(1, $attributes);
+        $arguments = $attributes[0]->getArguments();
+        $this->assertSame(30, $arguments['frequency']);
+        $this->assertSame('default', $arguments['schedule']);
+        $this->assertSame('refreshScheduled', $arguments['method']);
+    }
+
+    #[Test]
+    public function scheduledRefreshReusesAnotherSchedulersRecentPublicationUntilTheWindowExpires(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        $lockFactory = $this->createLockFactory();
+
+        // Scheduler A publishes first.
+        $loggerA = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir, $indexPath, $lockFactory, new MockClock(), $loggerA)->refreshScheduled();
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($loggerA));
+        $published = $this->indexStat($indexPath);
+
+        // Scheduler B (another controller on the same checkout) ticks four
+        // seconds later; a newly created file proves no enumeration ran.
+        touch($this->tmpDir.'/b.php');
+        $clockB = new MockClock(new \DateTimeImmutable('@'.($published['mtime'] + 4)));
+        $loggerB = new TestLogger();
+        $schedulerB = $this->createScheduledBuilder($this->tmpDir, $indexPath, $lockFactory, $clockB, $loggerB);
+        $schedulerB->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_coalesced'], $this->eventTypes($loggerB));
+        $this->assertSame($published, $this->indexStat($indexPath), 'A coalesced refresh must not replace the index.');
+        $this->assertNotContains('b.php', $this->indexPaths($indexPath));
+        $this->assertSame([], glob($indexPath.'.tmp.*'), 'A coalesced refresh must not write temporary output.');
+
+        // Five seconds after publication the window has expired.
+        $clockB->sleep(1);
+        $schedulerB->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_coalesced', 'file_mention_index.refresh_completed'], $this->eventTypes($loggerB));
+        $this->assertNotSame($published['ino'], $this->indexStat($indexPath)['ino']);
+        $this->assertContains('b.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function scheduledRefreshObservesIndexReplacedByAnotherProcess(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"sentinel.php","dir":false}'."\n");
+        $now = time();
+        touch($indexPath, $now);
+
+        $clock = new MockClock(new \DateTimeImmutable('@'.$now));
+        $logger = new TestLogger();
+        $scheduler = $this->createScheduledBuilder($this->tmpDir, $indexPath, $this->createLockFactory(), $clock, $logger);
+        $scheduler->refreshScheduled();
+        $this->assertSame(['file_mention_index.refresh_coalesced'], $this->eventTypes($logger));
+
+        // Another process changes the index metadata; this long-lived
+        // scheduler must read the new modification time. (Process and
+        // FlockStore also stat other paths in between, so this does not
+        // isolate the builder's explicit stat-cache clear.)
+        $touch = new Process(['touch', '-d', '@'.($now - 60), $indexPath]);
+        $touch->mustRun();
+
+        $scheduler->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_coalesced', 'file_mention_index.refresh_completed'], $this->eventTypes($logger));
+        $this->assertContains('a.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function manualBuildIgnoresRecentPublication(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"sentinel.php","dir":false}'."\n");
+        $now = time();
+        touch($indexPath, $now);
+
+        $logger = new TestLogger();
+        $builder = $this->createScheduledBuilder($this->tmpDir, $indexPath, $this->createLockFactory(), new MockClock(new \DateTimeImmutable('@'.$now)), $logger);
+
+        $this->assertTrue($builder->refresh());
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($logger));
+        $this->assertContains('a.php', $this->indexPaths($indexPath));
+        $this->assertNotContains('sentinel.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function scheduledRefreshBuildsMissingIndex(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+
+        $logger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir, $indexPath, $this->createLockFactory(), new MockClock(), $logger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($logger));
+        $this->assertContains('a.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function failedScheduledRefreshKeepsPreviousIndexAndDoesNotSuppressNextScheduler(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"old.php","dir":false}'."\n");
+        $now = time();
+        touch($indexPath, $now - 60);
+        $lockFactory = $this->createLockFactory();
+
+        $failedLogger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir.'/nonexistent', $indexPath, $lockFactory, new MockClock(new \DateTimeImmutable('@'.$now)), $failedLogger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_failed'], $this->eventTypes($failedLogger));
+        $this->assertSame(['old.php'], $this->indexPaths($indexPath));
+        $this->assertSame([], glob($indexPath.'.tmp.*'));
+
+        $nextLogger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir, $indexPath, $lockFactory, new MockClock(new \DateTimeImmutable('@'.($now + 1))), $nextLogger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($nextLogger));
+        $this->assertContains('a.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function scheduledRefreshDoesNotTreatFutureTimestampAsFresh(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"sentinel.php","dir":false}'."\n");
+        $now = time();
+        touch($indexPath, $now + 60);
+
+        $logger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir, $indexPath, $this->createLockFactory(), new MockClock(new \DateTimeImmutable('@'.$now)), $logger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($logger));
+        $this->assertContains('a.php', $this->indexPaths($indexPath));
+    }
+
+    #[Test]
+    public function recentPublicationOfAnotherCheckoutDoesNotSuppressScheduledRefresh(): void
+    {
+        $checkoutA = $this->tmpDir.'/checkout-a';
+        $checkoutB = $this->tmpDir.'/checkout-b';
+        mkdir($checkoutA);
+        mkdir($checkoutB);
+        touch($checkoutA.'/a.php');
+        touch($checkoutB.'/b.php');
+        $indexA = $checkoutA.'/index.jsonl';
+        $indexB = $checkoutB.'/index.jsonl';
+        $lockFactory = $this->createLockFactory();
+
+        $this->createScheduledBuilder($checkoutA, $indexA, $lockFactory, new MockClock(), new TestLogger())->refreshScheduled();
+        $clock = new MockClock(new \DateTimeImmutable('@'.$this->indexStat($indexA)['mtime']));
+
+        $logger = new TestLogger();
+        $this->createScheduledBuilder($checkoutB, $indexB, $lockFactory, $clock, $logger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($logger));
+        $this->assertContains('b.php', $this->indexPaths($indexB));
+    }
+
+    #[Test]
+    public function scheduledRefreshTreatsHeldLockAsSkippedWithoutReplacingIndex(): void
+    {
+        touch($this->tmpDir.'/a.php');
+        $indexPath = $this->tmpDir.'/index.jsonl';
+        file_put_contents($indexPath, '{"path":"sentinel.php","dir":false}'."\n");
+        touch($indexPath, time() - 60);
+        $lockFactory = $this->createLockFactory();
+        $lock = $lockFactory->createLock('file_mention_index.'.hash('xxh32', $indexPath), ttl: 300.0);
+        $this->assertTrue($lock->acquire(false));
+
+        $logger = new TestLogger();
+        $this->createScheduledBuilder($this->tmpDir, $indexPath, $lockFactory, new MockClock(), $logger)->refreshScheduled();
+
+        $this->assertSame(['file_mention_index.refresh_lock_held'], $this->eventTypes($logger));
+        $this->assertSame(['sentinel.php'], $this->indexPaths($indexPath));
+        $lock->release();
+    }
+
     /**
      * @return list<string>
      */
@@ -537,5 +728,33 @@ final class FileMentionIndexBuilderTest extends TestCase
     private function createLogger(): LoggerInterface
     {
         return $this->createStub(LoggerInterface::class);
+    }
+
+    private function createScheduledBuilder(string $cwd, string $indexPath, LockFactory $lockFactory, MockClock $clock, TestLogger $logger): FileMentionIndexBuilder
+    {
+        return new FileMentionIndexBuilder($cwd, $indexPath, logger: $logger, lockFactory: $lockFactory, clock: $clock);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function eventTypes(TestLogger $logger): array
+    {
+        return array_values(array_filter(
+            array_map(static fn (array $record): mixed => $record['context']['event_type'] ?? null, $logger->records),
+            static fn (mixed $eventType): bool => \is_string($eventType) && str_starts_with($eventType, 'file_mention_index.refresh_'),
+        ));
+    }
+
+    /**
+     * @return array{ino: int, mtime: int}
+     */
+    private function indexStat(string $indexPath): array
+    {
+        clearstatcache(true, $indexPath);
+        $stat = stat($indexPath);
+        $this->assertNotFalse($stat);
+
+        return ['ino' => $stat['ino'], 'mtime' => $stat['mtime']];
     }
 }

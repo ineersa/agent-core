@@ -6,23 +6,36 @@ namespace Ineersa\CodingAgent\CLI;
 
 use Ineersa\CodingAgent\CLI\DTO\FileMentionIndexEntryDTO;
 use Ineersa\Tui\Completion\FileMentionIndexReader;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Clock\Clock;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Finder\SplFileInfo as FinderSplFileInfo;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Process\Exception\ProcessStartFailedException;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
 
 /**
  * Builds a JSONL index for `@` file-mention completion.
  *
- * This is intentionally NOT run in the TUI input hot path. The sole
- * production refresh owner is {@see CompletionFileIndexRefreshCommand}
- * (30s Symfony Scheduler period). An existing readable index is used
- * immediately by {@see FileMentionIndexReader};
- * a missing first-ever index yields empty `@` suggestions until the
- * scheduler refresh succeeds (ponytail: no ad-hoc background process).
+ * This is intentionally NOT run in the TUI input hot path. Symfony
+ * Scheduler calls {@see self::refreshScheduled()} every 30s; operators
+ * may rebuild immediately through {@see CompletionFileIndexRefreshCommand}.
+ * An existing readable index is used immediately by
+ * {@see FileMentionIndexReader}; a missing first-ever index yields empty
+ * `@` suggestions until a refresh succeeds (ponytail: no ad-hoc
+ * background process).
+ *
+ * Every open controller runs its own scheduler, so several schedulers tick
+ * on the same checkout. A scheduled refresh skips the scan when the index
+ * was published less than {@see self::SCHEDULED_COALESCE_SECONDS} ago, so
+ * near-simultaneous ticks share one rebuild. The window is far shorter
+ * than the 30s period: a scheduler's own regular tick is never skipped, and
+ * a skip leaves the index untouched, so it never delays the next rebuild.
+ * The check runs under the build lock, before any scan or temporary
+ * output. Manual builds always rebuild.
  *
  * Enumeration strategy:
  *   - Git worktrees that are not themselves ignored by a parent repo:
@@ -73,9 +86,13 @@ use Symfony\Component\Process\Process;
  * unusably large index files. MAX_ENTRIES counts files and inferred
  * directories and bounds dedupe memory for parent directories.
  */
+#[AsPeriodicTask(frequency: 30, schedule: 'default', method: 'refreshScheduled')]
 final class FileMentionIndexBuilder
 {
     private const int MAX_ENTRIES = 50_000;
+
+    /** Seconds after a publication during which scheduled refreshes reuse it. */
+    private const int SCHEDULED_COALESCE_SECONDS = 5;
 
     private const int STDERR_DIAGNOSTIC_LIMIT = 512;
 
@@ -99,6 +116,7 @@ final class FileMentionIndexBuilder
      * @param LoggerInterface   $logger      Logger for diagnostic events (autowired by DI)
      * @param LockFactory       $lockFactory Lock factory for build exclusion (autowired by DI)
      * @param list<string>|null $excludeDirs Directories to exclude (replaces built-in defaults when provided)
+     * @param ClockInterface    $clock       Wall clock compared with the index modification time
      */
     public function __construct(
         private readonly string $cwd,
@@ -106,20 +124,91 @@ final class FileMentionIndexBuilder
         private readonly LoggerInterface $logger,
         private readonly LockFactory $lockFactory,
         ?array $excludeDirs = null,
+        private readonly ClockInterface $clock = new Clock(),
     ) {
         $this->excludeDirs = $excludeDirs;
     }
 
     /**
+     * Scheduler entry point: refresh unless another scheduler just published.
+     */
+    public function refreshScheduled(): void
+    {
+        $this->refresh(reuseRecentPublication: true);
+    }
+
+    /**
+     * Build the index and log the outcome.
+     *
+     * @return bool false when the scan or atomic write failed
+     */
+    public function refresh(bool $reuseRecentPublication = false): bool
+    {
+        try {
+            $count = $this->build($reuseRecentPublication);
+        } catch (FileMentionIndexLockHeldException) {
+            // Lock held by another instance — no-op, not an error.
+            $this->logger->info(
+                'File mention index: refresh skipped, lock held by concurrent builder.',
+                [
+                    'component' => 'file_mention_index',
+                    'event_type' => 'file_mention_index.refresh_lock_held',
+                ],
+            );
+
+            return true;
+        } catch (\RuntimeException $e) {
+            $this->logger->error(
+                'File mention index refresh failed: {message}',
+                [
+                    'component' => 'file_mention_index',
+                    'event_type' => 'file_mention_index.refresh_failed',
+                    'message' => $e->getMessage(),
+                ],
+            );
+
+            return false;
+        }
+
+        if (null === $count) {
+            $this->logger->info(
+                'File mention index: scheduled refresh skipped, index was published within {window_seconds} seconds.',
+                [
+                    'component' => 'file_mention_index',
+                    'event_type' => 'file_mention_index.refresh_coalesced',
+                    'window_seconds' => self::SCHEDULED_COALESCE_SECONDS,
+                ],
+            );
+
+            return true;
+        }
+
+        $this->logger->info(
+            'File mention index refreshed: {entry_count} entries written.',
+            [
+                'component' => 'file_mention_index',
+                'event_type' => 'file_mention_index.refresh_completed',
+                'entry_count' => $count,
+            ],
+        );
+
+        return true;
+    }
+
+    /**
      * Build (or refresh) the file mention index atomically.
      *
-     * @return int number of entries written
+     * @param bool $reuseRecentPublication skip the scan when the index was
+     *                                     published within the coalescing window
+     *
+     * @return int|null number of entries written, or null when a recent
+     *                  publication was reused
      *
      * @throws \RuntimeException when the scan or atomic write fails
      *                           after the lock is acquired — caller should log and
      *                           retry later
      */
-    public function build(): int
+    public function build(bool $reuseRecentPublication = false): ?int
     {
         $lock = $this->acquireLock();
 
@@ -128,6 +217,12 @@ final class FileMentionIndexBuilder
         }
 
         try {
+            // Checked under the lock so a build that just finished elsewhere
+            // is visible, and before any scan or temporary output.
+            if ($reuseRecentPublication && $this->wasPublishedRecently()) {
+                return null;
+            }
+
             // Must stay a sibling of the index so the rename below is atomic;
             // see "Atomic-write strategy" in the class docblock.
             $this->tmpPath = $this->indexPath.'.tmp.'.getmypid().'.'.hrtime(true);
@@ -168,6 +263,26 @@ final class FileMentionIndexBuilder
     }
 
     // ─── Internal ──────────────────────────────────────────────────
+
+    /**
+     * True when the index was replaced less than the coalescing window ago.
+     * A modification time in the future does not count, so a skewed or
+     * tampered timestamp cannot suppress refreshes indefinitely.
+     */
+    private function wasPublishedRecently(): bool
+    {
+        // Another scheduler process replaces the index; drop this
+        // long-lived process's cached stat before reading it.
+        clearstatcache(true, $this->indexPath);
+        $publishedAt = @filemtime($this->indexPath);
+        if (false === $publishedAt) {
+            return false;
+        }
+
+        $age = $this->clock->now()->getTimestamp() - $publishedAt;
+
+        return $age >= 0 && $age < self::SCHEDULED_COALESCE_SECONDS;
+    }
 
     private function scanAndWrite(string $tmpPath): int
     {

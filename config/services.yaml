@@ -1220,9 +1220,9 @@ services:
   Ineersa\Tui\Completion\CompletionProvider:
     alias: Ineersa\Tui\Completion\CompletionProviderRegistry
 
-  # File mention index builder — used by CompletionFileIndexRefreshCommand
-  # (scheduler-only refresh owner). Not autowireable (string constructor
-  # args for cwd and index path).
+  # File mention index builder — 30s scheduled refresh owner
+  # (refreshScheduled) and backend of CompletionFileIndexRefreshCommand.
+  # Not autowireable (string constructor args for cwd and index path).
   Ineersa\CodingAgent\CLI\FileMentionIndexBuilder:
     arguments:
       $cwd: '%app.cwd%'
