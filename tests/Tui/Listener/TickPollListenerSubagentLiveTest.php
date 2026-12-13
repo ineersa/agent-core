@@ -65,7 +65,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
 
         $parentProjector = new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState());
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new EventDispatcher()),
             $this->createStub(SessionTranscriptProviderInterface::class),
@@ -145,7 +145,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
 
         $parentProjector = new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState());
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new EventDispatcher()),
             $this->createStub(SessionTranscriptProviderInterface::class),
@@ -227,7 +227,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
 
         $parentProjector = new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState());
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new EventDispatcher()),
             $this->createStub(SessionTranscriptProviderInterface::class),

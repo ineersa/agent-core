@@ -242,6 +242,8 @@ final class RuntimeEventMapperTest extends TestCase
     public function testNormalizesLlmStepCompletedToAssistantMessageCompleted(): void
     {
         $event = $this->runEvent('llm_step_completed', [
+            'model' => 'provider/actual',
+            'reasoning' => 'medium',
             'step_id' => 'turn-1-llm-1',
             'stop_reason' => 'stop',
             'usage' => ['total_tokens' => 100],
@@ -259,6 +261,8 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertSame(RuntimeEventTypeEnum::AssistantMessageCompleted->value, $result->type);
         $this->assertSame('turn-1-llm-1', $result->payload['message_id']);
         $this->assertSame('Hello, world!', $result->payload['text']);
+        $this->assertSame('provider/actual', $result->payload['model']);
+        $this->assertSame('medium', $result->payload['reasoning']);
         $this->assertSame('stop', $result->payload['stop_reason']);
         $this->assertSame(100, $result->payload['usage']['total_tokens']);
     }

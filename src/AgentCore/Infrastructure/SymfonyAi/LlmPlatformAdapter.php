@@ -434,7 +434,7 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
         $thinkingSegmentStart = null;
 
         if ($streamObserverEnabled) {
-            $this->notifyStreamStart($runId, $stepId);
+            $this->notifyStreamStart($runId, $stepId, $modelName, (string) ($requestSummary['reasoning'] ?? ''));
         }
 
         try {
@@ -905,13 +905,13 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
         return $usage;
     }
 
-    private function notifyStreamStart(string $runId, ?string $stepId): void
+    private function notifyStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void
     {
         $this->notifyObserver(
             $runId,
             $stepId,
             'LlmStreamObserver::onStreamStart threw',
-            fn () => $this->streamObserver->onStreamStart($runId, $stepId),
+            fn () => $this->streamObserver->onStreamStart($runId, $stepId, $model, $reasoning),
             static fn (\Throwable $e): array => ['exception' => $e],
         );
     }

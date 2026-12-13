@@ -23,10 +23,12 @@ interface LlmStreamObserverInterface
     /**
      * Called before the first delta is consumed.
      *
-     * @param string      $runId  the active run identifier (nullable in parent context but guaranteed non-empty at stream time)
-     * @param string|null $stepId the active step identifier; null when not available
+     * @param string      $runId     the active run identifier; non-empty at stream time
+     * @param string|null $stepId    the active step identifier; null when not available
+     * @param string      $model     resolved provider-qualified model, not the wire name
+     * @param string      $reasoning resolved effort level for this invocation
      */
-    public function onStreamStart(string $runId, ?string $stepId): void;
+    public function onStreamStart(string $runId, ?string $stepId, string $model, string $reasoning): void;
 
     /**
      * Called for every streaming delta returned by the platform.

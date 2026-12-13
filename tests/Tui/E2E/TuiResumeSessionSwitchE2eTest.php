@@ -146,7 +146,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
             foreach ([[102, 60], [80, 24]] as [$columns, $rows]) {
                 new Process(['tmux', 'resize-window', '-t', $pane->session, '-x', (string) $columns, '-y', (string) $rows])->mustRun();
                 $capture = $this->tmux->waitForCallback($pane, static fn (string $cap): bool => str_contains($cap, str_repeat('─', $columns)) && str_contains($cap, 'fixture (2)') && str_contains($cap, 'session '.$sessionId), timeout: 10, message: 'Resized frame must include its current chrome and footer', history: 0);
-                $this->assertSame(1, substr_count($capture, '◆ test'));
+                $this->assertSame(1, substr_count($capture, '◆ selected: test'));
                 $this->assertSame(1, substr_count($capture, 'session '.$sessionId));
                 $this->assertSame(1, substr_count($capture, 'Working...'));
                 $this->assertResumedTranscriptFrame($capture);
@@ -168,9 +168,9 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         $this->assertSame(range(101 - \count($rows), 100), $rows, 'Visible transcript must be the ordered, contiguous tail of this session.');
         $this->assertSame(1, substr_count($capture, 'TRANSCRIPT ROW 100 of the resumed long answer.'));
         $this->assertNotFalse(strpos($capture, 'Working...'));
-        $this->assertNotFalse(strpos($capture, '◆ test'));
+        $this->assertNotFalse(strpos($capture, '◆ selected: test'));
         $this->assertLessThan(strpos($capture, 'Working...'), strpos($capture, 'TRANSCRIPT ROW 100'));
-        $this->assertLessThan(strpos($capture, '◆ test'), strpos($capture, 'Working...'));
+        $this->assertLessThan(strpos($capture, '◆ selected: test'), strpos($capture, 'Working...'));
     }
 
     private function startPane(string $prefix): TmuxPane

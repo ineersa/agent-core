@@ -194,6 +194,8 @@ final class RuntimeEventMapper
             'message_id' => (string) ($p['step_id'] ?? ''),
             'text' => null === $content ? $this->extractAssistantText($assistantMessage) : '',
             'stop_reason' => (string) ($p['stop_reason'] ?? ''),
+            'model' => (string) ($p['model'] ?? ''),
+            'reasoning' => (string) ($p['reasoning'] ?? ''),
         ];
         if (null !== $content) {
             $payload['content'] = $content;

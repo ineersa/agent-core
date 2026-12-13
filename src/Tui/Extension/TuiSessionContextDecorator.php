@@ -8,6 +8,7 @@ use Ineersa\Hatfield\ExtensionApi\Session\DTO\BackgroundSnapshotDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionContextUsageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
+use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
 
 /** Reads the same live projection as the footer without copying it into runtime state. */
@@ -57,10 +58,13 @@ final class TuiSessionContextDecorator implements SessionContextInterface
             return null;
         }
 
+        $invocation = $state->footerInvocation;
+        $model = null !== $invocation && !$invocation->completed ? $invocation->model : $state->footerModel;
+
         return new SessionContextUsageDTO(
-            '' === $state->footerModel ? null : $state->footerModel,
+            '' === $model ? null : FooterStateInitializer::shortModelName($model),
             $state->usage->latestInputTokens > 0 ? $state->usage->latestInputTokens : null,
-            $state->contextWindow > 0 ? $state->contextWindow : null,
+            $model === $state->footerModel && $state->contextWindow > 0 ? $state->contextWindow : null,
         );
     }
 }

@@ -63,7 +63,7 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
         $observer = new LlmStreamDispatchObserver($dispatcher);
-        $observer->onStreamStart(self::CHILD_RUN_ID, 'unfinished-step');
+        $observer->onStreamStart(self::CHILD_RUN_ID, 'unfinished-step', 'provider/model', 'high');
         foreach (['Inspecting files.', 'Running checks.'] as $index => $text) {
             $item = ['type' => 'message', 'id' => 'msg_'.$index, 'role' => 'assistant', 'phase' => 'commentary', 'content' => [['type' => 'output_text', 'text' => $text]]];
             $observer->onDelta(self::CHILD_RUN_ID, 'unfinished-step', new MessageStart($item, $index));

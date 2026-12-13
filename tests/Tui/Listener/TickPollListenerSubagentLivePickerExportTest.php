@@ -138,7 +138,7 @@ final class TickPollListenerSubagentLivePickerExportTest extends TestCase
     private function runOneTick(TuiSessionState $state, ChatScreen $screen, SubagentLivePickerController $picker): void
     {
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
             new NullLogger(),
             new RuntimeExceptionBoundary(new EventDispatcher()),
             $this->createStub(SessionTranscriptProviderInterface::class),

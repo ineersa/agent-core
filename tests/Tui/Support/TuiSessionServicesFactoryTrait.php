@@ -142,7 +142,7 @@ trait TuiSessionServicesFactoryTrait
         $denormalizer = $this->createStub(DenormalizerInterface::class);
         $parentProjector ??= $this->createStub(TranscriptProjectorInterface::class);
         $childProjector ??= $this->createStub(TranscriptProjectorInterface::class);
-        $parentApplier = new TuiRuntimeEventApplier($parentProjector, $denormalizer);
+        $parentApplier = new TuiRuntimeEventApplier($parentProjector, $denormalizer, null);
         $parentPoller ??= new RuntimeEventPoller(
             $parentApplier,
             new NullLogger(),

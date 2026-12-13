@@ -23,6 +23,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscrib
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
@@ -74,7 +75,7 @@ final class RuntimeEventPollerTest extends TestCase
         $this->logger = $this->createMock(LoggerInterface::class);
 
         $this->poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary(
                 $this->createStub(EventDispatcherInterface::class),
@@ -335,6 +336,7 @@ final class RuntimeEventPollerTest extends TestCase
 
     public function testPollHandlesFatalTypedTransportErrorWithErrorBlock(): void
     {
+        $this->state->footerInvocation = new FooterInvocationDTO('one/sol', 'high', false);
         $this->client->expects($this->once())
             ->method('events')
             ->with('test-run', $this->anything())
@@ -346,6 +348,7 @@ final class RuntimeEventPollerTest extends TestCase
         $result = $this->poller->poll($this->state, $this->client);
 
         // Typed transport failures are fatal on first hit (skip retry).
+        $this->assertNull($this->state->footerInvocation);
         $this->assertInstanceOf(TranscriptChangeSet::class, $result);
         $this->assertCount(1, $result->upserts);
         $this->assertSame(RunActivityStateEnum::Failed, $this->state->activity);
@@ -886,7 +889,7 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', 3)
             ->willReturn(new SessionTranscriptSnapshotDTO($rebuiltBlocks));
 
-        $eventApplier = new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer());
+        $eventApplier = new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $poller = new RuntimeEventPoller(
             $eventApplier,
             $this->logger,
@@ -969,7 +972,7 @@ final class RuntimeEventPollerTest extends TestCase
             ->method('warning')
             ->with('runtime_event_poller.history_position_changed_rebuild_failed', self::correlatedContext('runtime_event_poller.history_position_changed_rebuild_failed', ['exception' => 'Events file not found', 'exception_class' => \RuntimeException::class]));
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $logger,
             new RuntimeExceptionBoundary(
                 $this->createStub(EventDispatcherInterface::class),
@@ -1030,7 +1033,7 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('runtime_event_poller.history_position_changed_malformed', self::correlatedContext('runtime_event_poller.history_position_changed_malformed'));
 
         $poller = new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $logger,
             new RuntimeExceptionBoundary(
                 $this->createStub(EventDispatcherInterface::class),
@@ -1153,7 +1156,7 @@ final class RuntimeEventPollerTest extends TestCase
                 ),
             ]));
 
-        $eventApplier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer());
+        $eventApplier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $poller = new RuntimeEventPoller(
             $eventApplier,
             $this->logger,
@@ -1362,7 +1365,7 @@ final class RuntimeEventPollerTest extends TestCase
         );
 
         return [new RuntimeEventPoller(
-            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer()),
+            new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
             $this->sessionTranscriptProvider,

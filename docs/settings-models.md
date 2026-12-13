@@ -37,6 +37,8 @@ If `ai.default_model` names a model that is not available, Hatfield starts with 
 
 Choosing a model or reasoning level in the TUI changes the default for future sessions. `/model`, Ctrl+P and Shift+Tab save `ai.default_model` or `ai.default_reasoning` to user settings. `hatfield agent --resume <session-id> --model <ref>` (or `--reasoning`) saves them too. To change the default on purpose, edit `ai.default_model` in user settings or use `hatfield setup`.
 
+The footer shows the selected model while idle. During a request, `selected:` means the runtime has not yet confirmed the model. If you switch while a response is streaming, `◆ provider/a → provider/b` means **a** is answering and **b** is selected. After the response, `last: provider/a → provider/b` keeps that distinction until the new selection is confirmed. Between requests during active work, `last:` identifies the previous response even when the selection matches. `/usage` lists the selection separately from the answering or last response model. Each model's color shows its reasoning level. The arrow also appears if only the reasoning level differs.
+
 ## Provider entries (`ai.providers`)
 
 Each provider key names a configured provider, such as `deepseek`, `openai-codex`, or `llama-local`. ChatGPT and Grok each use one saved OAuth account. Provider IDs do not select accounts.
