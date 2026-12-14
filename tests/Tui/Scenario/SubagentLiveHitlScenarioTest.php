@@ -108,8 +108,9 @@ final class SubagentLiveHitlScenarioTest extends TestCase
         $this->assertNotNull($child);
         $this->assertNotSame(SubagentLiveStatusEnum::Cancelled, $child->status);
         $working = $h->screen->workingMessage();
-        $this->assertStringContainsString('Cancelling child', $working);
-        $this->assertStringContainsString(self::ARTIFACT, $working);
+        // A child without a known agent_id is named only by its definition name.
+        $this->assertSame('Cancelling child scout…', $working);
+        $this->assertStringNotContainsString(self::ARTIFACT, $working);
 
         // Runtime/artifact confirmation marks terminal Cancelled.
         $h->ingestChildProgress(self::ARTIFACT, self::CHILD_RUN, 'cancelled');

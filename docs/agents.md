@@ -157,12 +157,16 @@ subagent card, `/agents-live` and the background work list show it, and
 `agent_resume`, `agent_retrieve`, `agent_steer` and `agent_cancel` take it as
 their only child selector.
 
-An `agent_id` is scoped to the parent session that launched the child. It stays
-the same for the child's whole life, including resumes. Another parent session
-can show the same `agent_id` for a different child, and naming it there never
-reaches this child: an `agent_id` the current parent session did not assign is
-refused. Tool results do not carry the internal artifact and run IDs;
-`agent_retrieve` with `mode=debug` returns them.
+An `agent_id` resolves only among the children of the current parent session,
+and it stays the same for the child's whole life, including resumes. A different
+parent session may independently use the same `agent_id` for its own child.
+Tools never look outside the current parent session, and they refuse an
+`agent_id` that it has not assigned.
+
+New tool results name children by `agent_id`; `agent_retrieve` with
+`mode=debug` still returns the internal artifact and run IDs. Handoffs archived
+earlier may still mention those older IDs, but they no longer identify a child
+in any tool.
 
 Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
 
@@ -244,7 +248,7 @@ Parent-scoped retrieval for child artifacts:
 | `handoff_id` | Optional handoff uuid for `mode=handoff_history` |
 | `limit` | Max rows for events/history (default 20, max 100) |
 
-An `agent_id` from another parent session is refused. Use when a handoff was omitted, a child failed/cancelled/timed out, or you need extra detail — not to re-fetch a successful handoff already returned inline.
+The `agent_id` resolves only in the current parent session; one it has not assigned is refused. Use when a handoff was omitted, a child failed/cancelled/timed out, or you need extra detail — not to re-fetch a successful handoff already returned inline.
 
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 

@@ -122,10 +122,13 @@ final class SubagentLivePickerControllerTest extends TestCase
             $this->assertInstanceOf(SelectListWidget::class, $list);
             $rows = $list->render(new RenderContext($columns, 1000));
             $this->assertCount(11, $rows);
-            // The agent_id leads the row, so even narrow rows keep the child's handle.
-            $this->assertStringContainsString('otter-0001 scout', implode("\n", $rows));
-            $this->assertStringNotContainsString('artifact-1', implode("\n", $rows));
-            $this->assertStringNotContainsString('run-1', implode("\n", $rows));
+            // The agent_id leads every row, so even narrow rows keep the child's handle.
+            $plain = array_map(static fn (string $row): string => (string) preg_replace('/\e\[[0-9;]*m/', '', $row), \array_slice($rows, 0, 10));
+            foreach ($plain as $row) {
+                $this->assertMatchesRegularExpression('/^(→ | {2})otter-\d{4} scout /u', $row);
+            }
+            $this->assertStringNotContainsString('artifact-', implode("\n", $plain));
+            $this->assertStringNotContainsString('run-', implode("\n", $plain));
             $list->handleInput("\x1b[B");
             $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
             $picker->closePicker();
@@ -302,7 +305,7 @@ final class SubagentLivePickerControllerTest extends TestCase
         $state = new TuiSessionState('parent-session-export');
         $artifactId = 'agent_export';
         $childRunId = 'child-run-export';
-        $this->seedCatalogChild($state, $artifactId, $childRunId, 'completed');
+        $this->seedCatalogChild($state, $artifactId, $childRunId, 'completed', agentId: 'otter-4821');
         ChildAgentExportEventsFixture::write(
             $this->projectDir,
             'parent-session-export',
@@ -333,6 +336,10 @@ final class SubagentLivePickerControllerTest extends TestCase
         $html = file_get_contents($expected);
         $this->assertIsString($html);
         $this->assertStringContainsString('child export unique marker', $html);
+        // The title names the child by definition name and agent_id; the
+        // filename keeps its artifact identity.
+        $this->assertStringContainsString('Child scout otter-4821', $html);
+        $this->assertStringNotContainsString('(agent_export)', $html);
         $this->assertStringContainsString('Child agent exported to:', $this->workingMessage($harness->screen()));
         $this->assertStringContainsString($expected, $this->workingMessage($harness->screen()));
     }

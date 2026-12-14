@@ -338,6 +338,7 @@ class CancelListenerTest extends TestCase
             lastActivityAtMs: 1,
             model: 'deepseek/deepseek-v4-flash',
             reasoning: 'medium',
+            agentId: 'otter-4821',
         );
         $this->state->subagentLiveView->enter($child);
         $this->state->subagentLiveView->childActivity = RunActivityStateEnum::Running;
@@ -351,9 +352,25 @@ class CancelListenerTest extends TestCase
         $this->assertSame(RunActivityStateEnum::Cancelling, $this->state->subagentLiveView->childActivity);
         $this->assertSame(RunActivityStateEnum::Running, $this->state->activity, 'Parent activity must not transition when child ESC cancel succeeds');
         $working = $screen->workingMessage();
-        $this->assertStringContainsString('Cancelling child scout', $working);
-        $this->assertStringContainsString('agent_esc', $working);
+        // The status names the child by definition name and agent_id; cancellation
+        // still targets its run, and the artifact ID stays internal.
+        $this->assertSame('Cancelling child scout otter-4821…', $working);
         $this->assertStringNotContainsString('Child cancelled', $working);
+    }
+
+    #[Test]
+    public function escCancellingChildWithoutAgentIdShowsOnlyItsName(): void
+    {
+        $this->state->activity = RunActivityStateEnum::Running;
+        $this->state->handle = new RunHandle('parent-run-esc');
+        $this->state->subagentLiveView->enter(new SubagentLiveChildDTO(
+            agentRunId: 'child-run-esc', artifactId: 'agent_esc', agentName: 'scout', status: SubagentLiveStatusEnum::Running,
+            taskSummary: 'task', lastActivityAtMs: 1, model: 'deepseek/deepseek-v4-flash', reasoning: 'medium',
+        ));
+        $this->state->subagentLiveView->childActivity = RunActivityStateEnum::Running;
+        $this->client->expects($this->once())->method('cancel')->with('child-run-esc');
+
+        $this->assertSame('Cancelling child scout…', $this->dispatchCancelEvent()->workingMessage());
     }
 
     #[Test]

@@ -99,7 +99,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         if (\is_array($agent)) {
             $source = match ($agent['tool_name'] ?? null) {
                 AgentSteerTool::NAME => 'parent task owner (guidance) run '.($agent['source_run_id'] ?? ''),
-                NotifyParentTool::NAME => 'child (informational notice) agent_id '.($agent['agent_id'] ?? ''),
+                NotifyParentTool::NAME => 'child (informational notice)'.(\is_string($agent['agent_id'] ?? null) ? ' agent_id '.$agent['agent_id'] : ''),
                 default => null,
             };
             if (null !== $source) {

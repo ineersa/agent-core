@@ -303,7 +303,7 @@ final class SubagentLivePickerController
         }
 
         $outputPath = getcwd().'/hatfield-child-'.$artifactId.'.html';
-        $title = \sprintf('Child %s (%s)', $child->agentName, $artifactId);
+        $title = rtrim('Child '.$child->agentName.' '.($child->agentId ?? ''));
 
         $result = $this->exportService->exportEventsFile(
             $eventsPath,
