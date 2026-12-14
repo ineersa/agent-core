@@ -126,7 +126,8 @@ the result is null outside a matching selected interactive session.
 `sendMessage(SessionMessageDTO)` delivers a model-visible message to the
 selected session as a follow-up, the path of typed input: an idle or
 cancelled session starts a turn, and an active one receives it at its next
-safe boundary. Like typed input, it continues from a `/history` selection and
+safe boundary. While a question or approval is pending, the message stays
+queued. It cannot answer or dismiss the request. Like typed input, it continues from a `/history` selection and
 discards the turns after it. The model receives only `text`, as a user-role
 message without prompt-template expansion; write it so the model can tell who
 sent it. It is not human input and confers no authority. The transcript shows

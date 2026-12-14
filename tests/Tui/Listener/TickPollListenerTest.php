@@ -975,11 +975,9 @@ final class TickPollListenerTest extends TestCase
         $state->handle = new RunHandle($parentRunId);
         $state->activity = RunActivityStateEnum::WaitingHuman;
 
-        $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
-        $promptEditor = new PromptEditor();
-        $screen = new ChatScreen($theme, $parentRunId, $promptEditor);
-        $screen->mount($tui);
+        $harness = new VirtualTuiHarness(sessionId: $parentRunId);
+        $tui = $harness->tui();
+        $screen = $harness->screen();
         $screen->setWorkingMessage('Working...');
         $screen->setStatus('action', '\u{26A0} Question pending');
 
@@ -1013,6 +1011,22 @@ final class TickPollListenerTest extends TestCase
         $this->assertArrayNotHasKey('action', $this->statusEntries($screen));
         $this->assertFalse($this->isWorkingVisible($screen));
         $this->assertNotSame('Working...', $this->workingMessage($screen));
+
+        // Queued automatic mail produces no runtime event. Another poll must
+        // leave the active overlay and the user's unfinished answer intact.
+        $request = $coordinator->activeRequest();
+        $harness->startInputLoop();
+        try {
+            $harness->sendInput('partial answer');
+            ($handlers[0])();
+            $harness->render();
+            $this->assertSame($request, $coordinator->activeRequest());
+            $this->assertTrue($questionController->isOpen());
+            $this->assertSame('partial answer', $screen->editorWidget()->getText());
+            $this->assertStringNotContainsString('Human input cancelled', $harness->plainScreenText());
+        } finally {
+            $harness->stopInputLoop();
+        }
     }
 
     /**

@@ -37,6 +37,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\StartRunPayload;
+use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -142,7 +143,21 @@ final class CommandMailboxPolicyTest extends TestCase
         $this->assertCount(1, $llmSteps, 'Turn-start must schedule exactly one LLM continuation for the drained batch.');
     }
 
-    public function testQueueCapRejectsNonCancelCommands(): void
+    public function testFullMailboxCannotBlockTheAnswerNeededToDrainIt(): void
+    {
+        $fixture = $this->createFixture(maxPendingCommands: 1);
+        $runId = 'full-while-waiting';
+        $fixture->activeRunContext->loadRecovered(new RunState($runId, RunStatus::WaitingHuman, pendingHumanInputRequests: [
+            PendingHumanInputRequestDTO::modelTurnFromInterruptPayload(['question_id' => 'q']),
+        ]));
+        $fixture->commandStore->enqueue(new PendingCommand($runId, 'follow_up', 'mail', []));
+        $fixture->orchestrator->onApplyCommand(new ApplyCommand($runId, 0, 'answer', 1, 'answer', 'human_response', ['question_id' => 'q', 'answer' => 'yes']));
+
+        $this->assertSame(RunStatus::Running, $fixture->activeRunContext->requireLoaded($runId)->status);
+        $this->assertSame(['mail'], $fixture->commandStore->pendingKeys($runId));
+    }
+
+    public function testQueueCapRejectsAdditionalFollowUp(): void
     {
         $fixture = $this->createFixture(maxPendingCommands: 1);
         $runId = 'run-mailbox-cap';

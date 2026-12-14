@@ -67,7 +67,10 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
     /** Shared owner-lock admission for producers using the same command mailbox. */
     public function mailboxCapacityRejection(string $runId, string $kind): ?string
     {
-        return CoreCommandKind::Cancel !== $kind && $this->commandStore->countPending($runId) >= $this->maxPendingCommands
+        // Neither command takes a mailbox slot. Deferred mail may need the
+        // answer itself to unblock consumption.
+        return !\in_array($kind, [CoreCommandKind::Cancel, CoreCommandKind::HumanResponse], true)
+            && $this->commandStore->countPending($runId) >= $this->maxPendingCommands
             ? \sprintf('Pending command mailbox cap (%d) exceeded for run.', $this->maxPendingCommands)
             : null;
     }
