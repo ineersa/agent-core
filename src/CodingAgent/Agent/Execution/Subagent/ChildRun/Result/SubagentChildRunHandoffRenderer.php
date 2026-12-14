@@ -76,7 +76,9 @@ final class SubagentChildRunHandoffRenderer
     /** A child interrupted before its reservation has no agent_id and nothing to retrieve. */
     public function formatParentCancelledSingleMessage(string $displayName, ?string $agentId): string
     {
-        return \sprintf("Subagent %s cancelled by parent run.\n%sStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $displayName, $this->agentIdLine($agentId));
+        // A child cancelled before its reservation has nothing to retrieve.
+        return \sprintf("Subagent %s cancelled by parent run.\n%sStatus: cancelled%s", $displayName, $this->agentIdLine($agentId),
+            null === $agentId ? '' : "\nUse agent_retrieve (metadata/events/history) for partial child details.");
     }
 
     public function formatChildCancelledMessage(string $displayName, string $agentId): string
@@ -130,12 +132,13 @@ final class SubagentChildRunHandoffRenderer
             return $text;
         }
 
-        return \sprintf(
-            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\n%s%sUse agent_retrieve with this agent_id to inspect the handoff.",
+        return rtrim(\sprintf(
+            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\n%s%s%s",
             $status,
             $this->agentIdLine($agentId),
             null === $modelLine ? '' : $modelLine."\n",
-        );
+            null === $agentId ? '' : 'Use agent_retrieve with this agent_id to inspect the handoff.',
+        ), "\n");
     }
 
     private function buildCancelledHandoffMarkdown(

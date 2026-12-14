@@ -80,7 +80,12 @@ final class AgentCommunicationToolProof
         Assert::assertSame('agent_communication', $message->role);
         Assert::assertStringContainsString('Important guidance', $message->content[0]['text']);
         Assert::assertSame($accept->identity, $message->metadata['agent_communication']['identity']);
-        Assert::assertStringContainsString($notice ? 'child (informational notice)' : 'parent task owner (guidance)', $message->content[0]['text']);
+        Assert::assertStringContainsString($notice ? 'child (informational notice) agent_id '.$f->agentId.', activity ' : 'parent task owner (guidance) run '.$f->parent.', activity ', $message->content[0]['text']);
+        if ($notice) {
+            // The parent names the notifying child by agent_id, never by its run UUID.
+            Assert::assertStringNotContainsString($f->child, $message->content[0]['text']);
+            Assert::assertSame($f->agentId, $message->metadata['agent_communication']['agent_id']);
+        }
         $notifications = [];
         $mapper = $c->get(RuntimeEventMapper::class);
         foreach ($c->get(EventStoreInterface::class)->allFor($target->runId) as $event) {

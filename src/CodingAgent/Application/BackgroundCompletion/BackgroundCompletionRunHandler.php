@@ -96,7 +96,10 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             $rootRunId = $owner->parentRunId ?? $state->runId;
             $forwardedText = null === $owner ? $message->text : \sprintf(
                 "Background completion from child owner %s agent_id: %s. The child was not resumed.\n\n%s",
-                $owner->agentName, $this->artifacts->agentIdOf($owner->parentRunId, $owner->artifactId), $message->text,
+                $owner->agentName,
+                $this->artifacts->agentIdOf($owner->parentRunId, $owner->artifactId)
+                    ?? throw new \RuntimeException('Background completion child owner has no agent artifact reservation.'),
+                $message->text,
             );
             $interrupted = $this->consumption->interrupted($message->deferredId) || $this->consumption->notificationInterruption($message->origin, $state);
             $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);

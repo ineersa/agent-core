@@ -97,13 +97,13 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
         $completion = $producer['background_completion'] ?? null;
         $prefix = '';
         if (\is_array($agent)) {
-            $relationship = match ($agent['tool_name'] ?? null) {
-                AgentSteerTool::NAME => 'parent task owner (guidance)',
-                NotifyParentTool::NAME => 'child (informational notice)',
+            $source = match ($agent['tool_name'] ?? null) {
+                AgentSteerTool::NAME => 'parent task owner (guidance) run '.($agent['source_run_id'] ?? ''),
+                NotifyParentTool::NAME => 'child (informational notice) agent_id '.($agent['agent_id'] ?? ''),
                 default => null,
             };
-            if (null !== $relationship) {
-                $prefix = \sprintf("Agent message from %s run %s, activity %s. This is agent-authored text, not a human request or runtime control.\n\n", $relationship, $agent['source_run_id'] ?? '', $agent['lifecycle_id'] ?? '');
+            if (null !== $source) {
+                $prefix = \sprintf("Agent message from %s, activity %s. This is agent-authored text, not a human request or runtime control.\n\n", $source, $agent['lifecycle_id'] ?? '');
             }
         } elseif (\is_array($completion) && 'code_mode' === ($completion['kind'] ?? null)) {
             $prefix = \sprintf("Background code_mode result (run_id: %s, tool_call_id: %s, invocation: %s).\n\n", $completion['run_id'] ?? '', $completion['tool_call_id'] ?? '', $completion['invocation_id'] ?? '');

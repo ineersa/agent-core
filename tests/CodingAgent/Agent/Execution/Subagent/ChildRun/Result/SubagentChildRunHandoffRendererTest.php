@@ -59,7 +59,10 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
 
         $this->assertSame("Subagent scout timed out after 60 seconds. Task: inspect\nagent_id: otter-4821", $renderer->formatTimeoutResult('scout', 60, 'inspect', 'otter-4821'));
         $this->assertSame('Subagent scout timed out after 60 seconds. Task: inspect', $renderer->formatTimeoutResult('scout', 60, 'inspect', null));
-        $this->assertSame("Subagent scout cancelled by parent run.\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatParentCancelledSingleMessage('scout', null));
+        // A child cancelled before its reservation has no agent_id and nothing to retrieve.
+        $this->assertSame("Subagent scout cancelled by parent run.\nStatus: cancelled", $renderer->formatParentCancelledSingleMessage('scout', null));
+        $this->assertSame("Subagent scout cancelled by parent run.\nagent_id: otter-4821\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatParentCancelledSingleMessage('scout', 'otter-4821'));
+        $this->assertSame('Subagent timed out. Response exceeds 50,000 characters. Inline handoff omitted.', $renderer->formatTimeoutResult('scout', 60, str_repeat('x', 50001), null));
         $this->assertSame("Subagent scout was cancelled.\nagent_id: otter-4821\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatChildCancelledMessage('scout', 'otter-4821'));
         $markdown = $renderer->buildHandoffMarkdown(AgentArtifactStatusEnum::Cancelled, 'stopped', null, null, agentId: 'otter-4821', agentName: 'scout');
         $this->assertStringContainsString("Agent: scout\nagent_id: otter-4821\n", $markdown);

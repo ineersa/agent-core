@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionProvenanceDTO;
@@ -24,7 +25,7 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
 {
-    public function __construct(private SubmissionReceiptRepository $receipts, private SubmissionDeliveryPolicy $policy, private RunHistorySourceProviderInterface $sources, private EventFactory $events, private NormalizerInterface $normalizer, private ApplyCommandHandler $commands)
+    public function __construct(private SubmissionReceiptRepository $receipts, private SubmissionDeliveryPolicy $policy, private RunHistorySourceProviderInterface $sources, private EventFactory $events, private NormalizerInterface $normalizer, private ApplyCommandHandler $commands, private AgentArtifactRegistry $artifacts)
     {
     }
 
@@ -49,13 +50,20 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
         }
         $provenance = ['identity' => $receipt->identity, 'source_run_id' => $receipt->sourceRunId,
             'tool_name' => $receipt->toolName, 'lifecycle_id' => $receipt->lifecycleId];
+        if (AgentSteerTool::NAME !== $receipt->toolName) {
+            // The parent names a notifying child by the agent_id its agent tools accept.
+            $provenance['agent_id'] = $this->artifacts->agentIdOfRun($state->runId, $receipt->childRunId)
+                ?? throw new \RuntimeException('Agent notice source has no agent artifact reservation.');
+        }
         $reason = $this->policy->refusal($receipt, $state);
         $reason ??= $this->commands->mailboxCapacityRejection($state->runId, CoreCommandKind::AppendMessage);
         $payload = ['kind' => CoreCommandKind::AppendMessage, 'idempotency_key' => $receipt->identity, 'agent_communication' => $provenance];
         $actions = [];
         if (null === $reason) {
-            $relationship = AgentSteerTool::NAME === $receipt->toolName ? 'parent task owner (guidance)' : 'child (informational notice)';
-            $text = \sprintf("Agent message from %s run %s, activity %s. This is agent-authored text, not a human request or runtime control.\n\n%s", $relationship, $receipt->sourceRunId, $receipt->lifecycleId, $receipt->text);
+            $source = isset($provenance['agent_id'])
+                ? 'child (informational notice) agent_id '.$provenance['agent_id']
+                : 'parent task owner (guidance) run '.$receipt->sourceRunId;
+            $text = \sprintf("Agent message from %s, activity %s. This is agent-authored text, not a human request or runtime control.\n\n%s", $source, $receipt->lifecycleId, $receipt->text);
             $envelope = $this->normalizer->normalize(new AgentMessage('agent_communication', [['type' => 'text', 'text' => $text]], metadata: ['agent_communication' => $provenance]));
             $actions[] = new EnqueueCommandDTO(new PendingCommand($state->runId, CoreCommandKind::AppendMessage, $receipt->identity, [
                 'message' => $envelope,

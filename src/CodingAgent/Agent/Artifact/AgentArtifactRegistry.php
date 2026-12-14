@@ -427,6 +427,14 @@ final class AgentArtifactRegistry
         return $this->agentIds($parentRunId)[$artifactId] ?? null;
     }
 
+    /** The agent_id of this parent's child run, from the same identity snapshot. */
+    public function agentIdOfRun(string $parentRunId, string $childRunId): ?string
+    {
+        $position = array_search($childRunId, $this->childRunIds($parentRunId), true);
+
+        return false === $position ? null : $this->agentIds->forPosition($parentRunId, $position);
+    }
+
     /**
      * One read of this parent's children, keyed by agent_id, for repeated lookups.
      *

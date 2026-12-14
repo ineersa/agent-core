@@ -8,12 +8,15 @@ use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
+use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -95,14 +98,18 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
                 $this->assertSame([], $provider->snapshot($root, includeChildHistory: true)->children);
             }
         }
-        // On-demand history names its children by agent_id, so it reads the
-        // registry once and reports its corruption instead of hiding it.
-        try {
-            $provider->snapshot($root, includeChildHistory: true);
-            $this->fail('A corrupt registry must not be hidden from child history.');
-        } catch (\RuntimeException $exception) {
-            $this->assertStringContainsString('Corrupt registry.json', $exception->getMessage());
-        }
+        // On-demand history labels children by agent_id. An unreadable registry
+        // drops only those labels, logs why, and still lists every child.
+        $logger = new TestLogger();
+        $degraded = new BackgroundWorkSnapshotProvider(
+            $container->get(DeferredSubagentBatchRepository::class), $container->get(BackgroundProcessRepository::class),
+            $container->get(ExtensionRecurringJobRegistry::class), $registry, $logger,
+        );
+        $this->assertSame([null], array_values(array_unique(array_column($degraded->snapshot($root, includeChildHistory: true)->children, 'agentId'))));
+        $this->assertCount(100, $degraded->snapshot($root, includeChildHistory: true)->children);
+        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level'] && 'background_work.agent_ids_unavailable' === $record['message']));
+        $this->assertNotSame([], $warnings);
+        $this->assertStringContainsString('Corrupt registry.json', $warnings[0]['context']['error']);
         unlink($path);
         $history = $provider->snapshot($root, includeChildHistory: true)->children;
         $this->assertCount(100, $history);

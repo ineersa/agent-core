@@ -1459,6 +1459,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             self::getContainer()->get(SubagentChildProgressSummaryBuilder::class),
             self::getContainer()->get(SubagentProgressSnapshotBuilder::class),
             self::getContainer()->get(AgentArtifactRegistry::class),
+            new TestLogger(),
         );
     }
 

@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummary;
 use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MonotonicClock;
 
@@ -23,6 +24,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
         private SubagentChildProgressSummaryBuilder $childProgressSummaryBuilder,
         private SubagentProgressSnapshotBuilder $progressSnapshotBuilder,
         private AgentArtifactRegistry $artifacts,
+        private LoggerInterface $logger,
         private ClockInterface $clock = new MonotonicClock(),
     ) {
     }
@@ -54,7 +56,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             $child->agentName,
             $child->artifactId,
             $child->childRunId,
-            $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId),
+            $this->displayAgentId($batch, $child),
             $child->task,
             null !== $cp ? $cp->childTurnNo : 0,
             $this->childElapsedMs($child, $batch),
@@ -91,13 +93,35 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             $child->agentName,
             $child->artifactId,
             $child->childRunId,
-            $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId),
+            $this->displayAgentId($batch, $child),
             $child->task,
             $turnNo,
             $elapsed,
             $enrichment,
             $status,
         );
+    }
+
+    private function displayAgentId(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child): ?string
+    {
+        try {
+            return $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId);
+        } catch (\RuntimeException $exception) {
+            // Intentional local degradation: the card label is display-only and
+            // must not stop progress delivery. Agent tools and the completion
+            // still report the registry error itself.
+            $this->logger->warning('deferred_subagent_batch.progress_agent_id_unavailable', [
+                'batch_lifecycle_id' => $batch->lifecycleId,
+                'parent_run_id' => $batch->parentRunId,
+                'child_run_id' => $child->childRunId,
+                'component' => 'agent.execution',
+                'event_type' => 'deferred_subagent_batch.progress_agent_id_unavailable',
+                'exception_class' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
     }
 
     private function identityOnlyEnrichment(DeferredSubagentChildProjectionDTO $child): SubagentChildProgressSummary
