@@ -31,9 +31,9 @@ use Psr\Container\ContainerInterface;
  * Every source Hatfield could add to a session carries a sentinel: SYSTEM.md and APPEND_SYSTEM.md (the home and the
  * project of the harness are one directory, so one file of each serves both), AGENTS.md, a skill, an agent
  * definition, a prompt template named like the first word of the prompt, and an extension that contributes to the
- * prompt, registers a skill, makes a model request after every turn and marks the sessions it is given at their start
- * and in the process of the agent. An append session of the same process is the control: its request carries every
- * sentinel, so each source is live.
+ * prompt, registers a skill, makes a model request after every turn and marks the sessions it is given at their start,
+ * in the process of the agent and at their deletion. An append session of the same process is the control: its request
+ * carries every sentinel, so each source is live.
  *
  * The isolated session's request is compared whole to the two messages its client sent, and it is the only request
  * that mentions the session. After the client disconnects, nothing of it is left in the database, on disk or in a log.
@@ -143,6 +143,16 @@ final class AcpCommandIsolatedSessionTest extends AcpProcessTestCase
                     'Unsupported prompt block type "resourcelink" at position 1: an isolated session takes text blocks only.',
                 );
 
+                // A prompt without text, with no block or with an empty text block, is refused before the session takes
+                // it: the session is not used up, and the real prompt below is still the one it takes.
+                foreach ([[], [new Text('')]] as $empty) {
+                    self::assertRpcError(
+                        static fn () => $connection->prompt(new PromptRequest($isolatedId, $empty))->await(),
+                        ErrorCode::InvalidParams,
+                        'The prompt carries no text: an isolated session takes one prompt, which must have text.',
+                    );
+                }
+
                 // The one prompt, and another sent while it runs: requests are handled in the order they are written.
                 $turn = $connection->prompt(new PromptRequest($isolatedId, [new Text(self::PROMPT)]));
                 $concurrent = $connection->prompt(new PromptRequest($isolatedId, [new Text('And this too.')]));
@@ -191,9 +201,12 @@ final class AcpCommandIsolatedSessionTest extends AcpProcessTestCase
         $this->assertStringEndsWith("\n\n".self::APPEND_CLIENT_TEXT, $appendRequests[0]['system'][0]);
         $this->assertFileExists(IsolationSentinelExtension::markerPath($this->tempDir, 'selected', $appendId));
         $this->assertFileExists(IsolationSentinelExtension::markerPath($this->tempDir, 'session-start', $appendId));
+        // Both sessions were deleted when the client disconnected; the extension was told of the append session's.
+        $this->assertFileExists(IsolationSentinelExtension::markerPath($this->tempDir, 'deleted', $appendId));
         // No extension was given the isolated session, in the agent or in its controller.
         $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'selected', $isolatedId));
         $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'session-start', $isolatedId));
+        $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'deleted', $isolatedId));
 
         // Nothing of the session is left: no row, no directory, no scratch directory, and its content is in no file
         // and no row of the project and home, and in no line the agent wrote.

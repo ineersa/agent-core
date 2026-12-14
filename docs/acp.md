@@ -184,7 +184,7 @@ to a session reaches the model: not its system prompt, `SYSTEM.md`, `APPEND_SYST
 `AGENTS.md`, skills, agent definitions, MCP servers, prompt templates (a prompt that
 starts with `/name` is sent as written), context reminders, compaction, stored memory or
 extensions. No extension hook runs for the session, no extension is told of it, and none
-can deliver a notification into it. The model and reasoning effort the client sets for
+can deliver a notification into it or is told when it is deleted. The model and reasoning effort the client sets for
 the session are those of the request. Other sessions of the same agent, in append mode
 or without a `systemPrompt`, run as they do anywhere.
 
@@ -196,6 +196,8 @@ An isolated session takes one prompt of text blocks. Each of these is refused wi
 - `session/new` or `session/load` with `"mode": "override"` in an agent started
   without both options; `session/load` refuses it in every agent.
 - A prompt block that is not a text block.
+- A prompt without text: no block, or text blocks that are all empty. The session is
+  not used up, so the client can still send its prompt.
 - A second prompt, whether sent while the first runs or after it ended.
 
 The session is temporary: when the client disconnects, its row, its session directory

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Acp\Support;
 
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
+use Ineersa\Hatfield\ExtensionApi\DTO\AfterSessionDeletedHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
+use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
@@ -17,11 +19,11 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
  * An extension that adds what an extension can add to a session, each part marked with a sentinel: a prompt
- * contributor, a skill, an after-turn hook that makes a model request about the run, a session-start hook and, in the
- * process of the ACP agent, a listener of the session events. Each leaves a trace a test can read: the sentinel in a
+ * contributor, a skill, an after-turn hook that makes a model request about the run, a session-start hook, a deletion
+ * hook and, in the process of the ACP agent, a listener of the session events. Each leaves a trace a test can read: the sentinel in a
  * provider request, or a file in the project named after the session.
  */
-final class IsolationSentinelExtension implements HatfieldExtensionInterface, PromptContributorInterface, AfterTurnCommitHookInterface, AfterSessionStartHookInterface, EventSubscriberInterface
+final class IsolationSentinelExtension implements HatfieldExtensionInterface, PromptContributorInterface, AfterTurnCommitHookInterface, AfterSessionStartHookInterface, AfterSessionDeletedHookInterface, EventSubscriberInterface
 {
     public const string CONTRIBUTOR = 'SENTINEL-EXTENSION-CONTRIBUTOR';
     public const string SKILL_DIRECTORY = 'sentinel-extension-skill';
@@ -41,6 +43,7 @@ final class IsolationSentinelExtension implements HatfieldExtensionInterface, Pr
         $api->registerSkill($api->getCwd().'/'.self::SKILL_DIRECTORY);
         $api->registerAfterTurnCommitHook($this);
         $api->registerSessionStartHook($this);
+        $api->registerSessionDeletedHook($this);
     }
 
     public function contribute(): string
@@ -62,6 +65,11 @@ final class IsolationSentinelExtension implements HatfieldExtensionInterface, Pr
     public function onAfterSessionStart(AfterSessionStartHookContextDTO $context): void
     {
         self::mark($this->api->getCwd(), 'session-start', $context->runId);
+    }
+
+    public function onAfterSessionDeleted(AfterSessionDeletedHookContextDTO $context): void
+    {
+        self::mark($this->api->getCwd(), 'deleted', $context->runId);
     }
 
     public function onSessionSelected(SessionSelectedEvent $event): void

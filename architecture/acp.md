@@ -469,11 +469,19 @@ reading the same flag, and no layer over them:
 - `ExtensionToolRegistryBridge::notifyOwner()` refuses a notification to an isolated run with
   `IsolatedSessionNotificationRefusedException`, logged at info as an intentional refusal with
   the run id and no identity or text. A notification would start a turn nobody prompted.
-- `HatfieldAcpAgent` advertises no prompt templates to an isolated session and refuses a
-  prompt block that is not text with `invalid params`. `AcpSession` takes one prompt: a
-  `prompted` flag is set once `assertCanPrompt()` accepted the first, and a later prompt,
-  concurrent or after the first ended, is refused with `invalid params` (`-32602`), the code
-  `assertCanPrompt()` uses for a prompt the session cannot take. The session does not fail.
+- `HatfieldSessionStore::deleteStoredSession()` dispatches no `SessionDeletedEvent` for an isolated
+  session, so `ExtensionSessionDeletedHookSubscriber` calls no deletion hook: observational memory's
+  would send the session id and project path to its librarian. The flag is read from the entity
+  inside the deletion transaction, after its refresh and before the row is removed; a check in the
+  subscriber would come after the row is gone. `ControllerSessionShutdownEvent` is still dispatched:
+  it is core cleanup, and no extension listens to it.
+- `HatfieldAcpAgent` advertises no prompt templates to an isolated session and refuses, with
+  `invalid params`, a prompt block that is not text and a prompt whose mapped text is empty,
+  before `AcpSession::prompt()` is called, so an empty prompt does not use up the session.
+  `AcpSession` takes one prompt: a `prompted` flag is set once `assertCanPrompt()` accepted the
+  first, and a later prompt, concurrent or after the first ended, is refused with
+  `invalid params` (`-32602`), the code `assertCanPrompt()` uses for a prompt the session cannot
+  take. The session does not fail.
 
 The session name derived from the prompt is stored in the row and deleted with it; it is
 not logged. Deletion is the temporary session's: the row, the session directory and the

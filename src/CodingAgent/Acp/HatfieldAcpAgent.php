@@ -271,8 +271,14 @@ final class HatfieldAcpAgent extends Agent
                 }
             }
         }
+        $text = $this->promptRequestMapper->text($request->prompt);
+        if ($session->isIsolated() && '' === $text) {
+            // Refused before the session takes it: an empty prompt would use up the one prompt on a request without
+            // a user message.
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'The prompt carries no text: an isolated session takes one prompt, which must have text.'));
+        }
 
-        return new PromptResponse(stopReason: $session->prompt($this->promptRequestMapper->text($request->prompt), $cancellation));
+        return new PromptResponse(stopReason: $session->prompt($text, $cancellation));
     }
 
     public function cancel(CancelNotification $notification): void
