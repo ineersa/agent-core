@@ -176,16 +176,19 @@ mode as well. Its `initialize` response advertises:
 { "mode": { "override": { "_meta": { "hatfield.isolation": { "version": 1 } } } } }
 ```
 
-A session created by `session/new` with `"mode": "override"` is isolated. Every
-request its turn makes to the model carries two messages and nothing else: a system
-message with the client's text (text blocks joined by newlines) and a user message
-with the prompt as the client wrote it. No tool is offered. Nothing Hatfield adds
+A session created by `session/new` with `"mode": "override"` is isolated. For a model
+that answers with text, the request its turn makes carries two messages and nothing
+else: a system message with the client's text (text blocks joined by newlines) and a
+user message with the prompt as the client wrote it. No tool is offered. If a provider
+returns a tool call although none was offered, the call is refused and the same model
+is asked once more, with its own call and the refusal; no other model receives
+anything. Nothing Hatfield adds
 to a session reaches the model: not its system prompt, `SYSTEM.md`, `APPEND_SYSTEM.md`,
 `AGENTS.md`, skills, agent definitions, MCP servers, prompt templates (a prompt that
 starts with `/name` is sent as written), context reminders, compaction, stored memory or
 extensions. No extension hook runs for the session, no extension is told of it, and none
-can deliver a notification into it or is told when it is deleted. The model and reasoning effort the client sets for
-the session are those of the request. Other sessions of the same agent, in append mode
+can deliver a notification into it or is told when it is deleted. The model and
+reasoning effort the client sets for the session are those of the request. Other sessions of the same agent, in append mode
 or without a `systemPrompt`, run as they do anywhere.
 
 An isolated session takes one prompt of text blocks. Each of these is refused with

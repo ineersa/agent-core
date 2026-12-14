@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
 use Ineersa\CodingAgent\Config\CompactionConfig;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
@@ -47,6 +48,7 @@ final class CodingAgentPreLlmCompactionGuard implements PreLlmCompactionGuardInt
         private readonly ProviderContextUsageResolver $providerUsageResolver,
         private readonly RunModelResolverInterface $modelResolver,
         private readonly RunRelationshipReaderInterface $relationshipReader,
+        private readonly HatfieldSessionStore $sessions,
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -58,6 +60,12 @@ final class CodingAgentPreLlmCompactionGuard implements PreLlmCompactionGuardInt
         ?string $activeStepId,
         ?string $activeModel = null,
     ): bool {
+        // An isolated session's content goes to no model but its own: it is never compacted, even after a step a
+        // provider ended with a tool call that was not offered.
+        if ($this->sessions->isIsolated($runId)) {
+            return false;
+        }
+
         // Subagent children never compact — do not schedule pre-LLM CompactRun.
         // Missing operational identity fails closed (do not schedule CompactRun).
         try {

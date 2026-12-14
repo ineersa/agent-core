@@ -458,9 +458,12 @@ reading the same flag, and no layer over them:
   The process has no tools, so the request carries no tool definitions.
 - `AutoCompactionHookSubscriber` and `ContextBudgetReminderHookSubscriber` prepare nothing for
   the run, and `ExtensionAfterTurnCommitHookSubscriber` and `ExtensionSessionStartHookSubscriber`
-  call no extension hook. The pre-LLM compaction guard is left as it is: it compacts only on the
-  provider usage of an earlier committed `llm_step_completed` of the turn, and an isolated turn
-  makes one model request, with no tool to call and no second prompt, so there is no earlier step.
+  call no extension hook. `CodingAgentPreLlmCompactionGuard` never compacts an isolated run, so no
+  before-compaction hook and no summarising model is called for it. An isolated turn makes one
+  model request, unless the model returns a tool call: none is offered, so `ToolExecutor` refuses
+  it, and the run asks the same model once more with its own call and the refusal. That second
+  step has an earlier `llm_step_completed`, which is why the pre-LLM guard needs its own check;
+  no other model receives anything.
 - `JsonlProcessAgentSessionClient::selectForExtensions()` never selects an isolated session for
   `ExtensionSessionEventPublisher`, at a start, an attach or a shell run. The publisher is
   therefore never given an isolated session, and `publish()` drops every event of a run it

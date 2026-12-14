@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Compaction;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -12,6 +13,8 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\CodingAgent\Compaction\CodingAgentPreLlmCompactionGuard;
 use Ineersa\CodingAgent\Compaction\ProviderContextUsageResolver;
 use Ineersa\CodingAgent\Config\CompactionConfig;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -28,6 +31,8 @@ use PHPUnit\Framework\TestCase;
 #[AllowMockObjectsWithoutExpectations]
 final class CodingAgentPreLlmCompactionGuardTest extends TestCase
 {
+    use IsolatedSessionStoreTrait;
+
     private CodingAgentPreLlmCompactionGuard $guard;
     /** @var EventStoreInterface&MockObject */
     private $eventStore;
@@ -56,6 +61,7 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             $this->providerUsageResolver,
             $this->modelResolver,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
     }
 
@@ -124,6 +130,7 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             $this->providerUsageResolver,
             $this->modelResolver,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $messages = [
@@ -166,6 +173,7 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             $this->providerUsageResolver,
             $modelResolver,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $messages = [
@@ -310,6 +318,7 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             $this->providerUsageResolver,
             $this->modelResolver,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $this->assertFalse(
@@ -382,6 +391,7 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             $this->providerUsageResolver,
             $this->modelResolver,
             StubRunRelationshipReader::child('child-run', 'parent-1'),
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
         $this->stubChronologicalEvents([$this->makeLlmStepCompletedEvent(12000)]);
 
@@ -393,8 +403,23 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
     }
 
     /**
-     * @param list<RunEvent> $events chronological canonical event order
+     * Thesis: an isolated session is never compacted before a model step, even above compact_after_tokens after a
+     * step a provider ended with a tool call that was not offered.
      */
+    public function testReturnsFalseForAnIsolatedSessionAboveThreshold(): void
+    {
+        $guard = new CodingAgentPreLlmCompactionGuard(
+            $this->compactionConfig,
+            $this->providerUsageResolver,
+            $this->modelResolver,
+            StubRunRelationshipReader::topLevel('7'),
+            $this->isolatingSessionStore(),
+        );
+        $this->stubChronologicalEvents([$this->makeLlmStepCompletedEvent(12000)]);
+
+        $this->assertFalse($guard->shouldCompactBeforeLlmStep('7', 2, [$this->makeTextMessage('user', 'Hello')], null));
+    }
+
     private function stubChronologicalEvents(array $events): void
     {
         $this->eventStore->method('reverseFor')->willReturn(array_reverse($events));
