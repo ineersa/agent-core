@@ -76,6 +76,19 @@ final class SubagentLiveCatalogTest extends TestCase
         $this->assertTrue($catalog->findByArtifactId('artifact')->isTerminal());
     }
 
+    public function testAgentIdSurvivesRowsThatDoNotCarryIt(): void
+    {
+        $catalog = new SubagentLiveCatalog();
+        $catalog->synchronizeOperationalStatus([new BackgroundChildStatusDTO('run', 'artifact', 'fork', 'task', 'provider/model', 'low', 'running', true)]);
+        $this->assertNull($catalog->findByArtifactId('artifact')?->agentId);
+        $catalog->synchronizeOperationalStatus([new BackgroundChildStatusDTO('run', 'artifact', 'fork', 'task', 'provider/model', 'low', 'running', true, agentId: 'otter-4821')]);
+        $this->assertSame('otter-4821', $catalog->findByArtifactId('artifact')?->agentId, 'A newly known agent_id refreshes an otherwise identical row.');
+        $catalog->synchronizeOperationalStatus([new BackgroundChildStatusDTO('run', 'artifact', 'fork', 'task', 'provider/model', 'low', 'waiting_human', true)]);
+        $this->assertSame('otter-4821', $catalog->findByArtifactId('artifact')?->agentId);
+        $catalog->applyChildStatus('artifact', SubagentLiveStatusEnum::Running);
+        $this->assertSame('otter-4821', $catalog->findByArtifactId('artifact')?->agentId);
+    }
+
     public function testIngestsSingleModeProgressWithAgentRunId(): void
     {
         $catalog = new SubagentLiveCatalog();

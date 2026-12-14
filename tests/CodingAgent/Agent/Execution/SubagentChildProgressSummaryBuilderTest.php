@@ -57,6 +57,7 @@ final class SubagentChildProgressSummaryBuilderTest extends TestCase
             agentName: 'scout',
             artifactId: 'agent_summary',
             agentRunId: 'child-run-1',
+            agentId: null,
             taskSummary: 'summarize',
             childTurnNo: 2,
             elapsedMs: 100,

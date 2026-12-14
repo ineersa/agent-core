@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\DTO;
 
+use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use Symfony\Component\Validator\Constraints as Assert;
 
 /**
@@ -61,6 +62,9 @@ final readonly class SubagentProgressSnapshotDTO
         // JSON numbers may decode as ints even when computed as floats.
         #[Assert\Range(min: 0, max: 100)]
         public int|float|null $cacheReadHitPercentage = null,
+        // Null before the child's artifact reservation assigns its agent_id.
+        #[Assert\Regex(pattern: AgentIdFactory::PATTERN)]
+        public ?string $agentId = null,
     ) {
     }
 }

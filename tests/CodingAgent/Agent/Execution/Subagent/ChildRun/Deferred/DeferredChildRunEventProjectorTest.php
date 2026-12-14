@@ -382,6 +382,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
             agentName: 'scout',
             artifactId: 'agent_llm_steps',
             agentRunId: 'child-run-llm-steps',
+            agentId: null,
             taskSummary: 'count steps',
             childTurnNo: $roundTrip->childTurnNo,
             elapsedMs: 1000,

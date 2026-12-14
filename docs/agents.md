@@ -153,15 +153,16 @@ Use `agent_resume` when an existing child run in the same parent session already
 Each child gets an `agent_id` of a lowercase animal name, a hyphen and four
 digits, such as `otter-4821`. It is separate from the agent definition name
 (`scout`, `general-purpose`). Launch, background and completion results, the
-subagent card and `/agents-live` show it, and `agent_resume`, `agent_retrieve`,
-`agent_steer` and `agent_cancel` take it as their only child selector.
+subagent card, `/agents-live` and the background work list show it, and
+`agent_resume`, `agent_retrieve`, `agent_steer` and `agent_cancel` take it as
+their only child selector.
 
 An `agent_id` is scoped to the parent session that launched the child. It stays
 the same for the child's whole life, including resumes. Another parent session
 can show the same `agent_id` for a different child, and naming it there never
 reaches this child: an `agent_id` the current parent session did not assign is
-refused. Internal artifact and run IDs appear only in `agent_retrieve` with
-`mode=debug`.
+refused. Tool results do not carry the internal artifact and run IDs;
+`agent_retrieve` with `mode=debug` returns them.
 
 Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
 

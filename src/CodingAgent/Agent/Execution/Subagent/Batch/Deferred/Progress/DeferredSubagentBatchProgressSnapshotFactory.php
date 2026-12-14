@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -21,6 +22,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
     public function __construct(
         private SubagentChildProgressSummaryBuilder $childProgressSummaryBuilder,
         private SubagentProgressSnapshotBuilder $progressSnapshotBuilder,
+        private AgentArtifactRegistry $artifacts,
         private ClockInterface $clock = new MonotonicClock(),
     ) {
     }
@@ -52,6 +54,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             $child->agentName,
             $child->artifactId,
             $child->childRunId,
+            $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId),
             $child->task,
             null !== $cp ? $cp->childTurnNo : 0,
             $this->childElapsedMs($child, $batch),
@@ -88,6 +91,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             $child->agentName,
             $child->artifactId,
             $child->childRunId,
+            $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId),
             $child->task,
             $turnNo,
             $elapsed,

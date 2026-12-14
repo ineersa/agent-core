@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Runtime;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
@@ -22,7 +24,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 
 final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
 {
-    public function testActiveReservationOwnershipDoesNotRequireOperationalStateOrRegistryReads(): void
+    public function testActiveReservationOwnershipDoesNotRequireOperationalState(): void
     {
         $container = self::getContainer();
         $root = $container->get(HatfieldSessionStore::class)->createSession('reservation');
@@ -38,6 +40,32 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $this->assertSame([$child], array_column($snapshot->children, 'runId'));
         $this->assertTrue($snapshot->children[0]->backgrounded);
         $this->assertSame('running', $snapshot->children[0]->status);
+        $this->assertSame($container->get(AgentArtifactRegistry::class)->agentIdOf($root, $identity['artifactId']), $snapshot->children[0]->agentId);
+    }
+
+    public function testChildOwnedBashNamesItsOwnerByAgentId(): void
+    {
+        $container = self::getContainer();
+        $root = $container->get(HatfieldSessionStore::class)->createSession('bash owner');
+        $registry = $container->get(AgentArtifactRegistry::class);
+        $registry->create($root, 'agent_earlier', 'child-earlier', 'scout');
+        $child = $this->reserveChild($root, 'owner');
+        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'owner', 1);
+        $registry->create($root, $identity['artifactId'], $child, 'scout');
+        $record = new BackgroundProcess();
+        $record->pid = 991235;
+        $record->sessionId = $child;
+        $record->command = 'sleep 60';
+        $record->backgroundedAt = new \DateTimeImmutable();
+        $em = $container->get(EntityManagerInterface::class);
+        $em->persist($record);
+        $em->flush();
+
+        $agentId = $registry->agentIdOf($root, $identity['artifactId']);
+        $this->assertNotNull($agentId);
+        $snapshot = $container->get(BackgroundWorkSnapshotProvider::class)->snapshot($root);
+        $this->assertSame($agentId, $snapshot->children[0]->agentId);
+        $this->assertSame(\sprintf('PID 991235 | scout agent_id:%s | sleep 60', $agentId), $snapshot->work[0]->label);
     }
 
     public function testSnapshotQueriesAreBoundedAndNeverReadHistoricalRegistries(): void
@@ -63,8 +91,22 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
             $this->assertCount(2, $queries);
             $this->assertCount(0, $snapshot->children, 'Periodic refresh never hydrates historical terminal children.');
             $this->assertSame([], array_filter($snapshot->work, static fn ($work): bool => !$work->terminal));
-            $this->assertCount($history, $provider->snapshot($root, includeChildHistory: true)->children);
+            if (0 === $history) {
+                $this->assertSame([], $provider->snapshot($root, includeChildHistory: true)->children);
+            }
         }
+        // On-demand history names its children by agent_id, so it reads the
+        // registry once and reports its corruption instead of hiding it.
+        try {
+            $provider->snapshot($root, includeChildHistory: true);
+            $this->fail('A corrupt registry must not be hidden from child history.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Corrupt registry.json', $exception->getMessage());
+        }
+        unlink($path);
+        $history = $provider->snapshot($root, includeChildHistory: true)->children;
+        $this->assertCount(100, $history);
+        $this->assertSame([null], array_values(array_unique(array_column($history, 'agentId'))), 'Unreserved children have no agent_id.');
     }
 
     public function testFinalReconciliationIsExactAndResumedChildrenAreRediscovered(): void

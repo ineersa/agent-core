@@ -575,7 +575,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             return $harness->plainScreenText();
         };
         $this->assertFalse($c->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT status FROM run_operational_state WHERE run_id = ?', [$child]), 'No operational status may mask the lifecycle projection.');
-        $this->assertStringContainsString('agent [running] fork', $render());
+        $this->assertMatchesRegularExpression('/agent \[running\] [a-z]+-[0-9]{4} fork/', $render());
         $bus = $c->get('agent.command.bus');
         $preview = $bus->dispatch(new RepairSession($run, false, 'settled-preview'));
         $previewResult = $bus->dispatch($preview->with(new ReceivedStamp('run_control')))->last(HandledStamp::class)->getResult();
@@ -609,7 +609,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             if ($childEnded) {
                 $this->assertStringNotContainsString('STALE_FORK', $render());
             } else {
-                $this->assertStringContainsString('agent [cancelling] fork', $render());
+                $this->assertMatchesRegularExpression('/agent \[cancelling\] [a-z]+-[0-9]{4} fork/', $render());
             }
         }
         $this->assertSame([], $c->get('messenger.transport.llm')->getSent());

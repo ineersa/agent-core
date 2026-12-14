@@ -217,9 +217,9 @@ final readonly class TranscriptToolRenderer
         $target = '';
         if ($communication) {
             $target = ' → '.(NotifyParentTool::NAME === $name ? 'parent' : 'child');
-            $id = $arguments['agent_run_id'] ?? $arguments['artifact_id'] ?? '';
+            $id = $arguments['agent_id'] ?? '';
             if (\is_string($id) && '' !== $id) {
-                $target .= ' '.substr(str_starts_with($id, 'agent_') ? substr($id, 6) : $id, 0, 8);
+                $target .= ' '.mb_substr($id, 0, 32);
             }
         }
         $container = new ContainerWidget();

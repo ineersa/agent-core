@@ -132,9 +132,8 @@ final class SubagentLivePickerController
             if ($child->backgrounded) {
                 $statusLabel .= ', backgrounded';
             }
-            $runShort = \strlen($child->agentRunId) > 12 ? substr($child->agentRunId, 0, 12).'…' : $child->agentRunId;
             // Keep the selectable identity ahead of free text when a narrow row truncates.
-            $label = \sprintf('%s %s [%s] run:%s — %s', $child->artifactId, $child->agentName, $statusLabel, $runShort, $task);
+            $label = \sprintf('%s [%s] — %s', ltrim(($child->agentId ?? '').' '.$child->agentName), $statusLabel, $task);
             $ctxFormatted = ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow);
             $suffix = FooterStateInitializer::shortModelName($child->model);
             if (null !== $ctxFormatted) {

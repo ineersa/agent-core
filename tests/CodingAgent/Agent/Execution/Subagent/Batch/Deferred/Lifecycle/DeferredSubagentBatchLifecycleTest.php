@@ -1458,6 +1458,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchProgressSnapshotFactory(
             self::getContainer()->get(SubagentChildProgressSummaryBuilder::class),
             self::getContainer()->get(SubagentProgressSnapshotBuilder::class),
+            self::getContainer()->get(AgentArtifactRegistry::class),
         );
     }
 

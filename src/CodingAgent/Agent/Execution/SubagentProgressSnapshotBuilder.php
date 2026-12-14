@@ -18,6 +18,7 @@ final class SubagentProgressSnapshotBuilder
         string $agentName,
         string $artifactId,
         string $agentRunId,
+        ?string $agentId,
         string $taskSummary,
         int $childTurnNo,
         int $elapsedMs,
@@ -48,6 +49,7 @@ final class SubagentProgressSnapshotBuilder
             assistantExcerpt: (null !== $enrichment->assistantExcerpt && '' !== $enrichment->assistantExcerpt) ? $enrichment->assistantExcerpt : null,
             activeTool: (null !== $enrichment->activeToolLine && '' !== $enrichment->activeToolLine) ? $enrichment->activeToolLine : null,
             cacheReadHitPercentage: $enrichment->cacheReadHitPercentage,
+            agentId: $agentId,
         );
     }
 }

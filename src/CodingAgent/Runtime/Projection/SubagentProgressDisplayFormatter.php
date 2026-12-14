@@ -69,6 +69,9 @@ final class SubagentProgressDisplayFormatter
             $lines[] = 'Task: '.$this->truncate($progress->taskSummary, 120);
         }
 
+        if (null !== $progress->agentId) {
+            $lines[] = 'agent_id: '.$progress->agentId;
+        }
         if (null !== $progress->artifactPath && '' !== $progress->artifactPath) {
             $lines[] = 'Artifacts: '.$progress->artifactPath;
         } else {

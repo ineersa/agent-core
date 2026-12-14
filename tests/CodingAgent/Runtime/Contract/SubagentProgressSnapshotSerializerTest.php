@@ -28,7 +28,7 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
     {
         $builder = new SubagentProgressSnapshotBuilder();
         $summary = new SubagentChildProgressSummary(model: 'test/model', reasoning: 'medium', cacheReadHitPercentage: $percentage);
-        $snapshot = $builder->singleFromChildTurn(agentName: 'scout', artifactId: 'a1', agentRunId: 'r1', taskSummary: 'Task', childTurnNo: 1, elapsedMs: 0, enrichment: $summary);
+        $snapshot = $builder->singleFromChildTurn(agentName: 'scout', artifactId: 'a1', agentRunId: 'r1', agentId: null, taskSummary: 'Task', childTurnNo: 1, elapsedMs: 0, enrichment: $summary);
         $payload = SubagentProgressSerializerTestSupport::normalizer()->normalize($snapshot, null, [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
         $event = JsonlCodec::decodeEvent(JsonlCodec::encodeEvent(new RuntimeEvent(
             RuntimeEventTypeEnum::ToolExecutionOutputDelta->value, 'parent', 1, ['tool_call_id' => 'call1', 'subagent_progress' => $payload],
@@ -63,6 +63,7 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
             agentName: 'scout',
             artifactId: 'agent_abc',
             agentRunId: 'child-run-1',
+            agentId: 'otter-4821',
             taskSummary: 'Inspect TUI',
             childTurnNo: 2,
             elapsedMs: 1500,
@@ -89,6 +90,7 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
         $this->assertSame('scout', $payload['agent_name']);
         $this->assertSame('agent_abc', $payload['artifact_id']);
         $this->assertSame('child-run-1', $payload['agent_run_id']);
+        $this->assertSame('otter-4821', $payload['agent_id']);
         $this->assertSame('Inspect TUI', $payload['task_summary']);
         $this->assertSame(2, $payload['turn_no']);
         $this->assertSame(1500, $payload['elapsed_ms']);
@@ -129,6 +131,8 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
         $this->assertSame(0, $single->toolCount);
         $this->assertSame(0, $single->inputTokens);
         $this->assertSame([], $single->recentTools);
+        // Snapshots persisted before the child's reservation carry no agent_id.
+        $this->assertNull($single->agentId);
     }
 
     public function testValidatorRejectsBlankStatus(): void
