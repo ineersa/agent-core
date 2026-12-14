@@ -4,22 +4,29 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension\Session;
 
+use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
+use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
+use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -78,6 +85,39 @@ final class ExtensionMessageConsumptionPolicyTest extends IsolatedKernelTestCase
         $this->assertSame('hatfield-360', $state->messages[3]->metadata['extension_message']['source']);
         $this->assertEquals(new HandlerResult(), $advance->handle($boundary, $state));
         $this->assertReplayMatches($state);
+    }
+
+    public function testMailWaitsForApprovalAndThenForTheResumedToolResult(): void
+    {
+        $c = self::getContainer();
+        $run = $c->get(HatfieldSessionStore::class)->createSession();
+        $commands = $c->get(ApplyCommandHandler::class);
+        $tools = $c->get(ToolCallResultHandler::class);
+        $advance = $c->get(AdvanceRunHandler::class);
+        $call = new ExecuteToolCall($run, 1, 'step', 1, 'invoke', 'call', 'read', ['path' => 'example'], 0);
+        TestToolBatchRegistration::register($c->get(ToolBatchCollector::class), $c->get(ToolBatchStoreInterface::class), $run, 1, 'step', [$call]);
+        $state = new RunState($run, RunStatus::Running, turnNo: 1, pendingToolCalls: ['call' => false], activeStepId: 'step');
+        $request = PendingHumanInputRequestDTO::toolCallFromPayload(
+            ['question_id' => 'approval', 'prompt' => 'Allow?', 'ui_kind' => 'approval'],
+            ['run_id' => $run, 'turn_no' => 1, 'step_id' => 'step', 'tool_call_id' => 'call'],
+        );
+        $suspend = new ToolCallResult($run, 1, 'step', 1, 'suspend', 'call', 0, pendingHumanInput: $request);
+        $state = $this->commit($state, $tools->handle($suspend, $state));
+        $mail = $commands->handle($this->followUp($run, 'notice'), $state);
+        $state = $this->commit($state, $mail);
+        $this->assertTrue($c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($state)->deferred);
+        $this->assertEquals(new HandlerResult(), $advance->handle($this->advanceFrom($mail), $state));
+        $approval = new ApplyCommand($run, 1, 'approve', 1, 'approve', CoreCommandKind::HumanResponse, ['question_id' => 'approval', 'answer' => 'Allow']);
+        $resumed = $commands->handle($approval, $state);
+        $this->assertSame('Allow', $resumed->postCommitEffects[0]->humanInputAnswer->answer);
+        $state = $this->commit($state, $resumed);
+        $this->assertEquals(new HandlerResult(), $advance->handle($this->advanceFrom($mail), $state));
+        $done = $tools->handle(new ToolCallResult($run, 1, 'step', 1, 'done', 'call', 0, ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'result']]]), $state);
+        $state = $this->commit($state, $done);
+        $state = $this->commit($state, $advance->handle($this->advanceFrom($done), $state));
+        $this->assertSame(['tool', 'user'], array_column($state->messages, 'role'));
+        $this->assertSame('notice', $state->messages[1]->content[0]['text']);
+        $this->assertSame([], $c->get(CommandStoreInterface::class)->pendingKeys($run));
     }
 
     #[TestWith([RunStatus::WaitingHuman, true])]
