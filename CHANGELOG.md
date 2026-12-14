@@ -3,6 +3,35 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.2 (2026-12-14)
+
+### Breaking changes
+
+- **Use `agent_id` to address a child.** Update scripts and agent instructions
+  for `agent_resume`, `agent_retrieve`, `agent_steer` and `agent_cancel`.
+  Replace `artifact_id` or `agent_run_id` with the `agent_id` returned by
+  `subagent` (for example, `otter-4821`). It stays the same across resumes
+  and is valid only in the parent session. The old IDs are available for
+  diagnostics through `agent_retrieve` with `mode=debug`, not as selectors.
+  See [agents](docs/agents.md#child-agent_id).
+
+### Added
+
+- Child cards, `/agents-live`, background work and notifications show the
+  child's `agent_id` so you can distinguish agents with the same definition.
+- The footer and `/usage` distinguish the model and reasoning level answering
+  a request from the selection for the next request. For extension authors,
+  `getContextUsage()` reports the answering model during streaming and a
+  `null` context window if that model differs from the selection.
+
+### Fixed
+
+- Extension messages, including Hatfield 360 peer mail and app notices, no
+  longer dismiss `ask_human` questions or approvals. Messages stay queued
+  until the wait resolves, and a full mailbox no longer blocks your answer.
+- A delayed stream-start event no longer makes a finished response look active.
+- Concurrent schedulers avoid duplicate file mention index refreshes.
+
 ## 0.3.1 (2026-12-12)
 
 ### Breaking changes
