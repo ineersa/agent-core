@@ -37,8 +37,8 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
         $steer = array_find($tools, static fn ($tool): bool => 'agent_steer' === $tool->getName());
         Assert::assertNotNull($steer);
         $schema = $steer->getParameters();
-        Assert::assertSame(['text', 'artifact_id', 'agent_run_id'], array_keys($schema['properties']));
-        Assert::assertSame(['text'], $schema['required']);
+        Assert::assertSame(['text', 'agent_id'], array_keys($schema['properties']));
+        Assert::assertSame(['text', 'agent_id'], $schema['required']);
         Assert::assertArrayNotHasKey('pattern', $schema['properties']['text']);
         $resolver = $c->get(ToolSetResolverInterface::class);
         Assert::assertContains('agent_steer', $resolver->resolve('current', runId: $f->parent)->toolNames);
@@ -55,7 +55,10 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
         $toolbox = new FaultTolerantToolbox($c->get(ToolboxInterface::class));
         $context = $c->get(StackToolExecutionContextAccessor::class);
         $native = new ToolContext($f->parent, 1, 'steer', 'agent_steer', new NullCancellationToken(), null, stepId: 'step');
-        foreach ([['text' => 'x'], ['text' => 'x', 'artifact_id' => $f->artifact, 'agent_run_id' => $f->child], ['text' => ' ', 'artifact_id' => $f->artifact], ['text' => str_repeat('é', 4097), 'artifact_id' => $f->artifact], ['text' => "\xff", 'artifact_id' => $f->artifact]] as $args) {
+        $missing = $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', ['text' => 'x'])))->getResult();
+        Assert::assertIsString($missing);
+        Assert::assertStringContainsString('agent_id', $missing);
+        foreach ([['text' => 'x', 'agent_id' => ''], ['text' => 'x', 'agent_id' => $f->artifact], ['text' => ' ', 'agent_id' => $f->agentId], ['text' => str_repeat('é', 4097), 'agent_id' => $f->agentId], ['text' => "\xff", 'agent_id' => $f->agentId]] as $args) {
             $result = $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', $args)));
             Assert::assertInstanceOf(ConstraintViolationListInterface::class, $result->getResult());
             Assert::assertGreaterThan(0, $result->getResult()->count());
@@ -63,14 +66,14 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
         Assert::assertNull($c->get(ToolRegistryInterface::class)->toolDefinition('messages'));
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('requires a top-level native tool call');
-        $context->with($native, static fn () => $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', ['text' => 'x', 'artifact_id' => $f->artifact]))));
+        $context->with($native, static fn () => $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', ['text' => 'x', 'agent_id' => $f->agentId]))));
     }
 
     public function testMalformedCommunicationReturnsOrdinaryErrorWithoutDeferredPreparation(): void
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
-        $request = new ExecuteToolCall($f->parent, 1, 'step', 1, 'malformed-steer', 'steer', 'agent_steer', ['text' => ['not a string'], 'artifact_id' => $f->artifact], 0, toolsRef: 'current');
+        $request = new ExecuteToolCall($f->parent, 1, 'step', 1, 'malformed-steer', 'steer', 'agent_steer', ['text' => ['not a string'], 'agent_id' => $f->agentId], 0, toolsRef: 'current');
         $result = ($c->get(ExecuteToolCallWorker::class))($request);
         Assert::assertNotNull($result);
         Assert::assertTrue($result->isError);
@@ -84,7 +87,7 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
         $registry = $c->get(ToolRegistryInterface::class);
         $registry->setAllowedToolNames(['read']);
         try {
-            $request = new ExecuteToolCall($f->parent, 1, 'step', 1, 'denied-steer', 'steer', 'agent_steer', ['text' => 'Important guidance', 'artifact_id' => $f->artifact], 0, toolsRef: 'current');
+            $request = new ExecuteToolCall($f->parent, 1, 'step', 1, 'denied-steer', 'steer', 'agent_steer', ['text' => 'Important guidance', 'agent_id' => $f->agentId], 0, toolsRef: 'current');
             $result = ($c->get(ExecuteToolCallWorker::class))($request);
             Assert::assertNotNull($result);
             Assert::assertTrue($result->isError);

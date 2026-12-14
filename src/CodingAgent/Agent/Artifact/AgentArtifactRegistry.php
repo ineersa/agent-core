@@ -416,7 +416,25 @@ final class AgentArtifactRegistry
             return null;
         }
 
-        return $this->agentIds->index($parentRunId, $this->list($parentRunId))[$agentId] ?? null;
+        return $this->indexByAgentId($parentRunId)[$agentId] ?? null;
+    }
+
+    /**
+     * agent_id of one child, or null before its reservation.
+     */
+    public function agentIdOf(string $parentRunId, string $artifactId): ?string
+    {
+        return $this->agentIds($parentRunId)[$artifactId] ?? null;
+    }
+
+    /**
+     * One read of this parent's children, keyed by agent_id, for repeated lookups.
+     *
+     * @return array<string, AgentArtifactEntryDTO>
+     */
+    public function indexByAgentId(string $parentRunId): array
+    {
+        return $this->agentIds->index($parentRunId, $this->list($parentRunId));
     }
 
     /**

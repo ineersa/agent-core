@@ -77,7 +77,7 @@ final class RegistryBackedToolboxTest extends TestCase
 {
     #[TestWith([BashTool::class, BashArgumentsDTO::class, ['command' => 'true']])]
     #[TestWith([SubagentToolHandler::class, SubagentArgumentsDTO::class, ['agent' => 'scout', 'task' => 'inspect']])]
-    #[TestWith([AgentResumeToolHandler::class, AgentResumeArgumentsDTO::class, ['task' => 'inspect', 'artifact_id' => 'agent_test']])]
+    #[TestWith([AgentResumeToolHandler::class, AgentResumeArgumentsDTO::class, ['task' => 'inspect', 'agent_id' => 'otter-4821']])]
     /** @param class-string $handler @param class-string $dto @param array<string, mixed> $arguments */
     public function testBackgroundLaunchSchemaAndStrictArguments(string $handler, string $dto, array $arguments): void
     {
@@ -520,7 +520,7 @@ final class RegistryBackedToolboxTest extends TestCase
             ): string {
                 $this->seen = $arguments;
 
-                return 'ok:'.$arguments->artifact_id;
+                return 'ok:'.$arguments->agent_id;
             }
         };
         $registry->registerTool(
@@ -534,12 +534,12 @@ final class RegistryBackedToolboxTest extends TestCase
         // name converter) — no hand-written key mapping anywhere. Provider args
         // are flat; #[MapToolArguments] denormalizes the whole payload into the DTO.
         $toolbox = $this->createToolbox($registry, resolver: $this->createNameConverterResolver());
-        $result = $toolbox->execute(new ToolCall('call-snake', 'agent_retrieve', ['artifact_id' => 'agent_abc', 'limit' => 5]));
+        $result = $toolbox->execute(new ToolCall('call-snake', 'agent_retrieve', ['agent_id' => 'otter-4821', 'handoff_id' => 'h-1', 'limit' => 5]));
 
-        $this->assertSame('ok:agent_abc', $result->getResult());
+        $this->assertSame('ok:otter-4821', $result->getResult());
         $this->assertInstanceOf(AgentRetrieveArgumentsDTO::class, $handler->seen);
-        $this->assertSame('agent_abc', $handler->seen->artifact_id);
-        $this->assertNull($handler->seen->agent_run_id);
+        $this->assertSame('otter-4821', $handler->seen->agent_id);
+        $this->assertSame('h-1', $handler->seen->handoff_id);
         $this->assertSame(5, $handler->seen->limit);
     }
 

@@ -33,7 +33,7 @@ final class AgentCommunicationToolProof
         $transport->reset();
         $state = $notice ? $f->childState : $f->parentState;
         $target = $notice ? $f->parentState : $f->childState;
-        $call = new ExecuteToolCall($state->runId, 1, 'step', 1, 'source-execution', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => 'Important guidance'] : ['text' => 'Important guidance', 'artifact_id' => $f->artifact], 0, toolsRef: 'current');
+        $call = new ExecuteToolCall($state->runId, 1, 'step', 1, 'source-execution', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => 'Important guidance'] : ['text' => 'Important guidance', 'agent_id' => $f->agentId], 0, toolsRef: 'current');
         TestToolBatchRegistration::register($c->get(ToolBatchCollector::class), $c->get(ToolBatchStoreInterface::class), $state->runId, 1, 'step', [$call]);
         // The producer seals intent only. The executing tool creates its own
         // deferred outcome, then the worker publishes its existing registration.

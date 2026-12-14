@@ -209,7 +209,7 @@ final class AgentArtifactRegistryTest extends TestCase
         }
         $this->assertNull($this->registry->findByAgentId('parent-a', $this->registry->agentIds('parent-b')['agent_b2']));
         $this->assertNull($this->registry->findByAgentId('parent-c', $this->registry->agentIds('parent-a')['agent_a1']));
-        foreach (['agent_a1', 'child-a1', 'Camel-6184', 'camel-618', 'camel-61845', ' camel-6184', ''] as $malformed) {
+        foreach (['agent_a1', 'child-a1', 'Camel-6184', 'camel-618', 'camel-61845', ' camel-6184', "camel-6184\n", ''] as $malformed) {
             $this->assertNull($this->registry->findByAgentId('parent-a', $malformed), $malformed);
         }
     }

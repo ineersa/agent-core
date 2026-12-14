@@ -20,7 +20,7 @@ final class AgentResumeToolHandler
 {
     public const string NAME = 'agent_resume';
 
-    public const string DESCRIPTION_TEMPLATE = 'Resume a completed, failed or cancelled child with retained context. Requires artifact_id and/or agent_run_id; both must identify the same child. Children from before a parent /resume are ineligible.';
+    public const string DESCRIPTION_TEMPLATE = 'Resume a completed, failed or cancelled child with retained context. Requires the child\'s agent_id. Children from before a parent /resume are ineligible.';
 
     private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
 

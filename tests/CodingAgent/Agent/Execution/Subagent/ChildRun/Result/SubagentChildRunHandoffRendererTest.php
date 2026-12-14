@@ -21,13 +21,14 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
     public function testInlineHandoffLimitCountsCharactersIncludingTheEnvelope(): void
     {
         $renderer = new SubagentChildRunHandoffRenderer();
-        $prefix = "Subagent scout completed.\nArtifact: agent_123\nModel: zai/glm-5.3-flash (reasoning: high)\n\nHandoff:\n\n";
+        $prefix = "Subagent scout completed.\nagent_id: otter-4821\nModel: zai/glm-5.3-flash (reasoning: high)\n\nHandoff:\n\n";
         $handoff = str_repeat('é', 50000 - \strlen($prefix));
 
-        $this->assertSame($prefix.$handoff, $renderer->formatCompletedResult('scout', 'agent_123', 'zai/glm-5.3-flash', 'high', $handoff));
-        $short = $renderer->formatCompletedResult('scout', 'agent_123', 'zai/glm-5.3-flash', 'high', $handoff.'x');
+        $this->assertSame($prefix.$handoff, $renderer->formatCompletedResult('scout', 'otter-4821', 'zai/glm-5.3-flash', 'high', $handoff));
+        $short = $renderer->formatCompletedResult('scout', 'otter-4821', 'zai/glm-5.3-flash', 'high', $handoff.'x');
         $this->assertStringContainsString('exceeds 50,000 characters', $short);
-        $this->assertStringContainsString('Artifact: agent_123', $short);
+        $this->assertStringContainsString('agent_id: otter-4821', $short);
+        $this->assertStringContainsString('Use agent_retrieve with this agent_id', $short);
         $this->assertStringContainsString("Model: zai/glm-5.3-flash (reasoning: high)\n", $short);
         $this->assertStringContainsString('agent_retrieve', $short);
         $this->assertStringNotContainsString('é', $short);
@@ -38,18 +39,32 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
         $this->assertStringContainsString($handoff.'x', $markdown);
     }
 
-    public function testOversizedFailureAndTimeoutKeepArtifactReferences(): void
+    public function testOversizedFailureAndTimeoutKeepAgentIdReferences(): void
     {
         $renderer = new SubagentChildRunHandoffRenderer();
         $large = str_repeat('x', 50001);
         foreach ([
-            $renderer->formatFailedResult('scout', 'agent_failed', 'zai/glm-5.3-flash', 'high', $large),
-            $renderer->formatTimeoutResult('scout', 60, $large, 'agent_timeout'),
+            $renderer->formatFailedResult('scout', 'otter-4821', 'zai/glm-5.3-flash', 'high', $large),
+            $renderer->formatTimeoutResult('scout', 60, $large, 'otter-4821'),
         ] as $text) {
             $this->assertStringContainsString('Inline handoff omitted', $text);
-            $this->assertStringContainsString('Artifact: agent_', $text);
+            $this->assertStringContainsString('agent_id: otter-4821', $text);
             $this->assertStringNotContainsString($large, $text);
         }
+    }
+
+    public function testMessagesShowOnlyTheAgentIdAndOmitItBeforeReservation(): void
+    {
+        $renderer = new SubagentChildRunHandoffRenderer();
+
+        $this->assertSame("Subagent scout timed out after 60 seconds. Task: inspect\nagent_id: otter-4821", $renderer->formatTimeoutResult('scout', 60, 'inspect', 'otter-4821'));
+        $this->assertSame('Subagent scout timed out after 60 seconds. Task: inspect', $renderer->formatTimeoutResult('scout', 60, 'inspect', null));
+        $this->assertSame("Subagent scout cancelled by parent run.\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatParentCancelledSingleMessage('scout', null));
+        $this->assertSame("Subagent scout was cancelled.\nagent_id: otter-4821\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatChildCancelledMessage('scout', 'otter-4821'));
+        $markdown = $renderer->buildHandoffMarkdown(AgentArtifactStatusEnum::Cancelled, 'stopped', null, null, agentId: 'otter-4821', agentName: 'scout');
+        $this->assertStringContainsString("Agent: scout\nagent_id: otter-4821\n", $markdown);
+        $this->assertStringNotContainsString('Artifact', $markdown);
+        $this->assertStringNotContainsString('Agent run', $markdown);
     }
 
     public function testFailedHandoffIncludesPartialContextFromChildState(): void
@@ -62,9 +77,8 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
             summary: 'Codex WebSocket request frame could not be sent.',
             failureReason: 'Codex WebSocket request frame could not be sent.',
             needsClarification: null,
-            artifactId: 'agent_a7f0997ff6034869',
+            agentId: 'otter-4821',
             agentName: 'fork',
-            agentRunId: 'a5089241-a55a-5794-9353-b7cc43cb30fc',
             childPresentation: $childPresentation,
         );
 
@@ -90,9 +104,8 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
             summary: 'failed',
             failureReason: 'failed',
             needsClarification: null,
-            artifactId: 'agent_utf8',
+            agentId: 'otter-4821',
             agentName: 'scout',
-            agentRunId: 'a5089241-a55a-5794-9353-b7cc43cb30fc',
             childPresentation: $childPresentation,
         );
 

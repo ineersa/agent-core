@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
@@ -17,7 +18,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 
 final readonly class BackgroundChildInvocationHandler implements RunMessageHandler
 {
-    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results)
+    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results, private AgentArtifactRegistry $artifacts)
     {
     }
 
@@ -67,10 +68,12 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId)]);
         }
         $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive automatically. Do not poll; end your turn if no independent work remains.';
-        $identity = \sprintf('%s (agent_id: %s, run_id: %s)', $child->agentName, $child->artifactId, $child->childRunId);
-        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => $message."\n".$identity]], ['backgrounded' => true], structuredContent: [
-            'artifact_id' => $child->artifactId,
-            'agent_run_id' => $child->childRunId,
+        // Only launched children are candidates, and launch follows reservation.
+        // A replayed request derives the same handle from the same registry position.
+        $agentId = $this->artifacts->agentIdOf($state->runId, $child->artifactId)
+            ?? throw new \LogicException('Eligible background child has no agent artifact reservation.');
+        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => \sprintf("%s\n%s agent_id: %s", $message, $child->agentName, $agentId)]], ['backgrounded' => true], structuredContent: [
+            'agent_id' => $agentId,
             'status' => 'backgrounded',
             'message' => $message,
         ]);

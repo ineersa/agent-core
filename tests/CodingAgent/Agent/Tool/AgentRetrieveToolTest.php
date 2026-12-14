@@ -30,7 +30,7 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
         // through the native factory).
         $this->assertNull($def->parametersJsonSchema);
         $this->assertSame(
-            'agent_retrieve artifact_id=<id>|agent_run_id=<uuid> [mode] [limit=N] — retrieve a subagent artifact',
+            'agent_retrieve agent_id=<agent_id> [mode] [limit=N] — retrieve a subagent artifact',
             $def->promptLine,
         );
         $this->assertSame([], $def->promptGuidelines);
@@ -46,7 +46,9 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
         $registry->update('retrieve-parent', 'agent_busy', status: AgentArtifactStatusEnum::Running);
         $context = new ToolContext('retrieve-parent', 1, 'retrieve', AgentRetrieveTool::NAME, new NullCancellationToken(), null);
         $tool = $c->get(AgentRetrieveTool::class);
-        $retrieve = static fn () => $c->get(StackToolExecutionContextAccessor::class)->with($context, static fn () => $tool(new AgentRetrieveArgumentsDTO(artifact_id: 'agent_busy')));
+        $agentId = $registry->agentIdOf('retrieve-parent', 'agent_busy');
+        $this->assertNotNull($agentId);
+        $retrieve = static fn () => $c->get(StackToolExecutionContextAccessor::class)->with($context, static fn () => $tool(new AgentRetrieveArgumentsDTO(agent_id: $agentId)));
         $pending = $retrieve();
         $this->assertSame('', $pending->structuredContent['handoff']);
         $this->assertStringContainsString('Do not poll', $pending->content[0]['text']);
@@ -62,6 +64,6 @@ final class AgentRetrieveToolTest extends IsolatedKernelTestCase
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('requires an active parent run context');
-        $tool->__invoke(new AgentRetrieveArgumentsDTO(artifact_id: 'agent_x'));
+        $tool->__invoke(new AgentRetrieveArgumentsDTO(agent_id: 'otter-0001'));
     }
 }

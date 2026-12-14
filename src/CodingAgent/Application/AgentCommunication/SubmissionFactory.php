@@ -63,22 +63,16 @@ final readonly class SubmissionFactory
             throw new ToolCallException('Agent submission source invocation is no longer active.', retryable: false);
         }
         if (AgentSteerTool::NAME === $toolName) {
-            if ((null === $input->artifact_id) === (null === $input->agent_run_id)) {
-                throw new ToolCallException('agent_steer requires exactly one child handle.', retryable: false);
+            if (null === $input->agent_id) {
+                throw new ToolCallException('agent_steer requires the child\'s agent_id.', retryable: false);
             }
-            try {
-                $entry = null !== $input->artifact_id
-                    ? $this->artifacts->get($runId, $input->artifact_id)
-                    : $this->artifacts->findByAgentRunId($runId, $input->agent_run_id);
-            } catch (\InvalidArgumentException $exception) {
-                throw new ToolCallException($exception->getMessage(), retryable: false);
-            }
+            $entry = $this->artifacts->findByAgentId($runId, $input->agent_id);
             if (null === $entry) {
-                throw new ToolCallException('Unknown direct child in the current parent session.', retryable: false);
+                throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $input->agent_id), retryable: false);
             }
             $child = $this->children->findByChildRunId($entry->agentRunId);
         } else {
-            if (null !== $input->artifact_id || null !== $input->agent_run_id) {
+            if (null !== $input->agent_id) {
                 throw new ToolCallException('notify_parent derives its destination from runtime identity.', retryable: false);
             }
             $child = $this->children->findByChildRunId($runId);

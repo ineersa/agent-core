@@ -30,7 +30,7 @@ final readonly class AgentContextRenderer
         $parts = [];
         $parts[] = '<agents_instructions>';
         $parts[] = 'The following agent definitions can be launched via the subagent tool.';
-        $parts[] = 'subagent starts a new child; agent_resume continues an existing one, keeping its context, by artifact or run identifier.';
+        $parts[] = 'subagent starts a new child; agent_resume continues an existing one, keeping its context, by its agent_id.';
         $parts[] = 'Child runs cannot launch or resume other children.';
         $parts[] = 'Agent bodies and full instructions are not included here; only name and description are shown.';
         $parts[] = '';

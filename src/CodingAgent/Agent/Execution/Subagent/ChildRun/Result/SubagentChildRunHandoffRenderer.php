@@ -19,16 +19,14 @@ final class SubagentChildRunHandoffRenderer
         ?string $summary,
         ?string $failureReason,
         ?string $needsClarification,
-        ?string $artifactId = null,
+        ?string $agentId = null,
         ?string $agentName = null,
-        ?string $agentRunId = null,
         ?RunPresentationDTO $childPresentation = null,
     ): string {
         if (AgentArtifactStatusEnum::Cancelled === $status) {
             return $this->buildCancelledHandoffMarkdown(
-                artifactId: $artifactId,
+                agentId: $agentId,
                 agentName: $agentName,
-                agentRunId: $agentRunId,
                 summary: $summary,
                 childPresentation: $childPresentation,
             );
@@ -36,9 +34,8 @@ final class SubagentChildRunHandoffRenderer
 
         if (AgentArtifactStatusEnum::Failed === $status) {
             return $this->buildFailedHandoffMarkdown(
-                artifactId: $artifactId,
+                agentId: $agentId,
                 agentName: $agentName,
-                agentRunId: $agentRunId,
                 summary: $summary,
                 failureReason: $failureReason,
                 needsClarification: $needsClarification,
@@ -76,63 +73,49 @@ final class SubagentChildRunHandoffRenderer
         return implode("\n", $lines)."\n";
     }
 
-    public function formatParentCancelledSingleMessage(string $displayName, string $artifactId): string
+    /** A child interrupted before its reservation has no agent_id and nothing to retrieve. */
+    public function formatParentCancelledSingleMessage(string $displayName, ?string $agentId): string
     {
-        $template = <<<'TXT'
-{headline}
-Artifact: {artifact_id}
-Status: cancelled
-Use agent_retrieve (metadata/events/history) for partial child details.
-TXT;
-
-        return strtr($template, [
-            '{headline}' => \sprintf('Subagent %s cancelled by parent run.', $displayName),
-            '{artifact_id}' => $artifactId,
-        ]);
+        return \sprintf("Subagent %s cancelled by parent run.\n%sStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $displayName, $this->agentIdLine($agentId));
     }
 
-    public function formatChildCancelledMessage(string $displayName, string $artifactId): string
+    public function formatChildCancelledMessage(string $displayName, string $agentId): string
     {
-        $template = <<<'TXT'
-{headline}
-Artifact: {artifact_id}
-Status: cancelled
-Use agent_retrieve (metadata/events/history) for partial child details.
-TXT;
-
-        return strtr($template, [
-            '{headline}' => \sprintf('Subagent %s was cancelled.', $displayName),
-            '{artifact_id}' => $artifactId,
-        ]);
+        return \sprintf("Subagent %s was cancelled.\n%sStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $displayName, $this->agentIdLine($agentId));
     }
 
-    public function formatCompletedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $finalMessages): string
+    public function formatCompletedResult(string $displayName, string $agentId, string $model, string $reasoning, string $finalMessages): string
     {
         $text = \sprintf(
-            "Subagent %s completed.\nArtifact: %s\n%s\n\nHandoff:\n\n%s",
+            "Subagent %s completed.\n%s%s\n\nHandoff:\n\n%s",
             $displayName,
-            $artifactId,
+            $this->agentIdLine($agentId),
             $this->modelLine($model, $reasoning),
             $finalMessages,
         );
 
-        return $this->limitInlineHandoff($text, $artifactId, 'completed', $this->modelLine($model, $reasoning));
+        return $this->limitInlineHandoff($text, $agentId, 'completed', $this->modelLine($model, $reasoning));
     }
 
-    public function formatFailedResult(string $displayName, string $artifactId, string $model, string $reasoning, string $errorMsg): string
+    public function formatFailedResult(string $displayName, string $agentId, string $model, string $reasoning, string $errorMsg): string
     {
-        $text = \sprintf("Subagent %s failed: %s\nArtifact: %s\n%s",
-            $displayName, $errorMsg, $artifactId, $this->modelLine($model, $reasoning));
+        $text = \sprintf("Subagent %s failed: %s\n%s%s",
+            $displayName, $errorMsg, $this->agentIdLine($agentId), $this->modelLine($model, $reasoning));
 
-        return $this->limitInlineHandoff($text, $artifactId, 'failed', $this->modelLine($model, $reasoning));
+        return $this->limitInlineHandoff($text, $agentId, 'failed', $this->modelLine($model, $reasoning));
     }
 
-    public function formatTimeoutResult(string $displayName, int $timeoutSeconds, string $taskSummary, string $artifactId): string
+    public function formatTimeoutResult(string $displayName, int $timeoutSeconds, string $taskSummary, ?string $agentId): string
     {
-        $text = \sprintf("Subagent %s timed out after %d seconds. Task: %s\nArtifact: %s",
-            $displayName, $timeoutSeconds, $taskSummary, $artifactId);
+        $text = rtrim(\sprintf("Subagent %s timed out after %d seconds. Task: %s\n%s",
+            $displayName, $timeoutSeconds, $taskSummary, $this->agentIdLine($agentId)), "\n");
 
-        return $this->limitInlineHandoff($text, $artifactId, 'timed out');
+        return $this->limitInlineHandoff($text, $agentId, 'timed out');
+    }
+
+    private function agentIdLine(?string $agentId): string
+    {
+        return null === $agentId || '' === $agentId ? '' : 'agent_id: '.$agentId."\n";
     }
 
     /** The model and the level the child ran at, which can differ from a requested level the model lacks. */
@@ -141,24 +124,23 @@ TXT;
         return \sprintf('Model: %s (reasoning: %s)', $model, $reasoning);
     }
 
-    private function limitInlineHandoff(string $text, string $artifactId, string $status, ?string $modelLine = null): string
+    private function limitInlineHandoff(string $text, ?string $agentId, string $status, ?string $modelLine = null): string
     {
         if (u($text)->length() <= 50000) {
             return $text;
         }
 
         return \sprintf(
-            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\nArtifact: %s\n%sUse agent_retrieve with this artifact_id to inspect the handoff.",
+            "Subagent %s. Response exceeds 50,000 characters. Inline handoff omitted.\n%s%sUse agent_retrieve with this agent_id to inspect the handoff.",
             $status,
-            $artifactId,
+            $this->agentIdLine($agentId),
             null === $modelLine ? '' : $modelLine."\n",
         );
     }
 
     private function buildCancelledHandoffMarkdown(
-        ?string $artifactId,
+        ?string $agentId,
         ?string $agentName,
-        ?string $agentRunId,
         ?string $summary,
         ?RunPresentationDTO $childPresentation,
     ): string {
@@ -166,7 +148,7 @@ TXT;
 # Subagent handoff
 
 Status: cancelled
-{artifact_line}{agent_line}{agent_run_line}
+{agent_line}{agent_id_line}
 ## Cancellation
 
 {summary_text}
@@ -177,18 +159,16 @@ MD;
 
         return $this->renderTerminalHandoffMarkdown(
             template: $template,
-            artifactId: $artifactId,
+            agentId: $agentId,
             agentName: $agentName,
-            agentRunId: $agentRunId,
             bodyText: '' !== $summaryText ? $summaryText : 'Child run was cancelled.',
             childPresentation: $childPresentation,
         );
     }
 
     private function buildFailedHandoffMarkdown(
-        ?string $artifactId,
+        ?string $agentId,
         ?string $agentName,
-        ?string $agentRunId,
         ?string $summary,
         ?string $failureReason,
         ?string $needsClarification,
@@ -201,7 +181,7 @@ MD;
 # Subagent handoff
 
 Status: failed
-{artifact_line}{agent_line}{agent_run_line}
+{agent_line}{agent_id_line}
 ## Result
 
 {result_text}
@@ -228,9 +208,8 @@ MD;
 
         return $this->renderTerminalHandoffMarkdown(
             template: $template,
-            artifactId: $artifactId,
+            agentId: $agentId,
             agentName: $agentName,
-            agentRunId: $agentRunId,
             bodyText: $resultText,
             childPresentation: $childPresentation,
             extraReplacements: [
@@ -246,17 +225,15 @@ MD;
      */
     private function renderTerminalHandoffMarkdown(
         string $template,
-        ?string $artifactId,
+        ?string $agentId,
         ?string $agentName,
-        ?string $agentRunId,
         string $bodyText,
         ?RunPresentationDTO $childPresentation,
         array $extraReplacements = [],
     ): string {
         $replacements = [
-            '{artifact_line}' => (null !== $artifactId && '' !== $artifactId) ? 'Artifact: {artifact_id}'."\n" : '',
             '{agent_line}' => (null !== $agentName && '' !== $agentName) ? 'Agent: {agent_name}'."\n" : '',
-            '{agent_run_line}' => (null !== $agentRunId && '' !== $agentRunId) ? 'Agent run: {agent_run_id}'."\n" : '',
+            '{agent_id_line}' => (null !== $agentId && '' !== $agentId) ? 'agent_id: {agent_id}'."\n" : '',
             '{summary_text}' => $bodyText,
             '{partial_context_block}' => '',
             '{retrieval_hint}' => '',
@@ -297,9 +274,8 @@ MD;
 
         $markdown = strtr($template, $replacements);
         $valueMap = [
-            '{artifact_id}' => $artifactId ?? '',
+            '{agent_id}' => $agentId ?? '',
             '{agent_name}' => $agentName ?? '',
-            '{agent_run_id}' => $agentRunId ?? '',
         ];
 
         return strtr($markdown, $valueMap);

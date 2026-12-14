@@ -19,7 +19,9 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
  */
 final class AgentIdFactory
 {
-    public const string PATTERN = '/^[a-z]+-[0-9]{4}$/';
+    public const string PATTERN = '/^[a-z]+-[0-9]{4}$/D';
+    public const string SCHEMA_DESCRIPTION = 'The child\'s agent_id from its launch, background or completion result, e.g. otter-4821.';
+    public const string INVALID_MESSAGE = 'agent_id must be an animal name, a hyphen and four digits, e.g. otter-4821.';
 
     private const int STRIDE = 7919;
     private const int NUMBERS = 10_000;
@@ -46,7 +48,7 @@ final class AgentIdFactory
         if ($position < 0 || $position >= $capacity) {
             throw new \OverflowException(\sprintf('Parent run "%s" has no agent_id left for child position %d.', $parentRunId, $position));
         }
-        $offset = (int) (hexdec(substr(hash('sha256', $parentRunId), 0, 12)) % $capacity);
+        $offset = hexdec(substr(hash('sha256', $parentRunId), 0, 12)) % $capacity;
         $value = ($offset + self::STRIDE * $position) % $capacity;
 
         return \sprintf('%s-%04d', self::ANIMALS[intdiv($value, self::NUMBERS)], $value % self::NUMBERS);

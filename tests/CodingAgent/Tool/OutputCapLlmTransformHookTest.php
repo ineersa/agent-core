@@ -139,7 +139,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50, docCap: 50));
         $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
         $map = [
-            'artifact_id' => 'agent_saved', 'agent_run_id' => 'child', 'status' => 'completed',
+            'agent_id' => 'otter-4821', 'status' => 'completed',
             'handoff' => null, 'handoff_omitted' => true, 'mode' => 'handoff',
         ];
         $valid = new AgentMessage('tool', [], toolCallId: 'valid', toolName: 'subagent', structuredContent: $map);

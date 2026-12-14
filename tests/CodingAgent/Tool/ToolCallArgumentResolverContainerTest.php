@@ -20,7 +20,7 @@ use Symfony\AI\Platform\Tool\Tool;
 /**
  * Container wiring of ToolCallArgumentResolver: config/services.yaml injects
  * the app serializer (camel_case_to_snake_case name converter). The DTO
- * argument boundary is canonical snake_case (artifact_id/agent_run_id), so
+ * argument boundary is canonical snake_case (agent_id/handoff_id), so
  * the reflected provider schema and the serializer accept the same keys.
  */
 final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
@@ -35,14 +35,14 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
                 name: 'probe',
                 description: 'Probe',
             ),
-            new ToolCall('call-snake-container', 'probe', ['artifact_id' => 'agent_abc', 'limit' => 5]),
+            new ToolCall('call-snake-container', 'probe', ['agent_id' => 'otter-4821', 'handoff_id' => 'h-1', 'limit' => 5]),
         );
 
         $this->assertArrayHasKey('arguments', $arguments);
         $dto = $arguments['arguments'];
         $this->assertInstanceOf(AgentRetrieveArgumentsDTO::class, $dto);
-        $this->assertSame('agent_abc', $dto->artifact_id);
-        $this->assertNull($dto->agent_run_id);
+        $this->assertSame('otter-4821', $dto->agent_id);
+        $this->assertSame('h-1', $dto->handoff_id);
         $this->assertSame(5, $dto->limit);
     }
 
@@ -52,10 +52,9 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
 
         $properties = $parameters['properties'] ?? [];
         $this->assertIsArray($properties);
-        $this->assertArrayHasKey('artifact_id', $properties, 'agent_retrieve provider schema must expose artifact_id.');
-        $this->assertArrayHasKey('agent_run_id', $properties, 'agent_retrieve provider schema must expose agent_run_id.');
-        $this->assertArrayNotHasKey('artifactId', $properties, 'agent_retrieve provider schema must not expose camelCase artifactId.');
-        $this->assertArrayNotHasKey('agentRunId', $properties, 'agent_retrieve provider schema must not expose camelCase agentRunId.');
+        $this->assertSame(['agent_id', 'mode', 'limit', 'handoff_id'], array_keys($properties));
+        $this->assertSame(['agent_id'], $parameters['required'] ?? null, 'agent_retrieve takes one required child selector.');
+        $this->assertArrayNotHasKey('handoffId', $properties, 'agent_retrieve provider schema must not expose camelCase handoffId.');
     }
 
     public function testContainerSchemaOmitsBashMaximumByDefault(): void
@@ -92,7 +91,7 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
 
     public function testContainerSchemasFollowConstructorRequiredness(): void
     {
-        foreach (['bash' => ['command'], 'write' => ['path', 'content'], 'view_image' => ['path'], 'agent_resume' => ['task']] as $name => $required) {
+        foreach (['bash' => ['command'], 'write' => ['path', 'content'], 'view_image' => ['path'], 'agent_resume' => ['agent_id', 'task'], 'agent_retrieve' => ['agent_id'], 'agent_cancel' => ['agent_id'], 'agent_steer' => ['text', 'agent_id']] as $name => $required) {
             $parameters = $this->toolboxParameters($name);
             $this->assertSame($required, $parameters['required'] ?? [], $name);
         }

@@ -19,6 +19,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
@@ -36,6 +37,7 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
     public function __construct(
         private BackgroundCompletionReceiptRepository $receipts,
         private AgentChildRunDirectory $children,
+        private AgentArtifactRegistry $artifacts,
         private ApplyCommandHandler $commands,
         private NormalizerInterface $normalizer,
         private ValidatorInterface $validator,
@@ -93,8 +95,8 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             // frozen with the source, never rebuilt from a later resumed attempt.
             $rootRunId = $owner->parentRunId ?? $state->runId;
             $forwardedText = null === $owner ? $message->text : \sprintf(
-                "Background completion from child owner %s (agent_id: %s, run_id: %s). The child was not resumed.\n\n%s",
-                $owner->agentName, $owner->artifactId, $state->runId, $message->text,
+                "Background completion from child owner %s agent_id: %s. The child was not resumed.\n\n%s",
+                $owner->agentName, $this->artifacts->agentIdOf($owner->parentRunId, $owner->artifactId), $message->text,
             );
             $interrupted = $this->consumption->interrupted($message->deferredId) || $this->consumption->notificationInterruption($message->origin, $state);
             $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);

@@ -519,13 +519,13 @@ final class OutputCapTest extends TestCase
         ];
         yield 'agent_resume handoff is document' => [
             'agent_resume',
-            ['artifact_id' => 'agent_abc', 'task' => 'continue'],
+            ['agent_id' => 'otter-4821', 'task' => 'continue'],
             false,
             'handoff-report.md',
         ];
         yield 'agent_retrieve handoff is document' => [
             'agent_retrieve',
-            ['artifact_id' => 'agent_abc'],
+            ['agent_id' => 'otter-4821'],
             false,
             'handoff-report.md',
         ];

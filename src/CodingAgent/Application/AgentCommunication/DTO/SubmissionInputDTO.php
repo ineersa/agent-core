@@ -13,8 +13,7 @@ final readonly class SubmissionInputDTO
         #[Assert\Length(max: 8192, countUnit: Assert\Length::COUNT_BYTES)]
         #[Assert\Charset('UTF-8')]
         public string $text,
-        #[Assert\NotBlank(allowNull: true)] public ?string $artifact_id = null,
-        #[Assert\NotBlank(allowNull: true)] public ?string $agent_run_id = null,
+        #[Assert\NotBlank(allowNull: true)] public ?string $agent_id = null,
     ) {
     }
 }
