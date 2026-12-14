@@ -41,7 +41,9 @@ final class AutomaticMessageWidgetTest extends TestCase
             'child' => [['background_completion' => ['kind' => 'subagent', 'run_id' => 'parent-admission', 'children' => [['run_id' => 'original-child', 'artifact_id' => 'artifact']]]], 'Agent handoff', TranscriptBlockKindEnum::System],
             'code' => [['background_completion' => ['kind' => 'code_mode', 'run_id' => 'source', 'tool_call_id' => 'call', 'invocation_id' => 'invocation']], 'code_mode result', TranscriptBlockKindEnum::System],
             'generic' => [['background_completion' => ['kind' => 'completion']], 'Background result', TranscriptBlockKindEnum::System],
-            'notice' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity']], 'Agent notice', TranscriptBlockKindEnum::System],
+            'notice' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity', 'agent_id' => 'otter-4821']], 'Agent notice', TranscriptBlockKindEnum::System],
+            // A notice whose agent_id was unavailable is still a child notice.
+            'notice-unlabelled' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity']], 'Agent notice', TranscriptBlockKindEnum::System],
             'guidance' => [['agent_communication' => ['tool_name' => 'agent_steer', 'source_run_id' => 'parent', 'lifecycle_id' => 'guidance-activity']], 'Parent guidance', TranscriptBlockKindEnum::System],
             'task' => [['agent_task' => ['artifact_id' => 'artifact']], 'Agent task', TranscriptBlockKindEnum::UserMessage],
             'reminder' => [['system_reminder' => true], 'System reminder', TranscriptBlockKindEnum::System],
@@ -53,7 +55,8 @@ final class AutomaticMessageWidgetTest extends TestCase
         foreach ([40, 80] as $columns) {
             foreach ($sources as $name => [$metadata, $label, $kind]) {
                 $preamble = match ($name) {
-                    'notice' => "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
+                    'notice' => "Agent message from child (informational notice) agent_id otter-4821, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
+                    'notice-unlabelled' => "Agent message from child (informational notice), activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'guidance' => "Agent message from parent task owner (guidance) run parent, activity guidance-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'code' => "Background code_mode result (run_id: source, tool_call_id: call, invocation: invocation).\n\n",
                     'extension-preview' => "Message from heron, an external agent open in Hatfield 360.\n\n",
@@ -130,7 +133,7 @@ final class AutomaticMessageWidgetTest extends TestCase
                 continue;
             }
             if (isset($metadata['agent_communication'])) {
-                $metadata['agent_communication']['source_run_id'] .= '-different';
+                $metadata['agent_communication']['lifecycle_id'] .= '-different';
                 $firstWord = 'Agent';
             } else {
                 $metadata['background_completion']['run_id'] .= '-different';

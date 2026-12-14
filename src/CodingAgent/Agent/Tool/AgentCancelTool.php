@@ -37,7 +37,7 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
     ) {
     }
 
-    /** @return array{status: 'cancellation_requested', artifact_id: string, agent_run_id: string} */
+    /** @return array{status: 'cancellation_requested', agent_id: string} */
     public function __invoke(#[MapToolArguments] AgentCancelArgumentsDTO $arguments): array
     {
         return $this->runtime->run(fn (): array => $this->requestCancellation($arguments));
@@ -47,14 +47,14 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
     {
         return new ToolDefinitionDTO(
             name: self::NAME,
-            description: 'Request cancellation of an active direct child in the current main session. Exactly one of artifact_id/agent_run_id is required. The receipt confirms the request, not termination.',
+            description: 'Request cancellation of an active direct child in the current main session, identified by its agent_id. The receipt confirms the request, not termination.',
             handler: $this,
-            promptLine: 'agent_cancel artifact_id=<id>|agent_run_id=<uuid> — stop a running subagent',
+            promptLine: 'agent_cancel agent_id=<agent_id> — stop a running subagent',
             mainOnly: true,
         );
     }
 
-    /** @return array{status: 'cancellation_requested', artifact_id: string, agent_run_id: string} */
+    /** @return array{status: 'cancellation_requested', agent_id: string} */
     private function requestCancellation(AgentCancelArgumentsDTO $arguments): array
     {
         if (1 !== $this->context->depth()) {
@@ -66,15 +66,9 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
             throw new ToolCallException('agent_cancel requires an active main run.', retryable: false);
         }
 
-        try {
-            $entry = null !== $arguments->artifact_id
-                ? $this->artifacts->get($parent, $arguments->artifact_id)
-                : $this->artifacts->findByAgentRunId($parent, $arguments->agent_run_id ?? '');
-        } catch (\InvalidArgumentException $exception) {
-            throw new ToolCallException($exception->getMessage(), retryable: false, previous: $exception);
-        }
-
-        if (null === $entry || !$this->artifacts->belongsToCurrentParentLifetime($parent, $entry->artifactId)) {
+        $entry = $this->artifacts->findByAgentId($parent, $arguments->agent_id)
+            ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $arguments->agent_id), retryable: false);
+        if (!$this->artifacts->belongsToCurrentParentLifetime($parent, $entry->artifactId)) {
             throw new ToolCallException('Unknown direct child in the current parent lifetime.', retryable: false);
         }
 
@@ -97,6 +91,6 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
 
         $this->runner->cancel($entry->agentRunId, 'Child cancellation requested by its parent via agent_cancel.');
 
-        return ['status' => 'cancellation_requested', 'artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId];
+        return ['status' => 'cancellation_requested', 'agent_id' => $arguments->agent_id];
     }
 }

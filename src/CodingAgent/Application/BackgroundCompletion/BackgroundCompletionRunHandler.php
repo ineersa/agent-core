@@ -19,12 +19,15 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\RecordBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
@@ -36,12 +39,14 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
     public function __construct(
         private BackgroundCompletionReceiptRepository $receipts,
         private AgentChildRunDirectory $children,
+        private AgentArtifactRegistry $artifacts,
         private ApplyCommandHandler $commands,
         private NormalizerInterface $normalizer,
         private ValidatorInterface $validator,
         private CommandStoreInterface $mailbox,
         private BackgroundCompletionConsumptionPolicy $consumption,
         private EventFactory $events,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -92,9 +97,12 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             // Native children have one immediate top-level owner. Attribution is
             // frozen with the source, never rebuilt from a later resumed attempt.
             $rootRunId = $owner->parentRunId ?? $state->runId;
+            $ownerAgentId = null === $owner ? null : $this->ownerAgentId($owner, $state->runId);
             $forwardedText = null === $owner ? $message->text : \sprintf(
-                "Background completion from child owner %s (agent_id: %s, run_id: %s). The child was not resumed.\n\n%s",
-                $owner->agentName, $owner->artifactId, $state->runId, $message->text,
+                "Background completion from child owner %s%s. The child was not resumed.\n\n%s",
+                $owner->agentName,
+                null === $ownerAgentId ? '' : ' agent_id: '.$ownerAgentId,
+                $message->text,
             );
             $interrupted = $this->consumption->interrupted($message->deferredId) || $this->consumption->notificationInterruption($message->origin, $state);
             $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);
@@ -212,5 +220,29 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             $receipt->invocation,
             $receipt->origin,
         );
+    }
+
+    private function ownerAgentId(AgentArtifactEntryDTO $owner, string $runId): ?string
+    {
+        // Intentional local degradation: the agent_id only labels a completion
+        // from an already located owner, so it is forwarded without it.
+        $context = [
+            'run_id' => $runId,
+            'parent_run_id' => $owner->parentRunId,
+            'component' => 'background_completion',
+            'event_type' => 'background_completion.owner_agent_id_unavailable',
+        ];
+        try {
+            $agentId = $this->artifacts->agentIdOf($owner->parentRunId, $owner->artifactId);
+        } catch (\RuntimeException $exception) {
+            $this->logger->warning('background_completion.owner_agent_id_unavailable', $context + ['exception_class' => $exception::class, 'error' => $exception->getMessage()]);
+
+            return null;
+        }
+        if (null === $agentId) {
+            $this->logger->warning('background_completion.owner_agent_id_unavailable', $context + ['error' => 'Child owner has no agent artifact reservation.']);
+        }
+
+        return $agentId;
     }
 }

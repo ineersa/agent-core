@@ -33,7 +33,7 @@ final class AgentCommunicationToolProof
         $transport->reset();
         $state = $notice ? $f->childState : $f->parentState;
         $target = $notice ? $f->parentState : $f->childState;
-        $call = new ExecuteToolCall($state->runId, 1, 'step', 1, 'source-execution', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => 'Important guidance'] : ['text' => 'Important guidance', 'artifact_id' => $f->artifact], 0, toolsRef: 'current');
+        $call = new ExecuteToolCall($state->runId, 1, 'step', 1, 'source-execution', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => 'Important guidance'] : ['text' => 'Important guidance', 'agent_id' => $f->agentId], 0, toolsRef: 'current');
         TestToolBatchRegistration::register($c->get(ToolBatchCollector::class), $c->get(ToolBatchStoreInterface::class), $state->runId, 1, 'step', [$call]);
         // The producer seals intent only. The executing tool creates its own
         // deferred outcome, then the worker publishes its existing registration.
@@ -80,7 +80,12 @@ final class AgentCommunicationToolProof
         Assert::assertSame('agent_communication', $message->role);
         Assert::assertStringContainsString('Important guidance', $message->content[0]['text']);
         Assert::assertSame($accept->identity, $message->metadata['agent_communication']['identity']);
-        Assert::assertStringContainsString($notice ? 'child (informational notice)' : 'parent task owner (guidance)', $message->content[0]['text']);
+        Assert::assertStringContainsString($notice ? 'child (informational notice) agent_id '.$f->agentId.', activity ' : 'parent task owner (guidance) run '.$f->parent.', activity ', $message->content[0]['text']);
+        if ($notice) {
+            // The parent names the notifying child by agent_id, never by its run UUID.
+            Assert::assertStringNotContainsString($f->child, $message->content[0]['text']);
+            Assert::assertSame($f->agentId, $message->metadata['agent_communication']['agent_id']);
+        }
         $notifications = [];
         $mapper = $c->get(RuntimeEventMapper::class);
         foreach ($c->get(EventStoreInterface::class)->allFor($target->runId) as $event) {

@@ -47,7 +47,7 @@ sequenceDiagram
 
 `SubmissionFactory::defer()` uses the native tool context and deferred child metadata to resolve the edge. Steering resolves a child handle within its parent registry. Notices derive the parent from the child's current deferred batch. Neither direction accepts a destination supplied in the message text.
 
-The submission identity hashes the source run, turn, step and tool-call ID, the tool name, resolved parent and child, native batch lifecycle, and exact text. Artifact and run handles resolving to the same child produce the same identity. Rebinding a child for `agent_resume` changes its lifecycle and therefore changes the identity. Backgrounding does not change the identity.
+The submission identity hashes the source run, turn, step and tool-call ID, the tool name, resolved parent and child, native batch lifecycle, and exact text. Calls naming the same child by its `agent_id` produce the same identity. Rebinding a child for `agent_resume` changes its lifecycle and therefore changes the identity. Backgrounding does not change the identity.
 
 Authorization checks the source's current canonical invocation, operational statuses, parent lifetime, native interruption and completion evidence, and the originating child call's retained ancestry. The disposable history index retains invocation locations after batch settlement so background notices can remain authorized across later parent turns. This lookup grants no execution permission and does not reconstruct a run.
 

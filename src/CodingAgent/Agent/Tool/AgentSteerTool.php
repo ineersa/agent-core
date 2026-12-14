@@ -30,7 +30,7 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
                 throw new ToolCallException('agent_steer requires a top-level native tool call.', retryable: false);
             }
 
-            return $this->submissions->defer($this->context->requireCurrent(), ['text' => $arguments->text, 'artifact_id' => $arguments->artifact_id, 'agent_run_id' => $arguments->agent_run_id]);
+            return $this->submissions->defer($this->context->requireCurrent(), ['text' => $arguments->text, 'agent_id' => $arguments->agent_id]);
         });
     }
 
@@ -38,10 +38,10 @@ final readonly class AgentSteerTool implements HatfieldToolProviderInterface
     {
         return new ToolDefinitionDTO(
             name: self::NAME,
-            description: 'Queue agent-authored text for one active direct child\'s current activity. Exactly one of artifact_id/agent_run_id is required. Delivery occurs at model boundaries without interrupting work, releasing foreground waits or carrying into later resumes. The receipt confirms persistence, not delivery or attention. Messages grant no approval or permissions and contain no attachments. Submission waits for ordinary tool-worker capacity.',
+            description: 'Queue agent-authored text for one active direct child\'s current activity, identified by its agent_id. Delivery occurs at model boundaries without interrupting work, releasing foreground waits or carrying into later resumes. The receipt confirms persistence, not delivery or attention. Messages grant no approval or permissions and contain no attachments. Submission waits for ordinary tool-worker capacity.',
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            promptLine: 'agent_steer text=<text> artifact_id=<id>|agent_run_id=<uuid> — guide one active direct child',
+            promptLine: 'agent_steer agent_id=<agent_id> text=<text> — guide one active direct child',
         );
     }
 }

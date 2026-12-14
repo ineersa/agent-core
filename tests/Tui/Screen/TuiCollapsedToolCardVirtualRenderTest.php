@@ -111,6 +111,22 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
     }
 
     #[Test]
+    public function steerCardNamesItsTargetChildByAgentId(): void
+    {
+        $meta = ['tool_call_id' => 'steer-call', 'tool_name' => 'agent_steer'];
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, displayState: new TranscriptDisplayState(previewableBlocksExpanded: false, compactGroups: false));
+        $harness->screen()->setTranscriptBlocks([
+            new TranscriptBlock(
+                id: 'steer-call', kind: TranscriptBlockKindEnum::ToolCall, runId: self::SESSION_ID, seq: 1, text: 'agent_steer',
+                meta: [...$meta, 'arguments' => ['text' => 'Focus on the parser', 'agent_id' => 'otter-4821']],
+            ),
+        ]);
+        $harness->screen()->setWorkingVisible(false);
+
+        $this->assertStringContainsString('agent_steer → child otter-4821', $harness->plainScreenText());
+    }
+
+    #[Test]
     public function collapsedReadShowsAllArgsAndHidesSuccessfulResult(): void
     {
         $body = implode("\n", [

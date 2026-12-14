@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
+use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
@@ -183,13 +184,9 @@ final class OutputCap
         if (!\is_array($map) || true !== ($map['handoff_omitted'] ?? false)
             || !\array_key_exists('handoff', $map) || null !== $map['handoff']
             || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
-            || [] !== array_diff(array_keys($map), ['artifact_id', 'agent_run_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])) {
+            || [] !== array_diff(array_keys($map), ['agent_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])
+            || !\is_string($map['agent_id'] ?? null) || 1 !== preg_match(AgentIdFactory::PATTERN, $map['agent_id'])) {
             return false;
-        }
-        foreach (['artifact_id', 'agent_run_id'] as $field) {
-            if (!\is_string($map[$field] ?? null) || 1 !== preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $map[$field])) {
-                return false;
-            }
         }
         foreach (['message', 'retrieval_hint'] as $field) {
             if (\array_key_exists($field, $map) && (!\is_string($map[$field]) || \strlen($map[$field]) > 2048)) {

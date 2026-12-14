@@ -27,6 +27,7 @@ final readonly class SubagentLiveChildDTO
         public int $contextWindow = 0,
         public ?float $cacheReadHitPercentage = null,
         public bool $backgrounded = false,
+        public ?string $agentId = null,
     ) {
         $model = trim($model);
         $reasoning = trim($reasoning);

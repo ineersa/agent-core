@@ -154,11 +154,7 @@ final class CancelListener implements TuiListenerRegistrar
 
                 // Request is nonterminal until runtime/artifact confirms cancellation.
                 $live->childActivity = RunActivityStateEnum::Cancelling;
-                $screen->setWorkingMessage(\sprintf(
-                    'Cancelling child %s (%s)…',
-                    $child->agentName,
-                    $child->artifactId,
-                ));
+                $screen->setWorkingMessage(\sprintf('Cancelling child %s…', rtrim($child->agentName.' '.($child->agentId ?? ''))));
 
                 return;
             }

@@ -24,7 +24,7 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'agent_retrieve';
 
-    public const string DESCRIPTION = 'Retrieve this parent session\'s child artifacts. Background handoffs arrive automatically; do not poll for completion. Requires artifact_id and/or agent_run_id; both must identify the same child.';
+    public const string DESCRIPTION = 'Retrieve this parent session\'s child artifacts. Background handoffs arrive automatically; do not poll for completion. Requires the child\'s agent_id.';
 
     public function __construct(
         private readonly AgentArtifactRetrievalService $retrievalService,
@@ -66,7 +66,7 @@ final class AgentRetrieveTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Sequential,
-            promptLine: 'agent_retrieve artifact_id=<id>|agent_run_id=<uuid> [mode] [limit=N] — retrieve a subagent artifact',
+            promptLine: 'agent_retrieve agent_id=<agent_id> [mode] [limit=N] — retrieve a subagent artifact',
         );
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Application\AgentCommunication;
 
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
+use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
@@ -12,23 +13,30 @@ use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
+use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
+use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryPolicy;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryRunHandler;
+use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionReceiptRepository;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Serializer\SerializerInterface;
 
 final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
 {
@@ -258,6 +266,56 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         $boundary = $c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($result->nextState);
         Assert::assertSame('agent_command_rejected', $boundary->eventSpecs[0]['type']);
         Assert::assertSame($result->nextState->messages, $boundary->state->messages);
+    }
+
+    public static function unreadableAgentIds(): iterable
+    {
+        foreach (['missing entry' => false, 'corrupt registry' => true] as $fault => $corrupt) {
+            yield $fault.', admitted' => [$corrupt, false];
+            yield $fault.', rejected' => [$corrupt, true];
+        }
+    }
+
+    #[DataProvider('unreadableAgentIds')]
+    public function testAuthenticatedNoticeStillReachesItsParentWhenTheAgentIdIsUnavailable(bool $corrupt, bool $fullMailbox): void
+    {
+        $c = self::getContainer();
+        $f = new SubmissionFixture($c);
+        $delivery = $this->accept($f, true);
+        $path = $c->get(SessionAgentArtifactPathResolver::class)->registryPath($f->parent);
+        $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
+        $this->assertFalse(is_link($path));
+        $corrupt ? file_put_contents($path, 'corrupt') : unlink($path);
+        $mailbox = $c->get(CommandStoreInterface::class);
+        for ($i = 0; $fullMailbox && $i < 100; ++$i) {
+            $mailbox->enqueue(new PendingCommand($f->parent, CoreCommandKind::AppendMessage, 'existing-'.$i, []));
+        }
+        $logger = new TestLogger();
+        $handler = new SubmissionDeliveryRunHandler(
+            $c->get(SubmissionReceiptRepository::class), $c->get(SubmissionDeliveryPolicy::class), $c->get(RunHistorySourceProviderInterface::class),
+            $c->get(EventFactory::class), $c->get(SerializerInterface::class), $c->get(ApplyCommandHandler::class), $c->get(AgentArtifactRegistry::class), $logger,
+        );
+
+        $result = $handler->handle($delivery, $f->parentState);
+
+        // Only the label is dropped: attribution, routing and refusal are unchanged.
+        $provenance = $result->events[0]->payload['agent_communication'];
+        Assert::assertSame(['identity' => $delivery->identity, 'source_run_id' => $f->child, 'tool_name' => 'notify_parent', 'lifecycle_id' => $f->lifecycle], $provenance);
+        if ($fullMailbox) {
+            Assert::assertSame('agent_command_rejected', $result->events[0]->type);
+            Assert::assertSame([], $result->postCommitActions);
+        } else {
+            Assert::assertSame('agent_command_queued', $result->events[0]->type);
+            $message = $result->postCommitActions[0]->command->payload['message'];
+            Assert::assertStringStartsWith(\sprintf('Agent message from child (informational notice), activity %s. ', $f->lifecycle), $message['content'][0]['text']);
+            Assert::assertSame($provenance, $message['metadata']['agent_communication']);
+        }
+        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level']));
+        Assert::assertCount(1, $warnings);
+        Assert::assertSame('agent_communication.notice_agent_id_unavailable', $warnings[0]['message']);
+        Assert::assertSame($f->parent, $warnings[0]['context']['run_id']);
+        Assert::assertSame($f->child, $warnings[0]['context']['source_run_id']);
+        Assert::assertStringContainsString($corrupt ? 'Corrupt registry.json' : 'no agent artifact reservation', $warnings[0]['context']['error']);
     }
 
     private function accept(SubmissionFixture $f, bool $notice = false): DeliverSubmissionDTO

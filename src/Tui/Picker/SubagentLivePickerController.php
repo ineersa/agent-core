@@ -132,9 +132,8 @@ final class SubagentLivePickerController
             if ($child->backgrounded) {
                 $statusLabel .= ', backgrounded';
             }
-            $runShort = \strlen($child->agentRunId) > 12 ? substr($child->agentRunId, 0, 12).'…' : $child->agentRunId;
             // Keep the selectable identity ahead of free text when a narrow row truncates.
-            $label = \sprintf('%s %s [%s] run:%s — %s', $child->artifactId, $child->agentName, $statusLabel, $runShort, $task);
+            $label = \sprintf('%s [%s] — %s', ltrim(($child->agentId ?? '').' '.$child->agentName), $statusLabel, $task);
             $ctxFormatted = ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow);
             $suffix = FooterStateInitializer::shortModelName($child->model);
             if (null !== $ctxFormatted) {
@@ -304,7 +303,7 @@ final class SubagentLivePickerController
         }
 
         $outputPath = getcwd().'/hatfield-child-'.$artifactId.'.html';
-        $title = \sprintf('Child %s (%s)', $child->agentName, $artifactId);
+        $title = rtrim('Child '.$child->agentName.' '.($child->agentId ?? ''));
 
         $result = $this->exportService->exportEventsFile(
             $eventsPath,

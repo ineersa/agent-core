@@ -34,9 +34,8 @@ final class SubagentChildRunArtifactFinalizer
             summary: $outcome->summary,
             failureReason: $outcome->failureReason,
             needsClarification: $outcome->needsClarification,
-            artifactId: $identity->artifactId,
+            agentId: $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId),
             agentName: $identity->displayName,
-            agentRunId: $identity->childRunId,
             childPresentation: $outcome->childPresentation,
         );
 

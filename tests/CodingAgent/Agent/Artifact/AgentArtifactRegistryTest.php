@@ -163,6 +163,71 @@ final class AgentArtifactRegistryTest extends TestCase
         }
     }
 
+    // ── agent_id ──────────────────────────────────────────────────────────
+
+    public function testAgentIdsAreFrozenForAKnownParentRegistry(): void
+    {
+        // Renaming an animal, reordering the list or changing the derivation
+        // renames every existing child; this fixed registry catches that.
+        $this->registry->create('known-parent', 'agent_a', 'child-a', 'scout');
+        $this->registry->ensureReserved('known-parent', 'agent_b', 'child-b', 'scout');
+        $this->registry->create('known-parent', 'agent_c', 'child-c', 'reviewer');
+
+        $this->assertSame(
+            ['agent_a' => 'camel-6184', 'agent_b' => 'caribou-4103', 'agent_c' => 'cheetah-2022'],
+            $this->registry->agentIds('known-parent'),
+        );
+    }
+
+    public function testAgentIdsStayStableThroughRetriesStatusChangesAndLaterSiblings(): void
+    {
+        $this->registry->create('stable', 'agent_first', 'child-first', 'scout');
+        $first = $this->registry->agentIds('stable')['agent_first'];
+
+        $this->registry->ensureReserved('stable', 'agent_first', 'child-first', 'scout');
+        $this->registry->update('stable', 'agent_first', AgentArtifactStatusEnum::Completed, completedAt: new \DateTimeImmutable(), handoffContent: 'done');
+        $this->registry->create('stable', 'agent_second', 'child-second', 'scout');
+        $this->registry->update('stable', 'agent_second', AgentArtifactStatusEnum::Running);
+
+        $agentIds = $this->registry->agentIds('stable');
+        $this->assertSame($first, $agentIds['agent_first'], 'A finished child keeps its handle.');
+        $this->assertNotSame($first, $agentIds['agent_second'], 'A same-definition sibling never reuses it.');
+        $this->assertSame('agent_first', $this->registry->findByAgentId('stable', $first)?->artifactId);
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry->findByAgentId('stable', $first)->status);
+        $this->assertSame('agent_second', $this->registry->findByAgentId('stable', $agentIds['agent_second'])?->artifactId);
+    }
+
+    public function testFindByAgentIdResolvesOnlyAmongTheCallingParentsChildren(): void
+    {
+        $this->registry->create('parent-a', 'agent_a1', 'child-a1', 'scout');
+        $this->registry->create('parent-b', 'agent_b1', 'child-b1', 'scout');
+        $this->registry->create('parent-b', 'agent_b2', 'child-b2', 'scout');
+
+        foreach ($this->registry->agentIds('parent-b') as $artifactId => $agentId) {
+            $this->assertSame($artifactId, $this->registry->findByAgentId('parent-b', $agentId)?->artifactId);
+            $this->assertNotSame('agent_a1', $this->registry->findByAgentId('parent-a', $agentId)?->artifactId);
+        }
+        $this->assertNull($this->registry->findByAgentId('parent-a', $this->registry->agentIds('parent-b')['agent_b2']));
+        $this->assertNull($this->registry->findByAgentId('parent-c', $this->registry->agentIds('parent-a')['agent_a1']));
+        foreach (['agent_a1', 'child-a1', 'Camel-6184', 'camel-618', 'camel-61845', ' camel-6184', "camel-6184\n", ''] as $malformed) {
+            $this->assertNull($this->registry->findByAgentId('parent-a', $malformed), $malformed);
+        }
+    }
+
+    public function testUnchangedRegistryServesAgentIdsWithoutHydration(): void
+    {
+        $this->registry->create('snapshot', 'agent_1', 'child-1', 'scout');
+        $this->registry->create('snapshot', 'agent_2', 'child-2', 'scout');
+        $this->entryValidations = 0;
+        $agentIds = $this->registry->agentIds('snapshot');
+        $this->assertSame(2, $this->entryValidations);
+        $this->entryValidations = 0;
+        $this->assertSame($agentIds, $this->registry->agentIds('snapshot'));
+        $this->assertSame(['child-1', 'child-2'], $this->registry->childRunIds('snapshot'));
+        $this->assertSame(0, $this->entryValidations);
+        $this->assertSame([], $this->registry->agentIds('missing-parent'));
+    }
+
     // ── Create ────────────────────────────────────────────────────────────
 
     public function testCreateStoresRegistryAndFilesUnderParentSession(): void

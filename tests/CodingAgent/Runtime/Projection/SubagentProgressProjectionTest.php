@@ -95,6 +95,25 @@ final class SubagentProgressProjectionTest extends TestCase
         $this->assertStringContainsString('Task: '.$box, $block->text);
     }
 
+    public function testProgressTextNamesTheChildByAgentId(): void
+    {
+        $this->accept('tool_execution.started', ['tool_call_id' => 'tc_handle', 'tool_name' => 'subagent']);
+        $this->accept('tool_execution.output_delta', [
+            'tool_call_id' => 'tc_handle',
+            'tool_name' => 'subagent',
+            'subagent_progress' => [
+                'status' => 'running', 'agent_name' => 'scout', 'agent_id' => 'otter-4821',
+                'artifact_id' => 'agent_handle', 'agent_run_id' => 'child-handle',
+                'task_summary' => 'inspect', 'model' => 'test/model', 'reasoning' => 'medium',
+                'artifact_path' => 'artifacts/agents/agent_handle/',
+            ],
+        ]);
+
+        $text = $this->projector->blocks()[0]->text;
+        $this->assertStringContainsString("agent_id: otter-4821\nArtifacts: artifacts/agents/agent_handle/", $text);
+        $this->assertStringNotContainsString('child-handle', $text);
+    }
+
     public function testRichSubagentProgressCoalescesWithoutDeltaSpam(): void
     {
         $this->accept('tool_execution.started', [

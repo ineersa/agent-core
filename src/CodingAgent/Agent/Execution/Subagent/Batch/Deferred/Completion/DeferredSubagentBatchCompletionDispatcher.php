@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
@@ -36,6 +37,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private ToolLaunchInputStoreInterface $launchInputStore,
         private SubagentChildRunArtifactFinalizer $artifactFinalizer,
         private OutputCap $outputCap,
+        private AgentArtifactRegistry $artifactRegistry,
     ) {
     }
 
@@ -100,12 +102,13 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         SubagentChildRunArtifactPublicationDTO $publication,
     ): void {
         $identity = $publication->identity;
-        $map = $this->completionMap($publication);
-        if (true === $map['handoff_omitted']) {
+        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
+        $map = $this->completionMap($publication, $agentId);
+        if (true === $map['handoff_omitted'] && null !== $agentId) {
             // Without the handoff id, retrieval returns the latest handoff after a resume.
             $presentation .= null !== $publication->handoffId
-                ? \sprintf("\nRetrieve this exact handoff: agent_retrieve artifact_id=%s mode=handoff_history handoff_id=%s", $identity->artifactId, $publication->handoffId)
-                : \sprintf("\nRetrieve this handoff: agent_retrieve artifact_id=%s mode=handoff", $identity->artifactId);
+                ? \sprintf("\nRetrieve this exact handoff: agent_retrieve agent_id=%s mode=handoff_history handoff_id=%s", $agentId, $publication->handoffId)
+                : \sprintf("\nRetrieve this handoff: agent_retrieve agent_id=%s mode=handoff", $agentId);
         }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         if (null === $deferredStatus) {
@@ -167,7 +170,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
             if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
-                $details['handoff_summary'] = \sprintf("Subagent %s completed.\nArtifact: %s", $identity->displayName, $identity->artifactId);
+                $details['handoff_summary'] = \sprintf("Subagent %s completed.\nagent_id: %s", $identity->displayName, $agentId);
             }
         }
         try {
@@ -187,14 +190,12 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
     }
 
     /** @return array<string, mixed> */
-    private function completionMap(SubagentChildRunArtifactPublicationDTO $publication): array
+    private function completionMap(SubagentChildRunArtifactPublicationDTO $publication, ?string $agentId): array
     {
-        $identity = $publication->identity;
         $diagnostic = $publication->failureReason ?? (AgentArtifactStatusEnum::Cancelled === $publication->status ? $publication->summary : null);
         $message = null === $diagnostic ? null : mb_substr($diagnostic, 0, 500);
         $map = [
-            'artifact_id' => $identity->artifactId,
-            'agent_run_id' => $identity->childRunId,
+            ...null !== $agentId ? ['agent_id' => $agentId] : [],
             'status' => $publication->status->value,
             'handoff' => '' === trim($publication->handoffContent) ? null : $publication->handoffContent,
             'handoff_omitted' => false,
@@ -207,7 +208,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             if (null !== $publication->handoffId) {
                 $map['handoff_id'] = $publication->handoffId;
             }
-            $map['retrieval_hint'] = 'Use agent_retrieve with this artifact_id to inspect the handoff.';
+            $map['retrieval_hint'] = 'Use agent_retrieve with this agent_id to inspect the handoff.';
         }
 
         return $map;

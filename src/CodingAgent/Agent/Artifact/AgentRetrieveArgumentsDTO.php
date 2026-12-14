@@ -15,23 +15,11 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class AgentRetrieveArgumentsDTO
 {
     public function __construct(
-        #[Assert\Length(min: 1)]
-        #[Assert\When(
-            expression: 'this.agent_run_id === null',
-            constraints: [
-                new Assert\NotBlank(normalizer: 'trim', message: 'Provide at least one identifier: artifact_id or agent_run_id.'),
-            ],
-        )]
-        public readonly ?string $artifact_id = null,
-        #[Assert\Length(min: 1)]
-        #[Assert\When(
-            expression: 'this.artifact_id === null',
-            constraints: [
-                new Assert\NotBlank(normalizer: 'trim', message: 'Provide at least one identifier: artifact_id or agent_run_id.'),
-            ],
-        )]
-        public readonly ?string $agent_run_id = null,
-        #[Schema(description: 'Default handoff: latest handoff. metadata: status, timestamps, counts and failure details. events/history: bounded summaries without raw payloads. handoff_history: prior handoffs. debug: artifact paths.')]
+        #[Schema(description: AgentIdFactory::SCHEMA_DESCRIPTION)]
+        #[Assert\NotBlank]
+        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE)]
+        public readonly string $agent_id,
+        #[Schema(description: 'Default handoff: latest handoff. metadata: status, timestamps, counts and failure details. events/history: bounded summaries without raw payloads. handoff_history: prior handoffs. debug: internal IDs and artifact paths.')]
         #[Assert\Choice(choices: ['handoff', 'metadata', 'events', 'history', 'handoff_history', 'debug'], message: 'Invalid mode "{{ value }}". Supported modes: handoff, metadata, events, history, handoff_history, debug.')]
         public readonly ?string $mode = null,
         #[Schema(description: 'Maximum events/history rows. Default '.AgentArtifactRetrievalService::DEFAULT_LIMIT.'.')]
@@ -41,28 +29,6 @@ final class AgentRetrieveArgumentsDTO
         #[Assert\Length(min: 1)]
         public readonly ?string $handoff_id = null,
     ) {
-    }
-
-    public function trimmedArtifactId(): ?string
-    {
-        if (null === $this->artifact_id) {
-            return null;
-        }
-
-        $trimmed = trim($this->artifact_id);
-
-        return '' === $trimmed ? null : $trimmed;
-    }
-
-    public function trimmedAgentRunId(): ?string
-    {
-        if (null === $this->agent_run_id) {
-            return null;
-        }
-
-        $trimmed = trim($this->agent_run_id);
-
-        return '' === $trimmed ? null : $trimmed;
     }
 
     public function trimmedHandoffId(): ?string

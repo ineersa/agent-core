@@ -207,7 +207,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                 }
                 $rows[] = [
                     'kind' => 'agent',
-                    'label' => $child->agentName.' — '.$child->taskSummary.' · '.$child->artifactId.' run:'.substr($child->agentRunId, 0, 12),
+                    'label' => ltrim(($child->agentId ?? '').' '.$child->agentName).' — '.$child->taskSummary,
                     'status' => $child->needsAttention() ? '⚠ needs input' : $child->statusLabel(),
                     'suffix' => trim((ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow)->text ?? '').' '.FooterStateInitializer::shortModelName($child->model)),
                     'needs_input' => $child->needsAttention(),

@@ -88,7 +88,8 @@ final class SubagentLiveCatalog
             if (null !== $existing && $existing->status === $status && $existing->backgrounded === $child->backgrounded
                 && $existing->taskSummary === $child->task && $existing->model === $child->model
                 && $existing->reasoning === $child->reasoning && $existing->latestInputTokens === $child->latestInputTokens
-                && $existing->contextWindow === $child->contextWindow) {
+                && $existing->contextWindow === $child->contextWindow
+                && $existing->agentId === ($child->agentId ?? $existing->agentId)) {
                 continue;
             }
             // This refreshes only the catalog. The acknowledged transcript card
@@ -98,6 +99,7 @@ final class SubagentLiveCatalog
                 (int) (microtime(true) * 1000), $child->model, $child->reasoning,
                 $child->latestInputTokens, $child->contextWindow,
                 $existing?->cacheReadHitPercentage, $child->backgrounded,
+                $child->agentId ?? $existing?->agentId,
             ));
         }
     }
@@ -131,6 +133,7 @@ final class SubagentLiveCatalog
             contextWindow: $existing->contextWindow,
             cacheReadHitPercentage: $existing->cacheReadHitPercentage,
             backgrounded: $existing->backgrounded,
+            agentId: $existing->agentId,
         ));
     }
 
@@ -188,6 +191,7 @@ final class SubagentLiveCatalog
             contextWindow: $contextWindow,
             cacheReadHitPercentage: $row->cacheReadHitPercentage,
             backgrounded: $existing->backgrounded ?? false,
+            agentId: $row->agentId ?? $existing?->agentId,
         ));
     }
 }

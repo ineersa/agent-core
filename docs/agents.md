@@ -136,7 +136,7 @@ main-orchestrated workflow and starter-update instructions.
   - `agent_resume` takes neither argument: a resumed child keeps the model and level it ran on.
 - Submit independent `subagent`, Bash, or other tool calls together for concurrent execution, subject to available worker capacity and configured tool parallelism. Wait for prerequisites before submitting dependent work.
 - Concurrent writers must respect file and worktree ownership. Never assign concurrent writers to the same worktree.
-- Responses over 50,000 characters omit inline handoffs and return a notice with artifact references. The full handoffs remain available through `agent_retrieve`.
+- Responses over 50,000 characters omit inline handoffs and return a notice with the child's `agent_id`. The full handoffs remain available through `agent_retrieve`.
 - Default child denylist includes `hatfield_docs` (`agents.subagent_excluded_tools`). Empty list disables the denylist.
 - **Always stripped on every child:** `subagent` and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
 - Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption.
@@ -146,7 +146,27 @@ main-orchestrated workflow and starter-update instructions.
 
 Use `subagent` with `general-purpose` for a self-contained assignment such as investigating a bug, making a change, and validating it. Give it the facts it needs: it starts with its own prompt and project instructions, not the parent conversation or its compaction summary. The bundled definition pins no model or thinking level and has no `tools` list, so it inherits the parent-available tools and the parent/default model and level. Include relevant decisions and constraints from the conversation in the assignment.
 
-Use `agent_resume` when an existing child run in the same parent session already contains useful progress or an incomplete handoff. Resume the existing run instead of launching a duplicate child. Identify the run with the artifact/run identifier returned by the earlier launch; across parent sessions, launch a new child with the prior handoff as context.
+Use `agent_resume` when an existing child run in the same parent session already contains useful progress or an incomplete handoff. Resume the existing run instead of launching a duplicate child. Identify it by the `agent_id` returned by the earlier launch; across parent sessions, launch a new child with the prior handoff as context.
+
+## Child `agent_id`
+
+Each child gets an `agent_id` of a lowercase animal name, a hyphen and four
+digits, such as `otter-4821`. It is separate from the agent definition name
+(`scout`, `general-purpose`). Launch, background and completion results, the
+subagent card, `/agents-live` and the background work list show it, and
+`agent_resume`, `agent_retrieve`, `agent_steer` and `agent_cancel` take it as
+their only child selector.
+
+An `agent_id` resolves only among the children of the current parent session,
+and it stays the same for the child's whole life, including resumes. A different
+parent session may independently use the same `agent_id` for its own child.
+Tools never look outside the current parent session, and they refuse an
+`agent_id` that it has not assigned.
+
+New tool results name children by `agent_id`; `agent_retrieve` with
+`mode=debug` still returns the internal artifact and run IDs. Handoffs archived
+earlier may still mention those older IDs, but they no longer identify a child
+in any tool.
 
 Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
 
@@ -156,7 +176,7 @@ Child runs cannot resume or launch other children. Resume is same-parent-session
 
 | Tool | Arguments | Recipient |
 |---|---|---|
-| `agent_steer` | `text` and exactly one of `artifact_id` or `agent_run_id` | One active direct child in the current parent session |
+| `agent_steer` | `text` and the child's `agent_id` | One active direct child in the current parent session |
 | `notify_parent` | `text` | The child's runtime-recorded parent; no destination argument |
 
 Both tools accept nonblank UTF-8 text up to 8,192 bytes. They return a persisted
@@ -192,8 +212,8 @@ child wait does not create more execution capacity.
 ## `agent_cancel`
 
 Use `agent_cancel` to stop a running subagent, including one that was
-resumed. Only the main agent can use it, with either `artifact_id` or
-`agent_run_id` from its current session.
+resumed. Only the main agent can use it, with a child's `agent_id` from its
+current session.
 
 `cancellation_requested` means the native request was submitted, not that the
 child has already stopped. Cancellation is cooperative; the child may finish
@@ -207,16 +227,15 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 
 | Argument | Meaning |
 |---|---|
-| `artifact_id` | Child artifact id (preferred) |
-| `agent_run_id` | Child run UUID (optional alternative / cross-check) |
+| `agent_id` | Required child `agent_id` |
 | `task` | Required continuation instruction |
 | `backgrounded` | Optional boolean, default `false`. `true` returns on acceptance and the result arrives on completion. |
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
 - Rejects in-flight artifacts (`running`, `needs_clarification`). Foreign-session, previous-lifetime, and otherwise ineligible targets fail with actionable errors.
 - Refuses oversized children when latest input tokens are near context limit (`min(75% contextWindow, 200k)`; 200k when window unknown).
-- Each call resumes one child and returns its full handoff inline. Submit independent calls together for concurrent execution. Responses over 50,000 characters return a notice and artifact references instead.
-- Same artifact id is preserved; each finalize appends an immutable handoff under `handoffs/<uuid>.md`.
+- Each call resumes one child and returns its full handoff inline. Submit independent calls together for concurrent execution. Responses over 50,000 characters return a notice and the child's `agent_id` instead.
+- The child keeps its `agent_id`; each finalize appends an immutable handoff under `handoffs/<uuid>.md`.
 
 ## `agent_retrieve`
 
@@ -224,13 +243,12 @@ Parent-scoped retrieval for child artifacts:
 
 | Argument | Meaning |
 |---|---|
-| `artifact_id` | Child artifact id (for example `agent_abc123`) |
-| `agent_run_id` | Child run UUID |
+| `agent_id` | Required child `agent_id` (for example `otter-4821`) |
 | `mode` | `handoff` (default), `metadata`, `events`, `history`, `handoff_history`, `debug` |
 | `handoff_id` | Optional handoff uuid for `mode=handoff_history` |
 | `limit` | Max rows for events/history (default 20, max 100) |
 
-Provide at least one identifier. Cross-parent retrieval is rejected. Use when a handoff was omitted, a child failed/cancelled/timed out, or you need extra detail — not to re-fetch a successful handoff already returned inline.
+The `agent_id` resolves only in the current parent session; one it has not assigned is refused. Use when a handoff was omitted, a child failed/cancelled/timed out, or you need extra detail — not to re-fetch a successful handoff already returned inline.
 
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 
@@ -238,14 +256,14 @@ Retrieval results are native structured maps with identity, status, and
 mode-specific fields; the model reads the same map as TOON text. When no handoff
 is available yet for a pending or running child, the text reminds the model that
 background results arrive automatically. History contains
-bounded message records, not Markdown rows to parse; debug paths remain relative
-and parent-scoped.
+bounded message records, not Markdown rows to parse. `mode=debug` adds the
+internal artifact, child run and parent run IDs; its paths remain relative and
+parent-scoped.
 
 Direct `subagent` and `agent_resume` responses give the model a text summary and
-carry `structuredContent` with `artifact_id`, `agent_run_id`, `status`, `handoff`,
-and `handoff_omitted`. Background acceptance tells the model the child moved to
-the background and returns `artifact_id`, `agent_run_id`, and
-`status: backgrounded`, with an explanatory message, not a terminal handoff. For an omitted handoff, use
+carry `structuredContent` with `agent_id`, `status`, `handoff`, and
+`handoff_omitted`. Background acceptance tells the model the child moved to the
+background and returns `agent_id` and `status: backgrounded`, with an explanatory message, not a terminal handoff. For an omitted handoff, use
 the returned `mode: handoff_history` and `handoff_id` with `agent_retrieve` to
 retrieve the original archived body, even after a later resume; the TUI shows retrieval guidance instead
 of retaining a hidden body. Inline handoffs support Ctrl+O expansion.

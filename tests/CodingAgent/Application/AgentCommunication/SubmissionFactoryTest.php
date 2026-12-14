@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
+use Symfony\Component\Serializer\Exception\ExtraAttributesException;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
 
 final class SubmissionFactoryTest extends IsolatedKernelTestCase
@@ -25,7 +26,7 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
         $f = new SubmissionFixture(self::getContainer());
         $first = $f->prepare();
         $f->register($first);
-        $outcome = self::getContainer()->get(SubmissionFactory::class)->defer(new ToolContext($f->parent, 1, 'steer', 'agent_steer', new NullCancellationToken(), null, stepId: 'step'), ['text' => 'Important guidance', 'artifact_id' => $f->artifact]);
+        $outcome = self::getContainer()->get(SubmissionFactory::class)->defer(new ToolContext($f->parent, 1, 'steer', 'agent_steer', new NullCancellationToken(), null, stepId: 'step'), ['text' => 'Important guidance', 'agent_id' => $f->agentId]);
         Assert::assertSame($first->identity, $outcome->deferredId);
         Assert::assertEquals($first, $f->prepare());
         Assert::assertNotSame($first->identity, $f->prepare(text: 'Different guidance')->identity);
@@ -39,14 +40,28 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
     {
         $f = new SubmissionFixture(self::getContainer());
         $factory = self::getContainer()->get(SubmissionFactory::class);
+        // Another parent's child is not addressable here, even by its real handle.
+        $foreign = new SubmissionFixture(self::getContainer());
+        $foreignAgentId = self::getContainer()->get(AgentArtifactRegistry::class)->agentIds($foreign->parent);
+        foreach (['otter-0001', ...array_values($foreignAgentId)] as $agentId) {
+            if ($agentId === $f->agentId) {
+                continue;
+            }
+            try {
+                $factory->prepare($f->parent, 1, 'step', 'steer', 'agent_steer', ['text' => 'x', 'agent_id' => $agentId]);
+                Assert::fail('Foreign handle accepted.');
+            } catch (ToolCallException $e) {
+                Assert::assertSame(\sprintf('Unknown agent_id "%s" in the current parent session.', $agentId), $e->getMessage());
+            }
+        }
         try {
-            $factory->prepare($f->parent, 1, 'step', 'steer', 'agent_steer', ['text' => 'x', 'agent_run_id' => 'foreign-child']);
-            Assert::fail('Foreign handle accepted.');
-        } catch (ToolCallException $e) {
-            Assert::assertStringContainsString('Unknown direct child', $e->getMessage());
+            $factory->prepare($f->parent, 1, 'step', 'steer', 'agent_steer', ['text' => 'x', 'artifact_id' => $f->artifact]);
+            Assert::fail('The removed selector was accepted.');
+        } catch (ExtraAttributesException $e) {
+            Assert::assertStringContainsString('"artifactId" is unknown', $e->getMessage());
         }
         $this->expectException(ToolCallException::class);
-        $factory->prepare($f->child, 1, 'step', 'notice', 'notify_parent', ['text' => 'x', 'agent_run_id' => 'foreign-parent']);
+        $factory->prepare($f->child, 1, 'step', 'notice', 'notify_parent', ['text' => 'x', 'agent_id' => $f->agentId]);
     }
 
     public function testCancelledChildAndPreviousParentLifetimeAreRejected(): void

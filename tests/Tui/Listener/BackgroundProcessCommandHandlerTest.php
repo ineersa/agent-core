@@ -267,8 +267,8 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
             new BackgroundWorkDTO('live-bash', 'bash', 'LIVE_BASH', 'running', false, ['visible']),
             new BackgroundWorkDTO('failed-bash', 'bash', 'FAILED_BASH', 'failed', true, ['visible']),
         ], children: [
-            new BackgroundChildStatusDTO('12345678-1234-5678-9012-123456789012', 'agent_1234567890abcdef', 'scout', 'SCOUT_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'running', true, 10000, 272000),
-            new BackgroundChildStatusDTO('87654321-1234-5678-9012-123456789012', 'agent_fedcba0987654321', 'fork', 'FORK_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'waiting_human', true, 23000, 272000),
+            new BackgroundChildStatusDTO('12345678-1234-5678-9012-123456789012', 'agent_1234567890abcdef', 'scout', 'SCOUT_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'running', true, 10000, 272000, 'otter-0001'),
+            new BackgroundChildStatusDTO('87654321-1234-5678-9012-123456789012', 'agent_fedcba0987654321', 'fork', 'FORK_TASK '.str_repeat('task ', 10), 'provider/gpt-6.1-sol', 'low', 'waiting_human', true, 23000, 272000, 'lynx-0002'),
             new BackgroundChildStatusDTO('cancelled-run', 'cancelled-artifact', 'fork', 'CANCELLED_TASK', 'provider/model', 'low', 'cancelled', true),
         ]);
         $this->mount(JsonlProcessAgentSessionClient::class, $snapshot);
@@ -280,8 +280,12 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('⚠ needs input', $rendered);
             $this->assertStringContainsString('8% 23.0k/272.0k gpt-6.1-sol', $rendered);
             $this->assertStringContainsString('4% 10.0k/272.0k gpt-6.1-sol', $rendered);
-            $this->assertStringContainsString('SCOUT_TASK', $rendered);
-            $this->assertStringContainsString('FORK_TASK', $rendered);
+            // The agent_id leads each child row; a narrow row truncates the task after it.
+            $this->assertStringContainsString('otter-0001 scout — SCOUT_TA', $rendered);
+            $this->assertStringContainsString('lynx-0002 fork — FORK_TA', $rendered);
+            // Rows name children by agent_id, not their artifact or run identity.
+            $this->assertStringNotContainsString('agent_1234567890abcdef', $rendered);
+            $this->assertStringNotContainsString('12345678-1234', $rendered);
         }
         $text = $this->harness->plainScreenText();
         $this->assertLessThan(strpos($text, 'FORK_TASK'), strpos($text, 'SCOUT_TASK'));

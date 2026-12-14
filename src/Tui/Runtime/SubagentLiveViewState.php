@@ -124,10 +124,9 @@ final class SubagentLiveViewState
                 runId: $child->agentRunId,
                 seq: 0,
                 text: \sprintf(
-                    'Loading live view for %s · [%s] %s — waiting for child events…',
-                    $child->agentName,
+                    'Loading live view for %s · [%s] — waiting for child events…',
+                    rtrim($child->agentName.' '.($child->agentId ?? '')),
                     $child->statusLabel(),
-                    $child->artifactId,
                 ),
                 streaming: true,
             ),

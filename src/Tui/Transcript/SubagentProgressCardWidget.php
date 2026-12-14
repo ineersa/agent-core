@@ -107,10 +107,10 @@ final class SubagentProgressCardWidget extends AbstractWidget
         $activity = $this->formatCurrentActivity($progress, $status);
 
         $lines[] = $task;
-        $artifact = null !== $progress->artifactPath && '' !== $progress->artifactPath
+        $artifact = 'Artifact '.(null !== $progress->artifactPath && '' !== $progress->artifactPath
             ? $progress->artifactPath
-            : $progress->artifactId;
-        $lines[] = 'Artifact '.$artifact.' · Run '.$this->truncate($progress->agentRunId, 80);
+            : $progress->artifactId);
+        $lines[] = null === $progress->agentId ? $artifact : 'agent_id '.$progress->agentId.' · '.$artifact;
         $lines[] = $activity;
 
         $footer = $this->formatFooter($progress);
@@ -180,7 +180,7 @@ final class SubagentProgressCardWidget extends AbstractWidget
         if ($this->looksLikeHeaderLine($line)) {
             return $this->applyElement($this->headerElement($status), $line);
         }
-        if (str_starts_with($line, 'Task ') || str_starts_with($line, 'Artifact ') || str_starts_with($line, 'Run ')) {
+        if (str_starts_with($line, 'Task ') || str_starts_with($line, 'Artifact ') || str_starts_with($line, 'agent_id ')) {
             return $this->applyElement('meta', $line);
         }
         if (str_starts_with($line, 'Active ') || str_starts_with($line, '› ')) {

@@ -28,7 +28,6 @@ final class AgentArtifactRetrievalService
 
     public function __construct(
         private readonly AgentArtifactRegistry $artifactRegistry,
-        private readonly AgentChildRunDirectory $childRunDirectory,
         private readonly RunPresentationReader $presentationReader,
         private readonly EventStoreInterface $eventStore,
         private readonly LoggerInterface $logger,
@@ -50,11 +49,8 @@ final class AgentArtifactRetrievalService
             throw new ToolCallException($e->getMessage(), retryable: false);
         }
 
-        $entry = $this->resolveEntry(
-            $parentRunId,
-            $args->trimmedArtifactId(),
-            $args->trimmedAgentRunId(),
-        );
+        $entry = $this->artifactRegistry->findByAgentId($parentRunId, $args->agent_id)
+            ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $args->agent_id), retryable: false, hint: 'Use the agent_id from this session\'s child launch, background or completion result.');
 
         $childState = match ($mode) {
             AgentRetrieveModeEnum::Metadata => $this->loadChildPresentation($entry, 0),
@@ -62,59 +58,15 @@ final class AgentArtifactRetrievalService
             default => null,
         };
 
-        return $this->identityVars($entry) + ['mode' => $mode->value, 'status' => $entry->status->value] + match ($mode) {
+        return ['agent_id' => $args->agent_id, 'agent_name' => $entry->agentName, 'mode' => $mode->value, 'status' => $entry->status->value] + match ($mode) {
             AgentRetrieveModeEnum::Handoff => ['handoff' => $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId)],
             AgentRetrieveModeEnum::Metadata => $this->metadata($entry, $childState),
             AgentRetrieveModeEnum::Events => $this->events($entry, $limit),
             AgentRetrieveModeEnum::History => ['messages' => $childState->historyRecords ?? [], 'eligible_message_count' => $childState->eligibleMessageCount ?? 0],
             AgentRetrieveModeEnum::HandoffHistory => $this->handoffHistory($entry, $args->trimmedHandoffId()),
-            AgentRetrieveModeEnum::Debug => ['artifact_dir' => $entry->paths->artifactDir, 'metadata_path' => $entry->paths->metadataPath, 'events_path' => $entry->paths->eventsPath],
+            // Internal identities stay available for diagnostics only.
+            AgentRetrieveModeEnum::Debug => ['artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId, 'parent_run_id' => $entry->parentRunId, 'artifact_dir' => $entry->paths->artifactDir, 'metadata_path' => $entry->paths->metadataPath, 'events_path' => $entry->paths->eventsPath],
         };
-    }
-
-    private function resolveEntry(string $parentRunId, ?string $artifactId, ?string $agentRunId): AgentArtifactEntryDTO
-    {
-        $byArtifact = null;
-        $byRun = null;
-
-        if (null !== $artifactId) {
-            try {
-                $byArtifact = $this->artifactRegistry->get($parentRunId, $artifactId);
-            } catch (\InvalidArgumentException $e) {
-                throw new ToolCallException($e->getMessage(), retryable: false, hint: 'Use a simple artifact id such as agent_abc123 without path separators.');
-            }
-
-            if (null === $byArtifact) {
-                throw new ToolCallException(\sprintf('Unknown artifact_id "%s" in the current parent session.', $artifactId), retryable: false, hint: 'List artifacts from subagent completions or use the artifact id from the subagent handoff header.');
-            }
-        }
-
-        if (null !== $agentRunId) {
-            try {
-                $byRun = $this->artifactRegistry->findByAgentRunId($parentRunId, $agentRunId);
-            } catch (\InvalidArgumentException $e) {
-                throw new ToolCallException($e->getMessage(), retryable: false);
-            }
-
-            if (null === $byRun) {
-                $located = $this->childRunDirectory->locate($agentRunId);
-                if (null !== $located && $located->parentRunId !== $parentRunId) {
-                    throw new ToolCallException(\sprintf('Child run "%s" belongs to a different parent session and cannot be retrieved from the current run.', $agentRunId), retryable: false);
-                }
-
-                throw new ToolCallException(\sprintf('Unknown agent_run_id "%s" for the current parent session.', $agentRunId), retryable: false);
-            }
-        }
-
-        if (null !== $byArtifact && null !== $byRun) {
-            if ($byArtifact->artifactId !== $byRun->artifactId || $byArtifact->agentRunId !== $byRun->agentRunId) {
-                throw new ToolCallException('artifact_id and agent_run_id refer to different subagent artifacts in the current parent session.', retryable: false, hint: 'Provide only one identifier, or ensure both refer to the same child artifact.');
-            }
-
-            return $byArtifact;
-        }
-
-        return $byArtifact ?? $byRun ?? throw new ToolCallException('Unable to resolve subagent artifact.', retryable: false);
     }
 
     /** @return array<string, mixed> */
@@ -185,19 +137,6 @@ final class AgentArtifactRetrievalService
             'id' => $row['id'], 'status' => $row['status'] ?? 'unknown', 'created_at' => $row['created_at'] ?? '',
             'summary' => $this->truncateLine((string) ($row['summary'] ?? ''), 160),
         ], $entries)];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function identityVars(AgentArtifactEntryDTO $entry): array
-    {
-        return [
-            'artifact_id' => $entry->artifactId,
-            'agent_run_id' => $entry->agentRunId,
-            'agent_name' => $entry->agentName,
-            'parent_run_id' => $entry->parentRunId,
-        ];
     }
 
     private function loadChildPresentation(AgentArtifactEntryDTO $entry, int $limit): ?RunPresentationDTO

@@ -26,7 +26,7 @@ final class AgentResumeToolDefinitionProvider implements HatfieldToolProviderInt
             handler: $this->handler,
             executionMode: ToolExecutionMode::Parallel,
             timeoutSeconds: null,
-            promptLine: 'agent_resume artifact_id=<id>|agent_run_id=<uuid> task=<text> — continue an existing terminal subagent',
+            promptLine: 'agent_resume agent_id=<agent_id> task=<text> — continue an existing terminal subagent',
         );
     }
 }

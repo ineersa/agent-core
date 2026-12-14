@@ -217,7 +217,7 @@ final class SubagentResultRendererTest extends TestCase
     {
         $progress = [
             'status' => 'running', 'agent_name' => 'scout',
-            'artifact_id' => 'agent_01HX', 'agent_run_id' => 'run-child-abc',
+            'artifact_id' => 'agent_01HX', 'agent_run_id' => 'run-child-abc', 'agent_id' => 'otter-4821',
             'task_summary' => 'inspect runtime events', 'turn_no' => 17,
             'elapsed_ms' => 139000, 'tool_count' => 38, 'total_tokens' => 49000,
             'input_tokens' => 35000, 'output_tokens' => 14000, 'reasoning_tokens' => 584000,
@@ -241,8 +241,9 @@ final class SubagentResultRendererTest extends TestCase
         $this->assertStringContainsString('38 tools', $joined);
         $this->assertStringContainsString('49k tok', $joined);
         $this->assertStringContainsString('2m19s', $joined);
-        $this->assertStringContainsString('Artifact artifacts/agents/agent_01HX', $joined);
-        $this->assertStringContainsString('Run run-child-abc', $joined);
+        $this->assertStringContainsString('agent_id otter-4821 · Artifact artifacts/agents/agent_01HX', $joined);
+        // The card names the child by agent_id; its run UUID stays internal.
+        $this->assertStringNotContainsString('run-child-abc', $joined);
         $this->assertStringContainsString('› edit: path="RuntimeEventMapper.php"', $joined);
         $this->assertStringNotContainsString('› read: path="RuntimeEventMapper.php"', $joined);
         $this->assertStringNotContainsString('› bash: command="castor test"', $joined);

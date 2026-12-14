@@ -30,7 +30,6 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
@@ -70,7 +69,6 @@ final class AgentResumeExecutionService
         private readonly DenormalizerInterface $denormalizer,
         private readonly ValidatorInterface $validator,
         private readonly AgentResumeCommandReader $resumeCommands,
-        private readonly SessionAgentArtifactPathResolver $artifactPaths,
     ) {
     }
 
@@ -91,7 +89,7 @@ final class AgentResumeExecutionService
                 throw new ToolCallException($depthBlock, retryable: false);
             }
             $entry = $this->resolveTargetIdentity($parentRunId, $task);
-            $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $entry);
+            $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $entry, $task->agent_id);
             $entry = $this->resolveAndValidateTarget($parentRunId, $task);
             $projection = $this->batchRepository->reserveBatch(
                 $lifecycleId, $parentRunId, $toolContext->turnNo(), $toolCallId, $toolContext->orderIndex(),
@@ -121,11 +119,8 @@ final class AgentResumeExecutionService
         if ($requestedTask !== trim($child->task)) {
             throw new ToolCallException('agent_resume task does not match its prepared reservation.', retryable: false);
         }
-        if (null !== $task->artifact_id && '' !== trim($task->artifact_id) && trim($task->artifact_id) !== $child->artifactId) {
-            throw new ToolCallException('agent_resume artifact_id does not match its prepared reservation.', retryable: false);
-        }
-        if (null !== $task->agent_run_id && '' !== trim($task->agent_run_id) && trim($task->agent_run_id) !== $child->childRunId) {
-            throw new ToolCallException('agent_resume agent_run_id does not match its prepared reservation.', retryable: false);
+        if ($this->artifactRegistry->findByAgentId($parentRunId, $task->agent_id)?->artifactId !== $child->artifactId) {
+            throw new ToolCallException('agent_resume agent_id does not match its prepared reservation.', retryable: false);
         }
 
         $stepId = 'agent-resume-'.$lifecycleId;
@@ -145,7 +140,7 @@ final class AgentResumeExecutionService
 
         $entry = $this->artifactRegistry->get($parentRunId, $child->artifactId);
         if (null === $entry || $entry->agentRunId !== $child->childRunId) {
-            throw new ToolCallException(\sprintf('Prepared agent_resume artifact "%s" is unavailable.', $child->artifactId), retryable: false);
+            throw new ToolCallException(\sprintf('Prepared agent_resume child "%s" is unavailable.', $task->agent_id), retryable: false);
         }
         $priorStatus = $entry->status;
 
@@ -246,10 +241,10 @@ final class AgentResumeExecutionService
 
     /**
      * Same-child duplicates are refused from the registered tool batch order.
-     * The earliest call targeting a resolved child may resume; later aliases of
+     * The earliest call naming a resolved child may resume; later calls naming
      * that child stay refused even after the winner finishes.
      *
-     * One pass reads sibling invocations together and the parent registry once.
+     * One pass reads sibling invocations together and indexes the parent registry once.
      * Only identities are compared here, and no cooperative wait follows the
      * registry read, so one read is consistent for this decision. Eligibility
      * is re-read fresh in resolveAndValidateTarget() before reservation.
@@ -260,6 +255,7 @@ final class AgentResumeExecutionService
         string $stepId,
         string $toolCallId,
         AgentArtifactEntryDTO $entry,
+        string $agentId,
     ): void {
         if ('' === trim($stepId)) {
             throw new ToolCallException('agent_resume requires an active tool batch step.', retryable: false);
@@ -276,7 +272,7 @@ final class AgentResumeExecutionService
         // Every stored invocation is decoded with its integrity checks, but the
         // schedule stays authoritative for membership and order.
         $calls = $this->toolBatches->loadCalls($runId, $turnNo, $stepId);
-        $registry = $this->artifactRegistry->list($runId);
+        $registry = $this->artifactRegistry->indexByAgentId($runId);
         $winnerToolCallId = null;
         $winnerOrder = null;
         foreach ($schedule->expectedOrder as $candidateToolCallId => $orderIndex) {
@@ -314,7 +310,7 @@ final class AgentResumeExecutionService
                 ]);
                 continue;
             }
-            if ($candidate->artifactId !== $entry->artifactId || $candidate->agentRunId !== $entry->agentRunId) {
+            if ($candidate->artifactId !== $entry->artifactId) {
                 continue;
             }
             if (null === $winnerOrder || $orderIndex < $winnerOrder || ($orderIndex === $winnerOrder && $candidateToolCallId < (string) $winnerToolCallId)) {
@@ -327,7 +323,7 @@ final class AgentResumeExecutionService
             throw new ToolCallException('agent_resume could not resolve a canonical batch winner for this child.', retryable: false);
         }
         if ($winnerToolCallId !== $toolCallId) {
-            throw new ToolCallException(\sprintf('Duplicate agent_resume for child "%s" in this tool batch. Only the first call may continue it.', $entry->artifactId), retryable: false);
+            throw new ToolCallException(\sprintf('Duplicate agent_resume for child "%s" in this tool batch. Only the first call may continue it.', $agentId), retryable: false);
         }
     }
 
@@ -363,67 +359,14 @@ final class AgentResumeExecutionService
         return $projection->children[0];
     }
 
-    /** @param list<AgentArtifactEntryDTO>|null $registry one read for a winner-selection pass; null reads the registry */
+    /** @param array<string, AgentArtifactEntryDTO>|null $registry one indexed read for a winner-selection pass; null reads the registry */
     private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task, ?array $registry = null): AgentArtifactEntryDTO
     {
-        $artifactId = null === $task->artifact_id ? null : trim($task->artifact_id);
-        $agentRunId = null === $task->agent_run_id ? null : trim($task->agent_run_id);
+        $entry = null === $registry
+            ? $this->artifactRegistry->findByAgentId($parentRunId, $task->agent_id)
+            : $registry[$task->agent_id] ?? null;
 
-        $byArtifact = null;
-        $byRun = null;
-        if (null !== $artifactId && '' !== $artifactId) {
-            try {
-                $byArtifact = null === $registry
-                    ? $this->artifactRegistry->get($parentRunId, $artifactId)
-                    : $this->findRegistryEntry($registry, 'artifactId', $artifactId);
-            } catch (\InvalidArgumentException $e) {
-                throw new ToolCallException($e->getMessage(), retryable: false);
-            }
-            if (null === $byArtifact) {
-                throw new ToolCallException(\sprintf('Unknown artifact_id "%s" in the current parent session.', $artifactId), retryable: false);
-            }
-        }
-        if (null !== $agentRunId && '' !== $agentRunId) {
-            try {
-                $byRun = null === $registry
-                    ? $this->artifactRegistry->findByAgentRunId($parentRunId, $agentRunId)
-                    : $this->findRegistryEntry($registry, 'agentRunId', $agentRunId);
-            } catch (\InvalidArgumentException $e) {
-                throw new ToolCallException($e->getMessage(), retryable: false);
-            }
-            if (null === $byRun) {
-                throw new ToolCallException(\sprintf('Unknown agent_run_id "%s" for the current parent session.', $agentRunId), retryable: false);
-            }
-        }
-
-        if (null !== $byArtifact && null !== $byRun && ($byArtifact->artifactId !== $byRun->artifactId || $byArtifact->agentRunId !== $byRun->agentRunId)) {
-            throw new ToolCallException('artifact_id and agent_run_id refer to different subagent artifacts.', retryable: false);
-        }
-
-        $entry = $byArtifact ?? $byRun;
-        if (null === $entry) {
-            throw new ToolCallException('Unable to resolve artifact for agent_resume.', retryable: false);
-        }
-
-        return $entry;
-    }
-
-    /**
-     * Mirrors AgentArtifactRegistry::get()/findByAgentRunId() on an existing read.
-     *
-     * @param list<AgentArtifactEntryDTO> $registry
-     * @param 'artifactId'|'agentRunId'   $field
-     */
-    private function findRegistryEntry(array $registry, string $field, string $value): ?AgentArtifactEntryDTO
-    {
-        $this->artifactPaths->validatePathComponent($value, $field);
-        foreach ($registry as $entry) {
-            if (('artifactId' === $field ? $entry->artifactId : $entry->agentRunId) === $value) {
-                return $entry;
-            }
-        }
-
-        return null;
+        return $entry ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $task->agent_id), retryable: false);
     }
 
     private function resolveAndValidateTarget(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO
@@ -435,11 +378,11 @@ final class AgentResumeExecutionService
         $entry = $this->resolveTargetIdentity($parentRunId, $task);
 
         if (!$this->artifactRegistry->belongsToCurrentParentLifetime($parentRunId, $entry->artifactId)) {
-            throw new ToolCallException(\sprintf('Artifact "%s" belongs to a previous parent lifetime and cannot be resumed after parent /resume.', $entry->artifactId), retryable: false);
+            throw new ToolCallException(\sprintf('Child "%s" belongs to a previous parent lifetime and cannot be resumed after parent /resume.', $task->agent_id), retryable: false);
         }
 
         if (\in_array($entry->status, [AgentArtifactStatusEnum::Running, AgentArtifactStatusEnum::NeedsClarification], true)) {
-            throw new ToolCallException(\sprintf('Artifact "%s" is already in flight (status=%s).', $entry->artifactId, $entry->status->value), retryable: false);
+            throw new ToolCallException(\sprintf('Child "%s" is already in flight (status=%s).', $task->agent_id, $entry->status->value), retryable: false);
         }
 
         if (!\in_array($entry->status, [
@@ -447,7 +390,7 @@ final class AgentResumeExecutionService
             AgentArtifactStatusEnum::Failed,
             AgentArtifactStatusEnum::Cancelled,
         ], true)) {
-            throw new ToolCallException(\sprintf('Artifact "%s" is not resumable from status "%s".', $entry->artifactId, $entry->status->value), retryable: false);
+            throw new ToolCallException(\sprintf('Child "%s" is not resumable from status "%s".', $task->agent_id, $entry->status->value), retryable: false);
         }
 
         try {
@@ -470,23 +413,23 @@ final class AgentResumeExecutionService
                 return $status;
             });
         } catch (\Throwable $e) {
-            throw new ToolCallException(\sprintf('Child run "%s" is unusable for resume.', $entry->agentRunId), retryable: false, previous: $e);
+            throw new ToolCallException(\sprintf('Child "%s" is unusable for resume.', $task->agent_id), retryable: false, previous: $e);
         }
 
         if (\in_array($state->status, [RunStatus::Cancelling], true)) {
-            throw new ToolCallException(\sprintf('Child run "%s" is mid-cancel and cannot be resumed yet.', $entry->agentRunId), retryable: false);
+            throw new ToolCallException(\sprintf('Child "%s" is mid-cancel and cannot be resumed yet.', $task->agent_id), retryable: false);
         }
 
         if (!$state->status->isTerminal()) {
-            throw new ToolCallException(\sprintf('Child run "%s" is not terminal (status=%s). Wait for completion before resuming.', $entry->agentRunId, $state->status->value), retryable: false);
+            throw new ToolCallException(\sprintf('Child "%s" is not terminal (status=%s). Wait for completion before resuming.', $task->agent_id, $state->status->value), retryable: false);
         }
 
-        $this->assertContextBudgetAllowsResume($entry);
+        $this->assertContextBudgetAllowsResume($entry, $task->agent_id);
 
         return $entry;
     }
 
-    private function assertContextBudgetAllowsResume(AgentArtifactEntryDTO $entry): void
+    private function assertContextBudgetAllowsResume(AgentArtifactEntryDTO $entry, string $agentId): void
     {
         $child = $this->childRepository->findByChildRunId($entry->agentRunId);
         $projection = $child?->childLifecycleProjection;
@@ -497,7 +440,7 @@ final class AgentResumeExecutionService
             : self::ABSOLUTE_CONTEXT_TOKEN_CEILING;
 
         if ($latestInputTokens >= $threshold) {
-            throw new ToolCallException(\sprintf('Refusing to resume artifact "%s": child context is near the limit (%d latest input tokens; threshold %d). Launch a fresh subagent instead.', $entry->artifactId, $latestInputTokens, $threshold), retryable: false);
+            throw new ToolCallException(\sprintf('Refusing to resume child "%s": child context is near the limit (%d latest input tokens; threshold %d). Launch a fresh subagent instead.', $agentId, $latestInputTokens, $threshold), retryable: false);
         }
     }
 }

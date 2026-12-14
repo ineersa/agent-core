@@ -30,6 +30,7 @@ final class SubmissionFixture
     public string $parent;
     public string $child;
     public string $artifact;
+    public string $agentId;
     public string $lifecycle;
     public RunState $parentState;
     public RunState $childState;
@@ -45,6 +46,7 @@ final class SubmissionFixture
         $this->lifecycle = 'batch-'.Uuid::v7();
         $entry = $container->get(AgentArtifactRegistry::class)->create($this->parent, $this->artifact, $this->child, 'scout');
         $container->get(AgentChildRunDirectory::class)->register($entry);
+        $this->agentId = $container->get(AgentArtifactRegistry::class)->agentIdOf($this->parent, $this->artifact) ?? throw new \LogicException('Reserved child has no agent_id.');
         $container->get(DeferredSubagentBatchRepository::class)->reserveBatch($this->lifecycle, $this->parent, 1, 'spawn', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $this->child, $this->artifact, 'scout', 'task', 'model', 'medium'));
         $this->parentState = RunStateBuilder::running($this->parent)->withTurnNo(1)->withLastSeq(3)->withActiveStepId('step')->withPendingToolCalls(['spawn' => false, 'steer' => false])->build();
         $this->childState = RunStateBuilder::running($this->child)->withTurnNo(1)->withLastSeq(3)->withActiveStepId('step')->withPendingToolCalls(['notice' => false])->build()->with(['parentRunId' => $this->parent]);
@@ -77,12 +79,12 @@ final class SubmissionFixture
 
     public function prepare(bool $notice = false, string $text = 'Important guidance'): SubmissionReceiptDTO
     {
-        return $this->container->get(SubmissionFactory::class)->prepare($notice ? $this->child : $this->parent, 1, 'step', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => $text] : ['text' => $text, 'artifact_id' => $this->artifact]);
+        return $this->container->get(SubmissionFactory::class)->prepare($notice ? $this->child : $this->parent, 1, 'step', $notice ? 'notice' : 'steer', $notice ? 'notify_parent' : 'agent_steer', $notice ? ['text' => $text] : ['text' => $text, 'agent_id' => $this->agentId]);
     }
 
     public function register(SubmissionReceiptDTO $receipt): void
     {
-        $correlation = new DeferredToolCompletionCorrelation($receipt->identity, $receipt->sourceRunId, 1, 'step', 1, 'source-key', 'notify_parent' === $receipt->toolName ? 'notice' : 'steer', $receipt->toolName, 'notify_parent' === $receipt->toolName ? ['text' => $receipt->text] : ['text' => $receipt->text, 'artifact_id' => $this->artifact], 0);
+        $correlation = new DeferredToolCompletionCorrelation($receipt->identity, $receipt->sourceRunId, 1, 'step', 1, 'source-key', 'notify_parent' === $receipt->toolName ? 'notice' : 'steer', $receipt->toolName, 'notify_parent' === $receipt->toolName ? ['text' => $receipt->text] : ['text' => $receipt->text, 'agent_id' => $this->agentId], 0);
         TestToolBatchRegistration::registerDeferredInvocation($this->container->get(ToolBatchStoreInterface::class), $correlation);
         $this->container->get(DeferredToolCompletionRepositoryInterface::class)->preparePending($correlation);
     }

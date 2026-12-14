@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
@@ -21,6 +22,7 @@ final readonly class DeferredSubagentBatchTerminalCompletionService
         private SubagentChildRunHandoffRenderer $handoffRenderer,
         private DeferredSubagentBatchCompletionDispatcher $completionDispatcher,
         private DeferredSubagentBatchChildOutcomeFactory $outcomeFactory,
+        private AgentArtifactRegistry $artifactRegistry,
     ) {
     }
 
@@ -67,24 +69,28 @@ final readonly class DeferredSubagentBatchTerminalCompletionService
         DeferredChildRunLifecycleProjectionDTO $childProjection,
         ChildRunTerminalOutcomeDTO $artifactOutcome,
     ): string {
+        // A child that reached a terminal status ran, so its reservation exists.
+        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId)
+            ?? throw new \LogicException('Terminal child has no agent artifact reservation.');
+
         return match ($childProjection->childStatus) {
             RunStatus::Completed => $this->handoffRenderer->formatCompletedResult(
                 $identity->displayName,
-                $identity->artifactId,
+                $agentId,
                 $childProjection->model,
                 $childProjection->reasoning,
                 $this->outcomeFactory->completedSummaryText($childProjection),
             ),
             RunStatus::Failed => $this->handoffRenderer->formatFailedResult(
                 $identity->displayName,
-                $identity->artifactId,
+                $agentId,
                 $childProjection->model,
                 $childProjection->reasoning,
                 $artifactOutcome->failureReason ?? 'Run failed without error message.',
             ),
             RunStatus::Cancelled, RunStatus::Cancelling => $this->handoffRenderer->formatChildCancelledMessage(
                 $identity->displayName,
-                $identity->artifactId,
+                $agentId,
             ),
             default => throw new \RuntimeException('Deferred single batch delivery cannot build presentation for non-terminal child status.'),
         };

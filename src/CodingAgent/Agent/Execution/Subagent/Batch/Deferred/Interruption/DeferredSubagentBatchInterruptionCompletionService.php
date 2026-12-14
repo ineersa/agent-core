@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption;
 
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
@@ -28,6 +29,7 @@ final readonly class DeferredSubagentBatchInterruptionCompletionService
         private DeferredSubagentBatchProgressDeliveryService $progressDelivery,
         private DeferredSubagentBatchCompletionDispatcher $completionDispatcher,
         private DeferredSubagentBatchChildOutcomeFactory $outcomeFactory,
+        private AgentArtifactRegistry $artifactRegistry,
     ) {
     }
 
@@ -67,13 +69,15 @@ final readonly class DeferredSubagentBatchInterruptionCompletionService
             ? $this->resolveTimeoutSeconds($batch)
             : 0;
         $artifactOutcome = $this->buildSingleInterruptionArtifactOutcome($identity, $kind, $timeoutSecs);
+        // Interruption can precede the child's reservation; it then has no agent_id.
+        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
 
         if (DeferredSubagentInterruptionKindEnum::Timeout === $kind) {
             $presentation = $this->handoffRenderer->formatTimeoutResult(
                 $identity->displayName,
                 $timeoutSecs,
                 $identity->taskSummary,
-                $identity->artifactId,
+                $agentId,
             );
             $this->completionDispatcher->dispatchSingleCompletion(
                 batch: $batch,
@@ -86,7 +90,7 @@ final readonly class DeferredSubagentBatchInterruptionCompletionService
             return;
         }
 
-        $presentation = $this->handoffRenderer->formatParentCancelledSingleMessage($identity->displayName, $identity->artifactId);
+        $presentation = $this->handoffRenderer->formatParentCancelledSingleMessage($identity->displayName, $agentId);
         $errorEnvelope = $this->buildErrorEnvelope($presentation, true);
         $this->completionDispatcher->dispatchSingleCompletion(
             batch: $batch,

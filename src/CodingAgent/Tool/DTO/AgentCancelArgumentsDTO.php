@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool\DTO;
 
+use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
+use Symfony\AI\Platform\Contract\JsonSchema\Attribute\Schema;
 use Symfony\Component\Validator\Constraints as Assert;
 
-#[Assert\Expression('(this.artifact_id === null) != (this.agent_run_id === null)', message: 'Supply exactly one of artifact_id or agent_run_id.')]
 final readonly class AgentCancelArgumentsDTO
 {
     public function __construct(
-        #[Assert\NotBlank(normalizer: 'trim', allowNull: true)] public ?string $artifact_id = null,
-        #[Assert\NotBlank(normalizer: 'trim', allowNull: true)] public ?string $agent_run_id = null,
+        #[Schema(description: AgentIdFactory::SCHEMA_DESCRIPTION)]
+        #[Assert\NotBlank]
+        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE)]
+        public string $agent_id,
     ) {
     }
 }

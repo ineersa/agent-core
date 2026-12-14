@@ -40,8 +40,8 @@ use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
+use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Agent\Execution\AgentDepthGuard;
@@ -96,14 +96,14 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 {
     use AgentTaskPresentationAssertionsTrait;
 
-    public function testRejectsUnknownArtifact(): void
+    public function testRejectsUnknownAgentId(): void
     {
         $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('Unknown artifact_id "agent_missing"');
+        $this->expectExceptionMessage('Unknown agent_id "otter-0001" in the current parent session.');
 
         $this->resume(
             parentRunId: $this->parentSession('unknown'),
-            task: new AgentResumeArgumentsDTO(artifact_id: 'agent_missing', task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: 'otter-0001', task: 'continue'),
         );
     }
 
@@ -141,7 +141,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'Address review: fix ownership wording'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'Address review: fix ownership wording'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
             toolCallId: 'tc-child-resume-1',
@@ -222,15 +222,14 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $retrieval = new AgentArtifactRetrievalService(
             artifactRegistry: $this->registry(),
-            childRunDirectory: self::getContainer()->get(AgentChildRunDirectory::class),
             presentationReader: self::getContainer()->get(RunPresentationReader::class),
             eventStore: $this->createStub(EventStoreInterface::class),
             logger: new NullLogger(),
             toolExecutionEndPayloadCodec: self::getContainer()->get(ToolExecutionEndPayloadCodec::class),
         );
         foreach (['agent_hist_fork' => 'child-hist-fork', 'agent_hist_sub' => 'child-hist-sub'] as $artifactId => $childRunId) {
-            $metadata = $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(artifact_id: $artifactId, mode: 'metadata'));
-            $this->assertSame($childRunId, $metadata['agent_run_id']);
+            $metadata = $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(agent_id: self::agentId($parent, $artifactId), mode: 'metadata'));
+            $this->assertSame($childRunId, $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(agent_id: self::agentId($parent, $artifactId), mode: 'debug'))['agent_run_id']);
             $this->assertSame('completed', $metadata['status']);
             $this->assertArrayNotHasKey('kind', $metadata);
         }
@@ -242,7 +241,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         });
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: 'agent_hist_fork', task: 'continue the historical child'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_hist_fork'), task: 'continue the historical child'),
             childRunId: 'child-hist-fork',
             agentRunner: $agentRunner,
             toolCallId: 'tc-historical-fork',
@@ -269,7 +268,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue the scout notes'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue the scout notes'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
             toolCallId: 'tc-subagent-raw',
@@ -291,7 +290,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
         );
     }
@@ -314,7 +313,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
         );
     }
@@ -336,7 +335,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             operationalStatusReader: $operationalStatusReader,
         );
@@ -355,7 +354,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->expectExceptionMessage('is not terminal (status=running)');
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             runStatus: RunStatus::Running,
             agentRunner: $agentRunner,
@@ -374,7 +373,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             runStatus: RunStatus::Completed,
         );
@@ -393,7 +392,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             runStatus: RunStatus::Completed,
         );
@@ -411,7 +410,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             runStatus: RunStatus::Completed,
         );
@@ -429,7 +428,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
         );
@@ -437,7 +436,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(AgentArtifactStatusEnum::Running, $this->registry()->get($parent, $artifactId)?->status);
     }
 
-    public function testIndependentCallsResumeFailedAndCancelledArtifactsViaBothIdentifiers(): void
+    public function testIndependentCallsResumeFailedAndCancelledArtifacts(): void
     {
         $parent = $this->parentSession('parallel');
         $failedArtifactId = 'agent_failed';
@@ -457,13 +456,13 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $failedArtifactId, task: 'verify failure fix'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $failedArtifactId), task: 'verify failure fix'),
             agentRunner: $agentRunner,
             toolCallId: 'tc-failed',
         );
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(agent_run_id: $cancelledChildRunId, task: 'continue cancellation-safe work'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $cancelledArtifactId), task: 'continue cancellation-safe work'),
             agentRunner: $agentRunner,
             toolCallId: 'tc-cancelled',
         );
@@ -492,7 +491,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             relationshipReader: StubRunRelationshipReader::child($parent, 'grandparent'),
         );
@@ -514,7 +513,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         try {
             $this->resume(
                 parentRunId: $parent,
-                task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+                task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
                 childRunId: $childRunId,
                 runStatus: RunStatus::Completed,
                 agentRunner: $agentRunner,
@@ -561,7 +560,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $outcome = $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
             toolCallId: $toolCallId,
@@ -587,7 +586,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
             toolCallId: 'tc-lifetime-before-attach',
         );
@@ -599,7 +598,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->expectExceptionMessage('belongs to a previous parent lifetime');
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(artifact_id: $artifactId, task: 'continue after attach'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after attach'),
             childRunId: $childRunId,
             toolCallId: 'tc-lifetime-after-attach',
         );
@@ -615,7 +614,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $runner->expects($this->never())->method('followUp');
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('is unusable for resume');
-        $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue'), agentRunner: $runner,
+        $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'), agentRunner: $runner,
             operationalStatusReader: self::getContainer()->get(RunOperationalStatusReaderInterface::class));
     }
 
@@ -629,7 +628,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $runner->expects($this->never())->method('followUp');
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('is unusable for resume');
-        $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_unavailable', task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader);
+        $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_unavailable'), task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader);
     }
 
     public function testConfiguredOperationalReaderObservesTerminalStatusThenFreshRunningStatus(): void
@@ -643,14 +642,14 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
         $runner = $this->createMock(AgentRunnerInterface::class);
         $runner->expects($this->once())->method('followUp')->with($child, $this->isInstanceOf(AgentMessage::class));
-        $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader);
+        $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader);
         $this->registry()->update(parentRunId: $parent, artifactId: $artifact, status: AgentArtifactStatusEnum::Completed);
         self::getContainer()->get('doctrine')->getConnection()->executeStatement(
             'UPDATE run_operational_state SET status = ? WHERE run_id = ?', [RunStatus::Running->value, $child]);
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('is not terminal (status=running)');
         // A later batch must re-run eligibility; reusing the launched invocation skips it.
-        $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader, toolCallId: 'tc-resume-2');
+        $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'), agentRunner: $runner, operationalStatusReader: $reader, toolCallId: 'tc-resume-2');
     }
 
     public function testCanonicalAppendWithoutProjectionPublicationRejectsResume(): void
@@ -687,7 +686,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $runner->expects($this->never())->method('followUp');
         $readLog->records = [];
         try {
-            $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue'),
+            $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'),
                 agentRunner: $runner, operationalStatusReader: $reader, eventStore: $store);
             $this->fail('A terminal projection behind canonical history must not authorize resume.');
         } catch (ToolCallException $e) {
@@ -727,7 +726,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             new RunState($child, RunStatus::Completed, parentRunId: $parent, lastSeq: $terminal->seq));
         $runner = $this->createMock(AgentRunnerInterface::class);
         $runner->expects($this->once())->method('followUp')->with($child, $this->isInstanceOf(AgentMessage::class));
-        $outcome = $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue'),
+        $outcome = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'),
             agentRunner: $runner, operationalStatusReader: self::getContainer()->get(RunOperationalStatusReaderInterface::class), eventStore: $store);
         $this->assertNotNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByLifecycleId($outcome->deferredId));
     }
@@ -744,6 +743,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             ++$followUps;
         });
 
+        $this->seedTerminalChild($parent, 'agent_other', 'child-other', latestInputTokens: 10, contextWindow: 200_000);
         $stepId = 'dup-step';
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         TestToolBatchRegistration::register(
@@ -754,26 +754,25 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             $stepId,
             [
                 new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'first'), 'resume-first', 'agent_resume', [
-                    'artifact_id' => $artifact,
+                    'agent_id' => self::agentId($parent, $artifact),
                     'task' => 'continue',
                 ], 0, parentModel: 'test/model'),
                 new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'second'), 'resume-second', 'agent_resume', [
-                    'agent_run_id' => $child,
-                    'task' => 'continue alias',
+                    'agent_id' => self::agentId($parent, $artifact),
+                    'task' => 'continue duplicate',
                 ], 1, parentModel: 'test/model'),
                 new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'other'), 'resume-other', 'agent_resume', [
-                    'artifact_id' => 'agent_other',
+                    'agent_id' => self::agentId($parent, 'agent_other'),
                     'task' => 'other child',
                 ], 2, parentModel: 'test/model'),
             ],
         );
-        $this->seedTerminalChild($parent, 'agent_other', 'child-other', latestInputTokens: 10, contextWindow: 200_000);
 
         $context = new StackToolExecutionContextAccessor();
         $service = $this->service($runner, $parent, $context);
         $secondCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'second'), 'resume-second', 'agent_resume', [
-            'agent_run_id' => $child,
-            'task' => 'continue alias',
+            'agent_id' => self::agentId($parent, $artifact),
+            'task' => 'continue duplicate',
         ], 1, parentModel: 'test/model');
         try {
             $context->with(new ToolContext($parent, 1, $secondCall->toolCallId, 'agent_resume', new NullCancellationToken(), 30, $secondCall->orderIndex, stepId: $stepId, parentModel: 'test/model'), static fn () => $service->resume($parent, self::getContainer()->get(SerializerInterface::class)->denormalize($secondCall->args, AgentResumeArgumentsDTO::class)));
@@ -787,23 +786,23 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'resume-second'));
 
         $firstCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'first'), 'resume-first', 'agent_resume', [
-            'artifact_id' => $artifact,
+            'agent_id' => self::agentId($parent, $artifact),
             'task' => 'continue',
         ], 0, parentModel: 'test/model');
         $first = $context->with(
             new ToolContext($parent, 1, 'resume-first', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: $stepId, parentModel: 'test/model'),
-            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue')),
+            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue')),
         );
         $this->assertSame(1, $followUps);
         $this->assertSame($first->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)?->batchLifecycleId);
 
         $otherCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'other'), 'resume-other', 'agent_resume', [
-            'artifact_id' => 'agent_other',
+            'agent_id' => self::agentId($parent, 'agent_other'),
             'task' => 'other child',
         ], 2, parentModel: 'test/model');
         $other = $context->with(
             new ToolContext($parent, 1, 'resume-other', 'agent_resume', new NullCancellationToken(), 30, 2, stepId: $stepId, parentModel: 'test/model'),
-            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_other', task: 'other child')),
+            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_other'), task: 'other child')),
         );
         $this->assertSame(2, $followUps);
         $this->assertNotSame($first->deferredId, $other->deferredId);
@@ -821,7 +820,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(2, $followUps);
 
         // A later tool batch may resume the same child again.
-        $later = $this->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'later batch'), agentRunner: $runner, toolCallId: 'resume-later');
+        $later = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'later batch'), agentRunner: $runner, toolCallId: 'resume-later');
         $this->assertSame(3, $followUps);
         $this->assertSame($later->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)?->batchLifecycleId);
     }
@@ -844,11 +843,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             $stepId,
             [
                 new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'q1'), 'resume-q1', 'agent_resume', [
-                    'artifact_id' => $artifact,
+                    'agent_id' => self::agentId($parent, $artifact),
                     'task' => 'continue',
                 ], 0, parentModel: 'test/model'),
                 new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'q2'), 'resume-q2', 'agent_resume', [
-                    'artifact_id' => $artifact,
+                    'agent_id' => self::agentId($parent, $artifact),
                     'task' => 'duplicate',
                 ], 1, parentModel: 'test/model'),
             ],
@@ -857,12 +856,12 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $context = new StackToolExecutionContextAccessor();
         $service = $this->service($agentRunner, $parent, $context);
         $winnerCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'q1'), 'resume-q1', 'agent_resume', [
-            'artifact_id' => $artifact,
+            'agent_id' => self::agentId($parent, $artifact),
             'task' => 'continue',
         ], 0, parentModel: 'test/model');
         $winner = $context->with(
             new ToolContext($parent, 1, 'resume-q1', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: $stepId, parentModel: 'test/model'),
-            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue')),
+            static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue')),
         );
         $this->assertCount(1, $commandBus->messages);
         $command = $commandBus->messages[0];
@@ -878,7 +877,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         self::getContainer()->get(CommandStoreInterface::class)->enqueue($enqueues[0]->command);
 
         $duplicateCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'q2'), 'resume-q2', 'agent_resume', [
-            'artifact_id' => $artifact,
+            'agent_id' => self::agentId($parent, $artifact),
             'task' => 'duplicate',
         ], 1, parentModel: 'test/model');
         try {
@@ -929,12 +928,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($events, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
-            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
         $step = 'stable-resume-step';
-        $call = new ExecuteToolCall($parent, 1, $step, 1, hash('sha256', 'stable'), 'resume-stable', 'agent_resume', ['artifact_id' => $artifact, 'task' => 'continue'], 0, parentModel: 'test/model');
+        $call = new ExecuteToolCall($parent, 1, $step, 1, hash('sha256', 'stable'), 'resume-stable', 'agent_resume', ['agent_id' => self::agentId($parent, $artifact), 'task' => 'continue'], 0, parentModel: 'test/model');
         TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, $step, [$call]);
-        $invoke = static fn () => $context->with(new ToolContext($parent, 1, 'resume-stable', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: $step, parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue')));
+        $invoke = static fn () => $context->with(new ToolContext($parent, 1, 'resume-stable', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: $step, parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue')));
         $first = $invoke();
         // Simulate process loss after dispatch, before local launch-success persistence.
         self::getContainer()->get(EntityManagerInterface::class)->getConnection()->executeStatement("UPDATE deferred_subagent_batch SET launch_status = 'reserved' WHERE lifecycle_id = ?", [$first->deferredId]);
@@ -978,9 +976,9 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertCount(2, $commands->messages);
 
         $this->registry()->update($parent, $artifact, AgentArtifactStatusEnum::Completed);
-        $later = new ExecuteToolCall($parent, 1, 'later-resume-step', 1, 'later-key', 'resume-later', 'agent_resume', ['artifact_id' => $artifact, 'task' => 'continue later'], 0, parentModel: 'test/model');
+        $later = new ExecuteToolCall($parent, 1, 'later-resume-step', 1, 'later-key', 'resume-later', 'agent_resume', ['agent_id' => self::agentId($parent, $artifact), 'task' => 'continue later'], 0, parentModel: 'test/model');
         TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, 'later-resume-step', [$later]);
-        $laterOutcome = $context->with(new ToolContext($parent, 1, 'resume-later', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'later-resume-step', parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: $artifact, task: 'continue later')));
+        $laterOutcome = $context->with(new ToolContext($parent, 1, 'resume-later', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'later-resume-step', parentModel: 'test/model'), static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue later')));
         $this->assertNotSame($first->deferredId, $laterOutcome->deferredId);
         $this->assertCount(3, $commands->messages);
         $this->assertNotSame($original->idempotencyKey(), $commands->messages[2]->idempotencyKey());
@@ -996,7 +994,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
 
         $soloParent = $this->parentSession('solo-batch');
         $this->seedTerminalChild($soloParent, 'agent_solo', 'child-solo', latestInputTokens: 10, contextWindow: 200_000);
-        $soloWinner = $this->batchCall($soloParent, 'solo-step', 'solo-winner', 0, ['artifact_id' => 'agent_solo', 'task' => 'continue']);
+        $soloWinner = $this->batchCall($soloParent, 'solo-step', 'solo-winner', 0, ['agent_id' => self::agentId($soloParent, 'agent_solo'), 'task' => 'continue']);
         $this->registerBatch($soloParent, 'solo-step', [$soloWinner]);
 
         $parent = $this->parentSession('mixed-batch');
@@ -1004,22 +1002,23 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->seedTerminalChild($parent, 'agent_other', 'child-other', latestInputTokens: 10, contextWindow: 200_000);
         $step = 'mixed-step';
         $read = $this->batchCall($parent, $step, 'mixed-read', 0, ['path' => 'README.md'], toolName: 'read');
-        $winner = $this->batchCall($parent, $step, 'mixed-winner', 9, ['agent_run_id' => 'child-mixed', 'task' => 'continue']);
-        $alias = $this->batchCall($parent, $step, 'mixed-alias', 10, ['artifact_id' => 'agent_mixed', 'agent_run_id' => 'child-mixed', 'task' => 'again']);
-        $other = $this->batchCall($parent, $step, 'mixed-other', 11, ['artifact_id' => 'agent_other', 'task' => 'other child']);
+        $mixed = self::agentId($parent, 'agent_mixed');
+        $winner = $this->batchCall($parent, $step, 'mixed-winner', 9, ['agent_id' => $mixed, 'task' => 'continue']);
+        $alias = $this->batchCall($parent, $step, 'mixed-alias', 10, ['agent_id' => $mixed, 'task' => 'again']);
+        $other = $this->batchCall($parent, $step, 'mixed-other', 11, ['agent_id' => self::agentId($parent, 'agent_other'), 'task' => 'other child']);
         $this->registerBatch($parent, $step, [
             $read,
-            // Malformed arguments: missing and blank task.
-            $this->batchCall($parent, $step, 'mixed-missing-task', 1, ['artifact_id' => 'agent_mixed']),
-            $this->batchCall($parent, $step, 'mixed-blank-task', 2, ['artifact_id' => 'agent_mixed', 'task' => '  ']),
-            // Unresolvable targets: unknown or unsafe identifiers of either kind,
-            // a blank run identifier and conflicting aliases.
-            $this->batchCall($parent, $step, 'mixed-unknown', 3, ['artifact_id' => 'agent_missing', 'task' => 'continue']),
-            $this->batchCall($parent, $step, 'mixed-conflict', 4, ['artifact_id' => 'agent_mixed', 'agent_run_id' => 'child-other', 'task' => 'continue']),
-            $this->batchCall($parent, $step, 'mixed-unsafe', 5, ['artifact_id' => '../agent_mixed', 'task' => 'continue']),
-            $this->batchCall($parent, $step, 'mixed-unknown-run', 6, ['agent_run_id' => 'child-missing', 'task' => 'continue']),
-            $this->batchCall($parent, $step, 'mixed-unsafe-run', 7, ['agent_run_id' => 'child/mixed', 'task' => 'continue']),
-            $this->batchCall($parent, $step, 'mixed-blank-run', 8, ['agent_run_id' => '  ', 'task' => 'continue']),
+            // Malformed arguments: missing and blank task, a missing, blank or
+            // malformed agent_id, and the removed artifact/run selectors.
+            $this->batchCall($parent, $step, 'mixed-missing-task', 1, ['agent_id' => $mixed]),
+            $this->batchCall($parent, $step, 'mixed-blank-task', 2, ['agent_id' => $mixed, 'task' => '  ']),
+            $this->batchCall($parent, $step, 'mixed-missing-id', 4, ['task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-artifact-id', 5, ['agent_id' => 'agent_mixed', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-unsafe', 6, ['agent_id' => '../'.$mixed, 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-removed-selectors', 7, ['artifact_id' => 'agent_mixed', 'agent_run_id' => 'child-mixed', 'task' => 'continue']),
+            $this->batchCall($parent, $step, 'mixed-blank-id', 8, ['agent_id' => '  ', 'task' => 'continue']),
+            // Unresolvable target: a well-formed handle this parent never assigned.
+            $this->batchCall($parent, $step, 'mixed-unknown', 3, ['agent_id' => (new AgentIdFactory())->forPosition($parent, 2), 'task' => 'continue']),
             $winner,
             $alias,
             $other,
@@ -1036,7 +1035,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $realLocks = self::getContainer()->get(LockFactory::class);
         $lockLog = new TestLogger();
         $locks = $this->createMock(LockFactory::class);
-        $locks->expects($this->exactly(3))->method('createLock')->with('hatfield-agent-artifacts-'.$parent)
+        $locks->expects($this->exactly(2))->method('createLock')->with('hatfield-agent-artifacts-'.$parent)
             ->willReturnCallback(static function (string $resource) use ($realLocks, $lockLog): SharedLockInterface {
                 $lock = $realLocks->createLock($resource);
                 \assert($lock instanceof LoggerAwareInterface);
@@ -1057,19 +1056,19 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $refused = $this->invokeBatchCall($refusalService, $context, $alias);
         $refusalReads = $this->selects($sql);
         $this->assertInstanceOf(ToolCallException::class, $refused);
-        $this->assertStringContainsString('Duplicate agent_resume for child "agent_mixed"', $refused->getMessage());
+        $this->assertStringContainsString(\sprintf('Duplicate agent_resume for child "%s"', $mixed), $refused->getMessage());
         $this->assertSame([], $followUps);
         $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'mixed-alias'));
-        // Two reads resolve the call's own artifact and run aliases; winner
-        // selection adds one for all siblings, not one per candidate.
+        // One read resolves the call's own agent_id; winner selection adds one
+        // indexed read for all siblings, not one per candidate.
         $acquired = array_filter($lockLog->records, static fn (array $record): bool => str_starts_with($record['message'], 'Successfully acquired'));
-        $this->assertCount(3, $acquired);
+        $this->assertCount(2, $acquired);
         // One schedule read plus one bulk invocation read, never one per sibling.
         $this->assertCount(1, preg_grep('/^SELECT \* FROM tool_batch_call /', $refusalReads), implode("\n", $refusalReads));
         $this->assertSame([], preg_grep('/FROM tool_batch_call .* AND tool_call_id = \?/', $refusalReads));
         $this->assertSame([], preg_grep('/SELECT \*[^;]*FROM tool_batch_result|body_reference_json[^;]*FROM tool_batch_result/', $refusalReads));
         $skipped = array_count_values(array_column(array_column($logger->records, 'context'), 'event_type'));
-        $this->assertSame(['agent_resume.batch_sibling_args_unreadable' => 2, 'agent_resume.batch_sibling_identity_unresolved' => 6], $skipped);
+        $this->assertSame(['agent_resume.batch_sibling_args_unreadable' => 7, 'agent_resume.batch_sibling_identity_unresolved' => 1], $skipped);
 
         $soloContext = new StackToolExecutionContextAccessor();
         $soloService = $this->service($runner, $soloParent, $soloContext);
@@ -1086,7 +1085,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['child-solo', 'child-mixed'], $followUps);
         $this->assertSame($launched->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId('child-mixed')?->batchLifecycleId);
 
-        // The alias stays refused after the winner launched, and redelivery never relaunches.
+        // The duplicate stays refused after the winner launched, and redelivery never relaunches.
         $replayed = $this->invokeBatchCall($service, $context, $alias);
         $this->assertInstanceOf(ToolCallException::class, $replayed);
         $this->assertStringContainsString('Duplicate agent_resume', $replayed->getMessage());
@@ -1114,7 +1113,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('corrupt-sibling-'.$corruption);
         $this->seedTerminalChild($parent, 'agent_corrupt', 'child-corrupt', latestInputTokens: 10, contextWindow: 200_000);
         $step = 'corrupt-step';
-        $winner = $this->batchCall($parent, $step, 'corrupt-winner', 0, ['artifact_id' => 'agent_corrupt', 'task' => 'continue']);
+        $winner = $this->batchCall($parent, $step, 'corrupt-winner', 0, ['agent_id' => self::agentId($parent, 'agent_corrupt'), 'task' => 'continue']);
         $this->registerBatch($parent, $step, [
             $winner,
             $this->batchCall($parent, $step, 'corrupt-later', 1, ['path' => 'README.md'], toolName: 'read'),
@@ -1152,7 +1151,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('no-winner');
         $this->seedTerminalChild($parent, 'agent_requested', 'child-requested', latestInputTokens: 10, contextWindow: 200_000);
         $this->seedTerminalChild($parent, 'agent_stored', 'child-stored', latestInputTokens: 10, contextWindow: 200_000);
-        $this->registerBatch($parent, 'no-winner-step', [$this->batchCall($parent, 'no-winner-step', 'resume-call', 0, ['artifact_id' => 'agent_stored', 'task' => 'continue'])]);
+        $this->registerBatch($parent, 'no-winner-step', [$this->batchCall($parent, 'no-winner-step', 'resume-call', 0, ['agent_id' => self::agentId($parent, 'agent_stored'), 'task' => 'continue'])]);
         $runner = $this->createMock(AgentRunnerInterface::class);
         $runner->expects($this->never())->method('followUp');
         $context = new StackToolExecutionContextAccessor();
@@ -1161,7 +1160,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         try {
             $context->with(
                 new ToolContext($parent, 1, 'resume-call', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'no-winner-step', parentModel: 'test/model'),
-                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_requested', task: 'continue')),
+                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_requested'), task: 'continue')),
             );
             $this->fail('A call whose stored invocation targets another child cannot win.');
         } catch (ToolCallException $error) {
@@ -1176,7 +1175,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $parent = $this->parentSession('membership');
         $this->seedTerminalChild($parent, 'agent_member', 'child-member', latestInputTokens: 10, contextWindow: 200_000);
         if ($registerSibling) {
-            $this->registerBatch($parent, (string) $step, [$this->batchCall($parent, (string) $step, 'registered-sibling', 0, ['artifact_id' => 'agent_member', 'task' => 'continue'])]);
+            $this->registerBatch($parent, (string) $step, [$this->batchCall($parent, (string) $step, 'registered-sibling', 0, ['agent_id' => self::agentId($parent, 'agent_member'), 'task' => 'continue'])]);
         }
         $runner = $this->createMock(AgentRunnerInterface::class);
         $runner->expects($this->never())->method('followUp');
@@ -1186,7 +1185,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         try {
             $context->with(
                 new ToolContext($parent, 1, 'unregistered-call', 'agent_resume', new NullCancellationToken(), 30, 1, stepId: $step, parentModel: 'test/model'),
-                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(artifact_id: 'agent_member', task: 'continue')),
+                static fn () => $service->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_member'), task: 'continue')),
             );
             $this->fail('Resume outside its registered batch must be refused.');
         } catch (ToolCallException $error) {
@@ -1291,7 +1290,6 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($eventStore, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
-            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
     }
 
@@ -1341,7 +1339,6 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
             resumeCommands: new AgentResumeCommandReader($eventStore, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
-            artifactPaths: self::getContainer()->get(SessionAgentArtifactPathResolver::class),
         );
 
         $stepId = 'resume-step-'.$toolCallId;
@@ -1355,8 +1352,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             toolName: 'agent_resume',
             args: array_filter([
                 'task' => $task->task,
-                'artifact_id' => $task->artifact_id,
-                'agent_run_id' => $task->agent_run_id,
+                'agent_id' => $task->agent_id,
                 'backgrounded' => $task->backgrounded,
             ], static fn (mixed $value): bool => null !== $value),
             orderIndex: 0,
@@ -1443,5 +1439,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     private function registry(): AgentArtifactRegistry
     {
         return self::getContainer()->get(AgentArtifactRegistry::class);
+    }
+
+    private static function agentId(string $parent, string $artifactId): string
+    {
+        return self::getContainer()->get(AgentArtifactRegistry::class)->agentIdOf($parent, $artifactId)
+            ?? throw new \LogicException(\sprintf('No reserved child "%s".', $artifactId));
     }
 }

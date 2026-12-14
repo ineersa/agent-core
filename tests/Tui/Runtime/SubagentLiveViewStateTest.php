@@ -22,6 +22,20 @@ final class SubagentLiveViewStateTest extends TestCase
         $this->assertTrue($blocks[0]->streaming);
     }
 
+    public function testLoadingPlaceholderNamesTheChildByAgentId(): void
+    {
+        $view = new SubagentLiveViewState();
+        $this->assertSame(
+            'Loading live view for scout otter-4821 · [running] — waiting for child events…',
+            $view->placeholderTranscriptFor($this->child('run-a', 'agent_a', SubagentLiveStatusEnum::Running, agentId: 'otter-4821'))[0]->text,
+        );
+        // Without a handle the placeholder shows only the definition name.
+        $this->assertSame(
+            'Loading live view for scout · [completed] — waiting for child events…',
+            $view->placeholderTranscriptFor($this->child('run-a', 'agent_a'))[0]->text,
+        );
+    }
+
     public function testEnterResetsProjectedStateFromCatalogChild(): void
     {
         $view = new SubagentLiveViewState();
@@ -68,6 +82,7 @@ final class SubagentLiveViewStateTest extends TestCase
         string $artifactId,
         SubagentLiveStatusEnum $status = SubagentLiveStatusEnum::Completed,
         string $taskSummary = 'task',
+        ?string $agentId = null,
     ): SubagentLiveChildDTO {
         return new SubagentLiveChildDTO(
             agentRunId: $runId,
@@ -78,6 +93,7 @@ final class SubagentLiveViewStateTest extends TestCase
             lastActivityAtMs: 1,
             model: 'deepseek/deepseek-v4-flash',
             reasoning: 'medium',
+            agentId: $agentId,
         );
     }
 }

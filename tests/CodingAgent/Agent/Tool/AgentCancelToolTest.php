@@ -22,7 +22,6 @@ use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -31,16 +30,14 @@ use Symfony\Component\Validator\ConstraintViolationListInterface;
 
 final class AgentCancelToolTest extends IsolatedKernelTestCase
 {
-    #[DataProvider('selectors')]
-    public function testSubmitsNativeCancellationForOnlyTheSelectedChild(string $selector): void
+    public function testSubmitsNativeCancellationForOnlyTheSelectedChild(): void
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
         $transport = $c->get('messenger.transport.run_control');
         $transport->reset();
-        $handle = 'artifact_id' === $selector ? $f->artifact : $f->child;
 
-        $this->assertSame(['status' => 'cancellation_requested', 'artifact_id' => $f->artifact, 'agent_run_id' => $f->child], $this->execute($f->parent, [$selector => $handle]));
+        $this->assertSame(['status' => 'cancellation_requested', 'agent_id' => $f->agentId], $this->execute($f->parent, ['agent_id' => $f->agentId]));
         $sent = $transport->getSent();
         $this->assertCount(1, $sent);
         $command = $sent[0]->getMessage();
@@ -60,13 +57,6 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $this->assertNotNull(array_find($events, static fn ($event): bool => 'agent_end' === $event->type && 'cancelled' === ($event->payload['reason'] ?? null)));
     }
 
-    /** @return iterable<string, array{string}> */
-    public static function selectors(): iterable
-    {
-        yield 'by artifact id' => ['artifact_id'];
-        yield 'by run id' => ['agent_run_id'];
-    }
-
     public function testResumedChildUsesItsCurrentBatchOrigin(): void
     {
         $c = self::getContainer();
@@ -76,11 +66,11 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
             new DeferredSubagentBatchChildIntentDTO(1, $f->child, $f->artifact, 'scout', 'resume task', 'model', 'medium'),
         );
 
-        $this->assertRefused($f->parent, $f->child, 'current branch');
+        $this->assertRefused($f->parent, $f->agentId, 'current branch');
         $f->append($f->parent, 4, 2, 'turn_advanced', ['turn_no' => 2, 'step_id' => 'resume-step']);
         $f->append($f->parent, 5, 2, 'llm_step_completed', ['assistant_message' => ['tool_calls' => [['id' => 'resume', 'name' => 'agent_resume']]]]);
 
-        $this->assertSame(['status' => 'cancellation_requested', 'artifact_id' => $f->artifact, 'agent_run_id' => $f->child], $this->execute($f->parent, ['artifact_id' => $f->artifact]));
+        $this->assertSame(['status' => 'cancellation_requested', 'agent_id' => $f->agentId], $this->execute($f->parent, ['agent_id' => $f->agentId]));
     }
 
     public function testToolIsMainOnlyAndRequiresExactlyOneNonblankHandle(): void
@@ -91,19 +81,22 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $this->assertContains(AgentCancelTool::NAME, $resolver->resolve('current', runId: $f->parent)->allowListNames);
         $this->assertNotContains(AgentCancelTool::NAME, $resolver->resolve('current', runId: $f->child)->allowListNames);
 
-        foreach ([[], ['artifact_id' => $f->artifact, 'agent_run_id' => $f->child], ['artifact_id' => ' ']] as $arguments) {
+        $missing = $this->execute($f->parent, []);
+        $this->assertIsString($missing);
+        $this->assertStringContainsString('agent_id', $missing);
+        foreach ([['agent_id' => ' '], ['agent_id' => $f->artifact], ['agent_id' => $f->child]] as $arguments) {
             $this->assertInstanceOf(ConstraintViolationListInterface::class, $this->execute($f->parent, $arguments));
         }
 
         // A child's model call is refused before the handler: the child is not offered the tool.
-        $refusal = $this->execute($f->child, ['agent_run_id' => $f->child]);
+        $refusal = $this->execute($f->child, ['agent_id' => $f->agentId]);
         $this->assertInstanceOf(ToolExecutionRefusal::class, $refusal);
         $this->assertStringStartsWith('Tool "agent_cancel" is not among the tools offered to this run.', $refusal->result);
 
         // The handler refuses a child on its own too, for a call outside a model step.
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('requires an active main run');
-        $this->execute($f->child, ['agent_run_id' => $f->child], null);
+        $this->execute($f->child, ['agent_id' => $f->agentId], null);
     }
 
     public function testRefusesTerminalForeignAndPriorLifetimeTargetsWithoutDispatching(): void
@@ -113,22 +106,25 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $foreign = new SubmissionFixture($c);
         $transport = $c->get('messenger.transport.run_control');
         $transport->reset();
-        $this->assertRefused($f->parent, $foreign->child, 'Unknown direct child');
-        $this->assertRefused($f->parent, $f->parent, 'Unknown direct child');
+        // Handles are parent-local: another parent's child is unknown here.
+        if ($foreign->agentId !== $f->agentId) {
+            $this->assertRefused($f->parent, $foreign->agentId, \sprintf('Unknown agent_id "%s" in the current parent session.', $foreign->agentId));
+        }
+        $this->assertRefused($f->parent, 'otter-0001', 'Unknown agent_id "otter-0001"');
 
         $f->status($f->child, RunStatus::Completed);
-        $this->assertRefused($f->parent, $f->child, 'requires an active child');
+        $this->assertRefused($f->parent, $f->agentId, 'requires an active child');
 
         $f->status($f->child, RunStatus::Running);
         $c->get(AgentArtifactRegistry::class)->beginParentLifetime($f->parent);
-        $this->assertRefused($f->parent, $f->child, 'Unknown direct child');
+        $this->assertRefused($f->parent, $f->agentId, 'Unknown direct child');
         $this->assertSame([], $transport->getSent());
     }
 
-    private function assertRefused(string $parent, string $child, string $message): void
+    private function assertRefused(string $parent, string $agentId, string $message): void
     {
         try {
-            $this->execute($parent, ['agent_run_id' => $child]);
+            $this->execute($parent, ['agent_id' => $agentId]);
             $this->fail('Expected cancellation to be refused.');
         } catch (ToolCallException $exception) {
             $this->assertStringContainsString($message, $exception->getMessage());

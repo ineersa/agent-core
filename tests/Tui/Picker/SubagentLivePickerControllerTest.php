@@ -113,7 +113,7 @@ final class SubagentLivePickerControllerTest extends TestCase
             $state = new TuiSessionState('long-children');
             $client = $this->createStub(AgentSessionClient::class);
             $client->method('backgroundWork')->willReturn(new BackgroundWorkSnapshotDTO(children: array_map(
-                static fn (int $id): BackgroundChildStatusDTO => new BackgroundChildStatusDTO('run-'.$id, 'artifact-'.$id, 'scout', str_repeat("界 long\n task\t", 60), 'provider/model', 'low', 'running', true),
+                static fn (int $id): BackgroundChildStatusDTO => new BackgroundChildStatusDTO('run-'.$id, 'artifact-'.$id, 'scout', str_repeat("界 long\n task\t", 60), 'provider/model', 'low', 'running', true, agentId: \sprintf('otter-%04d', $id)),
                 range(1, 12),
             ), work: []));
             $picker = $this->picker($harness, $state, $client);
@@ -122,7 +122,13 @@ final class SubagentLivePickerControllerTest extends TestCase
             $this->assertInstanceOf(SelectListWidget::class, $list);
             $rows = $list->render(new RenderContext($columns, 1000));
             $this->assertCount(11, $rows);
-            $this->assertStringContainsString('artifact-1', implode("\n", $rows));
+            // The agent_id leads every row, so even narrow rows keep the child's handle.
+            $plain = array_map(static fn (string $row): string => (string) preg_replace('/\e\[[0-9;]*m/', '', $row), \array_slice($rows, 0, 10));
+            foreach ($plain as $row) {
+                $this->assertMatchesRegularExpression('/^(→ | {2})otter-\d{4} scout /u', $row);
+            }
+            $this->assertStringNotContainsString('artifact-', implode("\n", $plain));
+            $this->assertStringNotContainsString('run-', implode("\n", $plain));
             $list->handleInput("\x1b[B");
             $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
             $picker->closePicker();
@@ -299,7 +305,7 @@ final class SubagentLivePickerControllerTest extends TestCase
         $state = new TuiSessionState('parent-session-export');
         $artifactId = 'agent_export';
         $childRunId = 'child-run-export';
-        $this->seedCatalogChild($state, $artifactId, $childRunId, 'completed');
+        $this->seedCatalogChild($state, $artifactId, $childRunId, 'completed', agentId: 'otter-4821');
         ChildAgentExportEventsFixture::write(
             $this->projectDir,
             'parent-session-export',
@@ -330,6 +336,10 @@ final class SubagentLivePickerControllerTest extends TestCase
         $html = file_get_contents($expected);
         $this->assertIsString($html);
         $this->assertStringContainsString('child export unique marker', $html);
+        // The title names the child by definition name and agent_id; the
+        // filename keeps its artifact identity.
+        $this->assertStringContainsString('Child scout otter-4821', $html);
+        $this->assertStringNotContainsString('(agent_export)', $html);
         $this->assertStringContainsString('Child agent exported to:', $this->workingMessage($harness->screen()));
         $this->assertStringContainsString($expected, $this->workingMessage($harness->screen()));
     }
@@ -584,9 +594,9 @@ final class SubagentLivePickerControllerTest extends TestCase
             rows: 40,
         );
         $state = new TuiSessionState('picker-native-highlight');
-        $this->seedCatalogChild($state, 'agent_alpha', 'child-run-alpha', 'completed', agentName: 'alpha', task: 'Alpha unique task');
-        $this->seedCatalogChild($state, 'agent_bravo', 'child-run-bravo', 'completed', agentName: 'bravo', task: 'Bravo unique task');
-        $this->seedCatalogChild($state, 'agent_charlie', 'child-run-charlie', 'completed', agentName: 'charlie', task: 'Charlie unique task');
+        $this->seedCatalogChild($state, 'agent_alpha', 'child-run-alpha', 'completed', agentName: 'alpha', task: 'Alpha unique task', agentId: 'alpha-0001');
+        $this->seedCatalogChild($state, 'agent_bravo', 'child-run-bravo', 'completed', agentName: 'bravo', task: 'Bravo unique task', agentId: 'bravo-0002');
+        $this->seedCatalogChild($state, 'agent_charlie', 'child-run-charlie', 'completed', agentName: 'charlie', task: 'Charlie unique task', agentId: 'charlie-0003');
 
         $picker = $this->picker($harness, $state);
         $picker->open();
@@ -614,25 +624,25 @@ final class SubagentLivePickerControllerTest extends TestCase
             $harness->tui()->setFocus($list);
             $harness->render();
 
-            $initial = $this->pickerRowStyles($harness, ['agent_alpha', 'agent_bravo', 'agent_charlie']);
-            $this->assertTrue($initial['agent_alpha']['native'], 'Row 1 must start as the single native selection');
-            $this->assertFalse($initial['agent_bravo']['native']);
-            $this->assertFalse($initial['agent_charlie']['native']);
-            $this->assertFalse($initial['agent_alpha']['accent'], 'Row 1 must not also carry manual Accent');
-            $this->assertFalse($initial['agent_bravo']['accent']);
-            $this->assertFalse($initial['agent_charlie']['accent']);
+            $initial = $this->pickerRowStyles($harness, ['alpha-0001', 'bravo-0002', 'charlie-0003']);
+            $this->assertTrue($initial['alpha-0001']['native'], 'Row 1 must start as the single native selection');
+            $this->assertFalse($initial['bravo-0002']['native']);
+            $this->assertFalse($initial['charlie-0003']['native']);
+            $this->assertFalse($initial['alpha-0001']['accent'], 'Row 1 must not also carry manual Accent');
+            $this->assertFalse($initial['bravo-0002']['accent']);
+            $this->assertFalse($initial['charlie-0003']['accent']);
             $this->assertSame(1, $this->countNativeRows($initial));
 
             $harness->sendInput("\x1b[B"); // Down
             $this->assertSame(1, $this->selectedIndex($list));
 
-            $afterDown = $this->pickerRowStyles($harness, ['agent_alpha', 'agent_bravo', 'agent_charlie']);
-            $this->assertFalse($afterDown['agent_alpha']['native'], 'Row 1 must lose native selection after Down');
-            $this->assertTrue($afterDown['agent_bravo']['native'], 'Row 2 must become the single native selection');
-            $this->assertFalse($afterDown['agent_charlie']['native']);
-            $this->assertFalse($afterDown['agent_alpha']['accent'], 'Row 1 must not retain manual Accent after Down');
-            $this->assertFalse($afterDown['agent_bravo']['accent']);
-            $this->assertFalse($afterDown['agent_charlie']['accent']);
+            $afterDown = $this->pickerRowStyles($harness, ['alpha-0001', 'bravo-0002', 'charlie-0003']);
+            $this->assertFalse($afterDown['alpha-0001']['native'], 'Row 1 must lose native selection after Down');
+            $this->assertTrue($afterDown['bravo-0002']['native'], 'Row 2 must become the single native selection');
+            $this->assertFalse($afterDown['charlie-0003']['native']);
+            $this->assertFalse($afterDown['alpha-0001']['accent'], 'Row 1 must not retain manual Accent after Down');
+            $this->assertFalse($afterDown['bravo-0002']['accent']);
+            $this->assertFalse($afterDown['charlie-0003']['accent']);
             $this->assertSame(1, $this->countNativeRows($afterDown));
             $this->assertCount(3, $itemsProp->getValue($list));
 
@@ -646,11 +656,11 @@ final class SubagentLivePickerControllerTest extends TestCase
                 $this->assertStringNotContainsString("\x1b[", $item['label']);
             }
 
-            $afterDismiss = $this->pickerRowStyles($harness, ['agent_alpha', 'agent_charlie']);
-            $this->assertTrue($afterDismiss['agent_alpha']['native']);
-            $this->assertFalse($afterDismiss['agent_charlie']['native']);
-            $this->assertFalse($afterDismiss['agent_alpha']['accent']);
-            $this->assertFalse($afterDismiss['agent_charlie']['accent']);
+            $afterDismiss = $this->pickerRowStyles($harness, ['alpha-0001', 'charlie-0003']);
+            $this->assertTrue($afterDismiss['alpha-0001']['native']);
+            $this->assertFalse($afterDismiss['charlie-0003']['native']);
+            $this->assertFalse($afterDismiss['alpha-0001']['accent']);
+            $this->assertFalse($afterDismiss['charlie-0003']['accent']);
             $this->assertSame(1, $this->countNativeRows($afterDismiss));
         } finally {
             $harness->stopInputLoop();
@@ -894,6 +904,7 @@ final class SubagentLivePickerControllerTest extends TestCase
         string $status,
         string $agentName = 'scout',
         string $task = 'task',
+        ?string $agentId = null,
     ): void {
         // Deterministic lastActivityAtMs at the test seam: restore attention+activity ordering
         // without relying on wall-clock uniqueness between sequential seeds.
@@ -911,6 +922,7 @@ final class SubagentLivePickerControllerTest extends TestCase
             lastActivityAtMs: $this->seedActivityMs--,
             model: 'deepseek/deepseek-v4-flash',
             reasoning: 'medium',
+            agentId: $agentId,
         );
         $byId->setValue($catalog, $rows);
     }
@@ -923,11 +935,11 @@ final class SubagentLivePickerControllerTest extends TestCase
     }
 
     /**
-     * @param list<string> $artifactIds
+     * @param list<string> $agentIds Rows are located by their visible agent_id
      *
      * @return array<string, array{line: string, native: bool, accent: bool}>
      */
-    private function pickerRowStyles(VirtualTuiHarness $harness, array $artifactIds): array
+    private function pickerRowStyles(VirtualTuiHarness $harness, array $agentIds): array
     {
         $buffer = new ScreenBuffer(
             width: $harness->terminal()->getColumns(),
@@ -937,16 +949,16 @@ final class SubagentLivePickerControllerTest extends TestCase
         $styledLines = explode("\n", $buffer->getStyledScreen());
 
         $out = [];
-        foreach ($artifactIds as $artifactId) {
+        foreach ($agentIds as $agentId) {
             $line = null;
             foreach ($styledLines as $candidate) {
-                if (str_contains($candidate, $artifactId)) {
+                if (str_contains($candidate, $agentId)) {
                     $line = $candidate;
                     break;
                 }
             }
-            $this->assertNotNull($line, "Picker row for {$artifactId} must be visible");
-            $out[$artifactId] = [
+            $this->assertNotNull($line, "Picker row for {$agentId} must be visible");
+            $out[$agentId] = [
                 'line' => $line,
                 'native' => str_contains($line, '→') && str_contains($line, "\x1b[1m"),
                 'accent' => str_contains($line, "\x1b[35m"),

@@ -52,12 +52,15 @@ final class AgentArtifactRegistry
     private array $childIdsIdentity = [];
     /** @var list<string> */
     private array $childIds = [];
+    /** @var list<string> */
+    private array $childArtifactIds = [];
 
     public function __construct(
         private readonly SessionAgentArtifactPathResolver $pathResolver,
         private readonly NormalizerInterface&DenormalizerInterface $serializer,
         private readonly ValidatorInterface $validator,
         private readonly LockFactory $lockFactory,
+        private readonly AgentIdFactory $agentIds = new AgentIdFactory(),
     ) {
     }
 
@@ -107,6 +110,7 @@ final class AgentArtifactRegistry
                 }
             }
 
+            $this->assertAgentIdAvailable($parentRunId, $entries);
             $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
             $entries[] = $entry;
             $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
@@ -156,6 +160,7 @@ final class AgentArtifactRegistry
                 return $existing;
             }
 
+            $this->assertAgentIdAvailable($parentRunId, $entries);
             $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
             $entries[] = $entry;
             $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
@@ -401,6 +406,65 @@ final class AgentArtifactRegistry
     }
 
     /**
+     * Resolve a model-facing agent_id among this parent's own children only.
+     *
+     * Returns null for a malformed handle or one this parent never assigned.
+     */
+    public function findByAgentId(string $parentRunId, string $agentId): ?AgentArtifactEntryDTO
+    {
+        if (1 !== preg_match(AgentIdFactory::PATTERN, $agentId)) {
+            return null;
+        }
+
+        return $this->indexByAgentId($parentRunId)[$agentId] ?? null;
+    }
+
+    /**
+     * agent_id of one child, or null before its reservation.
+     */
+    public function agentIdOf(string $parentRunId, string $artifactId): ?string
+    {
+        return $this->agentIds($parentRunId)[$artifactId] ?? null;
+    }
+
+    /** The agent_id of this parent's child run, from the same identity snapshot. */
+    public function agentIdOfRun(string $parentRunId, string $childRunId): ?string
+    {
+        $position = array_search($childRunId, $this->childRunIds($parentRunId), true);
+
+        return false === $position ? null : $this->agentIds->forPosition($parentRunId, $position);
+    }
+
+    /**
+     * One read of this parent's children, keyed by agent_id, for repeated lookups.
+     *
+     * @return array<string, AgentArtifactEntryDTO>
+     */
+    public function indexByAgentId(string $parentRunId): array
+    {
+        return $this->agentIds->index($parentRunId, $this->list($parentRunId));
+    }
+
+    /**
+     * agent_id of every child of one parent, keyed by artifact ID.
+     *
+     * Served from the same snapshot as {@see childRunIds()}, so an unchanged
+     * registry is not hydrated again.
+     *
+     * @return array<string, string>
+     */
+    public function agentIds(string $parentRunId): array
+    {
+        $this->childRunIds($parentRunId);
+        $agentIds = [];
+        foreach ($this->childArtifactIds as $position => $artifactId) {
+            $agentIds[$artifactId] = $this->agentIds->forPosition($parentRunId, $position);
+        }
+
+        return $agentIds;
+    }
+
+    /**
      * @return list<AgentArtifactEntryDTO>
      */
     public function list(string $parentRunId): array
@@ -460,10 +524,11 @@ final class AgentArtifactRegistry
                 if (false === $stat || false === $json) {
                     throw new \RuntimeException('Cannot read agent registry snapshot.');
                 }
-                $ids = array_map(static fn (AgentArtifactEntryDTO $entry): string => $entry->agentRunId, $this->decodeRegistry($json, $parentRunId));
+                $entries = $this->decodeRegistry($json, $parentRunId);
                 $this->childIdsParent = $parentRunId;
                 $this->childIdsIdentity = $this->fileIdentity($stat);
-                $this->childIds = $ids;
+                $this->childIds = array_map(static fn (AgentArtifactEntryDTO $entry): string => $entry->agentRunId, $entries);
+                $this->childArtifactIds = array_map(static fn (AgentArtifactEntryDTO $entry): string => $entry->artifactId, $entries);
                 $this->childIdsHandle = $handle;
             } finally {
                 if ($this->childIdsHandle !== $handle) {
@@ -590,6 +655,18 @@ final class AgentArtifactRegistry
         $this->childIdsParent = null;
         $this->childIdsIdentity = [];
         $this->childIds = [];
+        $this->childArtifactIds = [];
+    }
+
+    /**
+     * A new child takes the next registry position, which must still have a handle.
+     * Retries of an existing entry never reach this check.
+     *
+     * @param list<AgentArtifactEntryDTO> $entries
+     */
+    private function assertAgentIdAvailable(string $parentRunId, array $entries): void
+    {
+        $this->agentIds->forPosition($parentRunId, \count($entries));
     }
 
     /** @param array<int|string, int> $stat
