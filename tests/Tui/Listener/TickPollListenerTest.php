@@ -44,6 +44,7 @@ use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\RecordingAgentSessionClient;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
@@ -963,23 +964,22 @@ final class TickPollListenerTest extends TestCase
         $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, $this->createStub(SessionTranscriptProviderInterface::class));
 
         $coordinator = new QuestionCoordinator();
-        $coordinator->enqueue(
-            new QuestionRequest(
-                requestId: 'parent_hitl_chrome',
-                kind: QuestionKind::Text,
-                prompt: 'Which docs file would you like me to inspect and summarize?',
-                runId: $parentRunId),
-        );
+        $client = new RecordingAgentSessionClient();
+        $questions = new RuntimeQuestionEventHandler();
+        $questions->handleHumanInputRequested(new RuntimeEvent(
+            type: RuntimeEventTypeEnum::HumanInputRequested->value,
+            runId: $parentRunId,
+            seq: 1,
+            payload: ['question_id' => 'parent_hitl_chrome', 'ui_kind' => 'text', 'prompt' => 'Which docs file would you like me to inspect and summarize?'],
+        ), $client, $coordinator);
 
         $state = new TuiSessionState($parentRunId);
         $state->handle = new RunHandle($parentRunId);
         $state->activity = RunActivityStateEnum::WaitingHuman;
 
-        $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
-        $promptEditor = new PromptEditor();
-        $screen = new ChatScreen($theme, $parentRunId, $promptEditor);
-        $screen->mount($tui);
+        $harness = new VirtualTuiHarness(sessionId: $parentRunId);
+        $tui = $harness->tui();
+        $screen = $harness->screen();
         $screen->setWorkingMessage('Working...');
         $screen->setStatus('action', '\u{26A0} Question pending');
 
@@ -1002,7 +1002,7 @@ final class TickPollListenerTest extends TestCase
             ->withSessionServices($services)
             ->build();
 
-        $listener = new TickPollListener(new RuntimeQuestionEventHandler());
+        $listener = new TickPollListener($questions);
         $listener->register($context);
 
         $handlerRef = new \ReflectionProperty(TuiTickDispatcher::class, 'handlers');
@@ -1013,6 +1013,27 @@ final class TickPollListenerTest extends TestCase
         $this->assertArrayNotHasKey('action', $this->statusEntries($screen));
         $this->assertFalse($this->isWorkingVisible($screen));
         $this->assertNotSame('Working...', $this->workingMessage($screen));
+
+        // An empty poll must leave the original answer callback and draft intact.
+        $request = $coordinator->activeRequest();
+        $harness->startInputLoop();
+        try {
+            $harness->sendInput('partial answer');
+            ($handlers[0])();
+            $harness->render();
+            $this->assertSame($request, $coordinator->activeRequest());
+            $this->assertTrue($questionController->isOpen());
+            $this->assertSame('partial answer', $screen->editorWidget()->getText());
+            $this->assertStringNotContainsString('Human input cancelled', $harness->plainScreenText());
+            $this->assertNull($client->lastSend());
+            $coordinator->answer($screen->editorWidget()->getText());
+            $sent = $client->lastSend();
+            $this->assertSame($parentRunId, $sent['runId']);
+            $this->assertSame(UserCommandTypeEnum::AnswerHuman, $sent['command']->type);
+            $this->assertSame(['question_id' => 'parent_hitl_chrome', 'answer' => 'partial answer'], $sent['command']->payload);
+        } finally {
+            $harness->stopInputLoop();
+        }
     }
 
     /**

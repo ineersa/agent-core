@@ -199,6 +199,9 @@ It adds:
 output, beside `view`, `cursor` and `limit`. The app protocol still uses its own
 `includeToolOutput` field; callers use the snake_case tool argument.
 
+Incoming peer mail and app notices stay queued while a question or approval
+is pending. They do not dismiss the prompt or count as an answer.
+
 Hatfield also sends the app a completion notice once a response has been complete for
 five seconds with no active subagents or pending input. Delivery is best effort;
 events missed while the app is disconnected are not replayed.
