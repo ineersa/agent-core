@@ -103,6 +103,9 @@ final class AcpSession
      */
     private bool $starting = false;
 
+    /** An isolated session was given its one prompt: it takes no other, whatever became of that one. */
+    private bool $prompted = false;
+
     /** A cancel that came while a prompt was starting: it reaches the turn once it runs. */
     private bool $cancelWhenRunning = false;
 
@@ -167,6 +170,8 @@ final class AcpSession
         private readonly HatfieldSessionStore $sessionStore,
         private readonly LoggerInterface $logger,
         array $clientMcpServers = [],
+        /** The client's system prompt replaces Hatfield's context: the session takes one text-only prompt. */
+        private readonly bool $isolated = false,
     ) {
         $this->state = $draft ? AcpSessionStateEnum::Draft : AcpSessionStateEnum::Idle;
         $this->clientMcpServers = $clientMcpServers;
@@ -177,6 +182,12 @@ final class AcpSession
     public function sessionId(): string
     {
         return $this->sessionId;
+    }
+
+    /** Whether the session is isolated (systemPrompt override): its model receives the client's text and one prompt. */
+    public function isIsolated(): bool
+    {
+        return $this->isolated;
     }
 
     /** Whether the session failed. It refuses further work with its error until the client loads it again. */
@@ -229,6 +240,7 @@ final class AcpSession
     public function prompt(string $text, Cancellation $cancellation): StopReason
     {
         $this->assertCanPrompt();
+        $this->prompted = true;
         // Taken from here on: the start reports what the runtime still holds, which waits for the client to take
         // it, and another prompt or a cancel that comes meanwhile finds the session taken.
         $this->starting = true;
@@ -766,6 +778,10 @@ final class AcpSession
     {
         if (AcpSessionStateEnum::Failed === $this->state) {
             throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
+        }
+        if ($this->isolated && $this->prompted) {
+            // Refused before anything reaches the runtime: the one prompt is the whole of what its model receives.
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is isolated and takes one prompt, which it was given already.', $this->sessionId)));
         }
         // A prompt that is starting its turn has the session as one that runs it.
         $state = $this->starting ? AcpSessionStateEnum::Running : $this->state;

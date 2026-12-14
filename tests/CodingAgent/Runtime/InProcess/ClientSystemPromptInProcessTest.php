@@ -60,6 +60,23 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'Answer in French.'], self::systemTexts($messages));
     }
 
+    public function testAStartOfAnIsolatedSessionHandsTheRunnerTheClientsTextAndThePromptAloneAndInitializesNoMcp(): void
+    {
+        $sessionId = $this->sessionWith('Alone.');
+        self::getContainer()->get(HatfieldSessionStore::class)->updateMetadata($sessionId, ['client_system_prompt_override' => true]);
+        /** @var InMemoryTransport $mcp */
+        $mcp = self::getContainer()->get('messenger.transport.mcp');
+        $mcp->reset();
+
+        $this->client()->start(new StartRunRequest(prompt: 'Brief me.', runId: $sessionId));
+
+        $this->assertSame([
+            ['role' => 'system', 'content' => [['type' => 'text', 'text' => 'Alone.']]],
+            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Brief me.']]],
+        ], array_map(static fn (array $message): array => ['role' => $message['role'], 'content' => $message['content']], $this->startedMessages()));
+        $this->assertSame([], $mcp->getSent(), 'The MCP of an isolated session was initialized.');
+    }
+
     public function testAStartOfASessionWithoutAClientSystemPromptKeepsHatfieldsMessageAsItIs(): void
     {
         $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession();

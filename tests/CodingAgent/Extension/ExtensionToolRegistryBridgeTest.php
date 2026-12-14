@@ -4,12 +4,20 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
@@ -19,9 +27,11 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobDispatcher;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobRegistry;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
+use Ineersa\CodingAgent\Extension\Exception\IsolatedSessionNotificationRefusedException;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHandlerAdapter;
+use Ineersa\CodingAgent\Extension\ExtensionToolInvoker;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Markdown\MarkdownFrontmatterExtractor;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
@@ -32,6 +42,8 @@ use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
 use Ineersa\CodingAgent\Tests\Extension\Support\RecordingExtensionToolHandler;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
@@ -45,6 +57,7 @@ use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
+use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
@@ -58,12 +71,14 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
  * Tests for ExtensionToolRegistryBridge — the adapter that maps public
@@ -74,6 +89,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 {
     use ExtensionHostCapabilitiesFixtureTrait;
+    use IsolatedSessionStoreTrait;
 
     public function testChildIdentityUsesOperationalRelationshipsForBothChildKinds(): void
     {
@@ -673,6 +689,41 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 
     /* ───────── Private helpers ───────── */
 
+    public function testAnExtensionNotificationToAnIsolatedSessionIsRefusedAndLoggedWithoutItsContent(): void
+    {
+        $statuses = $this->createStub(RunOperationalStatusReaderInterface::class);
+        $statuses->method('findOperationalStatus')->willReturn(new RunOperationalStatusDTO(RunStatus::Running, 1));
+        // The controller of session 7 is the owner the notification names.
+        $owner = new ExtensionToolInvoker(
+            static fn () => throw new \LogicException('Unused fixture capability.'),
+            new StackToolExecutionContextAccessor(),
+            $statuses,
+            $this->createStub(EventStoreInterface::class),
+            new ToolExecutionResultStore(),
+            $this->createStub(ToolPayloadStoreInterface::class),
+            $this->createStub(DenormalizerInterface::class),
+            '7',
+            $this->createStub(ToolSetResolverInterface::class),
+        );
+        $commandBus = $this->createMock(MessageBusInterface::class);
+        $commandBus->expects($this->never())->method('dispatch');
+        $logger = new TestLogger();
+        $bridge = $this->bridgeFor(new ToolRegistry(), toolInvoker: $owner, sessionStore: $this->isolatingSessionStore(), bridgeLogger: $logger, commandBus: $commandBus);
+
+        try {
+            $bridge->notifyOwner(new OwnerNotificationDTO('7', 'secret-identity', 'SECRET-NOTIFICATION-TEXT'));
+            $this->fail('A notification reached an isolated session.');
+        } catch (IsolatedSessionNotificationRefusedException $refused) {
+            $this->assertSame('Session "7" is isolated: its model receives what its client sent alone, so no notification is delivered to it.', $refused->getMessage());
+        }
+
+        $this->assertSame([[
+            'level' => 'info',
+            'message' => 'extension.owner_notification_refused',
+            'context' => ['component' => 'extension_api', 'event_type' => 'owner_notification_refused', 'run_id' => '7', 'session_id' => '7', 'reason' => 'isolated_session'],
+        ]], $logger->records);
+    }
+
     private function testAppConfig(): AppConfig
     {
         return new AppConfig(
@@ -690,6 +741,10 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         ?CommandRegistryInterface $commandRegistry = null,
         ?StackToolExecutionContextAccessor $toolContextAccessor = null,
         ?RunRelationshipReaderInterface $runRelationships = null,
+        ?ExtensionToolInvoker $toolInvoker = null,
+        ?HatfieldSessionStore $sessionStore = null,
+        ?LoggerInterface $bridgeLogger = null,
+        ?MessageBusInterface $commandBus = null,
     ): ExtensionToolRegistryBridge {
         $logger = new NullLogger();
 
@@ -721,13 +776,15 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
                 frontmatterValidator: new SkillFrontmatterValidator(...AttributeSerializerValidatorTestFactory::create()),
                 lockFactory: new LockFactory(new InMemoryStore()),
             ),
-            toolInvoker: $this->unusedToolInvoker(),
+            toolInvoker: $toolInvoker ?? $this->unusedToolInvoker(),
             children: $this->createStub(ChildRunExtensionAllowlistReaderInterface::class),
             recurringJobs: new ExtensionRecurringJobRegistry(static fn () => throw new \LogicException('Unused fixture capability.'), new ExtensionAgentJobRegistry(), '', new TestMessageBus()),
-            commandBus: $this->createStub(MessageBusInterface::class),
+            commandBus: $commandBus ?? $this->createStub(MessageBusInterface::class),
             runRelationships: $runRelationships ?? $this->createStub(RunRelationshipReaderInterface::class),
             sessions: $this->emptySessionRepository(),
             sessionContext: $this->createStub(SessionContextInterface::class),
+            sessionStore: $sessionStore ?? ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
+            logger: $bridgeLogger ?? new NullLogger(),
         );
     }
 

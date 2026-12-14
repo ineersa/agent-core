@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -11,12 +12,16 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Extension\ExtensionAfterTurnCommitHookSubscriber;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use PHPUnit\Framework\TestCase;
 
 final class ExtensionAfterTurnCommitHookSubscriberTest extends TestCase
 {
+    use IsolatedSessionStoreTrait;
+
     public function testDispatchesRegisteredExtensionHookWithHotBatchPayload(): void
     {
         $registry = new ExtensionHookRegistry();
@@ -31,7 +36,7 @@ final class ExtensionAfterTurnCommitHookSubscriberTest extends TestCase
                 $this->captured = $context;
             }
         });
-        $subscriber = new ExtensionAfterTurnCommitHookSubscriber($registry, new TestLogger());
+        $subscriber = new ExtensionAfterTurnCommitHookSubscriber($registry, new TestLogger(), ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'));
         $ctx = new AfterTurnCommitHookContext(
             'run-1',
             2,
@@ -67,11 +72,28 @@ final class ExtensionAfterTurnCommitHookSubscriberTest extends TestCase
             }
         });
         $logger = new TestLogger();
-        $subscriber = new ExtensionAfterTurnCommitHookSubscriber($registry, $logger);
+        $subscriber = new ExtensionAfterTurnCommitHookSubscriber($registry, $logger, ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'));
         $ctx = new AfterTurnCommitHookContext('run-9', 3, 'running', [new AfterTurnCommitEventSummary(1, 'turn_end')], 0, new RunState('run-9', RunStatus::Running, turnNo: 3));
         $subscriber->handleAfterTurnCommit($ctx);
         $this->assertNotEmpty($logger->records);
         $this->assertSame('warning', $logger->records[0]['level']);
         $this->assertSame('extension.after_turn_commit_hook_failed', $logger->records[0]['message']);
+    }
+
+    public function testNoExtensionHookIsCalledAfterATurnOfAnIsolatedSession(): void
+    {
+        $registry = new ExtensionHookRegistry();
+        $registry->addAfterTurnCommitHook(new class implements AfterTurnCommitHookInterface {
+            public function onAfterTurnCommit(AfterTurnCommitHookContextDTO $context): void
+            {
+                throw new \LogicException('An extension hook was called for an isolated session.');
+            }
+        });
+        $logger = new TestLogger();
+        $subscriber = new ExtensionAfterTurnCommitHookSubscriber($registry, $logger, $this->isolatingSessionStore());
+        $ctx = new AfterTurnCommitHookContext('7', 1, 'completed', [new AfterTurnCommitEventSummary(1, 'turn_end')], 0, new RunState('7', RunStatus::Completed, turnNo: 1));
+
+        $this->assertSame($ctx, $subscriber->handleAfterTurnCommit($ctx));
+        $this->assertSame([], $logger->records);
     }
 }

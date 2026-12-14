@@ -21,6 +21,11 @@ final readonly class AcpProcessOptions
         public readonly ?AiModelReference $model = null,
         /** The reasoning level a new session starts with, as far as its model supports; null is the user's default. */
         public readonly ?string $reasoning = null,
+        /**
+         * The process offers isolated sessions (systemPrompt override): it was started with --temporary and
+         * --tools=none, so a session it serves is deleted when it ends and its model sees no tool.
+         */
+        public readonly bool $isolation = false,
     ) {
     }
 }

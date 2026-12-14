@@ -13,7 +13,8 @@ declare(strict_types=1);
  * Environment:
  * - HATFIELD_TEST_LLM_CASSETTE    path of the cassette, required
  * - HATFIELD_TEST_LLM_REQUEST_LOG file a line about every request body is appended to, optional: the path, the
- *   last message, every system message, the tools and the model and reasoning options it names
+ *   last message, every system message, the tools and the model and reasoning options it names, the names of
+ *   its top-level members and its whole message list
  */
 $cassettePath = getenv('HATFIELD_TEST_LLM_CASSETTE') ?: '';
 $requestLog = getenv('HATFIELD_TEST_LLM_REQUEST_LOG') ?: '';
@@ -45,6 +46,9 @@ if ('' !== $requestLog) {
         'tools' => is_array($request) ? array_values(array_map(static fn (array $tool): string => (string) ($tool['function']['name'] ?? ''), is_array($request['tools'] ?? null) ? $request['tools'] : [])) : [],
         'model' => is_array($request) ? ($request['model'] ?? null) : null,
         'reasoning_effort' => is_array($request) ? ($request['reasoning_effort'] ?? null) : null,
+        // What the provider is given, as it is given: a scenario asserts that a request holds nothing else.
+        'keys' => is_array($request) ? array_keys($request) : [],
+        'messages' => $messages,
     ], \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND | \LOCK_EX);
 }
 

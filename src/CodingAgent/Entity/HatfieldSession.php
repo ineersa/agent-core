@@ -90,6 +90,13 @@ class HatfieldSession
     #[ORM\Column(name: 'client_system_prompt', type: 'text', nullable: true)]
     public ?string $clientSystemPrompt = null;
 
+    /**
+     * The client's text replaces Hatfield's context instead of following it (ACP override mode): the session is
+     * isolated, and its model receives that text and the prompt alone.
+     */
+    #[ORM\Column(name: 'client_system_prompt_override', type: 'boolean', options: ['default' => false])]
+    public bool $clientSystemPromptOverride = false;
+
     /** User-visible session display name, initialized from the first user message
      * and later renameable via /rename. Capped at 200 characters. */
     #[ORM\Column(type: 'string', length: 200, options: ['default' => ''])]

@@ -163,7 +163,7 @@ final class HatfieldSessionStore
     }
 
     /**
-     * The system prompt text a client asked to append, or null when the session has none.
+     * The system prompt text a client gave the session (to append, or to replace Hatfield's context when the session is isolated), or null when it has none.
      *
      * Read with a scalar query for the same reason as findModelMetadata(): the
      * controller process that builds the system message must see the write another
@@ -178,6 +178,22 @@ final class HatfieldSessionStore
         $text = $this->entityManager->getConnection()->fetchOne('SELECT client_system_prompt FROM hatfield_session WHERE id = ?', [$id]);
 
         return \is_string($text) && '' !== $text ? $text : null;
+    }
+
+    /**
+     * Whether the session is isolated: its client's system prompt replaces Hatfield's context (ACP override mode).
+     *
+     * A scalar query for the same reason as findClientSystemPrompt(): the controller process, and each concern that
+     * stands aside for an isolated session, must see the write the ACP process made.
+     */
+    public function isIsolated(string $sessionId): bool
+    {
+        $id = $this->parsePositiveSessionId($sessionId);
+        if (null === $id) {
+            return false;
+        }
+
+        return (bool) $this->entityManager->getConnection()->fetchOne('SELECT client_system_prompt_override FROM hatfield_session WHERE id = ?', [$id]);
     }
 
     /**
@@ -226,6 +242,10 @@ final class HatfieldSessionStore
         if (\array_key_exists('client_system_prompt', $meta) && \is_string($meta['client_system_prompt'])) {
             // The empty string is no client text.
             $entity->clientSystemPrompt = '' !== $meta['client_system_prompt'] ? $meta['client_system_prompt'] : null;
+            $dirty = true;
+        }
+        if (\array_key_exists('client_system_prompt_override', $meta) && \is_bool($meta['client_system_prompt_override'])) {
+            $entity->clientSystemPromptOverride = $meta['client_system_prompt_override'];
             $dirty = true;
         }
         if (\array_key_exists('parent_id', $meta)) {

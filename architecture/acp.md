@@ -388,7 +388,8 @@ or the description of a notice.
 
 A client's system prompt is a property of the session, not of the process.
 `HatfieldAcpAgent` reads `systemPrompt` at `session/new` and `session/load`
-(`clientSystemPromptOf()`: append mode and text blocks only, the blocks joined by
+(`clientSystemPromptOf()`: append mode, or override where [isolated sessions](#isolated-sessions)
+are offered, and text blocks only, the blocks joined by
 newlines) and stores the text in the session row,
 `hatfield_session.client_system_prompt`. At `session/new` the agent writes it
 through `HatfieldSessionStore::updateMetadata()` once the session is registered. At
@@ -401,7 +402,7 @@ the session keeps the text it ran with; `InProcessAgentSessionClient` before it
 builds the context of the attach. A load without the field writes nothing, so the
 stored text stays. The text is read and refused before anything is created or
 attached, and before a failed session of the connection is replaced at a load. The
-capability is advertised as `systemPrompt: {}`, which names no mode besides append.
+capability is advertised as `systemPrompt: {}`, which names no mode besides append, except by a process that offers isolated sessions.
 
 The text is used at one point, `InProcessAgentSessionClient::buildContextMessages()`.
 It is read with `HatfieldSessionStore::findClientSystemPrompt()`, a scalar query that
@@ -429,6 +430,55 @@ runs this same in-process client, so it builds the system message itself when it
 starts or attaches the run, as the terminal does for a session it resumes. Only this
 client builds the main agent's system message; forks and subagents build their own.
 The text is client content and is never logged.
+
+## Isolated sessions
+
+An isolated session is one whose client system prompt was given in override mode: its model
+receives the client's text as the one system message and the prompt as the one user message,
+and nothing else. It is offered by a process, not negotiated per session: `AcpCommand` sets
+`AcpProcessOptions::$isolation` when the process runs with `--temporary` and `--tools=none`
+alone, and `HatfieldAcpAgent::initialize()` then advertises
+`systemPrompt.mode.override._meta["hatfield.isolation"] = {"version": 1}`; any other process
+advertises `{}`. `clientSystemPromptOf()` accepts `override` only where it is offered and only
+at `session/new`; `session/load` refuses it in every process, and a temporary process refuses
+the load first. An override with a non-empty `mcpServers` is refused before the session exists.
+The session is stored with `hatfield_session.client_system_prompt_override`, written beside the
+text by the same `updateMetadata()`, and every guard reads it through
+`HatfieldSessionStore::isIsolated()`, a scalar query that bypasses the identity map as
+`findClientSystemPrompt()` does, because the controller process must see the ACP process's
+write. Child runs have no row, so they are never isolated.
+
+There is one small guard per place content could reach a provider or an extension, each
+reading the same flag, and no layer over them:
+
+- `InProcessAgentSessionClient::buildContextMessages()` returns the client's text alone as the
+  system message: no Hatfield system prompt, `SYSTEM.md`, `APPEND_SYSTEM.md`, project
+  instructions, skills, agent definitions or extension contributors are built. `startWithContext()`
+  does not expand a prompt template, and neither it nor `attach()` initializes MCP for the run.
+  The process has no tools, so the request carries no tool definitions.
+- `AutoCompactionHookSubscriber` and `ContextBudgetReminderHookSubscriber` prepare nothing for
+  the run, and `ExtensionAfterTurnCommitHookSubscriber` and `ExtensionSessionStartHookSubscriber`
+  call no extension hook. The pre-LLM compaction guard is left as it is: it compacts only on the
+  provider usage of an earlier committed `llm_step_completed` of the turn, and an isolated turn
+  makes one model request, with no tool to call and no second prompt, so there is no earlier step.
+- `JsonlProcessAgentSessionClient::selectForExtensions()` never selects an isolated session for
+  `ExtensionSessionEventPublisher`, at a start, an attach or a shell run. The publisher is
+  therefore never given an isolated session, and `publish()` drops every event of a run it
+  has not selected: no extension sees the session, its prompt, its title or its events, so the
+  Hatfield 360 status forwarding and mail never see it either.
+- `ExtensionToolRegistryBridge::notifyOwner()` refuses a notification to an isolated run with
+  `IsolatedSessionNotificationRefusedException`, logged at info as an intentional refusal with
+  the run id and no identity or text. A notification would start a turn nobody prompted.
+- `HatfieldAcpAgent` advertises no prompt templates to an isolated session and refuses a
+  prompt block that is not text with `invalid params`. `AcpSession` takes one prompt: a
+  `prompted` flag is set once `assertCanPrompt()` accepted the first, and a later prompt,
+  concurrent or after the first ended, is refused with `invalid params` (`-32602`), the code
+  `assertCanPrompt()` uses for a prompt the session cannot take. The session does not fail.
+
+The session name derived from the prompt is stored in the row and deleted with it; it is
+not logged. Deletion is the temporary session's: the row, the session directory and the
+scratch directory are removed when the client disconnects, as any deleted row or file is,
+without overwriting.
 
 ## MCP servers of the client
 

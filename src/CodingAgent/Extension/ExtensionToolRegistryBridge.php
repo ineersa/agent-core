@@ -10,7 +10,9 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobDispatcher;
 use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobRegistry;
+use Ineersa\CodingAgent\Extension\Exception\IsolatedSessionNotificationRefusedException;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
@@ -35,6 +37,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -77,6 +80,8 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         private RunRelationshipReaderInterface $runRelationships,
         private HatfieldSessionRepository $sessions,
         private SessionContextInterface $sessionContext,
+        private HatfieldSessionStore $sessionStore,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -88,6 +93,19 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function notifyOwner(OwnerNotificationDTO $notification): void
     {
         $this->toolInvoker->assertOwner($notification->runId);
+        if ($this->sessionStore->isIsolated($notification->runId)) {
+            // Intentional refusal: a notification would start a turn nobody prompted, and give the model of an
+            // isolated session what its client did not send. Neither the identity nor the text is logged.
+            $this->logger->info('extension.owner_notification_refused', [
+                'component' => 'extension_api',
+                'event_type' => 'owner_notification_refused',
+                'run_id' => $notification->runId,
+                'session_id' => $notification->runId,
+                'reason' => 'isolated_session',
+            ]);
+
+            throw new IsolatedSessionNotificationRefusedException(\sprintf('Session "%s" is isolated: its model receives what its client sent alone, so no notification is delivered to it.', $notification->runId));
+        }
         $violations = Validation::createValidator()->validate([
             'identity' => $notification->identity, 'text' => $notification->text,
         ], new Assert\Collection([

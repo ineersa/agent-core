@@ -460,6 +460,27 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertNull($this->store->findClientSystemPrompt('child-run'));
     }
 
+    public function testASessionIsIsolatedOnlyWhenItsClientTextWasStoredInOverrideModeAndTheFlagIsReadOutsideTheIdentityMap(): void
+    {
+        $appended = $this->store->createSession('Appended');
+        $this->store->updateMetadata($appended, ['client_system_prompt' => 'After the agent prompt.', 'client_system_prompt_override' => false]);
+        $isolated = $this->store->createSession('Isolated');
+        $this->store->updateMetadata($isolated, ['client_system_prompt' => 'Alone.', 'client_system_prompt_override' => true]);
+
+        $plain = $this->store->createSession('Plain');
+
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        $entityManager->clear();
+        $this->assertFalse($this->store->isIsolated($plain));
+        $this->assertFalse($this->store->isIsolated($appended));
+        $this->assertTrue($this->store->isIsolated($isolated));
+        $this->assertSame('Alone.', $this->store->findClientSystemPrompt($isolated));
+        $this->assertSame([], $entityManager->getUnitOfWork()->getIdentityMap());
+        // A child run and an unknown session are not isolated sessions.
+        $this->assertFalse($this->store->isIsolated('child-run'));
+        $this->assertFalse($this->store->isIsolated('2147483647'));
+    }
+
     public function testExistsReturnsFalseForMissingSession(): void
     {
         $this->assertFalse($this->store->exists('nonexistent-session-id'));

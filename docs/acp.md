@@ -99,7 +99,9 @@ does not resolve it.
   prompted turn fails. A turn that fails on a question a subagent asked is told the same way, with
   the error of the answer the client gave.
 - A client can give a session a system prompt of its own, which is appended to Hatfield's (see
-  [Client system prompt](#client-system-prompt)).
+  [Client system prompt](#client-system-prompt)), or, in an agent started with `--temporary`
+  and `--tools=none`, replaces everything Hatfield would send (see
+  [Isolated sessions](#isolated-sessions)).
 - A failed run answers its prompt with a JSON-RPC error that carries the original error message. The
   runtime of the session stops, and the session refuses further prompts until the client loads the
   session again, on the same connection. A prompt is answered with an error the same way when the
@@ -134,7 +136,8 @@ written, and a session created afterwards does not inherit the change.
 ## Client system prompt
 
 The agent advertises `sessionCapabilities.systemPrompt: {}`: it takes a system prompt
-from the client in append mode alone. `session/new` and `session/load` accept it as
+from the client in append mode, and in no other unless it was started for
+[isolated sessions](#isolated-sessions). `session/new` and `session/load` accept it as
 `systemPrompt`, with text blocks:
 
 ```json
@@ -160,9 +163,45 @@ stored text and sends nothing for it, the terminal when it resumes the session i
 - Text blocks are joined by newlines.
 
 A `systemPrompt` is refused with `invalid params`, before anything is created or
-attached, when its mode is anything but `append`, when a block is not a text block,
-or when no block has text. The text is client content: it is stored with the session
-in the project and is never logged.
+attached, when its mode is anything but `append` (or `override` where it is offered),
+when a block is not a text block, or when no block has text. The text is client
+content: it is stored with the session in the project and is never logged.
+
+## Isolated sessions
+
+`hatfield acp --temporary --tools=none` offers a client system prompt in override
+mode as well. Its `initialize` response advertises:
+
+```json
+{ "mode": { "override": { "_meta": { "hatfield.isolation": { "version": 1 } } } } }
+```
+
+A session created by `session/new` with `"mode": "override"` is isolated. Every
+request its turn makes to the model carries two messages and nothing else: a system
+message with the client's text (text blocks joined by newlines) and a user message
+with the prompt as the client wrote it. No tool is offered. Nothing Hatfield adds
+to a session reaches the model: not its system prompt, `SYSTEM.md`, `APPEND_SYSTEM.md`,
+`AGENTS.md`, skills, agent definitions, MCP servers, prompt templates (a prompt that
+starts with `/name` is sent as written), context reminders, compaction, stored memory or
+extensions. No extension hook runs for the session, no extension is told of it, and none
+can deliver a notification into it. The model and reasoning effort the client sets for
+the session are those of the request. Other sessions of the same agent, in append mode
+or without a `systemPrompt`, run as they do anywhere.
+
+An isolated session takes one prompt of text blocks. Each of these is refused with
+`invalid params` (`-32602`):
+
+- `session/new` with `"mode": "override"` and a non-empty `mcpServers`: an isolated
+  session connects no MCP server.
+- `session/new` or `session/load` with `"mode": "override"` in an agent started
+  without both options; `session/load` refuses it in every agent.
+- A prompt block that is not a text block.
+- A second prompt, whether sent while the first runs or after it ended.
+
+The session is temporary: when the client disconnects, its row, its session directory
+and its scratch directory are deleted. Deleted content is removed as any deleted
+database row or file is, not overwritten. The client's text, the prompt and the
+answer are never logged.
 
 ## MCP servers
 

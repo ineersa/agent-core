@@ -275,11 +275,12 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->sessionId = $runId;
         $this->activeRunId = $runId;
         $this->primaryRunId = $runId;
-        $this->extensionEvents->select($runId, false);
-        if (null !== $request->localPromptText) {
-            $this->extensionEvents->promptSubmitted($runId, $request->localPromptText);
+        if ($this->selectForExtensions($runId, false)) {
+            if (null !== $request->localPromptText) {
+                $this->extensionEvents->promptSubmitted($runId, $request->localPromptText);
+            }
+            $this->extensionEventsLive = true;
         }
-        $this->extensionEventsLive = true;
 
         $this->ensureProcessRunning();
 
@@ -418,7 +419,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->sessionId = $runId;
         $this->activeRunId = $runId;
         $this->primaryRunId = $runId;
-        $this->extensionEvents->select($runId, true);
+        $this->selectForExtensions($runId, true);
         $this->extensionEventsLive = false;
         // Before the process is made sure of: a controller found gone is replaced and resumes this run itself.
         $this->clientMcpServers = $clientMcpServers;
@@ -677,8 +678,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->primaryRunId = $sessionId;
         if ($sessionId !== $this->extensionEvents->sessionId()) {
             // A first shell command selects a new session without a bootstrap.
-            $this->extensionEvents->select($sessionId, false);
-            $this->extensionEventsLive = true;
+            $this->extensionEventsLive = $this->selectForExtensions($sessionId, false);
         }
         $this->ensureProcessRunning();
         $this->waitForRuntimeReady();
@@ -1315,6 +1315,21 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         $this->suffixSequence = $this->suffixIndex = 0;
 
         return $event;
+    }
+
+    /**
+     * Selects the session for the extensions' session events, unless it is isolated: an isolated session (an ACP
+     * systemPrompt in override mode) is never given to the publisher, so no listener sees its prompt, its answer
+     * or any of its events, and none can deliver into it.
+     */
+    private function selectForExtensions(string $runId, bool $resumed): bool
+    {
+        if ($this->sessionStore->isIsolated($runId)) {
+            return false;
+        }
+        $this->extensionEvents->select($runId, $resumed);
+
+        return true;
     }
 
     private function resetSuffix(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Compaction;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
@@ -22,6 +23,8 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Compaction\AutoCompactionHookSubscriber;
 use Ineersa\CodingAgent\Compaction\ProviderContextUsageResolver;
 use Ineersa\CodingAgent\Config\CompactionConfig;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -39,6 +42,8 @@ use PHPUnit\Framework\TestCase;
 #[AllowMockObjectsWithoutExpectations]
 final class AutoCompactionHookSubscriberTest extends TestCase
 {
+    use IsolatedSessionStoreTrait;
+
     private AutoCompactionHookSubscriber $subscriber;
     /** @var EventStoreInterface&MockObject */
     private $eventStore;
@@ -93,6 +98,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $this->compactionService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
     }
 
@@ -196,6 +202,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $this->compactionService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $context = $this->createHookContext();
@@ -348,6 +355,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $modelResolver,
             $this->compactionService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $messages = [
@@ -567,6 +575,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $this->compactionService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $this->dispatchPrepared($freshSubscriber, $this->createHookContext());
@@ -877,6 +886,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $summaryOnlyService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $context = $this->createHookContext();
@@ -954,6 +964,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $summaryPlusFreshService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $context = $this->createHookContext();
@@ -1009,6 +1020,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $failedService,
             $this->metadataReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $context = $this->createHookContext();
@@ -1067,6 +1079,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             $this->modelResolver,
             $compactionService,
             $childReader,
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
 
         $messages = [$this->makeTextMessage('user', 'Hello')];
@@ -1079,6 +1092,25 @@ final class AutoCompactionHookSubscriberTest extends TestCase
 
         $this->assertCount(0, $this->commandBus->messages,
             'Agent child runs must not dispatch CompactRun from after-turn auto-compaction.');
+    }
+
+    public function testAnIsolatedSessionIsNeverCompacted(): void
+    {
+        $subscriber = new AutoCompactionHookSubscriber(
+            $this->providerUsageResolver,
+            $this->compactionConfig,
+            $this->modelResolver,
+            $this->compactionService,
+            StubRunRelationshipReader::topLevel('7'),
+            $this->isolatingSessionStore(),
+        );
+        $this->stubChronologicalEvents([$this->makeLlmStepCompletedEvent(12000)]);
+        $runState = new RunState(runId: '7', status: RunStatus::Running, turnNo: 1, messages: [$this->makeTextMessage('user', 'Hello')], model: null);
+
+        $this->assertSame([], $subscriber->prepareAfterTurnCommit(
+            new AfterTurnCommitHookContext(runId: '7', turnNo: 1, status: 'running', events: [], effectsCount: 0, runState: $runState),
+            $runState->lastSeq,
+        ));
     }
 
     private function dispatchPrepared(AutoCompactionHookSubscriber $subscriber, AfterTurnCommitHookContext $context): void

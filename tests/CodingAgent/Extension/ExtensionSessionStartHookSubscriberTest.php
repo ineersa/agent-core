@@ -10,6 +10,8 @@ use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobMessage;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Runtime\Controller\ExtensionSessionStartHookSubscriber;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
@@ -26,6 +28,8 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
  */
 final class ExtensionSessionStartHookSubscriberTest extends IsolatedKernelTestCase
 {
+    use IsolatedSessionStoreTrait;
+
     #[Test]
     public function controllerSessionStartDispatchesRegisteredHooks(): void
     {
@@ -44,7 +48,7 @@ final class ExtensionSessionStartHookSubscriberTest extends IsolatedKernelTestCa
         });
 
         $logger = new TestLogger();
-        $subscriber = new ExtensionSessionStartHookSubscriber($registry, $logger);
+        $subscriber = new ExtensionSessionStartHookSubscriber($registry, $logger, self::getContainer()->get(HatfieldSessionStore::class));
         $dispatcher = new EventDispatcher();
         $dispatcher->addListener(ControllerSessionStartingEvent::class, $subscriber->onSessionStarting(...));
         $dispatcher->dispatch(new ControllerSessionStartingEvent('session-start-1'));
@@ -83,7 +87,7 @@ final class ExtensionSessionStartHookSubscriberTest extends IsolatedKernelTestCa
             }
         });
 
-        $subscriber = new ExtensionSessionStartHookSubscriber($registry, new TestLogger());
+        $subscriber = new ExtensionSessionStartHookSubscriber($registry, new TestLogger(), self::getContainer()->get(HatfieldSessionStore::class));
         $subscriber->onSessionStarting(new ControllerSessionStartingEvent('session-live-1'));
 
         $sent = $transport->getSent();
@@ -93,5 +97,22 @@ final class ExtensionSessionStartHookSubscriberTest extends IsolatedKernelTestCa
         $this->assertSame('test.session-start', $message->handlerId);
         $this->assertSame('session-live-1', $message->payload['session_id'] ?? null);
         $this->assertSame('test.session-start.session-live-1.attempt.1', $message->jobId);
+    }
+
+    #[Test]
+    public function noSessionStartHookIsCalledForAnIsolatedSession(): void
+    {
+        $registry = new ExtensionHookRegistry();
+        $registry->addSessionStartHook(new class implements AfterSessionStartHookInterface {
+            public function onAfterSessionStart(AfterSessionStartHookContextDTO $context): void
+            {
+                throw new \LogicException('A session-start hook was called for an isolated session.');
+            }
+        });
+        $logger = new TestLogger();
+
+        (new ExtensionSessionStartHookSubscriber($registry, $logger, $this->isolatingSessionStore()))->onSessionStarting(new ControllerSessionStartingEvent('7'));
+
+        $this->assertSame([], $logger->records);
     }
 }

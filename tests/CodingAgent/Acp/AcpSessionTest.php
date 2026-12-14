@@ -1903,6 +1903,59 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $session->cancel();
     }
 
+    public function testAnIsolatedSessionTakesOnePromptAndRefusesAnotherWhileItRunsAndAfterItEnded(): void
+    {
+        $sessionId = $this->store->createSession(draft: true, temporary: true);
+        $session = $this->session($sessionId, draft: true, temporary: true, isolated: true);
+        $this->client->expects($this->once())->method('start')->with(new StartRunRequest(
+            prompt: 'Brief me.',
+            runId: $sessionId,
+            localPromptText: 'Brief me.',
+        ))->willReturn(new RunHandle($sessionId));
+        // Neither of the other prompts reaches the runtime, as a follow-up or otherwise.
+        $this->client->expects($this->never())->method('send');
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+
+        // Fibers run in the order they were started: the first prompt took the session when the second comes.
+        $turn = async(static fn () => $session->prompt('Brief me.', new NullCancellation()));
+        $concurrent = async(fn (): JsonRpcException => $this->promptError($session, 'And this too.'));
+        $settle = async(function () use ($sessionId): void {
+            $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        });
+        [$stopReason, $whileRunning] = await([$turn, $concurrent, $settle]);
+        $afterwards = $this->promptError($session, 'One more.');
+
+        $this->assertSame(StopReason::EndTurn, $stopReason);
+        $refusal = \sprintf('Session "%s" is isolated and takes one prompt, which it was given already.', $sessionId);
+        foreach ([$whileRunning, $afterwards] as $error) {
+            $this->assertSame(ErrorCode::InvalidParams, $error->error->code);
+            $this->assertSame($refusal, $error->error->message);
+        }
+        // A refused prompt does not fail the session.
+        $this->assertFalse($session->isFailed());
+    }
+
+    public function testTheCancelledTurnOfAnIsolatedSessionEndsCancelledAndTheSessionTakesNoOtherPrompt(): void
+    {
+        $sessionId = $this->store->createSession(draft: true, temporary: true);
+        $session = $this->session($sessionId, draft: true, temporary: true, isolated: true);
+        $this->client->expects($this->once())->method('start')->willReturn(new RunHandle($sessionId));
+        $this->client->expects($this->once())->method('cancel')->with($sessionId);
+        $this->client->expects($this->never())->method('send');
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+
+        $turn = async(static fn () => $session->prompt('Brief me.', new NullCancellation()));
+        $cancel = async($session->cancel(...));
+        $settle = async(function () use ($sessionId): void {
+            $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        });
+
+        $this->assertSame(StopReason::Cancelled, await([$turn, $cancel, $settle])[0]);
+        $error = $this->promptError($session, 'Try again.');
+        $this->assertSame(ErrorCode::InvalidParams, $error->error->code);
+        $this->assertSame(\sprintf('Session "%s" is isolated and takes one prompt, which it was given already.', $sessionId), $error->error->message);
+    }
+
     public function testAPromptThatComesWhileAnotherIsStillStartingIsRefusedAsOnARunningSession(): void
     {
         $sessionId = $this->store->createSession('First');
@@ -2809,7 +2862,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     }
 
     /** @param AcpClientCapabilities|null $capabilities What the client can show; by default forms, but no notices */
-    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null, bool $temporary = false): AcpSession
+    private function session(string $sessionId, bool $draft = false, ?AcpClientCapabilities $capabilities = null, bool $temporary = false, bool $isolated = false): AcpSession
     {
         return $this->sessions[] = new AcpSession(
             sessionId: $sessionId,
@@ -2824,6 +2877,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             transcripts: $this->transcripts,
             sessionStore: $this->store,
             logger: $this->logger,
+            isolated: $isolated,
         );
     }
 

@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Config\CompactionConfig;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
@@ -32,6 +33,7 @@ use Psr\Log\NullLogger;
  * Failed delivery retains the journal for recovery.
  *
  * Guards:
+ *  - Isolated sessions (ACP systemPrompt override): no model but the turn's sees their content
  *  - Agent child runs (subagent; session.kind=agent_child) via
  *    RunRelationshipReader — children never auto-compact
  *  - Auto disabled via compaction.auto_enabled (per-provider/per-model overrides)
@@ -53,6 +55,7 @@ final class AutoCompactionHookSubscriber implements EssentialAfterTurnHookInterf
         private readonly RunModelResolverInterface $modelResolver,
         private readonly CompactionServiceInterface $compactionService,
         private readonly RunRelationshipReaderInterface $relationshipReader,
+        private readonly HatfieldSessionStore $sessions,
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -65,6 +68,10 @@ final class AutoCompactionHookSubscriber implements EssentialAfterTurnHookInterf
             return [];
         }
         $runId = $context->runId;
+        // An isolated session's content goes to no model but the one request of its turn.
+        if ($this->sessions->isIsolated($runId)) {
+            return [];
+        }
 
         // Guard: subagent child runs never compact (auto or manual).
         // Missing operational identity fails closed (skip auto-compaction).
