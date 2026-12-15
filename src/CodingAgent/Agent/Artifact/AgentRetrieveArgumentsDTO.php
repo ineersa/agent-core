@@ -17,7 +17,7 @@ final class AgentRetrieveArgumentsDTO
     public function __construct(
         #[Schema(description: AgentIdFactory::SCHEMA_DESCRIPTION)]
         #[Assert\NotBlank]
-        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE)]
+        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE, htmlPattern: AgentIdFactory::SCHEMA_PATTERN)]
         public readonly string $agent_id,
         #[Schema(description: 'Default handoff: latest handoff. metadata: status, timestamps, counts and failure details. events/history: bounded summaries without raw payloads. handoff_history: prior handoffs. debug: internal IDs and artifact paths.')]
         #[Assert\Choice(choices: ['handoff', 'metadata', 'events', 'history', 'handoff_history', 'debug'], message: 'Invalid mode "{{ value }}". Supported modes: handoff, metadata, events, history, handoff_history, debug.')]

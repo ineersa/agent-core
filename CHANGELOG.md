@@ -3,6 +3,15 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.3 (2026-12-15)
+
+### Fixed
+
+- OpenAI no longer rejects requests with `Invalid schema for function
+  'agent_cancel': null is not of type "string"`. The `agent_id` schema of
+  `agent_cancel`, `agent_resume`, `agent_retrieve` and `agent_steer` now
+  carries a valid pattern. Affected sessions can continue after upgrading.
+
 ## 0.3.2 (2026-12-14)
 
 ### Breaking changes

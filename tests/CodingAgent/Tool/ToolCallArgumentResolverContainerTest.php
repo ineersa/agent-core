@@ -57,6 +57,27 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
         $this->assertArrayNotHasKey('handoffId', $properties, 'agent_retrieve provider schema must not expose camelCase handoffId.');
     }
 
+    public function testContainerSchemasNeverExposeANullKeyword(): void
+    {
+        // Assert\Regex yields no HTML pattern for a regex with modifiers, and
+        // Symfony AI then emits `pattern: null`. OpenAI rejects the whole
+        // request for it, whether or not the model calls the tool.
+        $tools = self::getContainer()->get(ToolboxInterface::class)->getTools();
+        $this->assertNotSame([], $tools);
+        foreach ($tools as $tool) {
+            $this->assertSame([], $this->nullKeywordPaths($tool->getParameters() ?? []), \sprintf('Tool %s exposes null schema keywords.', $tool->getName()));
+        }
+    }
+
+    #[TestWith(['agent_cancel'])]
+    #[TestWith(['agent_resume'])]
+    #[TestWith(['agent_retrieve'])]
+    #[TestWith(['agent_steer'])]
+    public function testContainerSchemaExposesAnchoredAgentIdPattern(string $toolName): void
+    {
+        $this->assertSame('^[a-z]+-[0-9]{4}$', $this->toolboxParameterSchema($toolName, 'agent_id')['pattern']);
+    }
+
     public function testContainerSchemaOmitsBashMaximumByDefault(): void
     {
         $config = self::getContainer()->get(BashToolConfig::class);
@@ -176,6 +197,30 @@ final class ToolCallArgumentResolverContainerTest extends IsolatedKernelTestCase
         }
 
         $this->fail(\sprintf('Tool %s not registered in the container toolbox.', $toolName));
+    }
+
+    /**
+     * Null is a legal value inside enum, const, default and examples, never as a keyword's own value.
+     *
+     * @param array<array-key, mixed> $schema
+     *
+     * @return list<string>
+     */
+    private function nullKeywordPaths(array $schema, string $path = ''): array
+    {
+        $paths = [];
+        foreach ($schema as $keyword => $value) {
+            if (\in_array($keyword, ['enum', 'const', 'default', 'examples'], true)) {
+                continue;
+            }
+            if (null === $value) {
+                $paths[] = $path.'/'.$keyword;
+            } elseif (\is_array($value)) {
+                array_push($paths, ...$this->nullKeywordPaths($value, $path.'/'.$keyword));
+            }
+        }
+
+        return $paths;
     }
 }
 
