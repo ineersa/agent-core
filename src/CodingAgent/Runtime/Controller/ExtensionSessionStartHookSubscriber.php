@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Runtime\Controller;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookContextDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
@@ -22,6 +23,7 @@ final readonly class ExtensionSessionStartHookSubscriber
     public function __construct(
         private ExtensionHookRegistry $hookRegistry,
         private LoggerInterface $logger,
+        private HatfieldSessionStore $sessions,
         private ?ChildRunExtensionAllowlistReaderInterface $extensionAllowlistReader = null,
     ) {
     }
@@ -29,6 +31,10 @@ final readonly class ExtensionSessionStartHookSubscriber
     #[AsEventListener(event: ControllerSessionStartingEvent::class)]
     public function onSessionStarting(ControllerSessionStartingEvent $event): void
     {
+        // No extension takes part in an isolated session.
+        if ($this->sessions->isIsolated($event->sessionId)) {
+            return;
+        }
         $dto = new AfterSessionStartHookContextDTO(runId: $event->sessionId);
         $allowed = $this->extensionAllowlistReader?->readAllowedExtensions($event->sessionId);
 

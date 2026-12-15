@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ContextBudgetReminderConfig;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedMetadataDTO;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -37,12 +38,17 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
         private ContextBudgetReminderConfig $config,
         private AppConfig $appConfig,
         private RunStartedMetadataReader $metadataReader,
+        private HatfieldSessionStore $sessions,
     ) {
     }
 
     public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array
     {
         if (null === $context->runState->parentRunId && $this->config->disableForMain) {
+            return [];
+        }
+        // An isolated session's model receives the client's text and the prompt alone, never a reminder.
+        if ($this->sessions->isIsolated($context->runId)) {
             return [];
         }
 

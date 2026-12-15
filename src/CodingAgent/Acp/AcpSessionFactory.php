@@ -42,8 +42,9 @@ final class AcpSessionFactory
      * reads the row when the first prompt starts the run.
      *
      * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave the session, in the shape of configured ones
+     * @param bool                       $isolated         The client's system prompt replaces Hatfield's context (override mode)
      */
-    public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null, array $clientMcpServers = []): AcpSession
+    public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null, array $clientMcpServers = [], bool $isolated = false): AcpSession
     {
         $options ??= new AcpProcessOptions();
         $model = $options->model ?? $this->modelSelection->resolveInitialModel();
@@ -59,6 +60,7 @@ final class AcpSessionFactory
             $client,
             $options->temporary,
             $clientMcpServers,
+            $isolated,
         );
     }
 
@@ -71,7 +73,7 @@ final class AcpSessionFactory
     /**
      * @param list<array<string, mixed>> $clientMcpServers The MCP servers the client gave the session, in the shape of configured ones
      */
-    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities, bool $temporary = false, array $clientMcpServers = []): AcpSession
+    private function create(AgentConnection $connection, string $sessionId, bool $draft, AcpClientCapabilities $capabilities, bool $temporary = false, array $clientMcpServers = [], bool $isolated = false): AcpSession
     {
         $client = $this->clients->get(JsonlProcessAgentSessionClient::class);
 
@@ -89,6 +91,7 @@ final class AcpSessionFactory
             sessionStore: $this->sessionStore,
             logger: $this->logger,
             clientMcpServers: $clientMcpServers,
+            isolated: $isolated,
         );
     }
 }

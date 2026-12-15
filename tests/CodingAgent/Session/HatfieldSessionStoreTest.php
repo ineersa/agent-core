@@ -112,6 +112,36 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testTheDeletionOfAnIsolatedSessionIsToldToNoExtensionButShutsItsSessionDown(): void
+    {
+        $id = $this->store->createSession('Isolated', temporary: true);
+        // Written by another process, as the ACP process writes it: the flag is read from the committed row.
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()->executeStatement(
+            'UPDATE hatfield_session SET client_system_prompt = ?, client_system_prompt_override = 1 WHERE id = ?',
+            ['Alone.', (int) $id],
+        );
+        $seen = new \ArrayObject();
+        $deleted = static function (SessionDeletedEvent $event) use ($seen): void {
+            $seen[] = 'deleted '.$event->runId;
+        };
+        $shutdown = static function (ControllerSessionShutdownEvent $event) use ($seen): void {
+            $seen[] = 'shutdown '.$event->sessionId;
+        };
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        $dispatcher->addListener(SessionDeletedEvent::class, $deleted);
+        $dispatcher->addListener(ControllerSessionShutdownEvent::class, $shutdown);
+        try {
+            $this->store->deleteSession($id);
+        } finally {
+            $dispatcher->removeListener(SessionDeletedEvent::class, $deleted);
+            $dispatcher->removeListener(ControllerSessionShutdownEvent::class, $shutdown);
+        }
+
+        $this->assertFalse($this->store->exists($id));
+        $this->assertDirectoryDoesNotExist($this->store->resolveSessionsBasePath().'/'.$id);
+        $this->assertSame(['shutdown '.$id], $seen->getArrayCopy());
+    }
+
     public function testFailedLocalDeletionNeverPublishesDeletion(): void
     {
         $id = $this->store->createSession('Rollback hook');
@@ -458,6 +488,27 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->store->updateMetadata($id, ['client_system_prompt' => '']);
         $this->assertNull($this->store->findClientSystemPrompt($id));
         $this->assertNull($this->store->findClientSystemPrompt('child-run'));
+    }
+
+    public function testASessionIsIsolatedOnlyWhenItsClientTextWasStoredInOverrideModeAndTheFlagIsReadOutsideTheIdentityMap(): void
+    {
+        $appended = $this->store->createSession('Appended');
+        $this->store->updateMetadata($appended, ['client_system_prompt' => 'After the agent prompt.', 'client_system_prompt_override' => false]);
+        $isolated = $this->store->createSession('Isolated');
+        $this->store->updateMetadata($isolated, ['client_system_prompt' => 'Alone.', 'client_system_prompt_override' => true]);
+
+        $plain = $this->store->createSession('Plain');
+
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        $entityManager->clear();
+        $this->assertFalse($this->store->isIsolated($plain));
+        $this->assertFalse($this->store->isIsolated($appended));
+        $this->assertTrue($this->store->isIsolated($isolated));
+        $this->assertSame('Alone.', $this->store->findClientSystemPrompt($isolated));
+        $this->assertSame([], $entityManager->getUnitOfWork()->getIdentityMap());
+        // A child run and an unknown session are not isolated sessions.
+        $this->assertFalse($this->store->isIsolated('child-run'));
+        $this->assertFalse($this->store->isIsolated('2147483647'));
     }
 
     public function testExistsReturnsFalseForMissingSession(): void

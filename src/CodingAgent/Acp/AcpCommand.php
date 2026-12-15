@@ -88,6 +88,8 @@ final class AcpCommand
                     '' !== $reasoning ? $reasoning : null,
                 ),
                 reasoning: '' !== $reasoning ? $reasoning : null,
+                // The allowlist the startup applied, where `none` must stand alone.
+                isolation: $temporary && ['none'] === ToolFilterRuntimeConfig::parseToolNameList($this->toolFilters->tools),
             );
 
             $this->agentProcess->run($application->getVersion(), StreamTransport::stdio(), $options);

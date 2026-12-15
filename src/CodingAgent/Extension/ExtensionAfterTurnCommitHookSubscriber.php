@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Extension;
 use Ineersa\AgentCore\Contract\Extension\HookSubscriberInterface;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitEventSummaryDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
 use Psr\Log\LoggerInterface;
@@ -22,12 +23,18 @@ final readonly class ExtensionAfterTurnCommitHookSubscriber implements HookSubsc
     public function __construct(
         private ExtensionHookRegistry $hookRegistry,
         private LoggerInterface $logger,
+        private HatfieldSessionStore $sessions,
         private ?ChildRunExtensionAllowlistReaderInterface $extensionAllowlistReader = null,
     ) {
     }
 
     public function handleAfterTurnCommit(AfterTurnCommitHookContext $context): AfterTurnCommitHookContext
     {
+        // No extension sees an isolated session's turn: none may send its content to a model or add to it.
+        if ($this->sessions->isIsolated($context->runId)) {
+            return $context;
+        }
+
         $dto = new AfterTurnCommitHookContextDTO(
             runId: $context->runId,
             turnNo: $context->turnNo,

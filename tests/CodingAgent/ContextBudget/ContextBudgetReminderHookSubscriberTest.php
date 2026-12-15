@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\ContextBudget;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
@@ -25,6 +26,8 @@ use Ineersa\CodingAgent\Config\ContextBudgetReminderConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\ContextBudget\ContextBudgetReminderHookSubscriber;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Constraint\Callback;
@@ -41,6 +44,8 @@ use PHPUnit\Framework\TestCase;
 #[AllowMockObjectsWithoutExpectations]
 final class ContextBudgetReminderHookSubscriberTest extends TestCase
 {
+    use IsolatedSessionStoreTrait;
+
     /** @var EventStoreInterface&MockObject */
     private $eventStore;
     /** @var AgentRunnerInterface&MockObject */
@@ -61,6 +66,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             ),
             $this->appConfigWithCatalogWindow(272000),
             $this->metadataReader(),
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
     }
 
@@ -72,6 +78,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             new ContextBudgetReminderConfig(),
             $this->appConfigWithCatalogWindow(272000),
             $this->metadataReader(),
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
         $this->eventStore->expects($this->never())->method('firstFor');
         $this->eventStore->expects($this->never())->method('reverseFor');
@@ -387,6 +394,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             new ContextBudgetReminderConfig(disableForMain: $disableMain, disableForSubagents: $disableSubagents),
             $this->appConfigWithCatalogWindow(272000),
             $this->metadataReader(),
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
         );
         $this->mockEvents([$this->runStarted(1, 272000, $session)]);
         $expectation = $this->agentRunner->expects($suppressed ? $this->never() : $this->once())
@@ -417,6 +425,28 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             yield 'historical fork child follows subagent flag '.$level => [$historicalFork, true, $tokens, true, true];
             yield 'parent ignores subagent flag '.$level => [[], true, $tokens, false, false];
         }
+    }
+
+    public function testAnIsolatedSessionIsNeverReminded(): void
+    {
+        $subscriber = new ContextBudgetReminderHookSubscriber(
+            $this->eventStore,
+            new ContextBudgetReminderConfig(earlyInputTokens: 200000, urgentRemainingTokens: 25000, disableForMain: false),
+            $this->appConfigWithCatalogWindow(272000),
+            $this->metadataReader(),
+            $this->isolatingSessionStore(),
+        );
+        $this->eventStore->expects($this->never())->method('firstFor');
+        $this->eventStore->expects($this->never())->method('reverseFor');
+
+        $this->assertSame([], $subscriber->prepareAfterTurnCommit(new AfterTurnCommitHookContext(
+            runId: '7',
+            turnNo: 1,
+            status: RunStatus::Running->value,
+            events: [$this->summary(2, RunEventTypeEnum::LlmStepCompleted->value, ['usage' => ['input_tokens' => 260000]])],
+            effectsCount: 0,
+            runState: new RunState(runId: '7', status: RunStatus::Running, version: 1, turnNo: 1, lastSeq: 1, model: 'test/model'),
+        ), 1));
     }
 
     private function dispatchPrepared(ContextBudgetReminderHookSubscriber $subscriber, AfterTurnCommitHookContext $context): void

@@ -421,7 +421,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $bus = new TestMessageBus();
         $compaction = $this->createStub(CompactionServiceInterface::class);
         $compaction->method('prepare')->willReturn(CompactionPrepareResult::ready(messagesToSummarize: $state->messages, retainedTailMessages: [], tokenEstimateBefore: 12000, messagesCompacted: 1, messagesRetained: 0, firstRetainedIndex: 1, priorSummaryPresent: false));
-        $auto = new AutoCompactionHookSubscriber(new ProviderContextUsageResolver($store), new CompactionConfig(autoEnabled: true, compactAfterTokens: 11000, keepRecentTokens: 10), $this->createStub(RunModelResolverInterface::class), $compaction, StubRunRelationshipReader::topLevel($run));
+        $auto = new AutoCompactionHookSubscriber(new ProviderContextUsageResolver($store), new CompactionConfig(autoEnabled: true, compactAfterTokens: 11000, keepRecentTokens: 10), $this->createStub(RunModelResolverInterface::class), $compaction, StubRunRelationshipReader::topLevel($run), $container->get(HatfieldSessionStore::class));
         $cleanup = $this->createMock(HookSubscriberInterface::class);
         $cleanup->expects($this->once())->method('handleAfterTurnCommit')->willReturnCallback(function (AfterTurnCommitHookContext $context): AfterTurnCommitHookContext {
             $this->assertSame(RunStatus::Failed, $context->runState->status);

@@ -163,7 +163,7 @@ final class HatfieldSessionStore
     }
 
     /**
-     * The system prompt text a client asked to append, or null when the session has none.
+     * The system prompt text a client gave the session (to append, or to replace Hatfield's context when the session is isolated), or null when it has none.
      *
      * Read with a scalar query for the same reason as findModelMetadata(): the
      * controller process that builds the system message must see the write another
@@ -178,6 +178,22 @@ final class HatfieldSessionStore
         $text = $this->entityManager->getConnection()->fetchOne('SELECT client_system_prompt FROM hatfield_session WHERE id = ?', [$id]);
 
         return \is_string($text) && '' !== $text ? $text : null;
+    }
+
+    /**
+     * Whether the session is isolated: its client's system prompt replaces Hatfield's context (ACP override mode).
+     *
+     * A scalar query for the same reason as findClientSystemPrompt(): the controller process, and each concern that
+     * stands aside for an isolated session, must see the write the ACP process made.
+     */
+    public function isIsolated(string $sessionId): bool
+    {
+        $id = $this->parsePositiveSessionId($sessionId);
+        if (null === $id) {
+            return false;
+        }
+
+        return (bool) $this->entityManager->getConnection()->fetchOne('SELECT client_system_prompt_override FROM hatfield_session WHERE id = ?', [$id]);
     }
 
     /**
@@ -226,6 +242,10 @@ final class HatfieldSessionStore
         if (\array_key_exists('client_system_prompt', $meta) && \is_string($meta['client_system_prompt'])) {
             // The empty string is no client text.
             $entity->clientSystemPrompt = '' !== $meta['client_system_prompt'] ? $meta['client_system_prompt'] : null;
+            $dirty = true;
+        }
+        if (\array_key_exists('client_system_prompt_override', $meta) && \is_bool($meta['client_system_prompt_override'])) {
+            $entity->clientSystemPromptOverride = $meta['client_system_prompt_override'];
             $dirty = true;
         }
         if (\array_key_exists('parent_id', $meta)) {
@@ -533,7 +553,7 @@ final class HatfieldSessionStore
         $shutdown = new ControllerSessionShutdownEvent($sessionId, permanentDeletion: true);
 
         $connection = $this->entityManager->getConnection();
-        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId, $sessionDir, $draftOnly): ?SessionDeletedEvent {
+        $deleted = $connection->transactional(function () use ($shutdown, $entity, $sessionId, $sessionDir, $draftOnly): SessionDeletedEvent|false|null {
             // Another process may have updated the identity-map copy's row.
             // Capture committed identity inside deletion's transaction while it
             // still exists; post-delete consumers cannot reread this metadata.
@@ -541,7 +561,9 @@ final class HatfieldSessionStore
             if ($draftOnly && !$entity->draft) {
                 return null;
             }
-            $deleted = new SessionDeletedEvent($sessionId, $entity->cwd, $entity->parentId);
+            // No extension is told of an isolated session, its deletion included: the flag is read here, while
+            // the row still exists. The shutdown below is core cleanup and is dispatched for every session.
+            $deleted = $entity->clientSystemPromptOverride ? false : new SessionDeletedEvent($sessionId, $entity->cwd, $entity->parentId);
 
             // Permanent-deletion listeners remove pending SQL work before other
             // shutdown listeners dispose child ownership evidence. Ordinary shutdown retains it.
@@ -574,7 +596,7 @@ final class HatfieldSessionStore
         (new Filesystem())->remove(array_unique([$sessionDir, ...$shutdown->payloadDirectories]));
         // Unlike shutdown listeners, extension notifications run only after both
         // local persistence and filesystem deletion have succeeded.
-        if (!$draftOnly) {
+        if (!$draftOnly && false !== $deleted) {
             $this->dispatcher->dispatch($deleted);
         }
     }

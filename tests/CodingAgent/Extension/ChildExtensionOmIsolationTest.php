@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -18,6 +19,7 @@ use Ineersa\CodingAgent\Extension\Agent\ExtensionAgentJobWorker;
 use Ineersa\CodingAgent\Extension\ExtensionAfterTurnCommitHookSubscriber;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionRegistrationContext;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
@@ -82,6 +84,7 @@ final class ChildExtensionOmIsolationTest extends TestCase
         $subscriber = new ExtensionAfterTurnCommitHookSubscriber(
             $registry,
             new NullLogger(),
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
             new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
         );
 

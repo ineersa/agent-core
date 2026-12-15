@@ -177,8 +177,11 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $this->artifactRegistry?->beginParentLifetime($runId);
 
         // Dispatch MCP session initialize on attach so reopened sessions
-        // also benefit from MCP tools (Phase 3+).
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
+        // also benefit from MCP tools (Phase 3+). An isolated session, attached again by a controller that
+        // replaced its own, connects no server, as at its start.
+        if (!$this->sessionMetaStore->isIsolated($runId)) {
+            $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
+        }
 
         return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapRequestId);
     }
@@ -394,6 +397,15 @@ final class InProcessAgentSessionClient implements AgentSessionClient
      */
     private function buildContextMessages(string $runId): array
     {
+        // An isolated session (an ACP systemPrompt in override mode) gives its model the client's text alone: no
+        // Hatfield prompt, contributor, section or path, and no user-context message.
+        if ($this->sessionMetaStore->isIsolated($runId)) {
+            return [new AgentMessage(
+                role: 'system',
+                content: [['type' => 'text', 'text' => (string) $this->sessionMetaStore->findClientSystemPrompt($runId)]],
+            )];
+        }
+
         $messages = [];
 
         // Build and prepend the system prompt as the first message.
@@ -471,7 +483,9 @@ final class InProcessAgentSessionClient implements AgentSessionClient
     /** @param list<AgentMessage> $messages */
     private function startWithContext(StartRunRequest $request, ?RunMetadata $metadata, array $messages): RunHandle
     {
-        $prompt = $this->promptTemplateService->expandPromptTemplate($request->prompt);
+        // The prompt of an isolated session is sent as written: a template would add Hatfield's text to it.
+        $isolated = $this->sessionMetaStore->isIsolated(trim($request->runId));
+        $prompt = $isolated ? $request->prompt : $this->promptTemplateService->expandPromptTemplate($request->prompt);
 
         if ('' !== $prompt) {
             $messages[] = new AgentMessage(
@@ -536,7 +550,10 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Dispatch MCP session initialize after the run has started.
         // Failure is non-fatal — MCP is optional infrastructure.
-        $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run', $request->mcpServers);
+        // An isolated session connects no server: it has none of its client's, and its model sees no tool.
+        if (!$isolated) {
+            $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run', $request->mcpServers);
+        }
 
         return new RunHandle(runId: $runId, status: 'running');
     }

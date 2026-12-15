@@ -1114,6 +1114,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->createStub(RunModelResolverInterface::class),
             $compaction,
             $container->get(RunRelationshipReaderInterface::class),
+            $container->get(HatfieldSessionStore::class),
         );
         $observer = new class($this->afterTurnCount) implements HookSubscriberInterface {
             public function __construct(private int &$count)

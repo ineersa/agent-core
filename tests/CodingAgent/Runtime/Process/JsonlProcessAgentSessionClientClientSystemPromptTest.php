@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\UnusedBackgroundProcessManagerFactory;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The text of a client system prompt reaches a loaded session through the client that attaches it. Real pipes to a
@@ -128,6 +129,39 @@ final class JsonlProcessAgentSessionClientClientSystemPromptTest extends PerMeth
             $fixture->close();
             TestDirectoryIsolation::removeDirectory($directory);
         }
+    }
+
+    /** The extension session events of this process are given an ordinary session it attaches, never an isolated one. */
+    #[DataProvider('isolation')]
+    public function testAnIsolatedSessionIsNeverSelectedForTheExtensionSessionEvents(bool $isolated): void
+    {
+        $directory = TestDirectoryIsolation::createProjectTempDir('jsonl-client-prompt-isolated');
+        $fixture = new ControlledJsonlControllerFixture($directory);
+        $client = $this->clientOver($fixture->script);
+        $publisher = self::getContainer()->get(ExtensionSessionEventPublisher::class);
+        try {
+            $sessionId = $this->sessionRunning('The client text.');
+            self::getContainer()->get(HatfieldSessionStore::class)->updateMetadata($sessionId, ['client_system_prompt_override' => $isolated]);
+
+            $client->attach($sessionId);
+
+            $this->assertSame($isolated ? '' : $sessionId, $publisher->sessionId());
+            $fixture->connect();
+            $this->assertSame(['spawn', 'resume'], $fixture->commandTypes());
+        } finally {
+            $fixture->emit('', exit: true);
+            $fixture->awaitExit($client);
+            $client->shutdown();
+            $fixture->close();
+            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function isolation(): iterable
+    {
+        yield 'isolated' => [true];
+        yield 'appended' => [false];
     }
 
     /** A session that ran with the given client system prompt, as one a front-end loads again. */
