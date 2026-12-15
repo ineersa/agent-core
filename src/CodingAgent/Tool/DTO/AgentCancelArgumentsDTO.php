@@ -13,7 +13,7 @@ final readonly class AgentCancelArgumentsDTO
     public function __construct(
         #[Schema(description: AgentIdFactory::SCHEMA_DESCRIPTION)]
         #[Assert\NotBlank]
-        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE)]
+        #[Assert\Regex(pattern: AgentIdFactory::PATTERN, message: AgentIdFactory::INVALID_MESSAGE, htmlPattern: AgentIdFactory::SCHEMA_PATTERN)]
         public string $agent_id,
     ) {
     }

@@ -20,6 +20,8 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
 final class AgentIdFactory
 {
     public const string PATTERN = '/^[a-z]+-[0-9]{4}$/D';
+    /** PATTERN for JSON Schema. Symfony derives none from a regex with modifiers and would emit `pattern: null`. */
+    public const string SCHEMA_PATTERN = '^[a-z]+-[0-9]{4}$';
     public const string SCHEMA_DESCRIPTION = 'The child\'s agent_id from its launch, background or completion result, e.g. otter-4821.';
     public const string INVALID_MESSAGE = 'agent_id must be an animal name, a hyphen and four digits, e.g. otter-4821.';
 
