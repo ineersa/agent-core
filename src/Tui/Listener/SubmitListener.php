@@ -35,7 +35,6 @@ use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Tui;
-use Symfony\Component\Uid\Uuid;
 
 /**
  * Handles user message submission (Enter key in the editor).
@@ -180,16 +179,9 @@ final class SubmitListener implements TuiListenerRegistrar
             $pending = null;
             $commandResult = null;
             try {
-                $commandResult = $router->route($text, static function (string $name) use (&$pending, $state, $screen, $tui, $logger): void {
-                    $pending = new TranscriptBlock(
-                        id: 'tui_command_'.Uuid::v7(),
-                        kind: TranscriptBlockKindEnum::System,
-                        runId: $state->sessionId,
-                        seq: \count($state->transcript) + 1,
-                        text: 'Running /'.$name,
-                        meta: ['command' => $name, 'style' => 'muted'],
-                        streaming: true,
-                    );
+                $commandResult = $router->route($text, static function (string $name) use (&$pending, $state, $screen, $blockFactory, $tui, $logger): void {
+                    $pending = $blockFactory->system($state->sessionId, 'Running /'.$name, \count($state->transcript) + 1, 'muted');
+                    $pending = $pending->with(meta: [...$pending->meta, 'extension_command' => $name], streaming: true);
                     $state->appendTranscriptBlock($pending);
                     $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$pending]));
                     self::renderNow($tui, $state, $logger, 'extension_command_started');
@@ -259,7 +251,7 @@ final class SubmitListener implements TuiListenerRegistrar
                 kind: 'error' === $result->role ? TranscriptBlockKindEnum::Error : TranscriptBlockKindEnum::System,
                 runId: $pending->runId,
                 seq: $pending->seq,
-                text: '/'.$pending->meta['command']."\n\n".$result->text,
+                text: '/'.$pending->meta['extension_command']."\n\n".$result->text,
                 meta: ['style' => $result->style],
             )]);
         } else {

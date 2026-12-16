@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Creates transcript blocks for TUI-local messages.
@@ -76,7 +77,8 @@ final readonly class TranscriptBlockFactory
         array $meta = [],
     ): TranscriptBlock {
         return new TranscriptBlock(
-            id: \sprintf('%s_%s_%d', $idPrefix, $runId, $seq),
+            // Removing a pending command can reuse a sequence number while a later row is still visible.
+            id: $idPrefix.'_'.Uuid::v7(),
             kind: $kind,
             runId: $runId,
             seq: $seq,

@@ -440,9 +440,9 @@ final class TuiSessionState
             $block = $this->transcript[$i];
             // Projector prune already removed owned history before the floor,
             // except ToolCall blocks retained for still-visible ToolResults.
-            // Anything else still sitting before the floor is session-local UI
-            // (or stale) and must leave with the evicted segment.
-            if (TranscriptBlockKindEnum::ToolCall === $block->kind) {
+            // Evict old local notices too, but keep an unfinished command's
+            // row until it can display its result or remove itself.
+            if (TranscriptBlockKindEnum::ToolCall === $block->kind || ($block->streaming && isset($block->meta['extension_command']))) {
                 $kept[] = $block;
             }
         }

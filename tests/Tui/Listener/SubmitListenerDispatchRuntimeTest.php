@@ -865,14 +865,45 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
     }
 
     #[Test]
-    public function aLateExtensionNotificationCannotRestoreClearedContent(): void
+    public function removingASilentCommandDoesNotReuseAnInterveningLocalMessageId(): void
+    {
+        $this->client->expects($this->never())->method('start');
+        $harness = new VirtualTuiHarness(sessionId: 'test-session');
+        $handler = $this->createMock(ExtensionCommandHandlerInterface::class);
+        $handler->expects($this->once())->method('handle')->willReturnCallback(static function (): void {
+            \Fiber::suspend();
+        });
+        (new TuiCommandRegistryAdapter($this->catalog))->register(new CommandDefinitionDTO('silent'), $handler);
+        $harness->startInputLoop();
+        try {
+            $submit = new \Fiber(fn () => $this->dispatchSubmit('/silent', screen: $harness->screen(), tui: $harness->tui()));
+            $submit->start();
+            $harness->screen()->promptEditor()->setText('/missing-first');
+            $harness->sendInput("\r");
+            $this->assertMatchesRegularExpression('~Running /silent.*Unknown command: /missing-first~s', self::paintedScreen($harness));
+            $submit->resume();
+            $harness->screen()->promptEditor()->setText('/missing-second');
+            $harness->sendInput("\r");
+            $this->assertMatchesRegularExpression('~Unknown command: /missing-first.*Unknown command: /missing-second~s', self::paintedScreen($harness));
+            $this->assertCount(2, $this->state->transcript);
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
+    #[Test]
+    #[TestWith(['clear'])]
+    #[TestWith(['child'])]
+    #[TestWith(['stop'])]
+    #[TestWith(['retention'])]
+    public function lateNotificationRespectsTheCurrentTranscriptAndView(string $action): void
     {
         $this->client->expects($this->never())->method('start');
         $harness = new VirtualTuiHarness(sessionId: 'test-session');
         $handler = $this->createMock(ExtensionCommandHandlerInterface::class);
         $handler->expects($this->once())->method('handle')->willReturnCallback(static function (string $args, CommandContextInterface $context): void {
             \Fiber::suspend();
-            $context->notify('Stale notification');
+            $context->notify('Late notification', 'error');
         });
         (new TuiCommandRegistryAdapter($this->catalog))->register(new CommandDefinitionDTO('probe'), $handler);
         $harness->startInputLoop();
@@ -880,11 +911,34 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
             $submit = new \Fiber(fn () => $this->dispatchSubmit('/probe', screen: $harness->screen(), tui: $harness->tui()));
             $submit->start();
             $this->assertStringContainsString('Running /probe', self::paintedScreen($harness));
-            $harness->screen()->promptEditor()->setText('/clear');
-            $harness->sendInput("\r");
+            if ('clear' === $action) {
+                $harness->screen()->promptEditor()->setText('/clear');
+                $harness->sendInput("\r");
+            } elseif ('child' === $action) {
+                $this->state->subagentLiveView->active = true;
+                $harness->screen()->setTranscriptBlocks([(new TranscriptBlockFactory())->system('child', 'Child view', 1)]);
+                $harness->tui()->requestRender();
+                $harness->tui()->processRender();
+            } elseif ('stop' === $action) {
+                $harness->stopInputLoop();
+            } else {
+                $floor = (new TranscriptBlockFactory())->system('test-session', 'Compaction marker', 2);
+                $this->state->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$floor], retentionFloorBlockId: $floor->id));
+                $harness->screen()->setTranscriptBlocks($this->state->transcript);
+            }
+            $before = $harness->terminal()->getOutput();
             $submit->resume();
-            $this->assertSame([], $this->state->transcript);
-            $this->assertStringNotContainsString('Stale notification', self::paintedScreen($harness));
+            if ('retention' === $action) {
+                $this->assertMatchesRegularExpression('~Late notification.*Compaction marker~s', self::paintedScreen($harness));
+            } else {
+                $this->assertSame($before, $harness->terminal()->getOutput());
+            }
+            if ('clear' === $action) {
+                $this->assertSame([], $this->state->transcript);
+            } elseif ('child' === $action) {
+                $this->assertStringContainsString('Child view', self::paintedScreen($harness));
+                $this->assertStringContainsString('Late notification', $this->state->transcript[0]->text);
+            }
         } finally {
             $harness->stopInputLoop();
         }
