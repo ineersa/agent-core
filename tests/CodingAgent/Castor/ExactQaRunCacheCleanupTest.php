@@ -119,6 +119,92 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         }
     }
 
+    #[TestWith(['var/test'])]
+    #[TestWith(['.sqlite-databases'])]
+    public function testCleanupRefusesSymlinkedDatabaseScope(string $link): void
+    {
+        require_once ProjectDir::get().'/.castor/helpers.php';
+        $work = TestDirectoryIsolation::createProjectTempDir('qa-database-links');
+        $fs = new Filesystem();
+        try {
+            $this->assertSame($work, realpath($work));
+            $id = 'qa-20260101-000000-1-deadbeef';
+            $db = 'app_test-'.$id.'.sqlite';
+            $test = $work.'/var/test';
+            $list = $work.'/var/tmp/'.$id.'/.sqlite-databases';
+            $target = $work.'/other/'.basename($link);
+            $database = ('var/test' === $link ? $target : $test).'/'.$db;
+            $fs->dumpFile($database, 'protected');
+            $fs->dumpFile('var/test' === $link ? $list : $target, $db."\n");
+            $fs->symlink($target, 'var/test' === $link ? $test : $list);
+            $fs->dumpFile($work.'/var/reports/'.$id.'/.completed', json_encode([$id, 1], \JSON_THROW_ON_ERROR));
+
+            \CastorTasks\prune_completed_qa_reports($work);
+
+            $this->assertStringEqualsFile($database, 'protected');
+            $this->assertFileExists($target);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
+    public function testCompletedRunConsumesOnlyItsRecordedDatabaseAllocations(): void
+    {
+        require_once ProjectDir::get().'/.castor/helpers.php';
+        $work = TestDirectoryIsolation::createProjectTempDir('qa-databases');
+        $fs = new Filesystem();
+        try {
+            $this->assertSame($work, realpath($work));
+            $id = 'qa-20260101-000000-1-deadbeef';
+            $other = 'qa-20260101-000000-1-deadbeee';
+            $db = 'app_test-'.$id.'.sqlite';
+            $unit = 'app_test-'.$id.'-unit-T1-P12.sqlite';
+            $tui = 'app_test-'.$id.'-tui-T1-P13.sqlite';
+            $sequential = 'app_test-'.$id.'-T0-P14.sqlite';
+            $active = 'app_test-'.$other.'.sqlite';
+            $test = $work.'/var/test/';
+            $marker = $work.'/var/reports/'.$id.'/.completed';
+            $fs->dumpFile($work.'/var/tmp/'.$id.'/.sqlite-databases', implode("\n", [$db, $unit, $tui, $sequential, $active, 'override.sqlite', '../outside'])."\n");
+            $fs->dumpFile($work.'/var/tmp/'.$other.'/.sqlite-databases', $active."\n");
+            $owned = [$db, $db.'-wal', $db.'-shm', $db.'-journal', $unit, $sequential.'-wal',
+                '.bootstrap-migrate-'.hash('sha256', $unit).'.lock', '.bootstrap-migrate-'.hash('sha256', $sequential).'.lock'];
+            $protected = [$tui.'-wal', $tui.'-shm', $tui.'-journal', '.bootstrap-migrate-'.hash('sha256', $tui).'.lock',
+                $active, 'app_test.sqlite', 'override.sqlite', 'app_test-'.$id.'-unit-T1-P14.sqlite', $db.'.bak', '.bootstrap-migrate-'.hash('sha256', $active).'.lock'];
+            foreach ([...$owned, ...$protected] as $file) {
+                $fs->dumpFile($test.$file, 'fixture');
+            }
+            $fs->dumpFile($work.'/var/outside', 'protected');
+            $fs->symlink($work.'/var/outside', $test.$tui);
+            $fs->dumpFile($marker, json_encode([$other, 1], \JSON_THROW_ON_ERROR));
+            \CastorTasks\prune_completed_qa_reports($work);
+            $this->assertFileExists($test.$db);
+            $fs->dumpFile($marker, json_encode([$id, 1], \JSON_THROW_ON_ERROR));
+            \CastorTasks\prune_completed_qa_reports($work);
+            foreach ($owned as $file) {
+                $this->assertFileDoesNotExist($test.$file);
+            }
+            $fs->dumpFile($test.$db, 'new owner');
+            \CastorTasks\prune_completed_qa_reports($work);
+            foreach ([$db, ...$protected] as $file) {
+                $this->assertFileExists($test.$file);
+            }
+            $this->assertTrue(is_link($test.$tui));
+            $this->assertFileExists($work.'/var/outside');
+            $this->assertFileExists($marker);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
+    public function testBootstrapRegisteredThisWorkerDatabase(): void
+    {
+        $run = getenv('HATFIELD_QA_RUN_ID');
+        $db = getenv('HATFIELD_TEST_DATABASE_PATH');
+        $this->assertStringStartsWith('app_test-'.$run.'-', $db);
+        $this->assertContains($db, file(ProjectDir::get().'/var/tmp/'.$run.'/.sqlite-databases', \FILE_IGNORE_NEW_LINES));
+    }
+
+    #[TestWith(['standalone'])]
     #[TestWith(['exit'])]
     #[TestWith(['exception'])]
     public function testPreflightFailureFinalizesOwnedScopesWithoutDiscardingFailure(string $mode): void
@@ -131,7 +217,7 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         $process = new Process([
             \CastorTasks\castor_cli_executable(), '--castor-file='.$root.'/tests/CodingAgent/Fixtures/CastorPreflightFailure.php',
             'preflight-failure', '--mode='.$mode,
-        ], $root, ['HATFIELD_KEEP_TMP' => '1', 'HATFIELD_SESSION_ID' => false]);
+        ], $root, ['HATFIELD_KEEP_TMP' => '1', 'HATFIELD_SESSION_ID' => false, 'HATFIELD_TEST_DATABASE_PATH' => 'override.sqlite']);
         $process->setTimeout(5);
         $process->setInput($input);
         $id = null;
@@ -140,8 +226,11 @@ final class ExactQaRunCacheCleanupTest extends TestCase
             $this->assertTrue($process->waitUntil(static fn ($type, $output) => str_contains($output, 'ALLOCATED')));
             $this->assertTrue($process->isRunning());
             $this->assertSame(1, preg_match('/^ALLOCATED (.+)$/m', $process->getOutput(), $match));
-            [$id, $os] = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
+            [$id, $os, $database] = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
             $report = $root.'/var/reports/'.$id;
+            $standalone = 'standalone' === $mode;
+            $this->assertSame($standalone ? 'override.sqlite' : 'app_test-'.$id.'.sqlite', $database);
+            $this->assertStringEqualsFile($root.'/var/tmp/'.$id.'/.sqlite-databases', $standalone ? '' : $database."\n");
             $marker = $report.'/.os-temp';
             $allocation = (string) file_get_contents($marker);
             \CastorTasks\prune_completed_qa_reports($root);
