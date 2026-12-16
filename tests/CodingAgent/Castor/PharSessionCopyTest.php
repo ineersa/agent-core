@@ -84,7 +84,8 @@ final class PharSessionCopyTest extends TestCase
             $second = \CastorTasks\phar_materialize_session_copy($artifact, $sessionsDir);
             $this->assertSame($first, $second);
 
-            // Model consumers that retain only a path after reading. EOF releases each independently.
+            // Separate processes let one reader exit while another retains just the path.
+            // EOF releases each independently; the timeout is only a safety cap.
             foreach ([$first, $second] as $path) {
                 $input = new InputStream();
                 $reader = new Process([
@@ -92,7 +93,9 @@ final class PharSessionCopyTest extends TestCase
                 ], $work, ['HATFIELD_SESSION_ID' => false], $input, 5);
                 $reader->start();
                 $readers[] = [$reader, $input];
-                $this->assertTrue($reader->waitUntil(static fn (): bool => 'v1' === $reader->getOutput()), $reader->getErrorOutput());
+                // start() can already have buffered the output before waitUntil installs its callback.
+                $ready = static fn (): bool => 'v1' === $reader->getOutput();
+                $this->assertTrue($ready() || $reader->waitUntil($ready), $reader->getErrorOutput());
             }
 
             file_put_contents($artifact, 'v2');
