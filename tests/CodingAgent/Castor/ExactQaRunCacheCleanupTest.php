@@ -166,6 +166,15 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         }
     }
 
+    public function testBootstrapRegisteredThisWorkerDatabase(): void
+    {
+        $run = getenv('HATFIELD_QA_RUN_ID');
+        $db = getenv('HATFIELD_TEST_DATABASE_PATH');
+        $this->assertStringStartsWith('app_test-'.$run.'-', $db);
+        $this->assertContains($db, file(ProjectDir::get().'/var/tmp/'.$run.'/.sqlite-databases', \FILE_IGNORE_NEW_LINES));
+    }
+
+    #[TestWith(['standalone'])]
     #[TestWith(['exit'])]
     #[TestWith(['exception'])]
     public function testPreflightFailureFinalizesOwnedScopesWithoutDiscardingFailure(string $mode): void
@@ -178,7 +187,7 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         $process = new Process([
             \CastorTasks\castor_cli_executable(), '--castor-file='.$root.'/tests/CodingAgent/Fixtures/CastorPreflightFailure.php',
             'preflight-failure', '--mode='.$mode,
-        ], $root, ['HATFIELD_KEEP_TMP' => '1', 'HATFIELD_SESSION_ID' => false]);
+        ], $root, ['HATFIELD_KEEP_TMP' => '1', 'HATFIELD_SESSION_ID' => false, 'HATFIELD_TEST_DATABASE_PATH' => 'override.sqlite']);
         $process->setTimeout(5);
         $process->setInput($input);
         $id = null;
@@ -187,9 +196,11 @@ final class ExactQaRunCacheCleanupTest extends TestCase
             $this->assertTrue($process->waitUntil(static fn ($type, $output) => str_contains($output, 'ALLOCATED')));
             $this->assertTrue($process->isRunning());
             $this->assertSame(1, preg_match('/^ALLOCATED (.+)$/m', $process->getOutput(), $match));
-            [$id, $os] = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
+            [$id, $os, $database] = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
             $report = $root.'/var/reports/'.$id;
-            $this->assertStringEqualsFile($root.'/var/tmp/'.$id.'/.sqlite-databases', 'app_test-'.$id.".sqlite\n");
+            $standalone = 'standalone' === $mode;
+            $this->assertSame($standalone ? 'override.sqlite' : 'app_test-'.$id.'.sqlite', $database);
+            $this->assertStringEqualsFile($root.'/var/tmp/'.$id.'/.sqlite-databases', $standalone ? '' : $database."\n");
             $marker = $report.'/.os-temp';
             $allocation = (string) file_get_contents($marker);
             \CastorTasks\prune_completed_qa_reports($root);
