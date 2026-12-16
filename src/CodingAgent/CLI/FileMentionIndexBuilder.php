@@ -353,12 +353,12 @@ final class FileMentionIndexBuilder
             if ($count >= self::MAX_ENTRIES) {
                 break;
             }
-            ++$count;
             $line = json_encode([
                 'path' => $entry->path,
                 'dir' => $entry->isDirectory,
             ], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
             if (false !== $line) {
+                ++$count;
                 yield $line."\n";
             }
         }

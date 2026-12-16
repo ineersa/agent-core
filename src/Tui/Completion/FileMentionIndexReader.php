@@ -13,7 +13,7 @@ use Ineersa\CodingAgent\CLI\FileMentionIndexBuilder;
  * Loads a JSONL index file produced by
  * {@see FileMentionIndexBuilder},
  * caches the parsed entries in memory, and reloads automatically when
- * the index file's mtime changes.
+ * the index is replaced or its modification time changes.
  *
  * Missing or unreadable index files are treated as empty — the caller
  * never receives an exception from index access.  This is intentional
@@ -34,9 +34,8 @@ final class FileMentionIndexReader
     /** @var list<FileMentionIndexEntryDTO> */
     private array $entries = [];
 
-    private int $loadedMtime = -1;
-
-    private bool $loaded = false;
+    /** @var array{int, int}|null */
+    private ?array $loadedIdentity = null;
 
     /** @var list<string> */
     private array $pathsLower = [];
@@ -95,37 +94,26 @@ final class FileMentionIndexReader
 
     private function ensureLoaded(): void
     {
-        $currentMtime = $this->indexMtime();
+        // Atomic replacements can share a second-resolution mtime. An unchanged
+        // scheduled scan no longer republishes the index to correct a missed change.
+        clearstatcache(true, $this->indexPath);
+        $stat = @stat($this->indexPath);
+        if (false === $stat || !is_file($this->indexPath)) {
+            $this->loadedIdentity = null;
 
-        if ($this->loaded && $currentMtime === $this->loadedMtime) {
             return;
         }
-
-        $this->reload();
-        $this->loadedMtime = $currentMtime;
-        $this->loaded = true;
-    }
-
-    private function reload(): void
-    {
-        if (!is_file($this->indexPath) || !is_readable($this->indexPath)) {
-            // Index missing or unreadable — keep previous data if any,
-            // or start empty.
-            if ($this->loadedMtime < 0) {
-                $this->entries = [];
-                $this->pathsLower = [];
-                $this->basenamesLower = [];
-            }
-
+        $identity = [$stat['ino'], $stat['mtime']];
+        if ($identity === $this->loadedIdentity || !is_readable($this->indexPath)) {
             return;
         }
 
         $lines = file($this->indexPath, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES);
-
         if (false === $lines) {
-            // Could not read file — keep previous in-memory state.
+            // Could not read file — keep previous data if any.
             return;
         }
+        $this->loadedIdentity = $identity;
 
         $entries = [];
         foreach ($lines as $line) {
@@ -156,16 +144,5 @@ final class FileMentionIndexReader
             $this->pathsLower[] = mb_strtolower($entry->path);
             $this->basenamesLower[] = mb_strtolower(basename($entry->path));
         }
-    }
-
-    private function indexMtime(): int
-    {
-        if (!is_file($this->indexPath)) {
-            return -1;
-        }
-
-        $mtime = filemtime($this->indexPath);
-
-        return false === $mtime ? -1 : $mtime;
     }
 }
