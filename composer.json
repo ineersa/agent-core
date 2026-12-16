@@ -100,7 +100,7 @@
         "league/commonmark": "^2.8",
         "tempest/highlight": "^2.27",
         "ineersa/symfony-ai-openai-chatgpt-platform": "0.3.5",
-        "ineersa/sqlite-queue": "dev-main#70f29dc1eebbd6f5b325bb0935197c225af7a0c9",
+        "ineersa/sqlite-queue": "dev-main#96d1e8275a0b338a8552a129139efc7277353ed6",
         "fabpot/amphp-sqlite3": "dev-development#2cf3d23e6a4645133954052d7356c19c30a2a7d8",
         "amphp/http-tunnel": "^2.0",
         "amphp/process": "^2.1",
