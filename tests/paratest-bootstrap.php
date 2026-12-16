@@ -35,6 +35,7 @@ require_once dirname(__DIR__).'/vendor/autoload.php';
 require_once __DIR__.'/CodingAgent/Support/ParaTestWorkerIsolation.php';
 
 use Ineersa\CodingAgent\Tests\Support\ParaTestWorkerIsolation;
+use Symfony\Component\Filesystem\Filesystem;
 
 // PHPUnit subprocesses inherit TEST_TOKEN, but cannot share the parent's
 // active DAMA transaction. Namespace the paired DBs and cache by process too.
@@ -46,6 +47,11 @@ $root = dirname(__DIR__);
 
 // ── Per-worker (+ per-lane) DB path ──
 $dbPath = ParaTestWorkerIsolation::appDatabaseFilename($qaRunId, $lane, $token);
+// Register before creating even the migration lock. Concurrent lanes share the list.
+$allocations = $root.'/var/tmp/'.$qaRunId.'/.sqlite-databases';
+if ('' !== $qaRunId && is_file($allocations) && realpath($allocations) === $allocations) {
+    (new Filesystem())->appendToFile($allocations, $dbPath."\n", lock: true);
+}
 putenv("HATFIELD_TEST_DATABASE_PATH={$dbPath}");
 $_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
 

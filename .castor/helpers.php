@@ -266,6 +266,13 @@ function initialize_qa_check_run(bool $keepOverrides = false): string
         }
     }
 
+    // The temporary scope consumes this allocation list on cleanup, not report expiry.
+    $allocations = $projectRoot.'/'.$tmpRel.'/.sqlite-databases';
+    if (realpath(\dirname($allocations)) !== \dirname($allocations) || is_link($allocations)) {
+        throw new \RuntimeException('Invalid QA database allocation scope.');
+    }
+    (new Filesystem())->dumpFile($allocations, $keepOverrides ? '' : $dbFile."\n");
+
     if (Path::isBasePath($projectRoot, (string) realpath(sys_get_temp_dir()))) {
         throw new \RuntimeException('QA system temporary directories must be outside the checkout.');
     }
@@ -322,6 +329,34 @@ function complete_qa_run(string $id, string $root): void
     prune_completed_qa_reports($root);
 }
 
+/** Only consume allocations from the completed scope, never enumerate shared var/test. */
+function cleanup_exact_qa_run_databases(string $id, string $root): void
+{
+    $allocations = $root.'/var/tmp/'.$id.'/.sqlite-databases';
+    $test = $root.'/var/test';
+    if (!is_file($allocations) || realpath($allocations) !== $allocations || realpath($test) !== $test) {
+        return;
+    }
+
+    $filesystem = new Filesystem();
+    foreach (explode("\n", $filesystem->readFile($allocations)) as $db) {
+        $worker = 1 === preg_match('/^app_test-'.$id.'(-(unit|tui))?-T\d+-P\d+\.sqlite$/D', $db);
+        if (!$worker && 'app_test-'.$id.'.sqlite' !== $db) {
+            continue;
+        }
+        $files = [$db, $db.'-wal', $db.'-shm', $db.'-journal'];
+        if ($worker) {
+            $files[] = '.bootstrap-migrate-'.hash('sha256', $db).'.lock';
+        }
+        foreach ($files as $file) {
+            $path = $test.'/'.$file;
+            if (!is_link($path) && is_file($path)) {
+                $filesystem->remove($path);
+            }
+        }
+    }
+}
+
 /** Recover completed-run residue and retain ten completed reports; unknown runs stay. */
 function prune_completed_qa_reports(string $root): void
 {
@@ -349,6 +384,7 @@ function prune_completed_qa_reports(string $root): void
             if ((file_exists($directory.'/.os-temp') || is_link($directory.'/.os-temp')) && null === $os) {
                 continue;
             }
+            cleanup_exact_qa_run_databases($id, $root);
             cleanup_exact_qa_run_cache_roots($id, $root);
             foreach ([$root.'/var/tmp/'.$id, $os, null === $os ? null : substr($os, 0, -2)] as $temporary) {
                 if (null !== $temporary && realpath($temporary) === $temporary) {

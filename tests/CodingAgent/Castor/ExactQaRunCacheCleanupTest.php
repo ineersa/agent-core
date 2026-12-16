@@ -119,6 +119,53 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         }
     }
 
+    public function testCompletedRunConsumesOnlyItsRecordedDatabaseAllocations(): void
+    {
+        require_once ProjectDir::get().'/.castor/helpers.php';
+        $work = TestDirectoryIsolation::createProjectTempDir('qa-databases');
+        $fs = new Filesystem();
+        try {
+            $this->assertSame($work, realpath($work));
+            $id = 'qa-20260101-000000-1-deadbeef';
+            $other = 'qa-20260101-000000-1-deadbeee';
+            $db = 'app_test-'.$id.'.sqlite';
+            $unit = 'app_test-'.$id.'-unit-T1-P12.sqlite';
+            $tui = 'app_test-'.$id.'-tui-T1-P13.sqlite';
+            $sequential = 'app_test-'.$id.'-T0-P14.sqlite';
+            $active = 'app_test-'.$other.'.sqlite';
+            $test = $work.'/var/test/';
+            $marker = $work.'/var/reports/'.$id.'/.completed';
+            $fs->dumpFile($work.'/var/tmp/'.$id.'/.sqlite-databases', implode("\n", [$db, $unit, $tui, $sequential, $active, 'override.sqlite', '../outside'])."\n");
+            $fs->dumpFile($work.'/var/tmp/'.$other.'/.sqlite-databases', $active."\n");
+            $owned = [$db, $db.'-wal', $db.'-shm', $db.'-journal', $unit, $tui.'-wal', $sequential,
+                '.bootstrap-migrate-'.hash('sha256', $unit).'.lock', '.bootstrap-migrate-'.hash('sha256', $tui).'.lock'];
+            $protected = [$active, 'app_test.sqlite', 'override.sqlite', 'app_test-'.$id.'-unit-T1-P14.sqlite', $db.'.bak', '.bootstrap-migrate-'.hash('sha256', $active).'.lock'];
+            foreach ([...$owned, ...$protected] as $file) {
+                $fs->dumpFile($test.$file, 'fixture');
+            }
+            $fs->dumpFile($work.'/var/outside', 'protected');
+            $fs->symlink($work.'/var/outside', $test.$tui);
+            $fs->dumpFile($marker, json_encode([$other, 1], \JSON_THROW_ON_ERROR));
+            \CastorTasks\prune_completed_qa_reports($work);
+            $this->assertFileExists($test.$db);
+            $fs->dumpFile($marker, json_encode([$id, 1], \JSON_THROW_ON_ERROR));
+            \CastorTasks\prune_completed_qa_reports($work);
+            foreach ($owned as $file) {
+                $this->assertFileDoesNotExist($test.$file);
+            }
+            $fs->dumpFile($test.$db, 'new owner');
+            \CastorTasks\prune_completed_qa_reports($work);
+            foreach ([$db, ...$protected] as $file) {
+                $this->assertFileExists($test.$file);
+            }
+            $this->assertTrue(is_link($test.$tui));
+            $this->assertFileExists($work.'/var/outside');
+            $this->assertFileExists($marker);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
     #[TestWith(['exit'])]
     #[TestWith(['exception'])]
     public function testPreflightFailureFinalizesOwnedScopesWithoutDiscardingFailure(string $mode): void
@@ -142,6 +189,7 @@ final class ExactQaRunCacheCleanupTest extends TestCase
             $this->assertSame(1, preg_match('/^ALLOCATED (.+)$/m', $process->getOutput(), $match));
             [$id, $os] = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
             $report = $root.'/var/reports/'.$id;
+            $this->assertStringEqualsFile($root.'/var/tmp/'.$id.'/.sqlite-databases', 'app_test-'.$id.".sqlite\n");
             $marker = $report.'/.os-temp';
             $allocation = (string) file_get_contents($marker);
             \CastorTasks\prune_completed_qa_reports($root);
