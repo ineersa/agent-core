@@ -20,7 +20,8 @@ the session is temporary (see below).
 
 ## Temporary sessions
 
-`hatfield --temporary` or `/temporary` starts a temporary session. The footer
+Use `hatfield --temporary` or `/temporary` for one-off work with large outputs
+when you won't need to resume or keep the transcript. The footer
 shows `temporary` instead of a session ID, because the ID will not be usable
 later: the session, its child agents and the whole session directory are
 deleted when you leave it with a final quit or a session switch. An unsubmitted
@@ -98,6 +99,21 @@ Normal Hatfield CLI initialization still applies, including loading configuratio
 and extensions. The selected project needs an initialized session database;
 CLI errors use the normal Hatfield diagnostics and nonzero exit status.
 
+### Find large sessions
+
+Run `hatfield session:list --storage --limit 10` to see the ten largest visible
+sessions. This read-only table counts logical bytes (file lengths, not allocated
+blocks or reclaimable space) under each session ID. It scans file metadata for
+all matches before paging, largest total first, then highest numeric ID. The same
+`--cwd`, activity bounds, `--limit` and `--offset` apply. Don't combine `--storage`
+with `--json` or `--query`: the report doesn't look up titles or prompts.
+
+Each file counts once: parent events, child events, the queue database and
+its SQLite sidecars, retained tool attachments (parent and child), or other
+files (including indexes, pasted images and handoffs). `incomplete` means only measured bytes are
+shown: a session directory or parent log was missing, metadata couldn't be read,
+or an entry such as a symlink was skipped. Live files may change during the scan.
+
 ## History selection
 
 `/history` lists user prompts and final assistant answers, not reasoning or
@@ -139,9 +155,14 @@ with `synchronous=NORMAL` can lose recent transactions on machine/power failure.
 Hatfield compacts its session queue database on healthy shutdown when there is enough
 unused space. That does not change `state.sqlite` or conversation history.
 
-Large tool outputs are temporary inspection files, not permanent attachments.
-Their notices can remain in history after files expire or are cleared on
-controller restart/shutdown. Save important output into a project file explicitly.
+Large tool outputs can have different lifetimes:
+
+- `.hatfield/tmp/output-cap/` holds temporary inspection files outside the
+  session tree. Controller startup (including resume) and shutdown clear owned
+  parent and child files. Notices can outlive the files.
+- `runtime/tool-attachments/` under the session or a child artifact directory
+  holds files referenced by the transcript. They remain until permanent session
+  deletion. Save anything you need independently into a project file.
 
 ## Repair safely
 

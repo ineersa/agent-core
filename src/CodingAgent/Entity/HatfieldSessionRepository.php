@@ -67,26 +67,19 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
      */
     public function findForCatalog(?\DateTimeImmutable $since = null, ?\DateTimeImmutable $until = null, ?int $limit = null, int $offset = 0): array
     {
-        $query = $this->getEntityManager()->getConnection()->createQueryBuilder()
+        return $this->catalogQuery($since, $until)
             ->select('id', 'name', 'cwd', 'prompt', 'model', 'model_provider', 'model_name', 'reasoning', 'created_at', 'updated_at')
-            ->from('hatfield_session')
-            ->where('draft = 0')
-            ->andWhere('is_temporary = 0')
             ->orderBy('updated_at', 'DESC')
             ->addOrderBy('id', 'DESC')
             ->setMaxResults($limit)
-            ->setFirstResult($offset);
+            ->setFirstResult($offset)
+            ->fetchAllAssociative();
+    }
 
-        // Doctrine persists activity at second precision in PHP's default timezone.
-        $timezone = new \DateTimeZone(date_default_timezone_get());
-        if (null !== $since) {
-            $query->andWhere('updated_at >= :since')->setParameter('since', $this->formatCatalogBound($since, $timezone));
-        }
-        if (null !== $until) {
-            $query->andWhere('updated_at < :until')->setParameter('until', $this->formatCatalogBound($until, $timezone));
-        }
-
-        return $query->fetchAllAssociative();
+    /** @return list<int> */
+    public function findCatalogIds(?\DateTimeImmutable $since, ?\DateTimeImmutable $until): array
+    {
+        return $this->catalogQuery($since, $until)->select('id')->fetchFirstColumn();
     }
 
     public function recordActivity(string $runId, \DateTimeImmutable $at): void
@@ -160,6 +153,25 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
             ->andWhere('id = :id')
             ->setParameter('id', $sessionId)
             ->fetchOne();
+    }
+
+    private function catalogQuery(?\DateTimeImmutable $since, ?\DateTimeImmutable $until): QueryBuilder
+    {
+        $query = $this->getEntityManager()->getConnection()->createQueryBuilder()
+            ->from('hatfield_session')
+            ->where('draft = 0')
+            ->andWhere('is_temporary = 0');
+
+        // Doctrine persists activity at second precision in PHP's default timezone.
+        $timezone = new \DateTimeZone(date_default_timezone_get());
+        if (null !== $since) {
+            $query->andWhere('updated_at >= :since')->setParameter('since', $this->formatCatalogBound($since, $timezone));
+        }
+        if (null !== $until) {
+            $query->andWhere('updated_at < :until')->setParameter('until', $this->formatCatalogBound($until, $timezone));
+        }
+
+        return $query;
     }
 
     private function temporaryUpdatedBeforeQuery(\DateTimeImmutable $before): QueryBuilder

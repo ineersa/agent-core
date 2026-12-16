@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Entity\HatfieldSessionRepository;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
 use Ineersa\CodingAgent\Session\DTO\SessionModelMetadataDTO;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\Event\SessionDeletedEvent;
@@ -430,6 +431,34 @@ final class HatfieldSessionStore
         return $result;
     }
 
+    /** @return list<array{id: int, total: int, parent: int, children: int, queue: int, attachments: int, other: int, status: string}> */
+    public function listSessionStorage(?\DateTimeImmutable $since, ?\DateTimeImmutable $until, int $limit, int $offset): array
+    {
+        $base = $this->resolveSessionsBasePath();
+        // Check each component before descending, including configured root ancestors.
+        $root = '';
+        foreach (explode('/', $base) as $part) {
+            if ('' === $part) {
+                continue;
+            }
+            $root .= '/'.$part;
+            if ('dir' !== @filetype($root)) {
+                $root = null;
+                break;
+            }
+        }
+
+        $rows = [];
+        foreach ($this->getRepository()->findCatalogIds($since, $until) as $id) {
+            $bytes = ['parent' => 0, 'children' => 0, 'queue' => 0, 'attachments' => 0, 'other' => 0];
+            $complete = null !== $root && $this->measureDirectory($root.'/'.$id, '', $bytes);
+            $rows[] = ['id' => $id, 'total' => array_sum($bytes), ...$bytes, 'status' => $complete ? 'complete' : 'incomplete'];
+        }
+        usort($rows, static fn (array $a, array $b): int => [$b['total'], $b['id']] <=> [$a['total'], $a['id']]);
+
+        return \array_slice($rows, $offset, $limit);
+    }
+
     /** @return list<array{sessionId: string, displayTitle: string}> */
     public function listCompletionSessions(string $prefix, int $limit): array
     {
@@ -495,6 +524,54 @@ final class HatfieldSessionStore
         @chmod($attachments, 0o700);
 
         return $attachments;
+    }
+
+    /** @param array<string, int> $bytes */
+    private function measureDirectory(string $directory, string $prefix, array &$bytes): bool
+    {
+        // File metadata may disappear during a scan. Report partial totals, not
+        // filesystem warnings containing private names. lstat never follows the leaf link.
+        if ('dir' !== @filetype($directory) || false === ($names = @scandir($directory, \SCANDIR_SORT_NONE))) {
+            return false;
+        }
+        $complete = true;
+        $hasEvents = false;
+        foreach ($names as $name) {
+            if ('.' === $name || '..' === $name) {
+                continue;
+            }
+            $path = $directory.'/'.$name;
+            $relative = $prefix.$name;
+            $stat = @lstat($path);
+            $type = false === $stat ? 0 : $stat['mode'] & 0170000;
+            if (0040000 === $type) {
+                if (!$this->measureDirectory($path, $relative.'/', $bytes)) {
+                    $complete = false;
+                }
+                continue;
+            }
+            if (0100000 !== $type || false === $stat) {
+                $complete = false;
+                continue;
+            }
+            $hasEvents = $hasEvents || 'events.jsonl' === $relative;
+            $bytes[$this->storageCategory($relative)] += $stat['size'];
+        }
+
+        return $complete && ('' !== $prefix || $hasEvents);
+    }
+
+    private function storageCategory(string $relative): string
+    {
+        $queue = SessionSqliteQueuePaths::DATABASE_BASENAME;
+
+        return match (true) {
+            'events.jsonl' === $relative => 'parent',
+            1 === preg_match('#^artifacts/agents/[^/]+/events\.jsonl$#D', $relative) => 'children',
+            \in_array($relative, [$queue, $queue.'-wal', $queue.'-shm', $queue.'-journal'], true) => 'queue',
+            1 === preg_match('#^(?:artifacts/agents/[^/]+/)?runtime/tool-attachments/#', $relative) => 'attachments',
+            default => 'other',
+        };
     }
 
     private function withStorageLock(string $sessionId, callable $write, bool $allowMissing = false): mixed
