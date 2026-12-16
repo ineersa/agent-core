@@ -344,6 +344,9 @@ function cleanup_exact_qa_run_databases(string $id, string $root): void
         if (!$worker && 'app_test-'.$id.'.sqlite' !== $db) {
             continue;
         }
+        if (is_link($test.'/'.$db)) {
+            continue;
+        }
         $files = [$db, $db.'-wal', $db.'-shm', $db.'-journal'];
         if ($worker) {
             $files[] = '.bootstrap-migrate-'.hash('sha256', $db).'.lock';

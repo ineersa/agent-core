@@ -119,6 +119,35 @@ final class ExactQaRunCacheCleanupTest extends TestCase
         }
     }
 
+    #[TestWith(['var/test'])]
+    #[TestWith(['.sqlite-databases'])]
+    public function testCleanupRefusesSymlinkedDatabaseScope(string $link): void
+    {
+        require_once ProjectDir::get().'/.castor/helpers.php';
+        $work = TestDirectoryIsolation::createProjectTempDir('qa-database-links');
+        $fs = new Filesystem();
+        try {
+            $this->assertSame($work, realpath($work));
+            $id = 'qa-20260101-000000-1-deadbeef';
+            $db = 'app_test-'.$id.'.sqlite';
+            $test = $work.'/var/test';
+            $list = $work.'/var/tmp/'.$id.'/.sqlite-databases';
+            $target = $work.'/other/'.basename($link);
+            $database = ('var/test' === $link ? $target : $test).'/'.$db;
+            $fs->dumpFile($database, 'protected');
+            $fs->dumpFile('var/test' === $link ? $list : $target, $db."\n");
+            $fs->symlink($target, 'var/test' === $link ? $test : $list);
+            $fs->dumpFile($work.'/var/reports/'.$id.'/.completed', json_encode([$id, 1], \JSON_THROW_ON_ERROR));
+
+            \CastorTasks\prune_completed_qa_reports($work);
+
+            $this->assertStringEqualsFile($database, 'protected');
+            $this->assertFileExists($target);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
     public function testCompletedRunConsumesOnlyItsRecordedDatabaseAllocations(): void
     {
         require_once ProjectDir::get().'/.castor/helpers.php';
@@ -137,9 +166,10 @@ final class ExactQaRunCacheCleanupTest extends TestCase
             $marker = $work.'/var/reports/'.$id.'/.completed';
             $fs->dumpFile($work.'/var/tmp/'.$id.'/.sqlite-databases', implode("\n", [$db, $unit, $tui, $sequential, $active, 'override.sqlite', '../outside'])."\n");
             $fs->dumpFile($work.'/var/tmp/'.$other.'/.sqlite-databases', $active."\n");
-            $owned = [$db, $db.'-wal', $db.'-shm', $db.'-journal', $unit, $tui.'-wal', $sequential,
-                '.bootstrap-migrate-'.hash('sha256', $unit).'.lock', '.bootstrap-migrate-'.hash('sha256', $tui).'.lock'];
-            $protected = [$active, 'app_test.sqlite', 'override.sqlite', 'app_test-'.$id.'-unit-T1-P14.sqlite', $db.'.bak', '.bootstrap-migrate-'.hash('sha256', $active).'.lock'];
+            $owned = [$db, $db.'-wal', $db.'-shm', $db.'-journal', $unit, $sequential.'-wal',
+                '.bootstrap-migrate-'.hash('sha256', $unit).'.lock', '.bootstrap-migrate-'.hash('sha256', $sequential).'.lock'];
+            $protected = [$tui.'-wal', $tui.'-shm', $tui.'-journal', '.bootstrap-migrate-'.hash('sha256', $tui).'.lock',
+                $active, 'app_test.sqlite', 'override.sqlite', 'app_test-'.$id.'-unit-T1-P14.sqlite', $db.'.bak', '.bootstrap-migrate-'.hash('sha256', $active).'.lock'];
             foreach ([...$owned, ...$protected] as $file) {
                 $fs->dumpFile($test.$file, 'fixture');
             }
