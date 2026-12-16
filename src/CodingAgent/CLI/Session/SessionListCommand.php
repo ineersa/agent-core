@@ -25,6 +25,7 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
           hatfield session:list --json --cwd /projects/example --limit 5
           hatfield session:list --json --since 2026-11-11T00:00:00Z --limit 20 --offset 5
           hatfield session:list --json --query restoration
+          hatfield session:list --storage --limit 10
         HELP,
 )]
 final class SessionListCommand
@@ -38,6 +39,7 @@ final class SessionListCommand
 
     public function __invoke(
         OutputInterface $output,
+        #[Option('Show logical bytes, largest first (not with --json or --query)')] bool $storage = false,
         #[Option('Return the versioned JSON catalog')] bool $json = false,
         #[Option('Select the project/resume context (default: invocation working directory)')] ?string $cwd = null,
         #[Option('Include activity at or after this RFC3339 timestamp')] ?string $since = null,
@@ -48,6 +50,9 @@ final class SessionListCommand
     ): int {
         $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
         try {
+            if ($storage && ($json || null !== $query)) {
+                throw new InvalidArgumentException('--storage cannot be combined with --json or --query.');
+            }
             $scope = false === ($current = getcwd()) ? false : realpath($current);
             if (false === $scope || (null !== $cwd && ('' === $cwd || realpath($cwd) !== $scope))) {
                 throw new InvalidArgumentException('Invalid project working directory.');
@@ -65,11 +70,24 @@ final class SessionListCommand
             return Command::INVALID;
         }
 
-        $page = $this->store->listSessions($this->catalogBound($lower), $this->catalogBound($upper), $query, $pageSize + 1, $pageOffset);
+        $from = $this->catalogBound($lower);
+        $to = $this->catalogBound($upper);
+        $page = $storage
+            ? $this->store->listSessionStorage($from, $to, $pageSize + 1, $pageOffset)
+            : $this->store->listSessions($from, $to, $query, $pageSize + 1, $pageOffset);
         $nextOffset = null;
         if (\count($page) > $pageSize) {
             array_pop($page);
             $nextOffset = $pageOffset + $pageSize;
+        }
+        if ($storage) {
+            $output->writeln('Session storage in logical bytes (measured files only)');
+            (new Table($output))->setHeaders(['ID', 'Total', 'Parent events', 'Child events', 'Queue', 'Attachments', 'Other', 'Status'])->setRows($page)->render();
+            if (null !== $nextOffset) {
+                $output->writeln(\sprintf('Next page: --offset %d', $nextOffset));
+            }
+
+            return Command::SUCCESS;
         }
         $utc = new \DateTimeZone('UTC');
         $sessions = array_map(static fn (array $row): array => [

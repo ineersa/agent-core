@@ -87,6 +87,78 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertDirectoryDoesNotExist($this->isolatedCwd().'/.hatfield/extensions');
     }
 
+    public function testStorageMeasuresVisibleTreesBeforePaging(): void
+    {
+        parent::setUp();
+        $db = self::getContainer()->get('doctrine.dbal.default_connection');
+        $this->insertCatalogRows($db, <<<'SQL'
+            (1, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', 'secret title', 'secret prompt'),
+            (2, '/secret', '2026-11-20 10:00:00', '2026-11-25 05:00:00', '', 'secret prompt'),
+            (10, '/secret', '2026-11-20 10:00:00', '2026-11-25 05:00:00', '', NULL),
+            (11, '/secret', '2026-11-20 10:00:00', '2026-11-25 05:00:00', '', NULL),
+            (12, '/secret', '2026-11-20 10:00:00', '2026-11-25 05:00:00', '', NULL)
+            SQL);
+        $db->executeStatement('UPDATE hatfield_session SET draft = 1 WHERE id = 11');
+        $db->executeStatement('UPDATE hatfield_session SET is_temporary = 1 WHERE id = 12');
+        $before = $db->fetchOne('SELECT total_changes()');
+        $root = $this->isolatedCwd().'/.hatfield/sessions';
+        $this->assertSame($root, realpath($root));
+        $files = [
+            '1/events.jsonl' => 'secret', '1/artifacts/agents/a/events.jsonl' => 'abc',
+            '1/messenger-queue.sqlite' => 'fake', '1/messenger-queue.sqlite-wal' => 'ab',
+            '1/messenger-queue.sqlite-shm' => 'abc', '1/messenger-queue.sqlite-journal' => 'd',
+            '1/runtime/tool-attachments/x/secret.txt' => 'secret',
+            '1/artifacts/agents/a/runtime/tool-attachments/y/secret.txt' => 'secret',
+            '1/history-index.sqlite' => '1234', '1/artifacts/agents/a/handoff.json' => 'a',
+            '2/events.jsonl' => 'x', '10/events.jsonl' => 'y',
+        ];
+        foreach ($files as $path => $contents) {
+            $dir = \dirname($root.'/'.$path);
+            if (!is_dir($dir)) {
+                $this->assertTrue(mkdir($dir, 0700, true));
+            }
+            file_put_contents($root.'/'.$path, $contents);
+        }
+        $first = $this->storage(['limit' => '1']);
+        $this->assertStringContainsString('logical bytes', $first);
+        $this->assertStringContainsString('| 1 | 36 | 6 | 3 | 10 | 12 | 5 | complete |', $first);
+        $this->assertStringContainsString('Next page: --offset 1', $first);
+        $last = $this->storage(['offset' => '1', 'limit' => '2']);
+        $this->assertMatchesRegularExpression('/\| 10 \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| complete \| .*?2 \| 1 \| 1 \|/', $last);
+        $this->assertStringNotContainsString('Next page', $last);
+        $bounded = $this->storage(['since' => '2026-11-25T04:00:00Z', 'until' => '2026-11-25T05:00:00Z']);
+        $this->assertSame(1, substr_count($bounded, 'complete'));
+        $this->assertSame($before, $db->fetchOne('SELECT total_changes()'));
+        foreach ($files as $path => $contents) {
+            $this->assertSame($contents, file_get_contents($root.'/'.$path));
+        }
+    }
+
+    public function testStorageFlagsMissingTreesAndSkipsLinks(): void
+    {
+        parent::setUp();
+        $this->insertCatalogRows(self::getContainer()->get('doctrine.dbal.default_connection'), <<<'SQL'
+            (1, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL),
+            (2, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL),
+            (3, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL)
+            SQL);
+        $root = $this->isolatedCwd().'/.hatfield/sessions';
+        $this->assertSame($root, realpath($root));
+        $this->assertTrue(mkdir($root.'/1'));
+        $this->assertTrue(mkdir($root.'/secret'));
+        file_put_contents($root.'/secret/events.jsonl', 'secret');
+        file_put_contents($root.'/1/events.jsonl', 'ab');
+        $this->assertTrue(symlink('../secret', $root.'/1/secret'));
+        $this->assertTrue(symlink('../secret/events.jsonl', $root.'/1/file'));
+        $this->assertTrue(symlink('secret', $root.'/2'));
+        $report = $this->storage([]);
+        $this->assertStringContainsString('| 1 | 2 | 2 | 0 | 0 | 0 | 0 | incomplete |', $report);
+        foreach ([2, 3] as $id) {
+            $this->assertStringContainsString("| $id | 0 | 0 | 0 | 0 | 0 | 0 | incomplete |", $report);
+        }
+        $this->assertDirectoryDoesNotExist($root.'/3');
+    }
+
     public function testSparseTitleSearchPagesAcrossCandidateBatches(): void
     {
         parent::setUp();
@@ -145,6 +217,15 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertDirectoryDoesNotExist($this->project.'/.hatfield/sessions');
         $this->assertDirectoryDoesNotExist($this->project.'/.hatfield/extensions');
 
+        $this->assertDirectoryDoesNotExist($other.'/elsewhere');
+        $this->assertTrue(mkdir($other.'/elsewhere/sessions/2', 0700, true));
+        file_put_contents($other.'/elsewhere/sessions/2/events.jsonl', 'secret');
+        $storage = $this->runConsole(['session:list', '--storage', '--cwd='.$other]);
+        $this->assertSame(0, $storage->getExitCode(), $storage->getErrorOutput());
+        $this->assertMatchesRegularExpression('/\| +2 +\| +6 +\| +6 +\|/', $storage->getOutput());
+        $this->assertStringNotContainsString('External store', $storage->getOutput());
+        $this->assertDirectoryDoesNotExist($other.'/.hatfield/sessions');
+
         $override = $this->root.'/catalog with spaces.sqlite';
         $this->assertTrue(rename($db, $override));
         $external = $this->report($this->runConsole(['session:list', '--json', '--cwd='.$other], $this->project, [
@@ -155,10 +236,11 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertSame(['External store'], array_column($external['sessions'], 'displayTitle'));
         $this->assertFileDoesNotExist($db);
         $this->assertSame($before, hash_file('sha256', $override));
-        $this->assertDirectoryDoesNotExist($other.'/elsewhere');
         $this->assertSame($config, file_get_contents($settings));
     }
 
+    #[TestWith([['storage' => true]])]
+    #[TestWith([['storage' => true, 'json' => false, 'query' => 'secret']])]
     #[TestWith([['cwd' => 'does-not-exist']])]
     #[TestWith([['cwd' => '']])]
     #[TestWith([['since' => '2026-11-25T04:00:00']])]
@@ -184,8 +266,20 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $output->method('getErrorOutput')->willReturn($errors);
         $output->expects($this->never())->method('writeln');
         $output->expects($this->never())->method('write');
-        $this->assertSame(Command::INVALID, $command($output, ...(['json' => true] + $options)));
+        $this->assertSame(Command::INVALID, $command($output, ...($options + ['json' => true])));
         $this->assertNotSame('', $errors->fetch());
+    }
+
+    private function storage(array $options): string
+    {
+        $container = self::getContainer();
+        $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class));
+        $output = new BufferedOutput();
+        $this->assertSame(Command::SUCCESS, $command($output, ...(['storage' => true] + $options)));
+        $report = $output->fetch();
+        $this->assertStringNotContainsString('secret', $report);
+
+        return preg_replace('/\s+/', ' ', $report);
     }
 
     private function insertCatalogRows(Connection $db, string $tuples): void
@@ -198,7 +292,7 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class));
         $output = new BufferedOutput();
-        $this->assertSame(Command::SUCCESS, $command($output, ...(['json' => true] + $options)));
+        $this->assertSame(Command::SUCCESS, $command($output, ...($options + ['json' => true])));
 
         return json_decode($output->fetch(), true, flags: \JSON_THROW_ON_ERROR);
     }
