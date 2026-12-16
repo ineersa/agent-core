@@ -3,6 +3,23 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.5 (2026-12-16)
+
+### Upgrade notes
+
+- Newly created session SQLite queue databases use 1 KiB pages; existing queue
+  databases keep their current page size with no automatic migration, manual
+  step or new settings.
+- Queue storage uses `secure_delete = FAST`, so deleted queue payloads may
+  remain in freed database pages until those pages are reused or the database is
+  vacuumed.
+
+### Fixed
+
+- Reduced SQLite message queue write overhead with 1 KiB pages for new queue
+  databases, a fixed 4,000-page WAL autocheckpoint threshold and
+  `secure_delete = FAST`.
+
 ## 0.3.4 (2026-12-16)
 
 ### Upgrade notes
