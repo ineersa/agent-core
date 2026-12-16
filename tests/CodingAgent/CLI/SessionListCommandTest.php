@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\CLI\Session\SessionListCommand;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
@@ -140,11 +141,14 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->insertCatalogRows(self::getContainer()->get('doctrine.dbal.default_connection'), <<<'SQL'
             (1, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL),
             (2, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL),
+            (4, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL),
             (3, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL)
             SQL);
         $root = $this->isolatedCwd().'/.hatfield/sessions';
         $this->assertSame($root, realpath($root));
         $this->assertTrue(mkdir($root.'/1'));
+        $this->assertTrue(mkdir($root.'/4'));
+        file_put_contents($root.'/4/history-index.sqlite', 'abc');
         $this->assertTrue(mkdir($root.'/secret'));
         file_put_contents($root.'/secret/events.jsonl', 'secret');
         file_put_contents($root.'/1/events.jsonl', 'ab');
@@ -156,7 +160,25 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         foreach ([2, 3] as $id) {
             $this->assertStringContainsString("| $id | 0 | 0 | 0 | 0 | 0 | 0 | incomplete |", $report);
         }
+        $this->assertStringContainsString('| 4 | 3 | 0 | 0 | 0 | 0 | 3 | incomplete |', $report);
         $this->assertDirectoryDoesNotExist($root.'/3');
+    }
+
+    public function testStorageSkipsLinkedAncestorOfConfiguredRoot(): void
+    {
+        parent::setUp();
+        $container = self::getContainer();
+        $this->insertCatalogRows($container->get('doctrine.dbal.default_connection'), "(1, '/secret', '2026-11-20 10:00:00', '2026-11-25 04:00:00', '', NULL)");
+        $root = $this->isolatedCwd().'/.hatfield/sessions';
+        $this->assertSame($root, realpath($root));
+        $this->assertTrue(mkdir($root.'/target/sessions/1', 0700, true));
+        file_put_contents($root.'/target/sessions/1/events.jsonl', 'secret');
+        $this->assertTrue(symlink('target', $root.'/linked'));
+        $config = new AppConfig(new TuiConfig(theme: 'test'), new LoggingConfig(), new SessionsConfig($root.'/linked/sessions'));
+        $store = new HatfieldSessionStore($config, $container->get(EntityManagerInterface::class), new EventDispatcher(), new LockFactory(new InMemoryStore()));
+        $rows = $store->listSessionStorage(null, null, 1, 0);
+        $this->assertSame('incomplete', $rows[0]['status']);
+        $this->assertSame(0, $rows[0]['total']);
     }
 
     public function testSparseTitleSearchPagesAcrossCandidateBatches(): void
@@ -278,6 +300,7 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertSame(Command::SUCCESS, $command($output, ...(['storage' => true] + $options)));
         $report = $output->fetch();
         $this->assertStringNotContainsString('secret', $report);
+        $this->assertStringNotContainsString($this->isolatedCwd(), $report);
 
         return preg_replace('/\s+/', ' ', $report);
     }
@@ -292,7 +315,7 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class));
         $output = new BufferedOutput();
-        $this->assertSame(Command::SUCCESS, $command($output, ...($options + ['json' => true])));
+        $this->assertSame(Command::SUCCESS, $command($output, ...(['json' => true] + $options)));
 
         return json_decode($output->fetch(), true, flags: \JSON_THROW_ON_ERROR);
     }

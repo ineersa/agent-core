@@ -82,7 +82,7 @@ final class SessionListCommand
         }
         if ($storage) {
             $output->writeln('Session storage in logical bytes (measured files only)');
-            (new Table($output))->setHeaders(['ID', 'Total', 'Parent events', 'Child events', 'Queue', 'Attachments', 'Other', 'Status'])->setRows($page)->render();
+            (new Table($output))->setHeaders(['ID', 'Total', 'Parent events', 'Child events', 'Queue', 'Tool attachments', 'Other', 'Status'])->setRows($page)->render();
             if (null !== $nextOffset) {
                 $output->writeln(\sprintf('Next page: --offset %d', $nextOffset));
             }

@@ -109,8 +109,8 @@ all matches before paging, largest total first, then highest numeric ID. The sam
 with `--json` or `--query`: the report doesn't look up titles or prompts.
 
 Each file counts once: parent events, child events, the queue database and
-its SQLite sidecars, retained attachments (parent and child), or other files
-(including indexes and handoffs). `incomplete` means only measured bytes are
+its SQLite sidecars, retained tool attachments (parent and child), or other
+files (including indexes, pasted images and handoffs). `incomplete` means only measured bytes are
 shown: a session directory or parent log was missing, metadata couldn't be read,
 or an entry such as a symlink was skipped. Live files may change during the scan.
 
