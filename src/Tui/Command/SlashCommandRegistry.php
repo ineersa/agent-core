@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Command;
 
 use Ineersa\Tui\Command\Hotkey\HotkeyTableData;
+use Ineersa\Tui\Extension\ExtensionSlashCommandHandler;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
 
 /**
@@ -70,8 +71,10 @@ final class SlashCommandRegistry
      *
      * Step 4 allows registering a custom /help handler that overrides
      * the built-in behavior.
+     *
+     * @param (callable(string): void)|null $onExtensionStart Receives only the registered name, never arguments
      */
-    public function execute(SlashCommand $command): CommandResult
+    public function execute(SlashCommand $command, ?callable $onExtensionStart = null): CommandResult
     {
         $canonical = $this->catalog->resolveName($command->name);
 
@@ -89,6 +92,10 @@ final class SlashCommandRegistry
             $meta = $this->catalog->getMetadata($canonical);
             if (null !== $meta && !$meta->acceptsArguments && '' !== $command->args) {
                 $effectiveCommand = new SlashCommand($command->name, '', $command->originalText);
+            }
+
+            if ($handler instanceof ExtensionSlashCommandHandler && null !== $onExtensionStart) {
+                $onExtensionStart($canonical);
             }
 
             return $handler->handle($effectiveCommand);

@@ -10,6 +10,8 @@ use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\ClearTranscript;
 use Ineersa\Tui\Command\CommandResult;
@@ -172,7 +174,26 @@ final class SubmitListener implements TuiListenerRegistrar
             }
 
             // ── Route through command parser/registry ──
-            $commandResult = $router->route($text);
+            // Extension subprocesses can yield to another submit. Reserve a live
+            // row before invoking the handler, not when its notification arrives.
+            $pending = null;
+            $commandResult = null;
+            try {
+                $commandResult = $router->route($text, static function (string $name) use (&$pending, $state, $screen, $blockFactory, $tui, $logger): void {
+                    $pending = $blockFactory->system($state->sessionId, 'Running /'.$name, \count($state->transcript) + 1, 'muted');
+                    $pending = $pending->with(meta: [...$pending->meta, 'extension_command' => $name], streaming: true);
+                    $state->appendTranscriptBlock($pending);
+                    $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$pending]));
+                    self::renderNow($tui, $state, $logger, 'extension_command_started');
+                });
+            } finally {
+                if (null !== $pending) {
+                    self::finishExtensionCommand($pending, $commandResult, $state, $screen, $tui, $logger);
+                }
+            }
+            if (null !== $pending) {
+                return;
+            }
 
             if (null !== $commandResult) {
                 // ── Shell command — dispatch to runtime for execution ──
@@ -210,6 +231,37 @@ final class SubmitListener implements TuiListenerRegistrar
             $history->append($text);
             self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
         });
+    }
+
+    private static function finishExtensionCommand(
+        TranscriptBlock $pending,
+        ?CommandResult $result,
+        TuiSessionState $state,
+        ChatScreen $screen,
+        Tui $tui,
+        LoggerInterface $logger,
+    ): void {
+        // A clear or history replacement may already have discarded this command.
+        if (!\in_array($pending, $state->transcript, true)) {
+            return;
+        }
+        if ($result instanceof TranscriptMessage) {
+            $changes = TranscriptChangeSet::incremental([new TranscriptBlock(
+                id: $pending->id,
+                kind: 'error' === $result->role ? TranscriptBlockKindEnum::Error : TranscriptBlockKindEnum::System,
+                runId: $pending->runId,
+                seq: $pending->seq,
+                text: '/'.$pending->meta['extension_command']."\n\n".$result->text,
+                meta: ['style' => $result->style],
+            )]);
+        } else {
+            $changes = TranscriptChangeSet::incremental([], [$pending->id]);
+        }
+        $state->applyTranscriptChangeSet($changes);
+        if ($tui->isRunning() && !$state->subagentLiveView->active) {
+            $screen->applyTranscriptChangeSet($changes);
+            self::renderNow($tui, $state, $logger, 'extension_command_finished');
+        }
     }
 
     /**
