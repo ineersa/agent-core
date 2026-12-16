@@ -3,6 +3,25 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.4 (2026-12-16)
+
+### Upgrade notes
+
+- The session database migration adds `client_system_prompt_override`. Existing
+  sessions keep their current behavior.
+
+### Added
+
+- `hatfield acp --temporary --tools=none` now offers isolated, single-prompt
+  sessions with a client system prompt in `override` mode.
+- `hatfield session:list --storage` shows the largest sessions first, with a
+  breakdown of file sizes, without reading conversation content.
+
+### Fixed
+
+- Extension commands such as `/tasks-init` now show progress immediately.
+  Their results stay above any prompts submitted while the command was running.
+
 ## 0.3.3 (2026-12-15)
 
 ### Fixed

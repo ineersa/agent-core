@@ -29,15 +29,17 @@ final readonly class SubmissionRouter
     /**
      * Parse and route submitted editor text.
      *
+     * @param (callable(string): void)|null $onExtensionStart
+     *
      * @return CommandResult|null a command result, or null for a normal prompt
      */
-    public function route(string $submittedText): ?CommandResult
+    public function route(string $submittedText, ?callable $onExtensionStart = null): ?CommandResult
     {
         $parseResult = $this->parser->parse($submittedText);
 
         // Slash command → execute via registry
         if ($parseResult instanceof SlashCommand) {
-            return $this->registry->execute($parseResult);
+            return $this->registry->execute($parseResult, $onExtensionStart);
         }
 
         // Shell command → dispatch to runtime (EDITOR-11)

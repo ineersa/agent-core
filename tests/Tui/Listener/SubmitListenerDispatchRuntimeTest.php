@@ -19,12 +19,16 @@ use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use Ineersa\Hatfield\ExtensionApi\Command\CommandContextInterface;
+use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
+use Ineersa\Hatfield\ExtensionApi\Command\ExtensionCommandHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\UserPromptSubmittedEvent;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandParser;
@@ -38,6 +42,7 @@ use Ineersa\Tui\Command\SubagentLiveInputPolicy;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Extension\TuiCommandRegistryAdapter;
 use Ineersa\Tui\ImagePaste\PastedImagePendingDTO;
 use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
@@ -57,14 +62,17 @@ use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
+use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Event\TickEvent;
+use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Tui;
 
 final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
@@ -788,6 +796,101 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
     }
 
     #[Test]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function extensionFeedbackKeepsItsPlaceWhenTheHandlerYields(bool $compact): void
+    {
+        $this->client->expects($this->never())->method('start');
+        $this->client->expects($this->never())->method('send');
+        $harness = new VirtualTuiHarness(sessionId: 'test-session', displayState: new TranscriptDisplayState(compactGroups: $compact));
+        $history = new PromptHistory();
+        $handler = $this->createMock(ExtensionCommandHandlerInterface::class);
+        $handler->expects($this->once())->method('handle')->with('private-argument', $this->anything())
+            ->willReturnCallback(static function (string $args, CommandContextInterface $context): void {
+                \Fiber::suspend();
+                $context->notify('Workflow initialized.');
+            });
+        (new TuiCommandRegistryAdapter($this->catalog))->register(new CommandDefinitionDTO('tasks-init', acceptsArguments: true), $handler);
+        $submit = new \Fiber(fn () => $this->dispatchSubmit('/tasks-init private-argument', history: $history, screen: $harness->screen(), tui: $harness->tui()));
+        $harness->startInputLoop();
+        try {
+            $submit->start();
+            $during = self::paintedScreen($harness);
+
+            // A runtime prompt can arrive while the extension waits for its subprocess.
+            $changes = TranscriptChangeSet::incremental([(new TranscriptBlockFactory())->user('test-session', 'Next prompt', 42)]);
+            $this->state->applyTranscriptChangeSet($changes);
+            $harness->screen()->applyTranscriptChangeSet($changes);
+            $harness->tui()->requestRender();
+            $harness->tui()->processRender();
+            $submit->resume();
+            $after = self::paintedScreen($harness);
+        } finally {
+            $harness->stopInputLoop();
+        }
+        $this->assertStringContainsString('Running /tasks-init...', $during);
+        $this->assertStringNotContainsString('private-argument', $during.$after);
+        $this->assertStringNotContainsString('Running /tasks-init', $after);
+        $this->assertMatchesRegularExpression('~/tasks-init.*Workflow initialized\..*Next prompt~s', $after);
+        $this->assertSame(1, substr_count($after, 'Workflow initialized.'));
+        $this->assertSame([], self::historyPrompts($history));
+    }
+
+    #[Test]
+    public function extensionErrorsKeepTheirMessageAndSilentCommandsLeaveNoPlaceholder(): void
+    {
+        $this->client->expects($this->never())->method('start');
+        $harness = new VirtualTuiHarness(sessionId: 'test-session');
+        $adapter = new TuiCommandRegistryAdapter($this->catalog);
+        $handler = $this->createMock(ExtensionCommandHandlerInterface::class);
+        $handler->expects($this->exactly(2))->method('handle')->willReturnCallback(static function (string $args, CommandContextInterface $context): void {
+            if ('fail' === $args) {
+                $context->notify('Permission denied', 'error');
+            }
+        });
+        $adapter->register(new CommandDefinitionDTO('probe', acceptsArguments: true), $handler);
+        $harness->startInputLoop();
+        try {
+            $this->dispatchSubmit('/probe fail', screen: $harness->screen(), tui: $harness->tui());
+            $harness->screen()->promptEditor()->setText('/probe');
+            $harness->sendInput("\r");
+            $after = self::paintedScreen($harness);
+            $this->assertCount(1, $this->state->transcript);
+            $this->assertSame(TranscriptBlockKindEnum::Error, $this->state->transcript[0]->kind);
+            $this->assertStringContainsString('Permission denied', $after);
+            $this->assertStringNotContainsString('Running /probe', $after);
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
+    #[Test]
+    public function aLateExtensionNotificationCannotRestoreClearedContent(): void
+    {
+        $this->client->expects($this->never())->method('start');
+        $harness = new VirtualTuiHarness(sessionId: 'test-session');
+        $handler = $this->createMock(ExtensionCommandHandlerInterface::class);
+        $handler->expects($this->once())->method('handle')->willReturnCallback(static function (string $args, CommandContextInterface $context): void {
+            \Fiber::suspend();
+            $context->notify('Stale notification');
+        });
+        (new TuiCommandRegistryAdapter($this->catalog))->register(new CommandDefinitionDTO('probe'), $handler);
+        $harness->startInputLoop();
+        try {
+            $submit = new \Fiber(fn () => $this->dispatchSubmit('/probe', screen: $harness->screen(), tui: $harness->tui()));
+            $submit->start();
+            $this->assertStringContainsString('Running /probe', self::paintedScreen($harness));
+            $harness->screen()->promptEditor()->setText('/clear');
+            $harness->sendInput("\r");
+            $submit->resume();
+            $this->assertSame([], $this->state->transcript);
+            $this->assertStringNotContainsString('Stale notification', self::paintedScreen($harness));
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
+    #[Test]
     #[AllowMockObjectsWithoutExpectations]
     public function localSlashHelpDoesNotAppendToPromptHistory(): void
     {
@@ -870,6 +973,16 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $store->updateMetadata($id, ['model' => 'new-provider/new-model', 'reasoning' => 'high']);
         $this->dispatchSubmit('corrected prompt', $store);
         $this->assertSame($id, $this->state->handle?->runId);
+    }
+
+    /** Read the frame already painted; plainScreenText() would force a redraw. */
+    private static function paintedScreen(VirtualTuiHarness $harness): string
+    {
+        $terminal = $harness->terminal();
+        $screen = new ScreenBuffer(width: $terminal->getColumns(), height: $terminal->getRows());
+        $screen->write($terminal->getOutput());
+
+        return $screen->getScreen();
     }
 
     // ── Helpers ─────────────────────────────────────────────────────

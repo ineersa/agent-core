@@ -10,6 +10,8 @@ use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\ClearTranscript;
 use Ineersa\Tui\Command\CommandResult;
@@ -33,6 +35,7 @@ use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Tui;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Handles user message submission (Enter key in the editor).
@@ -172,7 +175,33 @@ final class SubmitListener implements TuiListenerRegistrar
             }
 
             // ── Route through command parser/registry ──
-            $commandResult = $router->route($text);
+            // Extension subprocesses can yield to another submit. Reserve a live
+            // row before invoking the handler, not when its notification arrives.
+            $pending = null;
+            $commandResult = null;
+            try {
+                $commandResult = $router->route($text, static function (string $name) use (&$pending, $state, $screen, $tui, $logger): void {
+                    $pending = new TranscriptBlock(
+                        id: 'tui_command_'.Uuid::v7(),
+                        kind: TranscriptBlockKindEnum::System,
+                        runId: $state->sessionId,
+                        seq: \count($state->transcript) + 1,
+                        text: 'Running /'.$name,
+                        meta: ['command' => $name, 'style' => 'muted'],
+                        streaming: true,
+                    );
+                    $state->appendTranscriptBlock($pending);
+                    $screen->applyTranscriptChangeSet(TranscriptChangeSet::incremental([$pending]));
+                    self::renderNow($tui, $state, $logger, 'extension_command_started');
+                });
+            } finally {
+                if (null !== $pending) {
+                    self::finishExtensionCommand($pending, $commandResult, $state, $screen, $tui, $logger);
+                }
+            }
+            if (null !== $pending) {
+                return;
+            }
 
             if (null !== $commandResult) {
                 // ── Shell command — dispatch to runtime for execution ──
@@ -210,6 +239,37 @@ final class SubmitListener implements TuiListenerRegistrar
             $history->append($text);
             self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
         });
+    }
+
+    private static function finishExtensionCommand(
+        TranscriptBlock $pending,
+        ?CommandResult $result,
+        TuiSessionState $state,
+        ChatScreen $screen,
+        Tui $tui,
+        LoggerInterface $logger,
+    ): void {
+        // A clear or history replacement may already have discarded this command.
+        if (!\in_array($pending, $state->transcript, true)) {
+            return;
+        }
+        if ($result instanceof TranscriptMessage) {
+            $changes = TranscriptChangeSet::incremental([new TranscriptBlock(
+                id: $pending->id,
+                kind: 'error' === $result->role ? TranscriptBlockKindEnum::Error : TranscriptBlockKindEnum::System,
+                runId: $pending->runId,
+                seq: $pending->seq,
+                text: '/'.$pending->meta['command']."\n\n".$result->text,
+                meta: ['style' => $result->style],
+            )]);
+        } else {
+            $changes = TranscriptChangeSet::incremental([], [$pending->id]);
+        }
+        $state->applyTranscriptChangeSet($changes);
+        if ($tui->isRunning() && !$state->subagentLiveView->active) {
+            $screen->applyTranscriptChangeSet($changes);
+            self::renderNow($tui, $state, $logger, 'extension_command_finished');
+        }
     }
 
     /**
