@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "40b5f310e41569454b02a17bb3132489",
+    "content-hash": "4939d64330ce90caf4b954bb650bef7f",
     "packages": [
         {
             "name": "amphp/amp",
@@ -3136,12 +3136,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/sqlite-queue.git",
-                "reference": "70f29dc1eebbd6f5b325bb0935197c225af7a0c9"
+                "reference": "96d1e8275a0b338a8552a129139efc7277353ed6"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/sqlite-queue/zipball/70f29dc1eebbd6f5b325bb0935197c225af7a0c9",
-                "reference": "70f29dc1eebbd6f5b325bb0935197c225af7a0c9",
+                "url": "https://api.github.com/repos/ineersa/sqlite-queue/zipball/96d1e8275a0b338a8552a129139efc7277353ed6",
+                "reference": "96d1e8275a0b338a8552a129139efc7277353ed6",
                 "shasum": ""
             },
             "require": {
@@ -3212,7 +3212,7 @@
                 "source": "https://github.com/ineersa/sqlite-queue/tree/main",
                 "issues": "https://github.com/ineersa/sqlite-queue/issues"
             },
-            "time": "2026-12-04T17:40:22+00:00"
+            "time": "2026-12-16T22:38:11+00:00"
         },
         {
             "name": "ineersa/symfony-ai-openai-chatgpt-platform",
