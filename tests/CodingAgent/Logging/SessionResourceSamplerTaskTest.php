@@ -282,7 +282,7 @@ final class SessionResourceSamplerTaskTest extends TestCase
                 sort($payloadTypes);
                 ksort($maintenance);
                 $this->assertSame([
-                    FileMentionIndexBuilder::class => 'refreshScheduled every 30 seconds',
+                    FileMentionIndexBuilder::class => 'refreshScheduled every 60 seconds',
                     TemporarySessionCleanupTask::class => '__invoke every 1800 seconds',
                     BackgroundProcessCleanupTask::class => '__invoke every 300 seconds',
                     BackgroundProcessRecoveryTask::class => '__invoke every 300 seconds',

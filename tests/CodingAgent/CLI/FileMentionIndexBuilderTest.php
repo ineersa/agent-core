@@ -490,15 +490,133 @@ final class FileMentionIndexBuilderTest extends TestCase
     }
 
     #[Test]
-    public function scheduledRefreshRunsEveryThirtySecondsOnTheDefaultSchedule(): void
+    public function scheduledRefreshRunsEveryMinuteOnTheDefaultSchedule(): void
     {
         $attributes = (new \ReflectionClass(FileMentionIndexBuilder::class))->getAttributes(AsPeriodicTask::class);
 
         $this->assertCount(1, $attributes);
         $arguments = $attributes[0]->getArguments();
-        $this->assertSame(30, $arguments['frequency']);
+        $this->assertSame(60, $arguments['frequency']);
         $this->assertSame('default', $arguments['schedule']);
         $this->assertSame('refreshScheduled', $arguments['method']);
+    }
+
+    #[Test]
+    public function unchangedScheduledRefreshLeavesThePublicationAloneButManualRefreshReplacesIt(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/a.php');
+        $index = $this->tmpDir.'/cache/index.jsonl';
+        $logger = new TestLogger();
+        $builder = $this->createScheduledBuilder($cwd, $index, $this->createLockFactory(), new MockClock('+1 hour'), $logger);
+        $builder->refreshScheduled();
+        $published = $this->indexStat($index);
+
+        // A throwaway sibling would change the directory timestamp even if removed.
+        touch(\dirname($index), 1_700_000_000);
+
+        // Editing file contents does not change a path-only completion index.
+        file_put_contents($cwd.'/a.php', 'edited');
+        $builder->refreshScheduled();
+        $this->assertSame($published, $this->indexStat($index));
+        $this->assertSame(1_700_000_000, $this->indexStat(\dirname($index))['mtime']);
+        $this->assertSame(['file_mention_index.refresh_completed', 'file_mention_index.refresh_unchanged'], $this->eventTypes($logger));
+
+        $this->assertTrue($builder->refresh());
+        $this->assertNotSame($published['ino'], $this->indexStat($index)['ino']);
+    }
+
+    #[Test]
+    public function scheduledRefreshPreservesMatchingPrefixAndDetectsShorterLongerAndEmptyIndexes(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/a.php');
+        $index = $this->tmpDir.'/index.jsonl';
+        $builder = $this->createScheduledBuilder($cwd, $index, $this->createLockFactory(), new MockClock('+1 hour'), new TestLogger());
+        $line = '{"path":"a.php","dir":false}'."\n";
+        foreach ([$line.$line, substr($line, 0, -1), str_replace('a.php', 'b.php', $line), ''] as $stale) {
+            file_put_contents($index, $stale);
+            $builder->refreshScheduled();
+            $this->assertSame($line, file_get_contents($index));
+        }
+
+        unlink($cwd.'/a.php');
+        $builder->refreshScheduled();
+        $this->assertSame('', file_get_contents($index));
+        $empty = $this->indexStat($index);
+        $builder->refreshScheduled();
+        $this->assertSame($empty, $this->indexStat($index));
+    }
+
+    #[Test]
+    public function scheduledRefreshAppendsTheRemainingLinesAfterAMatchingPrefix(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        mkdir($cwd.'/src');
+        touch($cwd.'/src/a.php');
+        $index = $this->tmpDir.'/index.jsonl';
+        $prefix = '{"path":"src","dir":true}'."\n";
+        file_put_contents($index, $prefix);
+        $this->createScheduledBuilder($cwd, $index, $this->createLockFactory(), new MockClock('+1 hour'), new TestLogger())->refreshScheduled();
+
+        $this->assertSame($prefix.'{"path":"src/a.php","dir":false}'."\n", file_get_contents($index));
+    }
+
+    #[Test]
+    public function unencodablePathsDoNotCountTowardsWrittenEntries(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/a.php');
+        touch($cwd."/bad-\xff.php");
+        $index = $this->tmpDir.'/index.jsonl';
+        $builder = new FileMentionIndexBuilder($cwd, $index, $this->createLogger(), $this->createLockFactory());
+        $this->assertSame(1, $builder->build());
+        $this->assertSame(['a.php'], $this->indexPaths($index));
+    }
+
+    #[Test]
+    public function readerSeesSameSecondReplacementWithoutAnotherScheduledWrite(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/a.php');
+        $index = $this->tmpDir.'/index.jsonl';
+        $builder = $this->createScheduledBuilder($cwd, $index, $this->createLockFactory(), new MockClock('+1 hour'), new TestLogger());
+        $builder->refreshScheduled();
+        $mtime = $this->indexStat($index)['mtime'];
+        $reader = new FileMentionIndexReader($index);
+        $this->assertSame(['a.php'], $reader->getPathsLower());
+
+        rename($cwd.'/a.php', $cwd.'/b.php');
+        $this->assertTrue($builder->refresh());
+        touch($index, $mtime);
+        $builder->refreshScheduled();
+        $this->assertSame(['b.php'], $reader->getPathsLower());
+    }
+
+    #[Test]
+    public function scheduledRefreshReplacesEvenAnIdenticalSymlinkWithoutWritingThroughIt(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/a.php');
+        $index = $this->tmpDir.'/index.jsonl';
+        $target = $this->tmpDir.'/target';
+        $line = '{"path":"a.php","dir":false}'."\n";
+        file_put_contents($target, $line);
+        $before = $this->indexStat($target);
+        symlink($target, $index);
+
+        $clock = new MockClock(new \DateTimeImmutable('@'.$before['mtime']));
+        $this->createScheduledBuilder($cwd, $index, $this->createLockFactory(), $clock, new TestLogger())->refreshScheduled();
+
+        $this->assertFalse(is_link($index));
+        $this->assertSame($line, file_get_contents($index));
+        $this->assertSame($before, $this->indexStat($target));
     }
 
     #[Test]

@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.6 (2026-12-16)
+
+### Fixed
+
+- Hatfield now checks the `@` file completion index once a minute instead of
+  every 30 seconds and skips disk writes when the index is unchanged. To pick
+  up new paths immediately, run `hatfield completion:file-index:refresh`.
+
 ## 0.3.5 (2026-12-16)
 
 ### Upgrade notes

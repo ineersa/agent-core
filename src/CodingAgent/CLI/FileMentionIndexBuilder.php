@@ -21,7 +21,7 @@ use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
  * Builds a JSONL index for `@` file-mention completion.
  *
  * This is intentionally NOT run in the TUI input hot path. Symfony
- * Scheduler calls {@see self::refreshScheduled()} every 30s; operators
+ * Scheduler calls {@see self::refreshScheduled()} every minute; operators
  * may rebuild immediately through {@see CompletionFileIndexRefreshCommand}.
  * An existing readable index is used immediately by
  * {@see FileMentionIndexReader}; a missing first-ever index yields empty
@@ -32,10 +32,11 @@ use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
  * on the same checkout. A scheduled refresh skips the scan when the index
  * was published less than {@see self::SCHEDULED_COALESCE_SECONDS} ago, so
  * near-simultaneous ticks share one rebuild. The window is far shorter
- * than the 30s period: a scheduler's own regular tick is never skipped, and
+ * than the one-minute period: a scheduler's own regular tick is never skipped, and
  * a skip leaves the index untouched, so it never delays the next rebuild.
  * The check runs under the build lock, before any scan or temporary
- * output. Manual builds always rebuild.
+ * output. After that window, unchanged bytes need no publication.
+ * Manual builds always rebuild.
  *
  * Enumeration strategy:
  *   - Git worktrees that are not themselves ignored by a parent repo:
@@ -61,7 +62,8 @@ use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
  *
  * Atomic-write strategy:
  *   1. Acquire a non-blocking named lock via LockFactory.
- *   2. Stream entries into a temp file that is a sibling of the index.
+ *   2. Compare scheduled output as it streams. Only on a difference,
+ *      copy the matching prefix and write the remaining entries to a sibling.
  *   3. fflush and close.
  *   4. rename(tmp, target) — atomic on the same filesystem.
  *   5. Release lock.
@@ -77,16 +79,11 @@ use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
  * Keeping the temp file beside the index means a build that cannot create
  * it fails and leaves the previous index untouched.
  *
- * Known and accepted: individual fwrite() results are not checked. The index
- * is a cache rebuilt by the scheduler every 30 seconds and the reader skips
- * unparseable lines, so a short write costs incomplete `@` completion until
- * the next refresh.
- *
  * Caps the output to prevent pathological repos from producing
  * unusably large index files. MAX_ENTRIES counts files and inferred
  * directories and bounds dedupe memory for parent directories.
  */
-#[AsPeriodicTask(frequency: 30, schedule: 'default', method: 'refreshScheduled')]
+#[AsPeriodicTask(frequency: 60, schedule: 'default', method: 'refreshScheduled')]
 final class FileMentionIndexBuilder
 {
     private const int MAX_ENTRIES = 50_000;
@@ -106,9 +103,6 @@ final class FileMentionIndexBuilder
 
     /** @var list<string>|null */
     private readonly ?array $excludeDirs;
-
-    /** Cleanup-tracked temp path for atomic-write safety. */
-    private ?string $tmpPath = null;
 
     /**
      * @param string            $cwd         Project root to scan
@@ -153,7 +147,7 @@ final class FileMentionIndexBuilder
     public function refresh(bool $scheduled = false): bool
     {
         try {
-            $count = $this->build(reuseRecentPublication: $scheduled);
+            $count = $this->build($scheduled);
         } catch (FileMentionIndexLockHeldException) {
             // Lock held by another instance — no-op, not an error.
             $this->logger->info(
@@ -183,15 +177,6 @@ final class FileMentionIndexBuilder
         }
 
         if (null === $count) {
-            $this->logger->info(
-                'File mention index: scheduled refresh skipped, index was published within {window_seconds} seconds.',
-                [
-                    'component' => 'file_mention_index',
-                    'event_type' => 'file_mention_index.refresh_coalesced',
-                    'window_seconds' => self::SCHEDULED_COALESCE_SECONDS,
-                ],
-            );
-
             return true;
         }
 
@@ -210,17 +195,14 @@ final class FileMentionIndexBuilder
     /**
      * Build (or refresh) the file mention index atomically.
      *
-     * @param bool $reuseRecentPublication skip the scan when the index was
-     *                                     published within the coalescing window
-     *
-     * @return int|null number of entries written, or null when a recent
-     *                  publication was reused
+     * @return int|null number of entries written, or null when a scheduled
+     *                  refresh reused the current index
      *
      * @throws \RuntimeException when the scan or atomic write fails
      *                           after the lock is acquired — caller should log and
      *                           retry later
      */
-    public function build(bool $reuseRecentPublication = false): ?int
+    public function build(bool $scheduled = false): ?int
     {
         $lock = $this->acquireLock();
 
@@ -231,43 +213,23 @@ final class FileMentionIndexBuilder
         try {
             // Checked under the lock so a build that just finished elsewhere
             // is visible, and before any scan or temporary output.
-            if ($reuseRecentPublication && $this->wasPublishedRecently()) {
+            if ($scheduled && $this->wasPublishedRecently()) {
+                $this->logger->info(
+                    'File mention index: scheduled refresh skipped, index was published within {window_seconds} seconds.',
+                    [
+                        'component' => 'file_mention_index',
+                        'event_type' => 'file_mention_index.refresh_coalesced',
+                        'window_seconds' => self::SCHEDULED_COALESCE_SECONDS,
+                    ],
+                );
+
                 return null;
             }
 
-            // Must stay a sibling of the index so the rename below is atomic;
-            // see "Atomic-write strategy" in the class docblock.
-            $this->tmpPath = $this->indexPath.'.tmp.'.getmypid().'.'.hrtime(true);
-            $count = $this->scanAndWrite($this->tmpPath);
-
-            // Atomically replace the existing index.
-            if (!@rename($this->tmpPath, $this->indexPath)) {
-                // Clean up tmp file on rename failure.
-                @unlink($this->tmpPath);
-
-                throw new \RuntimeException("Failed to atomically move file mention index from '{$this->tmpPath}' to '{$this->indexPath}'.");
-            }
-
-            $this->tmpPath = null;
-
-            return $count;
-        } catch (\RuntimeException $re) {
-            // Clean up tmp file on scan/write failure as well — the
-            // exception path through scanAndWrite doesn't close the
-            // tmp handle (finally does it), but the partial file is
-            // left on disk unless cleaned here.
-            if (null !== $this->tmpPath) {
-                @unlink($this->tmpPath);
-            }
-
-            throw $re;
+            return $this->scanAndWrite($scheduled);
+        } catch (\RuntimeException $e) {
+            throw $e;
         } catch (\Throwable $e) {
-            // Clean up tmp file before wrapping Finder/filesystem
-            // errors into a consistent RuntimeException interface.
-            if (null !== $this->tmpPath) {
-                @unlink($this->tmpPath);
-            }
-
             throw new \RuntimeException("File mention index build failed: {$e->getMessage()}", previous: $e);
         } finally {
             $lock->release();
@@ -286,6 +248,9 @@ final class FileMentionIndexBuilder
         // Another scheduler process replaces the index; drop this
         // long-lived process's cached stat before reading it.
         clearstatcache(true, $this->indexPath);
+        if (is_link($this->indexPath)) {
+            return false;
+        }
         $publishedAt = @filemtime($this->indexPath);
         if (false === $publishedAt) {
             return false;
@@ -296,50 +261,109 @@ final class FileMentionIndexBuilder
         return $age >= 0 && $age < self::SCHEDULED_COALESCE_SECONDS;
     }
 
-    private function scanAndWrite(string $tmpPath): int
+    private function scanAndWrite(bool $scheduled): ?int
     {
+        // Compare against a regular file only. A link must be replaced, never followed.
+        $current = $scheduled && !is_link($this->indexPath) && is_file($this->indexPath)
+            ? @fopen($this->indexPath, 'rb') : false;
+        $lines = $this->indexLines();
+        $matched = 0;
+        try {
+            if (false !== $current) {
+                while ($lines->valid()) {
+                    $line = $lines->current();
+                    if (fread($current, \strlen($line)) !== $line) {
+                        break;
+                    }
+                    $matched += \strlen($line);
+                    $lines->next();
+                }
+                if (!$lines->valid() && $matched === (fstat($current)['size'] ?? null)) {
+                    $this->logger->debug('File mention index unchanged.', [
+                        'component' => 'file_mention_index',
+                        'event_type' => 'file_mention_index.refresh_unchanged',
+                    ]);
+
+                    return null;
+                }
+            }
+
+            // Continue the same scan at the first differing line. A shorter
+            // candidate may consist entirely of the already matched prefix.
+            $this->publish($lines, $current, $matched);
+
+            return $lines->getReturn();
+        } finally {
+            if (false !== $current) {
+                fclose($current);
+            }
+        }
+    }
+
+    /**
+     * @param \Generator<int, string, void, int> $lines
+     * @param resource|false                     $current
+     */
+    private function publish(\Generator $lines, $current, int $matched): void
+    {
+        $tmpPath = $this->indexPath.'.tmp.'.getmypid().'.'.hrtime(true);
         $tmpDir = \dirname($tmpPath);
         if (!is_dir($tmpDir)) {
             @mkdir($tmpDir, 0755, true);
         }
-
-        $handle = @fopen($tmpPath, 'wb');
+        $handle = @fopen($tmpPath, 'xb');
         if (false === $handle) {
             throw new \RuntimeException("Cannot open temp index file for writing: {$tmpPath}");
         }
 
         try {
-            $count = 0;
-
-            foreach ($this->scanEntries() as $entry) {
-                if ($count >= self::MAX_ENTRIES) {
-                    break;
+            try {
+                if (false !== $current && $matched > 0 && (!rewind($current) || stream_copy_to_stream($current, $handle, $matched) !== $matched)) {
+                    throw new \RuntimeException("Failed to copy matched index prefix to '{$tmpPath}'.");
                 }
-
-                $line = json_encode([
-                    'path' => $entry->path,
-                    'dir' => $entry->isDirectory,
-                ], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
-
-                if (false === $line) {
-                    continue; // Should not happen for simple scalars.
+                while ($lines->valid()) {
+                    $line = $lines->current();
+                    if (fwrite($handle, $line) !== \strlen($line)) {
+                        throw new \RuntimeException("Failed to write temp index file '{$tmpPath}'.");
+                    }
+                    $lines->next();
                 }
-
-                fwrite($handle, $line."\n");
-                ++$count;
+                if (!fflush($handle)) {
+                    throw new \RuntimeException('Failed to flush buffered writes for file mention index.');
+                }
+            } finally {
+                fclose($handle);
             }
 
-            // Flush buffered writes to the OS before rename so the
-            // atomic replacement sees complete data.  A partial write
-            // would survive rename and produce a corrupt index.
-            if (!fflush($handle)) {
-                throw new \RuntimeException('Failed to flush buffered writes for file mention index.');
+            if (!@rename($tmpPath, $this->indexPath)) {
+                throw new \RuntimeException("Failed to atomically move file mention index from '{$tmpPath}' to '{$this->indexPath}'.");
             }
+        } catch (\Throwable $e) {
+            @unlink($tmpPath);
 
-            return $count;
-        } finally {
-            fclose($handle);
+            throw $e;
         }
+    }
+
+    /** @return \Generator<int, string, void, int> */
+    private function indexLines(): \Generator
+    {
+        $count = 0;
+        foreach ($this->scanEntries() as $entry) {
+            if ($count >= self::MAX_ENTRIES) {
+                break;
+            }
+            $line = json_encode([
+                'path' => $entry->path,
+                'dir' => $entry->isDirectory,
+            ], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+            if (false !== $line) {
+                ++$count;
+                yield $line."\n";
+            }
+        }
+
+        return $count;
     }
 
     /**
