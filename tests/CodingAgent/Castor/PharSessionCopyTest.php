@@ -7,6 +7,10 @@ namespace Ineersa\CodingAgent\Tests\Castor;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\Process\InputStream;
+use Symfony\Component\Process\Process;
 
 /**
  * Session copies remain immutable across rebuilds and overlapping launches.
@@ -60,6 +64,63 @@ final class PharSessionCopyTest extends TestCase
             $this->assertSame('payload v2', file_get_contents($second));
             $this->assertSame('payload v2', file_get_contents($artifact), 'source artifact must remain untouched');
         } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+        }
+    }
+
+    public function testMaterializationLockDoesNotExcludeLateReaders(): void
+    {
+        self::requireHelpers();
+
+        $work = TestDirectoryIsolation::createOsTempDir('phar-session-copy');
+        $readers = [];
+        try {
+            $artifact = $work.'/canonical.phar';
+            $sessionsDir = $work.'/sessions';
+            $this->assertSame($work, realpath($work));
+            $this->assertFalse(is_link($artifact) || is_link($sessionsDir));
+            file_put_contents($artifact, 'v1');
+            $first = \CastorTasks\phar_materialize_session_copy($artifact, $sessionsDir);
+            $second = \CastorTasks\phar_materialize_session_copy($artifact, $sessionsDir);
+            $this->assertSame($first, $second);
+
+            // Separate processes let one reader exit while another retains just the path.
+            // EOF releases each independently; the timeout is only a safety cap.
+            foreach ([$first, $second] as $path) {
+                $input = new InputStream();
+                $reader = new Process([
+                    \PHP_BINARY, '-r', 'echo file_get_contents($argv[1]); fgets(STDIN);', $path,
+                ], $work, ['HATFIELD_SESSION_ID' => false], $input, 5);
+                $reader->start();
+                $readers[] = [$reader, $input];
+                // start() can already have buffered the output before waitUntil installs its callback.
+                $ready = static fn (): bool => 'v1' === $reader->getOutput();
+                $this->assertTrue($ready() || $reader->waitUntil($ready), $reader->getErrorOutput());
+            }
+
+            file_put_contents($artifact, 'v2');
+            $new = \CastorTasks\phar_materialize_session_copy($artifact, $sessionsDir);
+            $this->assertStringEqualsFile($new, 'v2');
+            $lock = (new LockFactory(new FlockStore($sessionsDir)))->createLock(hash('sha256', 'v1'));
+            $this->assertTrue($lock->acquire(false));
+            try {
+                [[$exiting, $release], [$remaining]] = $readers;
+                $this->assertTrue($exiting->isRunning());
+                $release->close();
+                $this->assertSame(0, $exiting->wait());
+
+                // A new worker can open the old path without going through materialization.
+                $late = new Process([\PHP_BINARY, '-r', 'echo file_get_contents($argv[1]);', $second], $work, ['HATFIELD_SESSION_ID' => false]);
+                $this->assertSame('v1', $late->mustRun()->getOutput());
+                $this->assertTrue($remaining->isRunning());
+            } finally {
+                $lock->release();
+            }
+        } finally {
+            foreach ($readers as [$reader, $input]) {
+                $input->close();
+                $reader->wait();
+            }
             TestDirectoryIsolation::removeDirectory($work);
         }
     }
