@@ -59,9 +59,9 @@ Start an editor line with `!` to run a shell command in the session, for example
 context, so ask in a normal prompt when the model needs the result. `!!` is not
 supported and is rejected.
 
-Type `@` to complete project file names from an index of the current project. To
-rebuild that index now, for example after creating files, run
-`hatfield completion:file-index:refresh`.
+Type `@` to complete project file names from an index of the current project.
+Hatfield checks for changes every minute. To rebuild the index immediately,
+for example after creating files, run `hatfield completion:file-index:refresh`.
 
 ## Read tool activity
 
