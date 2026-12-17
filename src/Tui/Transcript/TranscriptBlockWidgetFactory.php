@@ -70,9 +70,8 @@ final readonly class TranscriptBlockWidgetFactory
 
     public function isUngroupableTool(TranscriptBlock $block): bool
     {
-        return $this->toolRenderer->isCommunicationTool($block)
+        return $this->toolRenderer->usesCompactLifecycleCard($block)
             || $this->subagentRenderer->supports($block)
-            || true === ($block->meta['backgrounded'] ?? false)
             || $this->toolResultFacts->toolResultIsUnsuccessful($block);
     }
 

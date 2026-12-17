@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -76,7 +78,7 @@ final readonly class TranscriptToolRenderer
 
     public function buildToolCallWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
-        if ($this->isCommunicationTool($block)) {
+        if ($this->usesCompactLifecycleCard($block)) {
             return $this->buildCompactLifecycleWidget($block, null, $theme);
         }
 
@@ -115,7 +117,7 @@ final readonly class TranscriptToolRenderer
 
     public function buildToolResultWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
-        if ($this->isCommunicationTool($block) || true === ($block->meta['backgrounded'] ?? false)) {
+        if ($this->usesCompactLifecycleCard($block)) {
             return $this->buildCompactLifecycleWidget($block, $block, $theme);
         }
 
@@ -142,7 +144,7 @@ final readonly class TranscriptToolRenderer
 
     public function buildToolExchangeWidget(TranscriptBlock $callBlock, TranscriptBlock $resultBlock, TuiTheme $theme): AbstractWidget
     {
-        if ($this->isCommunicationTool($callBlock) || true === ($resultBlock->meta['backgrounded'] ?? false)) {
+        if ($this->usesCompactLifecycleCard($callBlock) || true === ($resultBlock->meta['backgrounded'] ?? false)) {
             return $this->buildCompactLifecycleWidget($callBlock, $resultBlock, $theme);
         }
 
@@ -170,9 +172,14 @@ final readonly class TranscriptToolRenderer
         return $this->buildGenericToolExchangeWidget($callBlock, $resultBlock, $theme, $arguments);
     }
 
-    public function isCommunicationTool(TranscriptBlock $block): bool
+    public function usesCompactLifecycleCard(TranscriptBlock $block): bool
     {
-        return \in_array($block->meta['tool_name'] ?? null, [AgentSteerTool::NAME, NotifyParentTool::NAME], true);
+        // A background launch can render before its acknowledgement. Keep the task
+        // behind Ctrl+O from the first frame, but only the result confirms acceptance.
+        return $this->isCommunicationTool($block)
+            || true === ($block->meta['backgrounded'] ?? false)
+            || (true === ($block->meta['arguments']['backgrounded'] ?? false)
+                && \in_array($block->meta['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true));
     }
 
     public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
@@ -189,6 +196,11 @@ final readonly class TranscriptToolRenderer
 
         return $theme->color(ThemeColorEnum::ToolTitle, $prefix.$this->toolCallHeaderLabel($block)).$suffix
             .('' === $preview ? '' : '  '.str_replace(["\r", "\n"], ' ', $preview));
+    }
+
+    private function isCommunicationTool(TranscriptBlock $block): bool
+    {
+        return \in_array($block->meta['tool_name'] ?? null, [AgentSteerTool::NAME, NotifyParentTool::NAME], true);
     }
 
     private function buildCompactLifecycleWidget(TranscriptBlock $call, ?TranscriptBlock $result, TuiTheme $theme): AbstractWidget
