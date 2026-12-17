@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
@@ -69,6 +70,47 @@ final class TranscriptProjectorTest extends TestCase
     }
 
     // ── Initial state ────────────────────────────────────────────────────────
+
+    public function testReplayWithMissingTimestampsDoesNotInventTimes(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
+        $normalizer = new EventPayloadNormalizer();
+        foreach (['run_started', 'turn_advanced', 'tool_execution_start', 'agent_end'] as $index => $type) {
+            $record = $normalizer->normalize(self::RUN_ID, $index + 1, 1, $type, ['tool_name' => 'bash', 'tool_call_id' => 'call']);
+            unset($record['ts']);
+            $event = $normalizer->denormalizeRunEvent($record);
+            $this->assertNotNull($event);
+            $this->assertArrayNotHasKey('ts', $normalizer->normalizeRunEvent($event));
+            $runtime = $mapper->toRuntimeEvent($event);
+            $this->assertNotNull($runtime);
+            $this->assertArrayNotHasKey('started_at', $runtime->payload);
+            $this->assertArrayNotHasKey('ended_at', $runtime->payload);
+            $this->projector->accept($runtime);
+        }
+        $this->assertNull($this->projector->activeSince());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testOnlyStandaloneBashFailurePreventsSuccessfulTurnSummary(bool $standalone): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), $codec, $serializer);
+        $result = new ToolCallResult(self::RUN_ID, 2, 'step', 1, 'key', 'call', 0, [
+            'tool_name' => 'bash', 'standalone' => $standalone,
+            'content' => [['type' => 'text', 'text' => 'Command failed with exit code 1.']],
+        ], isError: true);
+        $this->accept('turn.started', ['started_at' => 100]);
+        $event = $mapper->toRuntimeEvent(new RunEvent(self::RUN_ID, 2, 2, 'tool_execution_end', $codec->toEventPayload($result)));
+        $this->assertNotNull($event);
+        $this->projector->accept($event);
+        $this->accept('run.completed', ['reason' => 'completed', 'ended_at' => 102]);
+        $text = implode("\n", array_column($this->projector->blocks(), 'text'));
+        $this->assertStringContainsString('Command failed with exit code 1.', $text);
+        $this->assertSame(!$standalone, str_contains($text, ' · done '));
+    }
 
     public function testInitialStateHasEmptyBlocks(): void
     {

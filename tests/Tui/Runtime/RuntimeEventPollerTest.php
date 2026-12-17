@@ -1135,7 +1135,12 @@ final class RuntimeEventPollerTest extends TestCase
                 $this->wasReset = true;
             }
 
-            public function replaceProjectedBlocks(array $blocks): void
+            public function activeSince(): ?int
+            {
+                return null;
+            }
+
+            public function replaceProjectedBlocks(array $blocks, ?int $activeSince = null): void
             {
                 $this->hydrated = $blocks;
                 $this->accepted = [];

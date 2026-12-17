@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Session\Replay;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -128,7 +129,7 @@ final readonly class SessionReplayCoordinator
      * @return list<TranscriptBlock> */
     public function extendDisplay(array $blocks, RunEvent $committed, SessionResumeMetadataProjection $resume): array
     {
-        $this->projector->replaceProjectedBlocks($blocks);
+        $this->projector->replaceProjectedBlocks($blocks, $resume->activeSince);
         try {
             foreach ($this->projectAlongside([$committed], $resume, $committed->seq) as $event) {
                 unset($event);
@@ -148,6 +149,14 @@ final readonly class SessionReplayCoordinator
         $sizes = [];
         $positions = null;
         foreach ($events as $event) {
+            // A selection can retain run_started but exclude the discarded turn's agent_end.
+            // History controls are intentionally absent from the runtime stream.
+            if (RunEventTypeEnum::HistoryPositionSet->value === $event->type && 'history_select' === ($event->payload['reason'] ?? null)) {
+                $this->projector->replaceProjectedBlocks($this->projector->blocks());
+                if (null !== $resume) {
+                    $resume->activeSince = null;
+                }
+            }
             $runtime = $this->mapper->toRuntimeEvent($event);
             if (null === $positions && 'user.message_queued' === $runtime?->type) {
                 $positions = [];
@@ -168,6 +177,9 @@ final readonly class SessionReplayCoordinator
             $resume?->observe($event, $runtime, $pending);
             if (null !== $runtime) {
                 $this->projector->accept($runtime);
+                if (null !== $resume) {
+                    $resume->activeSince = $this->projector->activeSince();
+                }
                 $this->projector->drainChanges();
                 $this->boundView($sizes);
             }
@@ -207,7 +219,7 @@ final readonly class SessionReplayCoordinator
                 unset($sizes[$block->id]);
             }
             $blocks = \array_slice($blocks, $boundary);
-            $this->projector->replaceProjectedBlocks($blocks);
+            $this->projector->replaceProjectedBlocks($blocks, $this->projector->activeSince());
         }
     }
 

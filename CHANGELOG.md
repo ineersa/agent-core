@@ -3,6 +3,22 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.7 (2026-12-17)
+
+### Added
+
+- See elapsed time while Hatfield works and a compact summary with the local
+  finish time after each turn. Bash commands show their start time and duration.
+- Track background jobs with individual timers. Highlight a command in `/bg`
+  to inspect its owner, PID and start time without requesting cancellation.
+  `/agents-live` shows timing for agents.
+
+### Fixed
+
+- Background agent prompts stay collapsed from the first frame. Press Ctrl+O
+  to expand them.
+- The terminal stops watching standard input after a failed read or end of file.
+
 ## 0.3.6 (2026-12-16)
 
 ### Fixed

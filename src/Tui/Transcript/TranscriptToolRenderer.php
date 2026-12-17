@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Tool\BashTool;
@@ -219,6 +220,9 @@ final readonly class TranscriptToolRenderer
             } elseif (true === ($result->meta['backgrounded'] ?? false)) {
                 // This frozen acknowledgment is not a live process-status monitor.
                 $status = 'backgrounded';
+                if ($this->isBashToolName($name) && \is_string($result->meta['started_at'] ?? null)) {
+                    $status .= ' · '.ActivityTimeFormatter::local(new \DateTimeImmutable($result->meta['started_at'])->getTimestamp());
+                }
                 $color = ThemeColorEnum::Muted;
             } elseif (!$result->streaming) {
                 // Source persistence does not confirm recipient delivery or attention.

@@ -41,11 +41,11 @@ final class ToolDurationHeaderWidgetTest extends TestCase
         yield 'completed subsecond' => [123, false, '123ms'];
         yield 'completed below one second' => [999, false, '999ms'];
         yield 'completed one second' => [1000, false, '1s'];
-        yield 'completed minute' => [61000, false, '1m1s'];
+        yield 'completed minute' => [61000, false, '1m01s'];
         yield 'live immediately' => [0, true, '0s'];
         yield 'live subsecond' => [123, true, '0s'];
         yield 'live below one second' => [999, true, '0s'];
         yield 'live one second' => [1000, true, '1s'];
-        yield 'live minute' => [61000, true, '1m1s'];
+        yield 'live minute' => [61000, true, '1m01s'];
     }
 }

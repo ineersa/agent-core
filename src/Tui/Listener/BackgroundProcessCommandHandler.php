@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkDTO;
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
@@ -15,13 +16,16 @@ use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Utility\ThrowableMessage;
+use Ineersa\Tui\Widget\LiveTextWidget;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
+use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Event\FocusEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
+use Symfony\Component\Tui\Event\SelectionChangeEvent;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\SelectListWidget;
-use Symfony\Component\Tui\Widget\TextWidget;
 use Symfony\Component\Tui\Widget\Util\StringUtils;
 
 final class BackgroundProcessCommandHandler implements SlashCommandHandler
@@ -71,25 +75,38 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
         }
 
         $items = [];
+        $now = Clock::get()->now()->getTimestamp();
+        $columns = $context->tui->getTerminal()->getColumns();
         foreach ($snapshot as $index => $process) {
-            $text = $this->label($process);
-            $elapsed = null === $process->startedAt ? '' : \sprintf(' | %ds', max(0, Clock::get()->now()->getTimestamp() - $process->startedAt->getTimestamp()));
+            $age = null === $process->startedAt ? '' : ' · '.ActivityTimeFormatter::elapsed($process->startedAt->getTimestamp(), $now);
+            $identity = null === $process->pid ? $process->id : 'PID '.$process->pid.' |';
             $items[] = [
                 'value' => (string) $index,
-                'label' => \sprintf('%s %s [%s]%s | %s', $process->id, $process->kind, $process->status, $elapsed, $text),
+                'label' => $identity.' ['.$process->status.']'.$age.' | '.$this->label($process),
             ];
         }
-        $title = 'Background Bash: Enter asks to cancel, Esc closes';
-        $header = new TextWidget(text: $title);
-        $items = PickerListLabelFormatter::formatItems($items, $context->tui->getTerminal()->getColumns());
-        $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE);
-        $this->pending = null;
         $selected = 0;
+        $this->pending = null;
+        $header = new LiveTextWidget(function (RenderContext $render) use ($snapshot, $now, &$selected): string {
+            if (null !== $this->pending) {
+                return 'Cancel this background work?';
+            }
+
+            return $this->details($snapshot[$selected], $now, $render->getColumns());
+        }, truncate: true);
+        $items = PickerListLabelFormatter::formatItems($items, $columns);
+        $list = new SelectListWidget(items: $items, maxVisible: SelectListKeybindings::MAX_VISIBLE);
+        $list->onSelectionChange(function (SelectionChangeEvent $event) use ($header, &$selected): void {
+            if (null === $this->pending) {
+                $selected = (int) $event->getItem()['value'];
+                $header->invalidate();
+            }
+        });
         // Confirmation cancellation restores this exact opening snapshot, never
         // a fresh query. Reopening /bg is the only way to refresh the list.
-        $restore = function () use ($list, $items, $header, $title, &$selected): void {
+        $restore = function () use ($list, $items, $header, &$selected): void {
             $this->pending = null;
-            $header->setText($title);
+            $header->invalidate();
             $list->setItems($items)->setSelectedIndex($selected);
         };
         $close = function () use ($context, $list): void {
@@ -110,12 +127,10 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
             if (null === $this->pending) {
                 $selected = (int) $event->getItem()['value'];
                 if (!$snapshot[$selected]->stoppable) {
-                    $header->setText('This invocation is read-only; Esc closes.');
-
                     return;
                 }
                 $this->pending = $snapshot[$selected];
-                $header->setText('Cancel this background work?');
+                $header->invalidate();
                 $list->setItems([['value' => 'no', 'label' => 'No'], ['value' => 'yes', 'label' => 'Yes']]);
 
                 return;
@@ -196,7 +211,10 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                 if ($work->terminal || 'bash' !== $work->kind) {
                     continue;
                 }
-                $rows[] = ['kind' => $work->kind, 'label' => $this->label($work), 'status' => $work->status];
+                $rows[] = [
+                    'kind' => $work->kind, 'label' => $this->label($work), 'status' => $work->status,
+                    ...null === $work->startedAt ? [] : ['suffix' => ActivityTimeFormatter::elapsed($work->startedAt->getTimestamp())],
+                ];
             }
             // Operational children retain canonical batch launch order. The
             // picker catalog's attention/activity sort must not move these rows.
@@ -205,11 +223,16 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                 if (null === $child || $child->isTerminal() || (!$child->backgrounded && !$child->needsAttention())) {
                     continue;
                 }
+                $usage = ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow);
+                $suffix = trim(($usage->text ?? '').' '.FooterStateInitializer::shortModelName($child->model));
+                if (null !== $operationalChild->startedAt) {
+                    $suffix = ActivityTimeFormatter::elapsed($operationalChild->startedAt->getTimestamp()).' · '.$suffix;
+                }
                 $rows[] = [
                     'kind' => 'agent',
                     'label' => ltrim(($child->agentId ?? '').' '.$child->agentName).' — '.$child->taskSummary,
                     'status' => $child->needsAttention() ? '⚠ needs input' : $child->statusLabel(),
-                    'suffix' => trim((ContextUsageFormatter::format($child->model, $child->latestInputTokens, $child->contextWindow)->text ?? '').' '.FooterStateInitializer::shortModelName($child->model)),
+                    'suffix' => $suffix,
                     'needs_input' => $child->needsAttention(),
                 ];
             }
@@ -263,8 +286,34 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
         $this->context->screen->requestRender();
     }
 
+    private function details(BackgroundWorkDTO $work, int $now, int $columns): string
+    {
+        $title = ($columns < 35 ? 'Bash' : 'Background Bash').' · snapshot '.ActivityTimeFormatter::local($now);
+        $controls = $work->stoppable ? 'Enter: cancel? · Esc: close' : 'Read-only · Esc: close';
+        $owner = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($work->owner));
+        $identity = null === $work->pid ? $owner : 'PID '.$work->pid.' | '.$owner;
+        $start = null === $work->startedAt ? '' : 'Started '.ActivityTimeFormatter::local($work->startedAt->getTimestamp());
+        $lines = [];
+        foreach ([[$title, $controls], [$start, $identity]] as $parts) {
+            $parts = array_filter($parts, static fn (string $part): bool => '' !== $part);
+            $line = implode(' · ', $parts);
+            $lines[] = AnsiUtils::visibleWidth($line) <= $columns ? $line : implode("\n", $parts);
+        }
+        // Bound the preview but retain the last argument, including after a resize.
+        $command = $this->label($work);
+        $width = AnsiUtils::visibleWidth($command);
+        if ($width > $columns) {
+            $tail = min($width - $columns, max(1, $columns - 1));
+            $command = AnsiUtils::sliceByColumn($command, 0, $columns)."\n"
+                .($width > $columns + $tail ? '…' : '')
+                .AnsiUtils::sliceByColumn($command, $width - $tail, $tail, strict: true);
+        }
+
+        return implode("\n", $lines)."\n".$command;
+    }
+
     private function label(BackgroundWorkDTO $work): string
     {
-        return StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\r", "\n"], ' ', $work->label)));
+        return StringUtils::stripControlBytes(StringUtils::sanitizeUtf8(str_replace(["\r", "\n"], ' ', $work->command)));
     }
 }

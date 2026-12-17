@@ -16,7 +16,7 @@ final readonly class EventPayloadNormalizer
      */
     public function normalizeRunEvent(RunEvent $event): array
     {
-        return $this->normalize(
+        $record = $this->normalize(
             runId: $event->runId,
             seq: $event->seq,
             turnNo: $event->turnNo,
@@ -24,6 +24,11 @@ final readonly class EventPayloadNormalizer
             payload: $event->payload,
             ts: $event->createdAt,
         );
+        if (!$event->hasTimestamp) {
+            unset($record['ts']);
+        }
+
+        return $record;
     }
 
     /**
@@ -83,7 +88,7 @@ final readonly class EventPayloadNormalizer
         }
 
         $createdAt = null;
-        if (\is_string($payload['ts'] ?? null)) {
+        if (\is_string($payload['ts'] ?? null) && '' !== trim($payload['ts'])) {
             try {
                 $createdAt = new \DateTimeImmutable($payload['ts']);
             } catch (\Throwable $e) {
@@ -98,6 +103,7 @@ final readonly class EventPayloadNormalizer
             type: $this->toInternalType($type),
             payload: $eventPayload,
             createdAt: $createdAt ?? new \DateTimeImmutable(),
+            hasTimestamp: null !== $createdAt,
         );
     }
 

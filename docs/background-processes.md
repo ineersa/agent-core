@@ -57,8 +57,15 @@ reading the command's output; reaching the limit does not stop the command.
 Near-limit logs are referenced directly when the session owns the log. Nested
 commands save a bounded attachment before their temporary log is removed.
 
-`/bg` asks for confirmation, default No, then requests stop without blocking the
-terminal through termination grace. Its list is a snapshot: reopen to refresh.
+The rows below the editor show elapsed time for each active command and agent,
+even while the main conversation is idle. In `/bg`, move with ↑/↓ to inspect
+the command, owner, PID and local start time. Long commands show both ends.
+The picker shows status and elapsed time **as of opening**; reopen to refresh.
+Use `/agents-live` for agent start times and durations.
+
+Esc closes `/bg`. Enter asks for confirmation (default No), then requests stop
+without blocking the terminal through termination grace. The completion notice
+shows the job’s final duration and finish time when available.
 An unavailable record/reply is an unknown outcome, not confirmed termination or
 permission to signal a guessed PID. Stops still deliver normal completion notices.
 

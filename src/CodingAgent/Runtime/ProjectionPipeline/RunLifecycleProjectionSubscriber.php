@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -20,14 +21,54 @@ final readonly class RunLifecycleProjectionSubscriber implements EventSubscriber
     public static function getSubscribedEvents(): array
     {
         return [
-            RuntimeEventTypeEnum::RunFailed->value => 'onRunFailed',
-            RuntimeEventTypeEnum::RunCompleted->value => 'onRunCompleted',
+            RuntimeEventTypeEnum::RunStarted->value => 'onStart',
+            RuntimeEventTypeEnum::TurnStarted->value => 'onStart',
+            RuntimeEventTypeEnum::ToolExecutionFailed->value => 'onToolFailure',
+            RuntimeEventTypeEnum::ToolExecutionCancelled->value => 'onToolFailure',
+            RuntimeEventTypeEnum::RunFailed->value => [['onRunFailed'], ['onEnd', -1]],
+            RuntimeEventTypeEnum::RunCompleted->value => [['onRunCompleted'], ['onEnd', -1]],
+            RuntimeEventTypeEnum::RunCancelled->value => ['onEnd', -1],
         ];
     }
 
-    /**
-     * No block for clean completion.
-     */
+    public function onStart(TranscriptProjectionEvent $event): void
+    {
+        // TurnAdvanced also fires between tool batches. Only agent_end closes the user's turn.
+        $start = $event->payload()['started_at'] ?? null;
+        if (\is_int($start)) {
+            $event->state->activeSince ??= $start;
+        }
+    }
+
+    public function onToolFailure(TranscriptProjectionEvent $event): void
+    {
+        // Standalone shell agent_end means the shell settled, not that it succeeded.
+        // Its Bash card already reports the actual failure and duration.
+        if (true === ($event->payload()['standalone'] ?? false)) {
+            $event->state->activeSince = null;
+        }
+    }
+
+    public function onEnd(TranscriptProjectionEvent $event): void
+    {
+        $start = $event->state->activeSince;
+        $event->state->activeSince = null;
+        $end = $event->payload()['ended_at'] ?? null;
+        if (null === $start || !\is_int($end)) {
+            return;
+        }
+        $elapsed = ActivityTimeFormatter::elapsed($start, $end);
+        $summary = match ($event->type()) {
+            RuntimeEventTypeEnum::RunFailed->value => 'Failed after '.$elapsed.' · ',
+            RuntimeEventTypeEnum::RunCancelled->value => 'Cancelled after '.$elapsed.' · ',
+            default => 'Worked for '.$elapsed.' · done ',
+        };
+        $event->state->addBlock(new TranscriptBlock(
+            'turn_summary_'.$event->runtimeEvent->seq, TranscriptBlockKindEnum::System,
+            $event->runId(), $event->state->nextSeq(), $summary.ActivityTimeFormatter::local($end), ['style' => 'muted'],
+        ));
+    }
+
     public function onRunCompleted(TranscriptProjectionEvent $event): void
     {
         $event->state->removeOrphanedToolCallBlocks($event->runId());

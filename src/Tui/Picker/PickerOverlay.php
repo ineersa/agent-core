@@ -6,9 +6,9 @@ namespace Ineersa\Tui\Picker;
 
 use Ineersa\Tui\Screen\ChatScreen;
 use Symfony\Component\Tui\Tui;
+use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 use Symfony\Component\Tui\Widget\SelectListWidget;
-use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
  * Shared lifecycle for picker overlays (mount, focus, close).
@@ -28,7 +28,7 @@ final class PickerOverlay
         Tui $tui,
         ChatScreen $screen,
         SelectListWidget $listWidget,
-        TextWidget $header,
+        AbstractWidget $header,
     ): void {
         if ($this->isOpen) {
             return;

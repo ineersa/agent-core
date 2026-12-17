@@ -37,6 +37,8 @@ interface TranscriptProjectorInterface
 
     public function reset(): void;
 
+    public function activeSince(): ?int;
+
     /**
      * Replace projected transcript blocks without replaying runtime events.
      *
@@ -46,5 +48,5 @@ interface TranscriptProjectorInterface
      *
      * @param list<TranscriptBlock> $blocks
      */
-    public function replaceProjectedBlocks(array $blocks): void;
+    public function replaceProjectedBlocks(array $blocks, ?int $activeSince = null): void;
 }

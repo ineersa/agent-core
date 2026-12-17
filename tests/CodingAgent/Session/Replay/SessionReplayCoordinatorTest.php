@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
@@ -18,6 +19,7 @@ use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
+use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -115,6 +117,37 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertNotEmpty($result->blocks);
         $this->assertSame(filesize($this->path), $result->endOffset);
         $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
+    }
+
+    public function testRewindingToFirstPromptDropsTheArchivedTimer(): void
+    {
+        $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('root')]]]);
+        $this->write(2, 1, 'turn_advanced', ['turn_no' => 1]);
+        $this->write(3, 1, 'agent_end', ['reason' => 'completed']);
+        $this->write(4, 0, 'history_position_set', ['position_turn_no' => 0, 'reason' => 'history_select', 'selected_prompt_turn_no' => 1]);
+        $result = $this->coordinator->reconstruct(RunState::queued($this->runId), withTranscript: true);
+        $this->assertNotNull($result);
+        $resume = new SessionResumeMetadataProjection($result->resume);
+        $this->assertNull($resume->activeSince);
+        $start = new \DateTimeImmutable('2025-04-01 13:00');
+        $blocks = $this->coordinator->extendDisplay($result->blocks, new RunEvent($this->runId, 5, 2, 'turn_advanced', ['turn_no' => 2], $start), $resume);
+        $blocks = $this->coordinator->extendDisplay($blocks, new RunEvent($this->runId, 6, 2, 'agent_end', ['reason' => 'completed'], $start->modify('+8 seconds')), $resume);
+        $this->assertStringStartsWith('Worked for 8s', $blocks[array_key_last($blocks)]->text);
+    }
+
+    public function testActiveTimerSurvivesOwnerBootstrapAndOnlySettlesOnce(): void
+    {
+        $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('root')]]]);
+        $this->write(2, 1, 'turn_advanced', ['turn_no' => 1]);
+        $result = $this->coordinator->reconstruct(RunState::queued($this->runId), withTranscript: true);
+        $this->assertNotNull($result);
+        $resume = new SessionResumeMetadataProjection($result->resume);
+        $this->assertNotNull($resume->activeSince);
+        $end = new RunEvent($this->runId, 3, 1, 'agent_end', ['reason' => 'completed'], new \DateTimeImmutable()->setTimestamp($resume->activeSince + 75));
+        $blocks = $this->coordinator->extendDisplay($result->blocks, $end, $resume);
+        $this->assertStringStartsWith('Worked for 1m15s', $blocks[array_key_last($blocks)]->text);
+        $this->assertNull($resume->activeSince);
+        $this->assertSame($blocks, $this->coordinator->extendDisplay($blocks, $end, $resume));
     }
 
     public function testDiscardedQueuedSeedAndReusedDisplayedTurnDoNotReturn(): void

@@ -136,6 +136,9 @@ final class RuntimeEventMapper
         $userMessages = $this->extractUserMessages($runEvent);
 
         $payload = ['step_id' => (string) ($p['step_id'] ?? '')];
+        if ($runEvent->hasTimestamp) {
+            $payload['started_at'] = $runEvent->createdAt->getTimestamp();
+        }
         if ([] !== $userMessages) {
             $payload['user_messages'] = $userMessages;
         }
@@ -158,7 +161,11 @@ final class RuntimeEventMapper
             type: RuntimeEventTypeEnum::TurnStarted->value,
             runId: $runEvent->runId,
             seq: $runEvent->seq,
-            payload: ['turn_no' => (int) ($p['turn_no'] ?? 0), ...($scheduled ? ['trigger' => 'schedule'] : [])],
+            payload: [
+                'turn_no' => (int) ($p['turn_no'] ?? 0),
+                ...$runEvent->hasTimestamp ? ['started_at' => $runEvent->createdAt->getTimestamp()] : [],
+                ...$scheduled ? ['trigger' => 'schedule'] : [],
+            ],
         );
     }
 
@@ -172,6 +179,7 @@ final class RuntimeEventMapper
             runId: $runEvent->runId,
             seq: $runEvent->seq,
             payload: [
+                ...$runEvent->hasTimestamp ? ['ended_at' => $runEvent->createdAt->getTimestamp()] : [],
                 'reason' => '' !== $reason ? $reason : 'completed',
                 'error' => (string) ($p['error'] ?? ''),
                 'message_type' => (string) ($p['message_type'] ?? ''),
@@ -282,7 +290,7 @@ final class RuntimeEventMapper
     {
         $p = $runEvent->payload;
         $payload = [
-            'started_at' => $runEvent->createdAt->format('Y-m-d\TH:i:s.uP'),
+            ...$runEvent->hasTimestamp ? ['started_at' => $runEvent->createdAt->format('Y-m-d\TH:i:s.uP')] : [],
             'tool_call_id' => (string) ($p['tool_call_id'] ?? ''),
             'tool_name' => (string) ($p['tool_name'] ?? ''),
             'order_index' => (int) ($p['order_index'] ?? 0),
@@ -342,11 +350,14 @@ final class RuntimeEventMapper
         $orderIndex = $typedResult->orderIndex;
 
         $payload = [
-            'ended_at' => $runEvent->createdAt->format('Y-m-d\TH:i:s.uP'),
+            ...$runEvent->hasTimestamp ? ['ended_at' => $runEvent->createdAt->format('Y-m-d\TH:i:s.uP')] : [],
             'tool_call_id' => $toolCallId,
             'is_error' => $isError,
             'order_index' => $orderIndex,
         ];
+        if (true === ($typedResult->result['standalone'] ?? false)) {
+            $payload['standalone'] = true;
+        }
         if (\is_string($typedResult->result['tool_name'] ?? null)) {
             $payload['tool_name'] = $typedResult->result['tool_name'];
         }

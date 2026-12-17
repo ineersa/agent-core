@@ -12,13 +12,15 @@ final readonly class BackgroundWorkDTO
     public function __construct(
         public string $id,
         public string $kind,
-        public string $label,
+        public string $command,
         public string $status,
         public bool $terminal,
         public array $runIds,
         public ?int $processId = null,
         public ?ImmutableDateTime $startedAt = null,
         public bool $stoppable = true,
+        public string $owner = '',
+        public ?int $pid = null,
     ) {
     }
 }

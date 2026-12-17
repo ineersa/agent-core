@@ -43,6 +43,8 @@ final readonly class BackgroundWorkSnapshotProvider
                 (string) $row['status'], null !== $row['backgrounded_at'],
                 (int) $row['latest_input_tokens'], (int) $row['context_window'],
                 $agentIds[(string) $row['artifact_id']] ?? null,
+                null === $row['started_at'] ? null : new ImmutableDateTime((string) $row['started_at']),
+                null === $row['terminal_completed_at'] ? null : new ImmutableDateTime((string) $row['terminal_completed_at']),
             );
             $children[] = $child;
         }
@@ -59,8 +61,10 @@ final readonly class BackgroundWorkSnapshotProvider
                 $owner = null === $agentId ? (string) $row['owner_name'] : \sprintf('%s agent_id:%s', $row['owner_name'], $agentId);
             }
             $work[] = new BackgroundWorkDTO(
-                (string) $row['id'], 'bash', \sprintf('PID %d | %s | %s', $row['pid'], $owner, $row['command']),
-                $status, $terminal, [$runId], (int) $row['id'], new ImmutableDateTime((string) $row['started_at']),
+                (string) $row['id'], 'bash', (string) $row['command'],
+                $status, $terminal, [$runId], (int) $row['id'],
+                null === $row['started_at'] ? null : new ImmutableDateTime((string) $row['started_at']),
+                owner: $owner, pid: (int) $row['pid'],
             );
         }
 

@@ -29,6 +29,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\SelectListWidget;
@@ -78,6 +80,47 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         yield 'in-process' => [InProcessAgentSessionClient::class];
     }
 
+    public function testSnapshotDetailsFollowSelectionAndLiveRowsKeepSeparateClocks(): void
+    {
+        $previous = Clock::get();
+        Clock::set($clock = new MockClock('2025-01-02 20:22:15', \IntlTimeZone::createDefault()->toDateTimeZone()));
+        try {
+            $command = 'echo '.str_repeat('long ', 50);
+            $snapshot = new BackgroundWorkSnapshotDTO([
+                new BackgroundChildStatusDTO('child', 'artifact', 'scout', 'Read', 'provider/model', 'low', 'running', true, startedAt: $clock->now()->modify('-38 seconds')),
+            ], [
+                new BackgroundWorkDTO('1', 'bash', $command.'first', 'running', false, ['visible'], startedAt: $clock->now()->modify('-252 seconds'), owner: 'main', pid: 123),
+                new BackgroundWorkDTO('2', 'bash', $command.'second', 'running', false, ['child'], startedAt: $clock->now()->modify('-10 seconds'), owner: 'scout', pid: 456),
+            ]);
+            $this->mount(InProcessAgentSessionClient::class, $snapshot, columns: 80);
+            $this->context->state->sessionReady = true;
+            $this->context->ticks->dispatch(new TickEvent());
+            $text = $this->harness->plainScreenText();
+            $this->assertStringContainsString('4m12s', $text);
+            $this->assertStringContainsString('38s', $text);
+            $this->open();
+            $this->assertStringContainsString('Started 20:18:03', $this->harness->plainScreenText());
+            $this->assertStringContainsString('first', $this->harness->plainScreenText());
+            $this->harness->terminal()->simulateResize(28, 30);
+            $narrow = $this->harness->plainScreenText();
+            $this->assertStringContainsString('snapshot 20:22:15', $narrow);
+            $this->assertStringContainsString('Enter', $narrow);
+            $this->assertStringContainsString('Esc', $narrow);
+            $this->assertStringContainsString('first', $narrow);
+            $this->harness->sendInput("\x1b[B");
+            $text = $this->harness->plainScreenText();
+            $this->assertStringContainsString('second', $text);
+            $this->assertStringContainsString('PID 456 | scout', $text);
+            $this->assertStringContainsString('Started 20:22:05', $text);
+            $this->harness->terminal()->simulateResize(80, 30);
+            $this->harness->sendInput("\r");
+            $this->harness->sendInput("\x1b");
+            $this->assertStringContainsString('second', $this->harness->plainScreenText());
+        } finally {
+            Clock::set($previous);
+        }
+    }
+
     public function testLongMultilineBackgroundWorkOccupiesOneRowAfterConfirmation(): void
     {
         $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'bash', 'bash call-'.$id.' | run:visible | PID '.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01')), range(1, 12));
@@ -111,10 +154,10 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         $this->open();
         $this->assertSame(1, $this->reads);
         $screen = $this->harness->plainScreenText();
-        $this->assertStringContainsString('bash [stopping]', $screen);
+        $this->assertStringContainsString('[stopping]', $screen);
         $this->assertStringContainsString('PID '.$first->pid.' |', $screen);
         $this->assertStringContainsString('read -r release', $screen);
-        $this->assertStringContainsString('s |', $screen);
+        $this->assertStringContainsString('Started ', $screen);
         $this->assertStringNotContainsString('PID '.$private->pid.' |', $screen);
         $this->assertStringNotContainsString('PID '.$foreign->pid.' |', $screen);
         $later = $this->start();

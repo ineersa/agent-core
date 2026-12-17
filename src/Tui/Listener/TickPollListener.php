@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveAttention;
@@ -416,7 +417,7 @@ final class TickPollListener implements TuiListenerRegistrar
             // Resumed sessions replay activity but have no live handle until
             // start_run/follow_up attaches the controller — do not show Working.
             null === $state->handle && $state->activity->isActive() => null,
-            default => $state->llmRetryWorkingMessage ?? 'Working...',
+            default => $state->llmRetryWorkingMessage ?? 'Working...'.(null === $state->activeSince ? '' : ' · '.ActivityTimeFormatter::elapsed($state->activeSince)),
         };
     }
 }

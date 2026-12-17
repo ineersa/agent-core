@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -64,14 +65,11 @@ final class ToolDurationHeaderWidget extends TextWidget
         }
         $elapsed = '';
         if (\is_int($durationMs)) {
-            $durationMs = max(0, $durationMs);
-            $seconds = intdiv($durationMs, 1000);
-            $elapsed = $seconds < 60 ? $seconds.'s' : intdiv($seconds, 60).'m'.($seconds % 60).'s';
-            // Live labels tick once per second; millisecond precision is only meaningful when frozen.
-            if (!$this->result->streaming && $durationMs < 1000) {
-                $elapsed = $durationMs.'ms';
-            }
+            $elapsed = ActivityTimeFormatter::duration($durationMs, $this->result->streaming);
             $elapsed = $this->theme->color(ThemeColorEnum::Dim, ' · '.$elapsed);
+        }
+        if ('bash' === ($this->result->meta['tool_name'] ?? null) && null !== $this->startedAt) {
+            $elapsed .= $this->theme->color(ThemeColorEnum::Dim, ' · '.ActivityTimeFormatter::local($this->startedAt->getTimestamp()));
         }
         $text = $this->theme->color($this->color, $this->header).$elapsed.$this->suffix;
         if ($text !== $this->getText()) {

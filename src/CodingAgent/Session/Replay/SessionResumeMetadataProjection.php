@@ -15,6 +15,7 @@ final class SessionResumeMetadataProjection
 {
     private const int MAX_BYTES = 4 * 1024 * 1024;
     private const int MAX_MESSAGES = 2000;
+    public ?int $activeSince = null;
     private int $queuedBytes = 2;
     /** @var array<string, mixed> */
     private array $data = ['is_shell_run' => false, 'has_conversation' => false, 'has_shell' => false,
@@ -32,6 +33,7 @@ final class SessionResumeMetadataProjection
             && (!\is_int($this->data['selected_prompt_turn_no']) || $this->data['selected_prompt_turn_no'] < 0)) {
             throw new \InvalidArgumentException('Resume history selection requires a non-negative prompt turn.');
         }
+        $this->activeSince = $this->data['active_since'] ?? null;
         $queued = $this->data['queued_messages'] ?? null;
         if (!\is_array($queued) || \count($queued) > self::MAX_MESSAGES) {
             throw new \LengthException('Resume pending messages exceed the bootstrap view budget.');
@@ -127,7 +129,7 @@ final class SessionResumeMetadataProjection
     {
         $this->assertBudget();
 
-        return $this->data;
+        return [...$this->data, 'active_since' => $this->activeSince];
     }
 
     private function messageBytes(string $key, string $text): int
