@@ -252,9 +252,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $store->delete($run, 1, 'tools');
         $this->assertSame(1, $paths->calls);
         $this->assertSame(0, $this->parentCounts($sql), 'File retirement cannot recreate deleted storage.');
-        foreach (['tool_batch_call', 'tool_deferred_completion'] as $table) {
-            $this->assertCount(1, array_filter($sql->records, static fn (array $r): bool => str_contains($r['context']['sql'] ?? '', 'SELECT DISTINCT tool_call_id FROM '.$table)), 'Surviving batches and retained deferred evidence each use one batched lookup.');
-        }
+        $this->assertCount(1, array_filter($sql->records, static fn (array $r): bool => str_contains($r['context']['sql'] ?? '', 'SELECT DISTINCT tool_call_id FROM tool_batch_call')), 'Surviving batches use one batched lookup.');
     }
 
     public function testScopedDeletesFinishBeforeOwnerReleaseAndRetainSharedAndNewReferences(): void
@@ -298,9 +296,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('run_id=? AND turn_no=? AND step_id=?', $details);
             $this->assertStringNotContainsString('SCAN '.$table, $details);
         }
-        foreach (['tool_batch_call', 'tool_deferred_completion'] as $table) {
-            $this->assertCount(1, array_filter($sql->records, static fn (array $r): bool => str_contains($r['context']['sql'] ?? '', 'SELECT DISTINCT tool_call_id FROM '.$table)));
-        }
+        $this->assertCount(1, array_filter($sql->records, static fn (array $r): bool => str_contains($r['context']['sql'] ?? '', 'SELECT DISTINCT tool_call_id FROM tool_batch_call')));
         $this->assertDirectoryExists($root.hash('sha256', 'shared'));
         $this->assertDirectoryExists($root.hash('sha256', 'new-reference'));
         $this->assertDirectoryDoesNotExist($root.hash('sha256', 'delete-a'));

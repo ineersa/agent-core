@@ -87,24 +87,6 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
         return $this->paths->withStorage($runId, $write);
     }
 
-    public function findFirstResult(ToolPayloadReferenceDTO $invocation): ?ToolPayloadReferenceDTO
-    {
-        $path = $this->firstResultPath($invocation);
-        if (!is_file($path)) {
-            return null;
-        }
-        if (is_link($path) || filesize($path) > 16384) {
-            throw new ToolPayloadException('Invalid retained result reference.');
-        }
-        $reference = $this->serializer->deserialize(file_get_contents($path), ToolPayloadReferenceDTO::class, 'json');
-        $this->validate($reference);
-        if ('result' !== $reference->kind || $this->firstResultPath($reference) !== $path || filesize($this->path($reference)) !== $reference->bytes || hash_file('sha256', $this->path($reference)) !== $reference->sha256) {
-            throw new ToolPayloadException('Retained result identity or checksum changed.');
-        }
-
-        return $reference;
-    }
-
     public function saveAttachment(string $runId, string $toolCallId, callable $write, string $extension = 'txt'): string
     {
         if (1 !== preg_match('/\A[a-z0-9]{1,10}\z/', $extension)) {
@@ -212,11 +194,6 @@ final readonly class SessionToolPayloadStore implements ToolPayloadStoreInterfac
     public function deleteAllForRun(string $runId): void
     {
         $this->filesystem->remove(\dirname($this->directory($runId, 'cleanup')));
-    }
-
-    private function firstResultPath(ToolPayloadReferenceDTO $ref): string
-    {
-        return $this->directory($ref->runId, $ref->toolCallId).'/first-'.hash('sha256', serialize([$ref->turnNo, $ref->stepId, $ref->attempt, $ref->idempotencyKey, $ref->orderIndex])).'.json';
     }
 
     private function readJson(ToolPayloadReferenceDTO $reference): string

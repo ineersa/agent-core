@@ -68,7 +68,7 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
         if (null !== $receipt) {
             if (BackgroundCompletionDispositionEnum::Pending === $receipt->disposition
                 && $receipt->destinationRunId === $state->runId
-                && ($this->consumption->interrupted($receipt->deferredId) || $this->consumption->notificationInterruption($receipt->origin, $state) || (null !== $state->parentRunId && $state->status->isTerminal()))) {
+                && ($this->consumption->notificationInterruption($receipt->origin, $state) || (null !== $state->parentRunId && $state->status->isTerminal()))) {
                 return $this->retireTerminalPending($receipt, $state);
             }
             // A consumed child admission remains consumed even if the original
@@ -83,7 +83,6 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
                 $receipt->identity, $receipt->sourceRunId, $receipt->acceptedDestinationRunId,
                 $receipt->destinationRunId, $receipt->rootRunId, $receipt->text,
                 $receipt->forwardedText, BackgroundCompletionDispositionEnum::Pending,
-                $receipt->deferredId, $receipt->invocation,
                 $receipt->origin,
             );
         } else {
@@ -104,15 +103,13 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
                 null === $ownerAgentId ? '' : ' agent_id: '.$ownerAgentId,
                 $message->text,
             );
-            $interrupted = $this->consumption->interrupted($message->deferredId) || $this->consumption->notificationInterruption($message->origin, $state);
+            $interrupted = $this->consumption->notificationInterruption($message->origin, $state);
             $forward = !$interrupted && null !== $state->parentRunId && ($state->status->isTerminal() || RunStatus::Cancelling === $state->status);
             $destination = $forward ? $rootRunId : $state->runId;
             $receipt = new BackgroundCompletionReceiptDTO(
                 $message->identity, $state->runId, $destination, $destination,
                 $rootRunId, $message->text, $forwardedText,
                 $interrupted ? BackgroundCompletionDispositionEnum::Consumed : ($forward ? BackgroundCompletionDispositionEnum::Forwarding : BackgroundCompletionDispositionEnum::Pending),
-                $message->deferredId,
-                $message->invocation,
                 $message->origin,
             );
             if ($interrupted) {
@@ -129,18 +126,13 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
         }
 
         $text = $state->runId === $receipt->sourceRunId ? $receipt->text : $receipt->forwardedText;
-        if (null !== $receipt->deferredId) {
-            $text = \sprintf("Background code_mode result (run_id: %s, tool_call_id: %s, invocation: %s).\n\n%s", $receipt->sourceRunId, $receipt->invocation?->toolCallId, $receipt->deferredId, $text);
-        }
         // The first retained admission owns attribution. Forwarding changes the
         // recipient, not the producer, and retries cannot replace this mapping.
         $metadata = ['background_completion' => [
-            'kind' => null === $receipt->deferredId ? 'completion' : 'code_mode',
+            'kind' => 'completion',
             ...$receipt->origin,
             'identity' => $receipt->identity,
             'run_id' => $receipt->sourceRunId,
-            'tool_call_id' => $receipt->origin['tool_call_id'] ?? $receipt->invocation?->toolCallId,
-            'invocation_id' => $receipt->deferredId,
         ]];
         $payload = $this->normalizer->normalize(new AgentMessage('user', [['type' => 'text', 'text' => $text]], metadata: $metadata), context: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
         $result = $this->commands->handle(new ApplyCommand(
@@ -150,7 +142,6 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
                 'provenance' => new BackgroundCompletionProvenanceDTO(
                     $receipt->identity,
                     $receipt->sourceRunId,
-                    $receipt->deferredId,
                 ),
             ],
         ), $state);
@@ -165,7 +156,6 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             [...$event->payload, 'background_completion' => [
                 'identity' => $receipt->identity,
                 'source_run_id' => $receipt->sourceRunId,
-                'deferred_id' => $receipt->deferredId,
                 'accepted_destination_run_id' => $receipt->acceptedDestinationRunId,
                 'destination_run_id' => $receipt->destinationRunId,
             ]], $event->createdAt,
@@ -216,8 +206,6 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             $receipt->identity,
             $receipt->forwardedText,
             $receipt->sourceRunId,
-            $receipt->deferredId,
-            $receipt->invocation,
             $receipt->origin,
         );
     }

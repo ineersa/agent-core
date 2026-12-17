@@ -111,8 +111,8 @@ final class BackgroundCompletionHandlerTest extends IsolatedKernelTestCase
         $em->persist($record);
         $em->flush();
 
-        // Forwarding and recovery use the seventh positional origin parameter.
+        // Forwarding and recovery use the positional origin parameter.
         // Native owner admission must preserve it alongside its process record.
-        return [new DeliverBackgroundCompletionDTO($runId, 'background-process-'.$record->id, 'Bash completed', null, null, null, ['kind' => 'bash', 'process_id' => $record->id], processRecordId: $record->id, outputTail: 'completed'), $record];
+        return [new DeliverBackgroundCompletionDTO($runId, 'background-process-'.$record->id, 'Bash completed', null, ['kind' => 'bash', 'process_id' => $record->id], processRecordId: $record->id, outputTail: 'completed'), $record];
     }
 }

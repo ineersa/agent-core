@@ -35,9 +35,8 @@ it before canonical suffix catch-up and `session.ready`.
   Call/result rows hold bounded references, not serialized envelopes or arguments.
 - Bodies live in private immutable JSON files under the run's session (or child
   artifact) directory at
-  `runtime/tool-payloads/<call-id-sha256>/<body-sha256>.json`. A retained
-  first-result reference sits beside them as `first-<sha256>.json`, keyed by turn,
-  step, attempt, operation key and order. References carry producer identity,
+  `runtime/tool-payloads/<call-id-sha256>/<body-sha256>.json`.
+  References carry producer identity,
   SHA-256 and byte length, never arbitrary paths.
 - Tool attachments live at
   `runtime/tool-attachments/<call-id-sha256>/<random>.txt`. Transcript

@@ -6,14 +6,12 @@ namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\ORM\Mapping as ORM;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolInterruptionReasonEnum;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'tool_deferred_completion')]
 #[ORM\UniqueConstraint(name: 'uniq_tool_deferred_completion_deferred_id', columns: ['deferred_id'])]
 #[ORM\UniqueConstraint(name: 'uniq_tool_deferred_completion_run_tool_call', columns: ['run_id', 'tool_call_id'])]
 #[ORM\Index(name: 'idx_deferred_pending', columns: ['run_id', 'status', 'turn_no', 'step_id'])]
-#[ORM\Index(name: 'idx_deferred_active_tool', columns: ['tool_name', 'status', 'run_id'])]
 #[ORM\HasLifecycleCallbacks]
 class DeferredToolCompletion
 {
@@ -71,18 +69,6 @@ class DeferredToolCompletion
 
     #[ORM\Column(name: 'ready_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $readyAt = null;
-
-    #[ORM\Column(name: 'backgrounded_at', type: 'datetime_immutable', nullable: true)]
-    public ?\DateTimeImmutable $backgroundedAt = null;
-
-    #[ORM\Column(name: 'interruption_reason', type: 'string', length: 32, nullable: true, enumType: DeferredToolInterruptionReasonEnum::class)]
-    public ?DeferredToolInterruptionReasonEnum $interruptionReason = null;
-
-    #[ORM\Column(name: 'continuation_required', type: 'boolean', options: ['default' => false])]
-    public bool $continuationRequired = false;
-
-    #[ORM\Column(name: 'accepted_result_reference_json', type: 'string', length: 16384, nullable: true)]
-    public ?string $acceptedResultReferenceJson = null;
 
     #[ORM\Column(name: 'created_at', type: 'datetime_immutable')]
     public \DateTimeImmutable $createdAt;

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Application\BackgroundCompletion\DTO;
 
-use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Symfony\Component\Validator\Constraints as Assert;
 
 final readonly class BackgroundCompletionReceiptDTO
 {
+    // Native PHP rejects unknown fields on readonly objects. Previously queued
+    // Bash and child notifications require these null-only wire fields.
+    public null $deferredId;
+    public null $invocation;
+
     /** @param array<string, mixed> $origin Host-recorded producer identities, retained with the first admission. */
     public function __construct(
         #[Assert\NotBlank] public string $identity,
@@ -20,9 +24,9 @@ final readonly class BackgroundCompletionReceiptDTO
         public string $text,
         public string $forwardedText,
         public BackgroundCompletionDispositionEnum $disposition,
-        #[Assert\NotBlank(allowNull: true)] public ?string $deferredId = null,
-        public ?ToolPayloadReferenceDTO $invocation = null,
         public array $origin = [],
     ) {
+        $this->deferredId = null;
+        $this->invocation = null;
     }
 }

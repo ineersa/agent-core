@@ -85,39 +85,14 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         $this->assertFileExists($prefix.'.log', 'Recovery terminalizes Bash; existing retention owns deletion.');
     }
 
-    public function testStoppedCauseIsPreservedAndCodeModeWorkIsUntouched(): void
+    public function testRecoveryPreservesStoppedCauseAcrossPasses(): void
     {
-        // Older versions sharing this project's database and storage still own
-        // code-mode work: the periodic pass never stops, classifies or deletes it.
-        // The host blocks opening a FIFO nobody writes; three seconds is only a safety cap.
         [$bash] = $this->job();
         $this->connection->update('background_process', ['status' => 'stopped'], ['id' => $bash]);
-        $finished = $this->directory.'/code-mode-'.hash('sha256', 'owner').'-'.hash('sha256', 'finished');
-        $finishedRow = $this->codeModeRow($finished, 'finished');
-        $this->sidecars($finished, "0\n");
-        $live = $this->directory.'/code-mode-'.hash('sha256', 'owner').'-'.hash('sha256', 'live');
-        $fifo = $this->directory.'/host.fifo';
-        $this->assertTrue(posix_mkfifo($fifo, 0o600));
-        $host = $this->lifecycle->launchProcess('exec cat '.escapeshellarg($fifo), $live.'.pid', $live.'.log', $live.'.status')['pid'];
-        $liveRow = $this->codeModeRow($live, 'live');
-        try {
-            for ($pass = 0; $pass < 2; ++$pass) {
-                ($this->task)();
-            }
-            $this->assertTrue($this->lifecycle->isAlive($host));
-            $this->assertNull($this->lifecycle->readStatusFile($live.'.status'));
-            $this->assertFileExists($live.'.pid');
-        } finally {
-            $this->lifecycle->withSidecarLock($live.'.status', fn () => $this->lifecycle->stopProcess($host, $host, $live.'.status'));
-        }
+        ($this->task)();
+        ($this->task)();
         $this->assertSame('stopped', $this->store->snapshot($bash)->status->value);
         $this->assertNotNull($this->store->snapshot($bash)->finishedAt);
-        foreach ([$finishedRow, $liveRow] as $id) {
-            $this->assertSame(['status' => 'running', 'finished_at' => null], $this->connection->fetchAssociative('SELECT status, finished_at FROM background_process WHERE id = ?', [$id]));
-        }
-        foreach (['pid', 'log', 'status'] as $extension) {
-            $this->assertFileExists($finished.'.'.$extension);
-        }
     }
 
     public function testOrphansNeedExactOldExitEvidenceAndNoReferencingRow(): void
@@ -129,10 +104,6 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
             $removed[] = $prefix;
         }
         $kept = [];
-        // Sidecars the removed code-mode runtime left are not bash sidecars: recovery leaves them.
-        $codeModeOrphan = $this->directory.'/code-mode-'.hash('sha256', 'orphan').'-'.hash('sha256', 'invocation');
-        $this->sidecars($codeModeOrphan, "0 0\n");
-        $kept[] = $codeModeOrphan;
         foreach (['missing-status', 'one-field', 'synthetic', 'recent', 'symlink', 'wrong-name'] as $name) {
             $prefix = $this->directory.'/'.('wrong-name' === $name ? $name : hash('sha256', $name));
             $this->sidecars($prefix, 'one-field' === $name ? "0\n" : ('synthetic' === $name ? "-1 0\n" : "0 0\n"));
@@ -417,15 +388,6 @@ final class BackgroundProcessRecoveryTaskTest extends IsolatedKernelTestCase
         }
 
         return [$id, $prefix];
-    }
-
-    /** A row as the removed code-mode runtime wrote it: no PID, its invocation in code_mode_id. */
-    private function codeModeRow(string $prefix, string $invocation): int
-    {
-        $id = $this->store->insertRecord(['session_id' => 'owner', 'command' => 'code_mode', 'log_path' => $prefix.'.log', 'status_path' => $prefix.'.status']);
-        $this->connection->update('background_process', ['code_mode_id' => $invocation], ['id' => $id]);
-
-        return $id;
     }
 
     private function sidecars(string $prefix, string $marker, bool $all = true): void

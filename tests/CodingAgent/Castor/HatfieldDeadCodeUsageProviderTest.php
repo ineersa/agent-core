@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Castor;
 
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
+use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
@@ -95,6 +98,10 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     /** @return iterable<string, array{class-string, string, bool}> */
     public static function serializedProperties(): iterable
     {
+        yield 'native mailbox field' => [BackgroundCompletionProvenanceDTO::class, 'deferredId', true];
+        yield 'native journal field' => [BackgroundCompletionReceiptDTO::class, 'invocation', true];
+        yield 'native queue field' => [DeliverBackgroundCompletionDTO::class, 'invocation', true];
+        yield 'ordinary delivery field' => [DeliverBackgroundCompletionDTO::class, 'text', false];
         yield 'validator ok' => [LibrarianResponseDTO::class, 'ok', true];
         yield 'validator contract' => [LibrarianResponseDTO::class, 'contract_version', true];
         yield 'serializer text' => [LibrarianResponseDTO::class, 'text', true];

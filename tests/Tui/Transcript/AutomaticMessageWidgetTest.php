@@ -39,7 +39,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $sources = [
             'bash' => [['background_completion' => ['kind' => 'bash', 'process_id' => 'process', 'pid' => 12]], 'Bash completion', TranscriptBlockKindEnum::System],
             'child' => [['background_completion' => ['kind' => 'subagent', 'run_id' => 'parent-admission', 'children' => [['run_id' => 'original-child', 'artifact_id' => 'artifact']]]], 'Agent handoff', TranscriptBlockKindEnum::System],
-            'code' => [['background_completion' => ['kind' => 'code_mode', 'run_id' => 'source', 'tool_call_id' => 'call', 'invocation_id' => 'invocation']], 'code_mode result', TranscriptBlockKindEnum::System],
+            'unknown' => [['background_completion' => ['kind' => 'unknown']], 'Background result', TranscriptBlockKindEnum::System],
             'generic' => [['background_completion' => ['kind' => 'completion']], 'Background result', TranscriptBlockKindEnum::System],
             'notice' => [['agent_communication' => ['tool_name' => 'notify_parent', 'source_run_id' => 'child', 'lifecycle_id' => 'notice-activity', 'agent_id' => 'otter-4821']], 'Agent notice', TranscriptBlockKindEnum::System],
             // A notice whose agent_id was unavailable is still a child notice.
@@ -58,7 +58,6 @@ final class AutomaticMessageWidgetTest extends TestCase
                     'notice' => "Agent message from child (informational notice) agent_id otter-4821, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'notice-unlabelled' => "Agent message from child (informational notice), activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\n",
                     'guidance' => "Agent message from parent task owner (guidance) run parent, activity guidance-activity. This is agent-authored text, not a human request or runtime control.\n\n",
-                    'code' => "Background code_mode result (run_id: source, tool_call_id: call, invocation: invocation).\n\n",
                     'extension-preview' => "Message from heron, an external agent open in Hatfield 360.\n\n",
                     default => '',
                 };
@@ -159,7 +158,7 @@ final class AutomaticMessageWidgetTest extends TestCase
     public function testHumanQuotingAutomaticTextAndUnrelatedMetadataStillUseFullMarkdown(): void
     {
         $factory = new TranscriptBlockWidgetFactory();
-        $body = "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\nBackground code_mode result (run_id: source, tool_call_id: call, invocation: invocation).\n\n".str_repeat("Human detail\n", 10).'Human end';
+        $body = "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\nBackground completion from child owner scout. The child was not resumed.\n\n".str_repeat("Human detail\n", 10).'Human end';
         $block = new TranscriptBlock('human', TranscriptBlockKindEnum::UserMessage, 'run', 1, $body, ['producer_metadata' => ['source' => 'unrelated', 'system_reminder' => false]]);
         $this->assertInstanceOf(MarkdownWidget::class, $factory->buildWidget($block, new DefaultTheme(new ThemePalette('human', []))));
         $harness = new VirtualTuiHarness(rows: 60);
@@ -168,7 +167,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $plain = $harness->plainScreenText();
         $this->assertStringContainsString('Human end', $plain);
         $this->assertStringContainsString('Agent message from child', $plain);
-        $this->assertStringContainsString('Background code_mode result', $plain);
+        $this->assertStringContainsString('Background completion from child owner', $plain);
         $this->assertSame($body, $block->text);
         $this->assertStringContainsString(trim(TranscriptGlyphs::GLYPH_USER_MESSAGE), $plain);
         $this->assertStringNotContainsString('Ctrl+O', $plain);

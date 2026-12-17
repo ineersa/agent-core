@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\PreCodeModeCleanupSchema;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Psr\Log\NullLogger;
 
@@ -24,6 +25,7 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $db = $container->get(Connection::class);
+        PreCodeModeCleanupSchema::restore($db);
         // This historical rebuild predates removal of the deferred batch cap.
         // Restore that column in the isolated fixture before exercising its SQL.
         $manager = $db->createSchemaManager();

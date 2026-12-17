@@ -138,9 +138,6 @@ final class BackgroundProcessCleanupTaskTest extends IsolatedKernelTestCase
             $this->job(['finished_at' => null, 'status' => 'stopped']),
             $this->job(['status' => 'running']),
             $this->job(['status' => 'unknown']),
-            // Rows the removed code-mode runtime left are the recovery task's to retire.
-            $this->job(['code_mode_id' => 'fenced-code-mode']),
-            $this->job(['code_mode_id' => 'running-code-mode', 'status' => 'running', 'finished_at' => null]),
         ];
         foreach ([null, 'pending', 'forwarding', 'consumed'] as $disposition) {
             $id = $this->job(['backgrounded_at' => '2026-12-01 00:00:00', 'completion_notified_at' => '2026-12-01 01:00:00']);

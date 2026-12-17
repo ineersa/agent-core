@@ -8,6 +8,9 @@ use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
+use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedMetadataDTO;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedSessionMetadataDTO;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedToolsScopeDTO;
@@ -134,6 +137,11 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
 
         if (\in_array($className, self::SERIALIZED_PROPERTY_CLASSES, true)) {
             return VirtualUsageData::withNote('Symfony Serializer / Validator / durable projection / event payload property');
+        }
+
+        if (\in_array($className, [BackgroundCompletionProvenanceDTO::class, BackgroundCompletionReceiptDTO::class, DeliverBackgroundCompletionDTO::class], true)
+            && \in_array($property->getName(), ['deferredId', 'invocation'], true)) {
+            return VirtualUsageData::withNote('Native PHP wire fields on persisted background notifications');
         }
 
         // PHP stream wrappers expose a public $context filled by the engine.

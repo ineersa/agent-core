@@ -210,11 +210,6 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
                 // may already be gone. Never invent a result reference here.
                 return $metadata->reference;
             }
-            // Prefer the first accepted immutable result when present so failed
-            // sends can redrive without rebuilding or re-executing the tool.
-            if (null !== $metadata->acceptedResultReference) {
-                return $metadata->acceptedResultReference;
-            }
             $correlation = $this->deferred->findByDeferredId($message->deferredId);
             if (null === $correlation) {
                 throw new ToolPayloadException('Active deferred completion has no registered correlation.');
