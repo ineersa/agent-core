@@ -288,7 +288,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
 
     private function details(BackgroundWorkDTO $work, int $now, int $columns): string
     {
-        $title = ($columns < 35 ? 'Bash' : 'Background Bash').' · snapshot '.date('H:i:s', $now);
+        $title = ($columns < 35 ? 'Bash' : 'Background Bash').' · snapshot '.ActivityTimeFormatter::local($now);
         $controls = $work->stoppable ? 'Enter: cancel? · Esc: close' : 'Read-only · Esc: close';
         $owner = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($work->owner));
         $identity = null === $work->pid ? $owner : 'PID '.$work->pid.' | '.$owner;

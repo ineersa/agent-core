@@ -83,7 +83,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
     public function testSnapshotDetailsFollowSelectionAndLiveRowsKeepSeparateClocks(): void
     {
         $previous = Clock::get();
-        Clock::set($clock = new MockClock('2025-01-02 20:22:15'));
+        Clock::set($clock = new MockClock('2025-01-02 20:22:15', \IntlTimeZone::createDefault()->toDateTimeZone()));
         try {
             $command = 'echo '.str_repeat('long ', 50);
             $snapshot = new BackgroundWorkSnapshotDTO([

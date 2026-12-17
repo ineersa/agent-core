@@ -28,8 +28,12 @@ final class ActivityTimeFormatter
 
     public static function local(int $timestamp): string
     {
-        $today = Clock::get()->now()->format('Y-m-d');
+        // PHP CLI often defaults to UTC. ICU follows the host zone, including DST,
+        // without changing the default used for database timestamps.
+        static $zone = \IntlTimeZone::createDefault()->toDateTimeZone();
+        $now = Clock::get()->now()->setTimezone($zone);
+        $time = $now->setTimestamp($timestamp);
 
-        return date($today === date('Y-m-d', $timestamp) ? 'H:i:s' : 'Y-m-d H:i:s', $timestamp);
+        return $time->format($now->format('Y-m-d') === $time->format('Y-m-d') ? 'H:i:s' : 'Y-m-d H:i:s');
     }
 }

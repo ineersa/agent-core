@@ -17,7 +17,8 @@ For installation and provider setup, see [installation and upgrades](installatio
 `Working... · 2m14s` measures the current request across model calls, tools and
 waits for input. It is separate from session age in the footer. When work ends,
 the transcript keeps the outcome and local finish time, for example
-`Worked for 2m14s · done 20:22:15`. A follow-up starts a fresh timer.
+`Worked for 2m14s · done 20:22:15`. Times use the host’s time zone, even if
+PHP defaults to UTC. A follow-up starts a fresh timer.
 
 Bash headers show the command start time alongside its duration. A background
 launch is not a completion: the job has its own timer below the editor.

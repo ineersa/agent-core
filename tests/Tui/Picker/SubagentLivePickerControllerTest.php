@@ -90,13 +90,14 @@ final class SubagentLivePickerControllerTest extends TestCase
 
     public function testOpeningLoadsCompletedInventoryOnDemand(): void
     {
+        $start = new \DateTimeImmutable('2025-01-01 11:00:00', \IntlTimeZone::createDefault()->toDateTimeZone());
         $harness = new VirtualTuiHarness(sessionId: 'picker-history');
         $state = new TuiSessionState('picker-history');
         $client = $this->createMock(AgentSessionClient::class);
         $client->expects($this->once())->method('backgroundWork')
             ->with('picker-history', null, [], true)
             ->willReturn(new BackgroundWorkSnapshotDTO(children: [
-                new BackgroundChildStatusDTO('completed-run', 'completed-artifact', 'scout', 'Completed inventory task', 'provider/model', 'low', 'completed', true, startedAt: new \DateTimeImmutable('2025-01-01 11:00:00'), finishedAt: new \DateTimeImmutable('2025-01-01 11:01:02')),
+                new BackgroundChildStatusDTO('completed-run', 'completed-artifact', 'scout', 'Completed inventory task', 'provider/model', 'low', 'completed', true, startedAt: $start, finishedAt: $start->modify('+62 seconds')),
             ], work: []));
         $picker = $this->picker($harness, $state, $client);
         $this->assertSame([], $state->subagentLiveCatalog->all());

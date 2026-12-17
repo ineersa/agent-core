@@ -466,9 +466,9 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
                 'tool_call_id' => $call->toolCallId,
                 'tool_name' => $call->toolName,
                 'arguments' => $call->arguments,
-            ], new \DateTimeImmutable('2025-04-10 10:20:30')),
+            ], new \DateTimeImmutable('2025-04-10 10:20:30', \IntlTimeZone::createDefault()->toDateTimeZone())),
             new RunEvent(self::SESSION_ID, 2, 1, RunEventTypeEnum::ToolExecutionEnd->value,
-                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result)), new \DateTimeImmutable('2025-04-10 10:20:32')),
+                $codec->toEventPayload(ToolCallResultFactory::fromExecuteToolCallAndToolResult($message, $result)), new \DateTimeImmutable('2025-04-10 10:20:32', \IntlTimeZone::createDefault()->toDateTimeZone())),
         ];
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
@@ -529,7 +529,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(new SubagentProgressDisplayFormatter(), SubagentProgressSerializerTestSupport::denormalizer()));
         $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
-        $projector->accept(new RuntimeEvent('tool_execution.started', self::SESSION_ID, 1, ['tool_call_id' => 'call', 'tool_name' => $result->toolName, 'started_at' => '2025-01-01 11:22:33']));
+        $projector->accept(new RuntimeEvent('tool_execution.started', self::SESSION_ID, 1, ['tool_call_id' => 'call', 'tool_name' => $result->toolName, 'started_at' => new \DateTimeImmutable('2025-01-01 11:22:33', \IntlTimeZone::createDefault()->toDateTimeZone())->format(\DATE_ATOM)]));
         if ($progress) {
             $projector->accept(new RuntimeEvent('tool_execution.output_delta', self::SESSION_ID, 2, [
                 'tool_call_id' => 'call',
@@ -1645,7 +1645,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $dispatcher->addSubscriber(new CancellationProjectionSubscriber());
         $mapper = new RuntimeEventMapper($dispatcher, new ToolExecutionEndPayloadCodec($serializer), $serializer);
         $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
-        $start = new \DateTimeImmutable('2025-01-01 23:50:30');
+        $start = new \DateTimeImmutable('2025-01-01 23:50:30', \IntlTimeZone::createDefault()->toDateTimeZone());
         foreach ([
             [RunEventTypeEnum::RunStarted, 0, []],
             [RunEventTypeEnum::TurnAdvanced, 600, []],
