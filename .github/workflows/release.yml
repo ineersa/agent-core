@@ -38,7 +38,7 @@ jobs:
           fail-fast: true
         with:
           # setup-php selects the minor series; the startup check enforces the pin.
-          php-version: "8.5.13"
+          php-version: "8.5.14"
           extensions: mbstring, xml, intl, curl, openssl, pcntl, posix, tokenizer, ctype, fileinfo, filter, iconv, phar, pdo_sqlite, sqlite3, zip
           coverage: none
           tools: composer:v2
@@ -114,7 +114,7 @@ jobs:
         env:
           fail-fast: true
         with:
-          php-version: "8.5.13"
+          php-version: "8.5.14"
           extensions: mbstring, xml, intl, curl, openssl, pcntl, posix, tokenizer, ctype, fileinfo, filter, iconv, phar, pdo_sqlite, sqlite3, zip
           coverage: none
           tools: composer:v2
@@ -277,7 +277,7 @@ jobs:
         env:
           fail-fast: true
         with:
-          php-version: "8.5.13"
+          php-version: "8.5.14"
           extensions: mbstring, xml, intl, curl, openssl, pcntl, posix, tokenizer, ctype, fileinfo, filter, iconv, phar, pdo_sqlite, sqlite3, zip
           coverage: none
           tools: composer:v2

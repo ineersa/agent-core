@@ -45,7 +45,7 @@ final class BuildDistributionScriptTest extends TestCase
                 if ('./.github/actions/static-prerequisites' === $uses) {
                     $setup[] = 'prerequisites';
                 } elseif (str_starts_with($uses, 'shivammathur/setup-php@')) {
-                    $this->assertSame('8.5.13', $step['with']['php-version'], $job);
+                    $this->assertSame('8.5.14', $step['with']['php-version'], $job);
                     $this->assertSame('composer:v2', $step['with']['tools']);
                     $this->assertSame(5, $step['timeout-minutes']);
                     $this->assertTrue($step['env']['fail-fast']);
