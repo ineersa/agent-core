@@ -21,6 +21,8 @@ readonly class RunEvent
         public string $type,
         public array $payload = [],
         public \DateTimeImmutable $createdAt = new \DateTimeImmutable(),
+        /** Replayed records may have no timestamp; their hydration time is not event evidence. */
+        public bool $hasTimestamp = true,
     ) {
     }
 

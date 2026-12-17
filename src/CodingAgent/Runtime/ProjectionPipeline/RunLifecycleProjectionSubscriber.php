@@ -23,6 +23,8 @@ final readonly class RunLifecycleProjectionSubscriber implements EventSubscriber
         return [
             RuntimeEventTypeEnum::RunStarted->value => 'onStart',
             RuntimeEventTypeEnum::TurnStarted->value => 'onStart',
+            RuntimeEventTypeEnum::ToolExecutionFailed->value => 'onToolFailure',
+            RuntimeEventTypeEnum::ToolExecutionCancelled->value => 'onToolFailure',
             RuntimeEventTypeEnum::RunFailed->value => [['onRunFailed'], ['onEnd', -1]],
             RuntimeEventTypeEnum::RunCompleted->value => [['onRunCompleted'], ['onEnd', -1]],
             RuntimeEventTypeEnum::RunCancelled->value => ['onEnd', -1],
@@ -35,6 +37,15 @@ final readonly class RunLifecycleProjectionSubscriber implements EventSubscriber
         $start = $event->payload()['started_at'] ?? null;
         if (\is_int($start)) {
             $event->state->activeSince ??= $start;
+        }
+    }
+
+    public function onToolFailure(TranscriptProjectionEvent $event): void
+    {
+        // Standalone shell agent_end means the shell settled, not that it succeeded.
+        // Its Bash card already reports the actual failure and duration.
+        if (true === ($event->payload()['standalone'] ?? false)) {
+            $event->state->activeSince = null;
         }
     }
 

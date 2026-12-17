@@ -101,11 +101,18 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
             $this->open();
             $this->assertStringContainsString('Started 20:18:03', $this->harness->plainScreenText());
             $this->assertStringContainsString('first', $this->harness->plainScreenText());
+            $this->harness->terminal()->simulateResize(28, 30);
+            $narrow = $this->harness->plainScreenText();
+            $this->assertStringContainsString('snapshot 20:22:15', $narrow);
+            $this->assertStringContainsString('Enter', $narrow);
+            $this->assertStringContainsString('Esc', $narrow);
+            $this->assertStringContainsString('first', $narrow);
             $this->harness->sendInput("\x1b[B");
             $text = $this->harness->plainScreenText();
             $this->assertStringContainsString('second', $text);
             $this->assertStringContainsString('PID 456 | scout', $text);
             $this->assertStringContainsString('Started 20:22:05', $text);
+            $this->harness->terminal()->simulateResize(80, 30);
             $this->harness->sendInput("\r");
             $this->harness->sendInput("\x1b");
             $this->assertStringContainsString('second', $this->harness->plainScreenText());

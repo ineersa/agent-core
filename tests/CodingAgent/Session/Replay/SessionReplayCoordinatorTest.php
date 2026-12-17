@@ -119,6 +119,22 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
     }
 
+    public function testRewindingToFirstPromptDropsTheArchivedTimer(): void
+    {
+        $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('root')]]]);
+        $this->write(2, 1, 'turn_advanced', ['turn_no' => 1]);
+        $this->write(3, 1, 'agent_end', ['reason' => 'completed']);
+        $this->write(4, 0, 'history_position_set', ['position_turn_no' => 0, 'reason' => 'history_select', 'selected_prompt_turn_no' => 1]);
+        $result = $this->coordinator->reconstruct(RunState::queued($this->runId), withTranscript: true);
+        $this->assertNotNull($result);
+        $resume = new SessionResumeMetadataProjection($result->resume);
+        $this->assertNull($resume->activeSince);
+        $start = new \DateTimeImmutable('2025-04-01 13:00');
+        $blocks = $this->coordinator->extendDisplay($result->blocks, new RunEvent($this->runId, 5, 2, 'turn_advanced', ['turn_no' => 2], $start), $resume);
+        $blocks = $this->coordinator->extendDisplay($blocks, new RunEvent($this->runId, 6, 2, 'agent_end', ['reason' => 'completed'], $start->modify('+8 seconds')), $resume);
+        $this->assertStringStartsWith('Worked for 8s', $blocks[array_key_last($blocks)]->text);
+    }
+
     public function testActiveTimerSurvivesOwnerBootstrapAndOnlySettlesOnce(): void
     {
         $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('root')]]]);

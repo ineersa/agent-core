@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Widget;
 
-use Ineersa\Tui\Screen\ChatScreen;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Ansi\TextWrapper;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
+use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
  * A Symfony TUI widget whose content is produced by a callable on every render.
  *
- * Unlike {@see \Symfony\Component\Tui\Widget\TextWidget}, which stores a
+ * Unlike {@see TextWidget}, which stores a
  * fixed pre-computed string, this widget invokes the producer closure with
  * the live {@see RenderContext} on each render, so the output always matches
  * the current terminal width and application state.
@@ -25,14 +25,8 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
  * Blank lines are preserved (produce empty-string array entries), which
  * makes this widget suitable for top-margin / spacer rows.
  *
- * ## Bounded KEEP (tui-05)
- *
- * The former line-array bridge (TuiWidget/TuiRenderContext) was deleted and
- * all chrome regions migrated to directly mounted native widgets. This
- * widget survives ONLY for the blank top margin and the three responsive
- * separator rows in {@see ChatScreen}: Symfony
- * {@see TextWidget} drops whitespace-only text, and no native
- * scrollback/separator primitive is exact for those rows.
+ * Use for width-dependent text (separators, bounded previews) or blank
+ * margins. Prefer native TextWidget for ordinary text and wrapping.
  */
 final class LiveTextWidget extends AbstractWidget
 {

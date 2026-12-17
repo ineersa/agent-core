@@ -49,6 +49,10 @@ final class ProcessStore
     {
         $now = Clock::get()->now()->format('Y-m-d H:i:s');
         $startedAt = $fields['started_at'] ?? null;
+        // Native file mtimes are UTC instants. The database stores local wall times without offsets.
+        if ($startedAt instanceof \DateTimeImmutable) {
+            $startedAt = $startedAt->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s.u');
+        }
         $connection = $this->entityManager->getConnection();
         $connection->insert('background_process', [
             'pid' => $fields['pid'] ?? null,
@@ -60,7 +64,7 @@ final class ProcessStore
             'background_requested' => (int) ($fields['background_requested'] ?? false),
             'log_path' => $fields['log_path'] ?? '',
             'status_path' => $fields['status_path'] ?? '',
-            'started_at' => $startedAt instanceof \DateTimeImmutable ? $startedAt->format('Y-m-d H:i:s.u') : $startedAt,
+            'started_at' => $startedAt,
             'finished_at' => null,
             'exit_code' => null,
             'status' => BackgroundProcessStatusEnum::Running->value,

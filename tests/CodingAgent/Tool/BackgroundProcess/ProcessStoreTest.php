@@ -19,6 +19,24 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 
 final class ProcessStoreTest extends IsolatedKernelTestCase
 {
+    public function testNativeUtcStartAndLocalEndKeepTheSameElapsedTime(): void
+    {
+        $store = self::getContainer()->get(ProcessStore::class);
+        $previous = date_default_timezone_get();
+        try {
+            date_default_timezone_set('Asia/Tokyo');
+            $start = new \DateTimeImmutable('@1700000000');
+            $id = $store->insertRecord(['session_id' => 'local-time', 'started_at' => $start]);
+            $end = new \DateTimeImmutable()->setTimestamp($start->getTimestamp() + 65);
+            $store->applyFinishedByRecord($id, 'local-time', 0, BackgroundProcessStatusEnum::Finished, false, $end);
+            $record = $store->snapshot($id);
+            $this->assertSame($start->getTimestamp(), $record?->startedAt?->getTimestamp());
+            $this->assertSame($end->getTimestamp(), $record?->finishedAt?->getTimestamp());
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
     public function testMaintenanceSnapshotsObserveCommittedChangesWithoutGrowingTheIdentityMap(): void
     {
         $manager = self::getContainer()->get(EntityManagerInterface::class);

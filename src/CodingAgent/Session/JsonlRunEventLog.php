@@ -709,6 +709,7 @@ final class JsonlRunEventLog
             type: $event->type,
             payload: $event->payload,
             createdAt: $event->createdAt,
+            hasTimestamp: $event->hasTimestamp,
         );
     }
 }
