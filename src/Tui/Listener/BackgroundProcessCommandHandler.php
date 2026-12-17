@@ -236,6 +236,20 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
                     'needs_input' => $child->needsAttention(),
                 ];
             }
+            // The existing snapshot already excludes expired schedules. One row
+            // is enough even when many definitions share the same cadence.
+            if ([] !== ($snapshot->schedules ?? [])) {
+                $next = null;
+                foreach ($snapshot->schedules as $schedule) {
+                    if (null !== $schedule->nextRunAt && (null === $next || $schedule->nextRunAt < $next)) {
+                        $next = $schedule->nextRunAt;
+                    }
+                }
+                $rows[] = [
+                    'kind' => 'schedule', 'status' => '',
+                    'label' => '/schedule  '.\count($snapshot->schedules).' active · '.(null === $next ? 'no repeats left' : 'next '.ActivityTimeFormatter::local($next->getTimestamp())),
+                ];
+            }
             $context->screen->setBackgroundRows($rows);
             if (null === $this->requested) {
                 return;

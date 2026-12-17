@@ -111,9 +111,12 @@ final class BackgroundWorkWidget extends AbstractWidget
         }
         if ($overflow && $limit > 0) {
             $hidden = \count($rows) - \count($shown);
-            $lines[] = $context->getColumns() >= 32
-                ? '  +'.$hidden.' more · /bg or Ctrl+\\'
-                : '+'.$hidden.($context->getColumns() >= 20 ? ' more' : '').' /bg Ctrl+\\';
+            $wide = $context->getColumns() >= 32;
+            $links = $wide ? '/bg or Ctrl+\\' : '/bg Ctrl+\\';
+            if (\in_array('schedule', array_column(\array_slice($rows, \count($shown)), 'kind'), true)) {
+                $links = '/schedule /bg Ctrl+\\';
+            }
+            $lines[] = $wide ? '  +'.$hidden.' more · '.$links : '+'.$hidden.($context->getColumns() >= 20 ? ' more ' : ' ').$links;
         }
 
         // TextWidget owns native ANSI-aware one-physical-line truncation.

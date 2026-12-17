@@ -113,7 +113,14 @@ Example tool arguments:
 ```
 
 Use `action: list` to inspect definitions and `action: cancel` with the returned
-`id` to cancel one. `/schedule` provides the terminal list/cancellation picker.
+`id` to cancel one.
+
+Below the editor, `/schedule` shows the active count and the earliest next run
+in local time. Open `/schedule` for a snapshot of the commands and their next
+runs. Use ↑/↓ to inspect the highlighted command, interval, expiry and short ID.
+**No repeat** means there is no further run before expiry. Reopen to refresh.
+Press Enter to confirm cancellation (default **No**). No or Esc returns to the
+same row; Esc from the list closes the picker.
 `every` takes a human-readable duration such as `5 minutes`, or an ISO 8601 duration such as `PT1H`.
 
 - First execution is immediately eligible. `next` describes the next recurring

@@ -71,6 +71,15 @@ final class BackgroundWorkWidgetTest extends TestCase
         $this->assertLessThan(strpos($text, 'ITEM_14'), strpos($text, 'ITEM_12'));
     }
 
+    public function testHiddenScheduleSummaryPointsToTheSchedulePicker(): void
+    {
+        $harness = new VirtualTuiHarness(columns: 48, rows: 24);
+        $rows = array_fill(0, 5, ['kind' => 'bash', 'status' => 'running', 'label' => 'test']);
+        $rows[] = ['kind' => 'schedule', 'status' => '', 'label' => '/schedule  2 active'];
+        $harness->screen()->setBackgroundRows($rows);
+        $this->assertStringContainsString('+2 more · /schedule', $harness->plainScreenText());
+    }
+
     public function testOverflowMetadataChangesUseNativeDiffAndIdenticalRowsProduceNoOutput(): void
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 12);

@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
+use Ineersa\Hatfield\ExtensionApi\Session\DTO\ScheduleDTO;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Listener\BackgroundProcessCommandRegistrar;
 use Ineersa\Tui\Listener\SubmitListener;
@@ -78,6 +79,24 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
     {
         yield 'process' => [JsonlProcessAgentSessionClient::class];
         yield 'in-process' => [InProcessAgentSessionClient::class];
+    }
+
+    public function testSchedulesShareOneSummaryWithTheEarliestLocalTime(): void
+    {
+        $previous = Clock::get();
+        Clock::set($clock = new MockClock('2026-12-17 11:46:15', \IntlTimeZone::createDefault()->toDateTimeZone()));
+        try {
+            $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], [], [
+                new ScheduleDTO('later', 'Every 2 minutes', true, $clock->now()->modify('+2 minutes')),
+                new ScheduleDTO('ending', 'Every hour', true, null),
+                new ScheduleDTO('first', 'Every minute', true, $clock->now()->modify('+1 minute')),
+            ]), columns: 40);
+            $this->context->state->sessionReady = true;
+            $this->context->ticks->dispatch(new TickEvent());
+            $this->assertStringContainsString('/schedule  3 active · next 11:47:15', $this->harness->plainScreenText());
+        } finally {
+            Clock::set($previous);
+        }
     }
 
     public function testSnapshotDetailsFollowSelectionAndLiveRowsKeepSeparateClocks(): void
