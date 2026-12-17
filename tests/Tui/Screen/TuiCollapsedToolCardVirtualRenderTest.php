@@ -110,6 +110,58 @@ final class TuiCollapsedToolCardVirtualRenderTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string, bool}> */
+    public static function backgroundAgentCalls(): iterable
+    {
+        yield 'compact launch' => ['subagent', true];
+        yield 'ordinary launch' => ['subagent', false];
+        yield 'ordinary resume' => ['agent_resume', false];
+    }
+
+    #[Test]
+    #[DataProvider('backgroundAgentCalls')]
+    public function backgroundAgentKeepsTaskBehindDetailsFromFirstFrame(string $tool, bool $compact): void
+    {
+        $display = new TranscriptDisplayState(compactGroups: $compact);
+        $harness = new VirtualTuiHarness(columns: 80, displayState: $display);
+        $meta = ['tool_call_id' => 'launch', 'tool_name' => $tool];
+        $target = 'subagent' === $tool ? ['agent' => 'auditor'] : ['agent_id' => 'otter-4821'];
+        $arguments = [...$target, 'task' => str_repeat('Audit the renderer. ', 50), 'backgrounded' => true];
+        $call = new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, $tool, [...$meta, 'arguments' => $arguments]);
+        $running = new TranscriptBlock('result', TranscriptBlockKindEnum::ToolResult, self::SESSION_ID, 2, 'Running…', $meta, streaming: true);
+        $ack = $running->with(text: 'Accepted', streaming: false, meta: [...$meta, 'backgrounded' => true]);
+
+        $frames = [
+            [[$call], 'pending'],
+            [[$call, $running], 'pending'],
+            [[$call, $ack], 'backgrounded'],
+        ];
+        foreach ($frames as [$blocks, $status]) {
+            $harness->screen()->setTranscriptBlocks($blocks);
+            $screen = $harness->plainScreenText();
+            $this->assertStringNotContainsString('Audit the renderer', $screen);
+            $this->assertStringContainsString($tool.' · '.$status, $screen);
+            $this->assertStringContainsString('Ctrl+O for details', $screen);
+        }
+
+        $display->previewableBlocksExpanded = true;
+        $harness->screen()->setTranscriptBlocks([$call, $ack]);
+        $this->assertStringContainsString('Audit the renderer', $harness->plainScreenText());
+    }
+
+    #[Test]
+    public function foregroundAgentStillShowsItsTaskInTheOrdinaryTranscript(): void
+    {
+        $harness = new VirtualTuiHarness();
+        $harness->screen()->setTranscriptBlocks([
+            new TranscriptBlock('call', TranscriptBlockKindEnum::ToolCall, self::SESSION_ID, 1, 'subagent', [
+                'tool_name' => 'subagent', 'tool_call_id' => 'launch',
+                'arguments' => ['agent' => 'scout', 'task' => 'Inspect the renderer'],
+            ]),
+        ]);
+        $this->assertStringContainsString('Inspect the renderer', $harness->plainScreenText());
+    }
+
     #[Test]
     public function steerCardNamesItsTargetChildByAgentId(): void
     {
