@@ -79,13 +79,20 @@ unchanged; only the stored bytes differ:
   smaller. A body over the budget stays native so the broker refuses it as before.
 - `zstd` is optional for system PHP. Without it, every body is written native, and
   native deliveries are read with or without it.
-- A compressed delivery read without `zstd` fails closed: the consumer stops with the
-  error and does not acknowledge or reject the claim, so the broker redelivers the
-  durable message after its reservation expires. Restarts exhaust the supervisor's
-  limit and surface the abandoned consumer; resume with a runtime that has `zstd`.
+- A compressed delivery read without `zstd` fails closed. `ZstdCodecUnavailableException`
+  leaves the claim unsettled, so the durable message is redelivered after its 60-second
+  reservation expires. The llm consumer exits with
+  `LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE`, and `ConsumerSupervisor`
+  abandons it at once instead of restarting: a restart would claim the message again
+  only after the reservation expired, so crashes would never reach the restart limit.
+  The controller emits the exception's fixed message, with resume guidance, as a
+  protocol error, and both processes log it. Resume with a runtime that has `zstd`.
+  Handlers already running in that consumer are cancelled like any worker failure;
+  their deliveries are redelivered later, which can repeat a provider request.
 - Decompression must declare its size in the frame header, within the payload
-  budget. Unsupported encodings, oversized or truncated frames and codec errors are
-  ordinary Messenger decoding failures carrying the original envelope and error.
+  budget; libzstd refuses output beyond the declared size. Unsupported encodings,
+  oversized or truncated frames and codec errors are ordinary Messenger decoding
+  failures carrying the original envelope and error.
 - The PHP extension writes no Zstd content checksum, so, as with a native body,
   in-place corruption that still decodes is not detected.
 

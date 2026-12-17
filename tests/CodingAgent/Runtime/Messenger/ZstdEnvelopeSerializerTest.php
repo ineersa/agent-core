@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Messenger;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Ineersa\CodingAgent\Runtime\Messenger\ZstdEnvelopeSerializer;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -195,6 +196,31 @@ final class ZstdEnvelopeSerializerTest extends IsolatedKernelTestCase
         $this->assertSame($encoded, $failure->encodedEnvelope);
     }
 
+    /**
+     * Extension versions differ in how they size zstd_uncompress() output. A frame declaring
+     * 200 KB that expands to 64 MiB must stop at the declared size, before buffering it.
+     */
+    #[RequiresPhpExtension('zstd')]
+    public function testDecompressionStopsAtTheDeclaredSize(): void
+    {
+        $stream = zstd_compress_init(3);
+        $frame = '';
+        for ($i = 0; $i < 64; ++$i) {
+            $frame .= zstd_compress_add($stream, str_repeat('a', 1_048_576), false);
+        }
+        $frame .= zstd_compress_add($stream, '', true);
+        // Insert a 4-byte Frame_Content_Size of 200000 into the streamed frame's header.
+        $encoded = ['body' => substr($frame, 0, 4)."\x80".$frame[5].pack('V', 200_000).substr($frame, 6), 'headers' => ['Content-Encoding' => 'zstd']];
+
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $failure = $this->serializer()->decode($encoded)->getMessage();
+
+        $this->assertInstanceOf(MessageDecodingFailedException::class, $failure);
+        $this->assertStringStartsWith('Could not zstd-decompress the llm envelope: ', $failure->getMessage());
+        $this->assertLessThan(16 * 1_048_576, memory_get_peak_usage() - $before);
+    }
+
     #[RequiresPhpExtension('zstd')]
     public function testCorruptDecompressedBodyFailsInTheNativeSerializer(): void
     {
@@ -244,10 +270,7 @@ final class ZstdEnvelopeSerializerTest extends IsolatedKernelTestCase
             $this->assertSame([
                 'plain' => true,
                 'decoded' => ExecuteLlmStep::class,
-                'error' => [
-                    \Symfony\Component\Messenger\Exception\RuntimeException::class,
-                    'The llm envelope is zstd-compressed, but the zstd PHP extension is not loaded. The delivery stays queued; resume the session with a PHP runtime that provides zstd.',
-                ],
+                'error' => [ZstdCodecUnavailableException::class, ZstdCodecUnavailableException::MESSAGE],
             ], json_decode($process->getOutput(), true, flags: \JSON_THROW_ON_ERROR));
         } finally {
             TestDirectoryIsolation::removeDirectory($work);

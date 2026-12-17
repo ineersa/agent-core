@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
+use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
@@ -247,6 +249,70 @@ final class ConsumerSupervisorTest extends TestCase
                     && 'Restarting consumer with backoff' === $record['message'],
             ));
             $this->assertCount(1, $restartLogs);
+        } finally {
+            @unlink($argvFile);
+        }
+    }
+
+    public function testLlmCodecUnavailableExitIsAbandonedAtOnceWithTheCodecReason(): void
+    {
+        $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-argv-');
+        $this->assertNotFalse($argvFile);
+
+        try {
+            $supervisor = $this->createSupervisor($argvFile, exitCode: LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE);
+            $abandoned = [];
+            $supervisor->onConsumerAbandoned(static function (string $key, string $transport, string $error) use (&$abandoned): void {
+                $abandoned[] = [$key, $transport, $error];
+            });
+            $supervisor->launch('llm', 0);
+            $this->getConsumerProcess($supervisor, 'llm#0')->wait();
+
+            $supervisor->supervise();
+
+            $this->assertSame([[
+                'llm#0',
+                'llm',
+                'LLM consumer stopped: transport=llm key=llm#0. '.ZstdCodecUnavailableException::MESSAGE,
+            ]], $abandoned);
+            $this->assertSame([], $this->consumerKeysRunning($supervisor));
+            $records = array_values(array_filter(
+                $this->logger->records,
+                static fn (array $record): bool => 'consumer.zstd_codec_unavailable' === ($record['context']['event_type'] ?? null),
+            ));
+            $this->assertCount(1, $records);
+            $this->assertSame('critical', $records[0]['level']);
+            $this->assertSame(ZstdCodecUnavailableException::MESSAGE, $records[0]['context']['error']);
+            $this->assertSame([], array_filter(
+                $this->logger->records,
+                static fn (array $record): bool => 'Restarting consumer with backoff' === $record['message'],
+            ));
+        } finally {
+            @unlink($argvFile);
+        }
+    }
+
+    public function testCodecUnavailableExitCodeFromAnotherTransportKeepsTheRestartPolicy(): void
+    {
+        $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-argv-');
+        $this->assertNotFalse($argvFile);
+
+        try {
+            $supervisor = $this->createSupervisor($argvFile, exitCode: LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE);
+            $abandoned = false;
+            $supervisor->onConsumerAbandoned(static function () use (&$abandoned): void {
+                $abandoned = true;
+            });
+            $supervisor->launch('tool', 0);
+            $this->getConsumerProcess($supervisor, 'tool#0')->wait();
+
+            $supervisor->supervise();
+
+            $this->assertFalse($abandoned);
+            $this->assertCount(1, array_filter(
+                $this->logger->records,
+                static fn (array $record): bool => 'Restarting consumer with backoff' === $record['message'],
+            ));
         } finally {
             @unlink($argvFile);
         }

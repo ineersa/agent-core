@@ -30,8 +30,9 @@ Before installing, provide PHP 8.5 or later with these extensions:
 - `pcntl`, `posix`, `tokenizer`, `ctype`, `fileinfo`, `filter`, `iconv`, `phar`
 
 Optional: `zstd` enables ChatGPT request compression and compresses large queued
-model requests. The PHAR works without it, but a session's queued compressed
-requests wait until it is resumed with a PHP that has `zstd`.
+model requests. The PHAR works without it. A session that already queued compressed
+requests stops its model worker with an error until it is resumed with a PHP that
+has `zstd`; the requests stay queued.
 
 The PHAR still needs a POSIX-capable host. Downloading it does not make stock
 Windows PHP a supported runtime.

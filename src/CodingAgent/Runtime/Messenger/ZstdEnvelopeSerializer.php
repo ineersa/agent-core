@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Messenger;
 
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Exception\MessageDecodingFailedException;
@@ -19,11 +20,12 @@ use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
  * Small or unprofitable bodies, and every body written without the optional zstd extension, stay
  * native, so a delivery without the header is always a plain native envelope.
  *
- * A compressed delivery read without zstd fails closed: decode() throws outside the decoding
- * failure contract, so the transport neither acknowledges nor rejects the claim. The consumer
- * stops with this error and the broker redelivers the durable message after its reservation
- * expires, for a runtime that provides zstd. Corrupt frames are decoding failures carrying the
- * original compressed envelope and the actual codec error.
+ * A compressed delivery read without zstd fails closed: decode() throws
+ * ZstdCodecUnavailableException outside the decoding failure contract, so the transport neither
+ * acknowledges nor rejects the claim. The llm consumer exits with a dedicated code that the
+ * supervisor does not restart, and the durable message waits for a runtime that provides zstd.
+ * Corrupt frames are decoding failures carrying the original compressed envelope and the actual
+ * codec error.
  */
 final readonly class ZstdEnvelopeSerializer implements SerializerInterface
 {
@@ -76,18 +78,18 @@ final readonly class ZstdEnvelopeSerializer implements SerializerInterface
             return MessageDecodingFailedException::wrap($encodedEnvelope, \sprintf('Unsupported llm envelope encoding "%s".', $encoding));
         }
         if (!\extension_loaded('zstd')) {
-            throw new RuntimeException('The llm envelope is zstd-compressed, but the zstd PHP extension is not loaded. The delivery stays queued; resume the session with a PHP runtime that provides zstd.');
+            throw new ZstdCodecUnavailableException();
         }
 
         $size = self::frameContentSize($encodedEnvelope['body']);
         if (null === $size) {
             return MessageDecodingFailedException::wrap($encodedEnvelope, 'The zstd llm envelope does not declare its decompressed size.');
         }
-        // The extension allocates the declared size and refuses larger output, which bounds decompression.
         if ($size > $this->maxPayload) {
             return MessageDecodingFailedException::wrap($encodedEnvelope, \sprintf('The zstd llm envelope declares %d decompressed bytes, above the %d-byte payload budget.', $size, $this->maxPayload));
         }
 
+        // libzstd refuses output beyond the declared Frame_Content_Size, which bounds decompression.
         error_clear_last();
         $body = @zstd_uncompress($encodedEnvelope['body']);
         if (!\is_string($body) || \strlen($body) !== $size) {

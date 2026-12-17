@@ -140,17 +140,13 @@ final class HeadlessController
         // Wire the consumer abandonment callback so the TUI sees a
         // protocol error when a consumer is permanently lost instead of
         // sitting on "Working..." indefinitely.
-        $this->consumerSupervisor->onConsumerAbandoned(function (string $key, string $transportName): void {
+        $this->consumerSupervisor->onConsumerAbandoned(function (string $key, string $transportName, string $error): void {
             $this->emitter->emit(new RuntimeEvent(
                 type: RuntimeEventTypeEnum::ProtocolError->value,
                 runId: '',
                 seq: 0,
                 payload: [
-                    'error' => \sprintf(
-                        'Consumer abandoned after restart limit: transport=%s key=%s. Some agent capabilities may be unavailable.',
-                        $transportName,
-                        $key,
-                    ),
+                    'error' => $error,
                     'transport' => $transportName,
                 ],
             ));
