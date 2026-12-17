@@ -98,6 +98,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
             'old' => ['deferred_id' => 'code_mode'],
             'background-process-41' => [],
             'reused' => ['deferred_id' => 'code_mode', 'disposition' => 'consumed'],
+            'code-mode-notice:019aa059-20b0-70b0-b826-61906b235a6e' => ['origin' => '{"tool_call_id":"host","retire_on_owner_cancel":true}'],
             'code-mode-notice:host:call' => ['origin' => '{"tool_call_id":"host","retire_on_owner_cancel":true}'],
             'code-mode-notice:other:call' => ['origin' => '{"interrupted":false,"retire_on_owner_cancel":true}'],
         ] as $identity => $fields) {

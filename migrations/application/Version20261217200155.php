@@ -19,8 +19,8 @@ final class Version20261217200155 extends AbstractMigration
 
     public function up(Schema $schema): void
     {
-        // Intermediate notices had no deferred ID. Match their producer metadata
-        // as well as their ID, since extensions choose their own notification IDs.
+        // Intermediate notices used a UUID, then an invocation:call pair, after
+        // the same prefix. Check producer metadata too: extensions choose their IDs.
         $this->addSql(<<<'SQL'
             CREATE TEMPORARY TABLE __temp__background_completion_receipt AS
             SELECT
@@ -37,7 +37,7 @@ final class Version20261217200155 extends AbstractMigration
                 background_completion_receipt
             WHERE
                 deferred_id IS NULL AND NOT (
-                    identity GLOB 'code-mode-notice:*:*'
+                    identity GLOB 'code-mode-notice:*'
                     AND json_type(origin, '$.tool_call_id') IS 'text'
                     AND json_type(origin, '$.retire_on_owner_cancel') IS 'true'
                 )
