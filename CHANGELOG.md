@@ -3,6 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.10 (2026-12-17)
+
+### Fixed
+
+- Native binaries and release builds now pin PHP 8.5.14 so release packaging
+  publishes Hatfield with the 0.3.8 and 0.3.9 changes.
+
 ## 0.3.9 (2026-12-17)
 
 ### Upgrade notes
