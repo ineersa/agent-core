@@ -51,7 +51,11 @@ final class Version20261128023418Test extends IsolatedKernelTestCase
         }
         $this->executeMigration($db, 'up');
         foreach ($tables as $table) {
-            $this->assertSame($before[$table], $db->fetchAssociative('SELECT * FROM '.$table));
+            // Generated rebuilds can reorder columns without changing any values.
+            $after = $db->fetchAssociative('SELECT * FROM '.$table);
+            ksort($before[$table]);
+            ksort($after);
+            $this->assertSame($before[$table], $after);
             $this->assertArrayNotHasKey('max_parallelism', $db->createSchemaManager()->listTableColumns($table));
             $this->assertEqualsCanonicalizing($indexes[$table], array_keys($db->createSchemaManager()->listTableIndexes($table)));
         }

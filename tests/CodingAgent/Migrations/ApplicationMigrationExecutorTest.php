@@ -94,12 +94,17 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
                 'continuation_required' => (int) ('code_mode' === $tool), 'ready_at' => '2026-12-10',
             ]);
         }
-        foreach (['old', 'background-process-41', 'reused'] as $identity) {
-            $db->insert('background_completion_receipt', [
+        foreach ([
+            'old' => ['deferred_id' => 'code_mode'],
+            'background-process-41' => [],
+            'reused' => ['deferred_id' => 'code_mode', 'disposition' => 'consumed'],
+            'code-mode-notice:host:call' => ['origin' => '{"tool_call_id":"host","retire_on_owner_cancel":true}'],
+            'code-mode-notice:other:call' => ['origin' => '{"interrupted":false,"retire_on_owner_cancel":true}'],
+        ] as $identity => $fields) {
+            $db->insert('background_completion_receipt', $fields + [
                 'identity' => $identity, 'source_run_id' => 'child', 'accepted_destination_run_id' => 'owner',
                 'destination_run_id' => 'owner', 'root_run_id' => 'owner', 'text' => 'body', 'forwarded_text' => 'forwarded',
-                'disposition' => 'reused' === $identity ? 'consumed' : 'pending',
-                'deferred_id' => 'background-process-41' === $identity ? null : 'code_mode',
+                'disposition' => 'pending',
             ]);
             $db->insert('run_command', ['run_id' => 'owner', 'idempotency_key' => $identity, 'payload' => 'body', 'payload_hash' => 'hash']);
         }
@@ -108,10 +113,11 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         (new ApplicationMigrationExecutor($db, new NullLogger()))();
 
         $this->assertSame([41], $db->fetchFirstColumn('SELECT id FROM background_process'));
+        $this->assertArrayNotHasKey('idx_deferred_active_tool', $db->createSchemaManager()->listTableIndexes('tool_deferred_completion'));
         $this->assertSame(['tool_name' => 'agent_steer', 'ready_at' => '2026-12-10'], $db->fetchAssociative('SELECT tool_name, ready_at FROM tool_deferred_completion'));
         $this->assertSame(1, (int) $db->fetchOne('SELECT COUNT(*) FROM tool_deferred_completion'));
-        $this->assertSame(['background-process-41'], $db->fetchFirstColumn('SELECT identity FROM background_completion_receipt'));
-        $this->assertSame(['background-process-41', 'reused', 'old'], $db->fetchFirstColumn('SELECT idempotency_key FROM run_command ORDER BY id'));
+        $this->assertSame(['background-process-41', 'code-mode-notice:other:call'], $db->fetchFirstColumn('SELECT identity FROM background_completion_receipt ORDER BY identity'));
+        $this->assertSame(['background-process-41', 'reused', 'code-mode-notice:other:call', 'old'], $db->fetchFirstColumn('SELECT idempotency_key FROM run_command ORDER BY id'));
         $db->insert('background_process', $process);
         $this->assertSame(901, (int) $db->lastInsertId(), 'A retained receipt must never name a new job.');
         foreach ([
@@ -805,7 +811,7 @@ SQL);
         // Their migrations are covered against the full schema separately.
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261102143815', 'executed_at' => $now, 'execution_time' => 0]);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261128023418', 'executed_at' => $now, 'execution_time' => 0]);
-        $connection->insert('doctrine_migration_versions', ['version' => 'Version20261217193429', 'executed_at' => $now, 'execution_time' => 0]);
+        $connection->insert('doctrine_migration_versions', ['version' => 'Version20261217200155', 'executed_at' => $now, 'execution_time' => 0]);
         (new ApplicationMigrationExecutor($connection, new NullLogger()))();
 
         $columns = $connection->createSchemaManager()->listTableColumns('hatfield_session');

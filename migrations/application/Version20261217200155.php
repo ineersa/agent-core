@@ -10,7 +10,7 @@ use Doctrine\Migrations\AbstractMigration;
 /**
  * Auto-generated Migration: Please modify to your needs!
  */
-final class Version20261217193429 extends AbstractMigration
+final class Version20261217200155 extends AbstractMigration
 {
     public function getDescription(): string
     {
@@ -19,15 +19,8 @@ final class Version20261217193429 extends AbstractMigration
 
     public function up(Schema $schema): void
     {
-        // Retire the matching pending mailbox entry before dropping its receipt.
-        // Consumed identities may already have been reused by unrelated commands.
-        $this->addSql(<<<'SQL'
-            DELETE FROM run_command
-            WHERE (run_id, idempotency_key) IN (
-                SELECT destination_run_id, identity FROM background_completion_receipt
-                WHERE deferred_id IS NOT NULL AND disposition = 'pending'
-            )
-        SQL);
+        // Intermediate notices had no deferred ID. Match their producer metadata
+        // as well as their ID, since extensions choose their own notification IDs.
         $this->addSql(<<<'SQL'
             CREATE TEMPORARY TABLE __temp__background_completion_receipt AS
             SELECT
@@ -43,7 +36,21 @@ final class Version20261217193429 extends AbstractMigration
             FROM
                 background_completion_receipt
             WHERE
-                deferred_id IS NULL
+                deferred_id IS NULL AND NOT (
+                    identity GLOB 'code-mode-notice:*:*'
+                    AND json_type(origin, '$.tool_call_id') IS 'text'
+                    AND json_type(origin, '$.retire_on_owner_cancel') IS 'true'
+                )
+        SQL);
+        // Retire only the matching pending mailbox entry for each removed receipt.
+        // Consumed identities may already have been reused by unrelated commands.
+        $this->addSql(<<<'SQL'
+            DELETE FROM run_command
+            WHERE (run_id, idempotency_key) IN (
+                SELECT destination_run_id, identity FROM background_completion_receipt
+                WHERE disposition = 'pending'
+                  AND identity NOT IN (SELECT identity FROM __temp__background_completion_receipt)
+            )
         SQL);
         $this->addSql('DROP TABLE background_completion_receipt');
         $this->addSql(<<<'SQL'
@@ -98,14 +105,14 @@ final class Version20261217193429 extends AbstractMigration
                 finished_at,
                 exit_code,
                 stopped_by_user,
-                status,
-                created_at,
-                updated_at,
                 backgrounded_at,
-                completion_notified_at,
                 tool_call_id,
                 background_requested,
-                deadline_nanoseconds
+                deadline_nanoseconds,
+                completion_notified_at,
+                status,
+                created_at,
+                updated_at
             FROM
                 background_process
             WHERE
@@ -127,14 +134,14 @@ final class Version20261217193429 extends AbstractMigration
                 finished_at DATETIME DEFAULT NULL,
                 exit_code INTEGER DEFAULT NULL,
                 stopped_by_user BOOLEAN NOT NULL,
-                status VARCHAR(255) NOT NULL,
-                created_at DATETIME NOT NULL,
-                updated_at DATETIME NOT NULL,
                 backgrounded_at DATETIME DEFAULT NULL,
-                completion_notified_at DATETIME DEFAULT NULL,
                 tool_call_id VARCHAR(255) DEFAULT NULL,
                 background_requested BOOLEAN DEFAULT 0 NOT NULL,
-                deadline_nanoseconds BIGINT DEFAULT NULL
+                deadline_nanoseconds BIGINT DEFAULT NULL,
+                completion_notified_at DATETIME DEFAULT NULL,
+                status VARCHAR(255) NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL
             )
         SQL);
         $this->addSql(<<<'SQL'
@@ -142,9 +149,9 @@ final class Version20261217193429 extends AbstractMigration
                 id, pid, pgid, session_id, command,
                 log_path, status_path, started_at,
                 finished_at, exit_code, stopped_by_user,
-                status, created_at, updated_at, backgrounded_at,
-                completion_notified_at, tool_call_id,
-                background_requested, deadline_nanoseconds
+                backgrounded_at, tool_call_id, background_requested,
+                deadline_nanoseconds, completion_notified_at,
+                status, created_at, updated_at
             )
             SELECT
                 id,
@@ -158,14 +165,14 @@ final class Version20261217193429 extends AbstractMigration
                 finished_at,
                 exit_code,
                 stopped_by_user,
-                status,
-                created_at,
-                updated_at,
                 backgrounded_at,
-                completion_notified_at,
                 tool_call_id,
                 background_requested,
-                deadline_nanoseconds
+                deadline_nanoseconds,
+                completion_notified_at,
+                status,
+                created_at,
+                updated_at
             FROM
                 __temp__background_process
         SQL);
@@ -261,15 +268,14 @@ final class Version20261217193429 extends AbstractMigration
         SQL);
         $this->addSql('DROP TABLE __temp__tool_deferred_completion');
         $this->addSql(<<<'SQL'
-            CREATE INDEX idx_deferred_pending ON tool_deferred_completion (run_id, status, turn_no, step_id)
+            CREATE UNIQUE INDEX uniq_tool_deferred_completion_run_tool_call ON tool_deferred_completion (run_id, tool_call_id)
         SQL);
         $this->addSql(<<<'SQL'
             CREATE UNIQUE INDEX uniq_tool_deferred_completion_deferred_id ON tool_deferred_completion (deferred_id)
         SQL);
         $this->addSql(<<<'SQL'
-            CREATE UNIQUE INDEX uniq_tool_deferred_completion_run_tool_call ON tool_deferred_completion (run_id, tool_call_id)
+            CREATE INDEX idx_deferred_pending ON tool_deferred_completion (run_id, status, turn_no, step_id)
         SQL);
-        $this->addSql('CREATE INDEX idx_deferred_active_tool ON tool_deferred_completion (tool_name, status, run_id)');
     }
 
     public function down(Schema $schema): void
@@ -375,19 +381,101 @@ final class Version20261217193429 extends AbstractMigration
         $this->addSql('CREATE INDEX idx_bg_process_session_id ON background_process (session_id)');
         $this->addSql('CREATE INDEX idx_bg_process_finished_at ON background_process (finished_at)');
         $this->addSql('CREATE UNIQUE INDEX UNIQ_42D909BC4F42C1D6 ON background_process (code_mode_id)');
-        $this->addSql('ALTER TABLE tool_deferred_completion ADD COLUMN backgrounded_at DATETIME DEFAULT NULL');
-        $this->addSql('ALTER TABLE tool_deferred_completion ADD COLUMN interruption_reason VARCHAR(32) DEFAULT NULL');
         $this->addSql(<<<'SQL'
-            ALTER TABLE
+            CREATE TEMPORARY TABLE __temp__tool_deferred_completion AS
+            SELECT
+                id,
+                deferred_id,
+                run_id,
+                turn_no,
+                step_id,
+                attempt,
+                idempotency_key,
+                tool_call_id,
+                tool_name,
+                body_reference_json,
+                order_index,
+                tool_idempotency_key,
+                mode,
+                timeout_seconds,
+                tools_ref,
+                status,
+                ready_at,
+                created_at,
+                updated_at
+            FROM
                 tool_deferred_completion
-            ADD
-                COLUMN continuation_required BOOLEAN DEFAULT 0 NOT NULL
+        SQL);
+        $this->addSql('DROP TABLE tool_deferred_completion');
+        $this->addSql(<<<'SQL'
+            CREATE TABLE tool_deferred_completion (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                deferred_id VARCHAR(36) NOT NULL,
+                run_id VARCHAR(255) NOT NULL,
+                turn_no INTEGER NOT NULL,
+                step_id VARCHAR(255) NOT NULL,
+                attempt INTEGER NOT NULL,
+                idempotency_key VARCHAR(255) NOT NULL,
+                tool_call_id VARCHAR(255) NOT NULL,
+                tool_name VARCHAR(255) NOT NULL,
+                body_reference_json VARCHAR(16384) NOT NULL,
+                order_index INTEGER NOT NULL,
+                tool_idempotency_key VARCHAR(255) DEFAULT NULL,
+                mode VARCHAR(32) DEFAULT NULL,
+                timeout_seconds INTEGER DEFAULT NULL,
+                tools_ref VARCHAR(255) DEFAULT NULL,
+                status VARCHAR(32) NOT NULL,
+                ready_at DATETIME DEFAULT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                backgrounded_at DATETIME DEFAULT NULL,
+                interruption_reason VARCHAR(32) DEFAULT NULL,
+                continuation_required BOOLEAN DEFAULT 0 NOT NULL,
+                accepted_result_reference_json VARCHAR(16384) DEFAULT NULL
+            )
         SQL);
         $this->addSql(<<<'SQL'
-            ALTER TABLE
-                tool_deferred_completion
-            ADD
-                COLUMN accepted_result_reference_json VARCHAR(16384) DEFAULT NULL
+            INSERT INTO tool_deferred_completion (
+                id, deferred_id, run_id, turn_no, step_id,
+                attempt, idempotency_key, tool_call_id,
+                tool_name, body_reference_json,
+                order_index, tool_idempotency_key,
+                mode, timeout_seconds, tools_ref,
+                status, ready_at, created_at, updated_at
+            )
+            SELECT
+                id,
+                deferred_id,
+                run_id,
+                turn_no,
+                step_id,
+                attempt,
+                idempotency_key,
+                tool_call_id,
+                tool_name,
+                body_reference_json,
+                order_index,
+                tool_idempotency_key,
+                mode,
+                timeout_seconds,
+                tools_ref,
+                status,
+                ready_at,
+                created_at,
+                updated_at
+            FROM
+                __temp__tool_deferred_completion
         SQL);
+        $this->addSql('DROP TABLE __temp__tool_deferred_completion');
+        $this->addSql(<<<'SQL'
+            CREATE INDEX idx_deferred_pending ON tool_deferred_completion (run_id, status, turn_no, step_id)
+        SQL);
+        $this->addSql(<<<'SQL'
+            CREATE UNIQUE INDEX uniq_tool_deferred_completion_deferred_id ON tool_deferred_completion (deferred_id)
+        SQL);
+        $this->addSql(<<<'SQL'
+            CREATE UNIQUE INDEX uniq_tool_deferred_completion_run_tool_call ON tool_deferred_completion (run_id, tool_call_id)
+        SQL);
+        $this->addSql('CREATE INDEX idx_deferred_active_tool ON tool_deferred_completion (tool_name, status, run_id)');
     }
 }
