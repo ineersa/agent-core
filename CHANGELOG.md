@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.8 (2026-12-17)
+
+### Added
+
+- Hatfield logs `tui.stdin.closed` when the terminal stops reading input. The
+  report compares terminal and process-group information at session startup and
+  input loss without recording keystrokes. This does not restore lost input.
+
 ## 0.3.7 (2026-12-17)
 
 ### Added

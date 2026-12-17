@@ -16,6 +16,23 @@ metrics defined in Datadog. `castor run:agent` also opts in to session resource 
 - Normal events omit raw prompts and tool output. The bounded error-only captures in [Provider failure diagnostics](#provider-failure-diagnostics) are explicit exceptions. Never capture full session history, env secrets, or API keys.
 - Application work never depends on Datadog. Normal launches run no Datadog transport or buffer. The opt-in Castor sampler sends best-effort UDP without a client package.
 
+### Terminal input loss
+
+Search for `context.event_type:tui.stdin.closed` or look for `tui.stdin.closed`
+in the affected project's `.hatfield/logs/agent-*.log` (default path). The TUI
+logs one ERROR when Symfony removes its stdin watcher after EOF or a failed
+read. `error` preserves the PHP read notice when available. PHP may report
+`EIO` as an empty read with `eof: true` rather than `fread_returned_false: true`.
+
+Compare `at_mount` with `at_loss`: each records PID, parent PID, process group,
+OS session ID and TTY names for standard input, output and error. On Linux,
+when procfs is readable, `tty_nr` identifies the controlling terminal, `tpgid`
+is its foreground process group, and `SigBlk`, `SigIgn` and `SigCgt` are the
+kernel's hexadecimal signal masks. A change from `pgid == tpgid` to a different
+positive `tpgid` suggests a job-control change; it does not prove why input
+failed. The snapshots exclude keystrokes, prompts, command lines and environment
+values. Hatfield does not poll for changes or retry the read.
+
 ### Edit lock contention
 
 An edit that cannot acquire its target inode lock within five seconds emits one

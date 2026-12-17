@@ -9778,12 +9778,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/ineersa/tui.git",
-                "reference": "e940d40b06a9061737ef72af31a8390ebadf78aa"
+                "reference": "199cfa51e99ebc683c3caf76466c7aa9aa0f10bb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ineersa/tui/zipball/e940d40b06a9061737ef72af31a8390ebadf78aa",
-                "reference": "e940d40b06a9061737ef72af31a8390ebadf78aa",
+                "url": "https://api.github.com/repos/ineersa/tui/zipball/199cfa51e99ebc683c3caf76466c7aa9aa0f10bb",
+                "reference": "199cfa51e99ebc683c3caf76466c7aa9aa0f10bb",
                 "shasum": ""
             },
             "require": {
@@ -9830,7 +9830,7 @@
             "support": {
                 "source": "https://github.com/ineersa/tui/tree/tui-skip-committed"
             },
-            "time": "2026-12-17T01:25:42+00:00"
+            "time": "2026-12-17T14:15:02+00:00"
         },
         {
             "name": "symfony/type-info",
