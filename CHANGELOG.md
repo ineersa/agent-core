@@ -3,6 +3,23 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.9 (2026-12-17)
+
+### Upgrade notes
+
+- Resuming an existing session with a recognized 4 KiB SQLite queue database
+  automatically runs a one-time rebuild to 1 KiB pages before the queue broker
+  becomes ready, with no flags or manual action required. Back up important
+  sessions offline first if needed; the rebuild requires up to twice the queue
+  database size in temporary free space and counts toward broker startup
+  timeout. The session history database is unaffected.
+
+### Fixed
+
+- Automatically rebuilds recognized existing 4 KiB session SQLite queue
+  databases to 1 KiB pages once at broker startup before readiness so resumed
+  sessions share the lower write overhead of new sessions.
+
 ## 0.3.8 (2026-12-17)
 
 ### Added
